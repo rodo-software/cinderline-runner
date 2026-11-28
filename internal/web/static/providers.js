@@ -1,5 +1,5 @@
-// Providers: the runner's model providers of /api/config, each row with its
-// in-place change, its key and Remove, and the Add form.
+// Providers: the runner's model providers of /api/config, each a card with
+// its in-place change, its key and Remove, and the Add form in a dialog.
 (() => {
   const $ = (id) => document.getElementById(id);
   const api = (p) => "/api/providers/" + encodeURIComponent(p.name);
@@ -24,9 +24,9 @@
   // A count as sent: empty is 0, which the field shows as its placeholder.
   const count = (v) => v.trim() === "" ? 0 : number(v);
 
-  const row = (p, i) => {
-    // The change's fields sit in their own cells, tied to its form by form=.
-    const id = "change-" + i;
+  // card is one provider: its name and Remove, its URL, its in-place change,
+  // then its key, each on its own line (CLR-322).
+  const card = (p) => {
     const free = el("input");
     free.type = "checkbox";
     free.setAttribute("role", "switch");
@@ -36,12 +36,11 @@
     max.placeholder = "no limit";
     const look = input("lookahead", p.lookahead ? String(p.lookahead) : "", "Lookahead of " + p.name);
     look.placeholder = "0";
-    [free, max, look].forEach((f) => f.setAttribute("form", id));
     const save = el("button", "", "Save");
     save.type = "submit";
     save.setAttribute("aria-label", "Save " + p.name);
-    const change = el("form", "", save);
-    change.id = id;
+    const change = el("form", "row", el("label", "switch", free, "Free"),
+      el("label", "", "Most agents at once", max), el("label", "", "Lookahead", look), save);
     change.method = "post";
     change.addEventListener("submit", (e) => {
       e.preventDefault();
@@ -55,7 +54,8 @@
     const set = el("button", "", "Set");
     set.type = "submit";
     set.setAttribute("aria-label", "Set the API key of " + p.name);
-    const keyForm = el("form", "row", key, set);
+    const keyForm = el("form", "row", el("label", "", el("span", "", "API key ",
+      el("span", "status" + (p.has_key ? " ok" : ""), p.has_key ? "set" : "not set")), key), set);
     keyForm.method = "post"; // a submit before this script ran never puts the key in the URL
     keyForm.addEventListener("submit", (e) => {
       e.preventDefault();
@@ -66,14 +66,12 @@
         confirmed("Delete the API key of the provider " + p.name + "?", "Delete").then((yes) => yes && act(b, "DELETE", api(p) + "/key"))));
     }
 
-    const name = el("th", "", p.name);
-    name.scope = "row";
-    return el("tr", "", name, el("td", "", p.base_url),
-      el("td", "", el("label", "switch", free)), el("td", "", max), el("td", "", look), el("td", "", change),
-      el("td", "", el("span", "status" + (p.has_key ? " ok" : ""), p.has_key ? "set" : "not set"), keyForm),
-      el("td", "", button("Remove", "danger", "Remove " + p.name, (b) => confirmed("Remove the provider " + p.name
-        + "?" + (p.has_key ? " Its API key is deleted too." : ""), "Remove")
-        .then((yes) => yes && act(b, "DELETE", api(p))))));
+    return el("li", "card",
+      el("div", "card-head", el("h2", "", p.name),
+        button("Remove", "danger", "Remove " + p.name, (b) => confirmed("Remove the provider " + p.name
+          + "?" + (p.has_key ? " Its API key is deleted too." : ""), "Remove")
+          .then((yes) => yes && act(b, "DELETE", api(p))))),
+      el("p", "url", el("code", "", p.base_url)), change, keyForm);
   };
 
   // Drawn again only on a change, so a field being typed and a form's error stay.
@@ -82,8 +80,8 @@
     const json = JSON.stringify(providers);
     if (json === last) return;
     last = json;
-    $("providers").replaceChildren(...providers.map(row));
-    $("list").hidden = !providers.length;
+    $("providers").replaceChildren(...providers.map(card));
+    $("providers").hidden = !providers.length;
     $("none").hidden = !!providers.length;
   };
 
@@ -97,13 +95,23 @@
   // act sends as send does and, on success, loads the config again.
   const act = (b, method, url, body) => send(b, method, url, body).then((ok) => ok && load().then(() => true));
 
+  // The Add form is in a modal dialog (CLR-322). Closing it, by Cancel,
+  // Escape or a provider added, empties it, so a typed key stays nowhere,
+  // and takes away a refusal, which said why the last try failed.
+  const dialog = $("add-dialog");
+  $("open-add").addEventListener("click", () => dialog.showModal());
+  $("cancel-add").addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", () => {
+    $("add").reset();
+    dialog.querySelectorAll(".field-error").forEach((e) => e.remove());
+  });
   $("add").addEventListener("submit", (e) => {
     e.preventDefault();
     const f = e.currentTarget.elements;
     secret(f.key, (key) => act(e.submitter, "POST", "/api/providers", {
       name: f.name.value, base_url: f.base_url.value, free: f.free.checked,
       max_agents: count(f.max_agents.value), lookahead: count(f.lookahead.value), key,
-    })).then((ok) => ok && e.target.reset());
+    })).then((ok) => ok && dialog.close());
   });
 
   const visible = () => document.visibilityState === "visible";

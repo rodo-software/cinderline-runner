@@ -33,16 +33,14 @@
 <main id="main">
 <header class="page-head">
   <h1>Providers</h1>
+  <p><button type="button" class="primary" id="open-add">Add provider</button></p>
 </header>
 
-<div class="scroll" role="region" aria-label="Providers" tabindex="0" id="list" hidden><table class="rows">
-  <thead><tr><th scope="col">Name</th><th scope="col">Base URL</th><th scope="col">Free</th><th scope="col">Most agents at once</th><th scope="col">Lookahead</th><th scope="col"></th><th scope="col">API key</th><th scope="col"></th></tr></thead>
-  <tbody id="providers"></tbody>
-</table></div>
+<ul class="cards" aria-label="Providers" id="providers" hidden></ul>
 
 <p class="muted" id="none" hidden>No providers yet. A provider is an OpenAI-compatible model server, such as a model on your own machine, that the OpenCode agents of every project of this runner can use.</p>
 
-<section aria-labelledby="h-add">
+<dialog class="confirm" id="add-dialog" aria-labelledby="h-add">
   <h2 id="h-add">Add a provider</h2>
   <!-- method post: a submit before providers.js runs never puts the key in
        the URL. novalidate: the daemon checks the values, the browser only sends them. -->
@@ -71,9 +69,9 @@
       <label>API key <input type="password" name="key" autocomplete="off" aria-describedby="key-hint"></label>
       <p class="hint" id="key-hint">Optional. It is stored and never shown again.</p>
     </div>
-    <div class="actions"><button type="submit" class="primary">Add provider</button></div>
+    <div class="actions"><button type="button" id="cancel-add">Cancel</button><button type="submit" class="primary">Add provider</button></div>
   </form>
-</section>
+</dialog>
 </main>
 </body>
 </html>

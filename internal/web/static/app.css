@@ -271,6 +271,20 @@ details.more .fact { color: var(--muted); }
 .more-body > :last-child { margin-bottom: 0; }
 details.more.danger .name { color: var(--err); }
 
+/* A list of cards, one per thing with its own forms, such as providers
+   (CLR-322, decision 2026-11-28-provider-cards): the one other boxed thing,
+   drawn in the thin rule, not in a status colour. */
+
+.cards { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s4); }
+.card { border: 1px solid var(--line); border-radius: var(--radius); padding: var(--s4) var(--s5); }
+.card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s4); }
+.card-head h2 { margin: 0; font-size: var(--t1); font-family: var(--mono); overflow-wrap: anywhere; }
+.card .url { margin: var(--s1) 0 0; }
+.card form.row { margin-top: var(--s3); }
+.card button { min-height: 1.875rem; padding: 0 var(--s3); font-size: var(--t-1); }
+.card form.row input:not([role="switch"]) { min-height: 1.875rem; font-size: var(--t-1); }
+.card form.row .switch { min-height: 1.875rem; } /* level with the fields, under their labels */
+
 /* A key and value list: the label, then the value next to it. */
 
 table { width: 100%; border-collapse: collapse; }

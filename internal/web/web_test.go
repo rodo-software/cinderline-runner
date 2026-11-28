@@ -253,6 +253,31 @@ func TestHandlerServesTheProvidersPage(t *testing.T) {
 	}
 }
 
+// CLR-322: the Add form is in a dialog, and every element providers.js looks
+// up by id is on the page.
+func TestProvidersPageHasItsElements(t *testing.T) {
+	page, err := fs.ReadFile(static, "providers.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, err := fs.ReadFile(static, "providers.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`(?s)<dialog[^>]*id="add-dialog".*<form[^>]*id="add".*</dialog>`).Match(page) {
+		t.Error("the Add form is not in the dialog add-dialog")
+	}
+	ids := regexp.MustCompile(`\$\("([\w-]+)"\)`).FindAllStringSubmatch(string(script), -1)
+	if len(ids) == 0 {
+		t.Fatal("providers.js looks up no element")
+	}
+	for _, id := range ids {
+		if !strings.Contains(string(page), `id="`+id[1]+`"`) {
+			t.Errorf("providers.js looks up %q, which providers.html does not have", id[1])
+		}
+	}
+}
+
 func TestTokenIsMadeOnceAndPrivate(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "state")
 	tok := token(t, dir)
