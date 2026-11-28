@@ -155,10 +155,9 @@
   let st;
   const runnerNow = () => {
     if (!st) return;
-    const f = $("runner").elements;
     const u = st.update || "";
     $("version").textContent = "Version " + st.version;
-    f.update.disabled = u === "running";
+    $("update").disabled = u === "running";
     if (u === "running") seen = true;
     else if (from && st.version !== from) {
       said = "Updated to " + st.version + ".";
@@ -177,7 +176,7 @@
   };
 
   // Each action of the Runner panel: a plain confirmation, then the POST.
-  const action = (button, question, yes, url, then) => $("runner").elements[button].addEventListener("click", async (e) => {
+  const action = (button, question, yes, url, then) => $(button).addEventListener("click", async (e) => {
     const b = e.currentTarget;
     if (await confirmed(question, yes) && await send(b, "POST", url)) then();
   });
@@ -205,6 +204,24 @@
     [["login CLIENT --project KEY"], "Signs a client CLI in with its own login, which needs a terminal to answer it."],
     [["run"], "Starts the runner: this page is the runner's, so it cannot."],
   ].flatMap(([cmds, why]) => [...cmds.map((c) => copyable(name + " " + c)), el("p", "hint", why)]));
+
+  // One section at a time: the one the hash names, else the first, so a link
+  // and the back button open the section they name. No element has a
+  // section's name as its id, so the browser does not scroll to it.
+  const panes = [...document.querySelectorAll("[data-pane]")];
+  const pick = (focus) => {
+    const pane = panes.find((p) => "#" + p.dataset.pane === location.hash) || panes[0];
+    panes.forEach((p) => { p.hidden = p !== pane; });
+    document.querySelectorAll(".subnav a").forEach((a) => {
+      if (a.hash === "#" + pane.dataset.pane) a.setAttribute("aria-current", "page");
+      else a.removeAttribute("aria-current");
+    });
+    // On a change, the focus goes to the section's heading, so a screen
+    // reader says which section opened.
+    if (focus) pane.querySelector("h2").focus();
+  };
+  pick(false);
+  addEventListener("hashchange", () => pick(true));
 
   const visible = () => document.visibilityState === "visible";
   load();

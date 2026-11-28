@@ -175,6 +175,28 @@ main { max-width: var(--column); margin: 0 auto; padding: var(--s6) var(--s4) va
 .lead > * + * { border-left: 1px solid var(--line-strong); padding-left: var(--s3); }
 .lead .status { font-size: inherit; }
 
+/* Settings: its sections in a narrow column at the left, the one chosen at
+   the right, in the page's own width (decision 2026-11-28-settings-sections).
+   The current section is marked on the column's rule, as the top bar marks
+   the page. */
+
+.settings { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: var(--s6); align-items: start; }
+.subnav { position: sticky; top: var(--s4); }
+.subnav ul { list-style: none; margin: 0; padding: 0; border-left: 1px solid var(--line); }
+.subnav a {
+  display: block;
+  margin-left: -1px;
+  padding: var(--s2) var(--s3);
+  border-left: 2px solid transparent;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: var(--t-1);
+  font-weight: 500;
+}
+.subnav a:hover { color: var(--text); background: var(--hover); }
+.subnav a[aria-current="page"] { color: var(--text); border-left-color: var(--accent); }
+.panes > section > h2:first-child { margin-top: 0; }
+
 /* What needs you: the one boxed thing on a page. */
 
 .attention {
@@ -533,6 +555,12 @@ dialog.confirm .actions { display: flex; justify-content: end; gap: var(--s3); }
   table.kv th { padding-bottom: 0; }
   table.kv td { padding-top: 0; }
   .attention { padding: var(--s4); }
+  /* The sections above the one chosen, a row that wraps, marked underneath. */
+  .settings { grid-template-columns: 1fr; gap: var(--s5); }
+  .subnav { position: static; }
+  .subnav ul { display: flex; flex-wrap: wrap; border-left: 0; border-bottom: 1px solid var(--line); }
+  .subnav a { margin: 0 0 -1px; border-left: 0; border-bottom: 2px solid transparent; }
+  .subnav a[aria-current="page"] { border-bottom-color: var(--accent); }
 }
 
 /* The log: one line per event, newest at the bottom, in its own scroll box

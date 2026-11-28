@@ -33,54 +33,54 @@
 <main id="main">
 <header class="page-head">
   <h1>Settings</h1>
-  <p class="lead">What holds for all projects of this runner. A project's own parallel runs and transcript days, set on its page, win over these.</p>
+  <p class="lead">What holds for all projects of this runner.</p>
 </header>
 
-<div id="panels" hidden>
-<section aria-labelledby="h-runner">
-  <h2 id="h-runner">Runner</h2>
-  <p id="version"></p>
-  <form class="row" id="runner">
-    <button type="button" name="update">Update</button>
-    <button type="button" name="drain">Stop after the runs</button>
-    <button type="button" name="stop" class="danger">Stop now</button>
-    <button type="button" name="rotate-ca">Replace the CA</button>
-  </form>
-  <p id="runner-now" role="status"></p>
-</section>
-
-<section aria-labelledby="h-strict">
-  <h2 id="h-strict">Strict host blocking</h2>
-  <p class="muted" id="strict-hint">When on, a person's answer in Cinderline cannot open a host the egress proxy refused: only the hosts allowed here, for all projects, or on a project's page can. When off, a person can open a host for one issue's runs in Cinderline.</p>
-  <form id="strict">
-    <label class="switch"><input type="checkbox" role="switch" name="on" aria-describedby="strict-hint"> Strict host blocking</label>
-  </form>
-</section>
-
-<section aria-labelledby="h-hosts">
-  <h2 id="h-hosts">Hosts for all projects</h2>
-  <p class="muted">The hosts the runs of every project may reach.</p>
+<!-- The sections, in a narrow column at the left, with the one chosen at the
+     right; the most often changed first (decision 2026-11-28-settings-sections).
+     settings.js shows the section the hash names. -->
+<div class="settings" id="panels" hidden>
+<nav class="subnav" aria-label="Settings">
+  <ul>
+    <li><a href="#access">Hosts and skills</a></li>
+    <li><a href="#runs">Runs</a></li>
+    <li><a href="#runner">Runner</a></li>
+    <li><a href="#web">Web page</a></li>
+    <li><a href="#advanced">Advanced</a></li>
+  </ul>
+</nav>
+<div class="panes">
+<section data-pane="access" aria-labelledby="h-access">
+  <h2 id="h-access" tabindex="-1">Hosts and skills</h2>
+  <p class="muted">What the runs of every project may reach and load. A project adds its own on its page.</p>
+  <h3>Hosts</h3>
   <div id="hosts"></div>
   <form class="row" id="add-host">
     <label>Host and port <input type="text" name="host" placeholder="example.com:443" autocomplete="off"></label>
     <button type="submit">Add host</button>
   </form>
-</section>
 
-<section aria-labelledby="h-skills">
-  <h2 id="h-skills">Skill packages for all projects</h2>
-  <p class="muted">The skill packages the runs of every project may load with strict hosts on.</p>
+  <h3>Skill packages</h3>
+  <p class="muted">The skill packages runs may load with strict hosts on.</p>
   <div id="skills"></div>
   <form class="row" id="add-skill">
     <label>Name <input type="text" name="name" size="12" autocomplete="off"></label>
     <label>Repository URL <input type="text" name="url" placeholder="https://github.com/owner/repo" autocomplete="off"></label>
     <button type="submit">Add skill</button>
   </form>
+
+  <h3>Strict host blocking</h3>
+  <p class="muted" id="strict-hint">When on, a person's answer in Cinderline cannot open a host the egress proxy refused: only the hosts allowed here, for all projects, or on a project's page can. When off, a person can open a host for one issue's runs in Cinderline.</p>
+  <form id="strict">
+    <label class="switch"><input type="checkbox" role="switch" name="on" aria-describedby="strict-hint"> Strict host blocking</label>
+  </form>
 </section>
 
-<section aria-labelledby="h-parallel">
-  <h2 id="h-parallel">Parallel runs</h2>
-  <p class="muted">How many runs of one project may run at once, unless the project sets its own.</p>
+<section data-pane="runs" aria-labelledby="h-runs">
+  <h2 id="h-runs" tabindex="-1">Runs</h2>
+  <p class="muted">A project's own parallel runs and transcript days, set on its page, win over these.</p>
+  <h3>Parallel runs</h3>
+  <p class="muted">How many runs of one project may run at once.</p>
   <p id="parallel-now"></p>
   <!-- novalidate: the daemon checks the values, the browser only sends them. -->
   <form class="row" id="parallel" novalidate>
@@ -89,10 +89,8 @@
     <button type="button" data-clear>Use the default</button>
   </form>
   <p class="hint" id="parallel-hint">1 to 10.</p>
-</section>
 
-<section aria-labelledby="h-transcripts">
-  <h2 id="h-transcripts">Transcripts</h2>
+  <h3>Transcripts</h3>
   <p class="muted">What the runner keeps of each run for the Runs page: its steps, prompts and the agent's output.</p>
   <p id="days-now"></p>
   <form class="row" id="days" novalidate>
@@ -100,7 +98,7 @@
     <button type="submit" class="primary">Save</button>
     <button type="button" data-clear>Use the default</button>
   </form>
-  <p class="hint" id="days-hint">0 to 365, unless a project sets its own. 0 keeps nothing after a run ends.</p>
+  <p class="hint" id="days-hint">0 to 365. 0 keeps nothing after a run ends.</p>
   <p id="size-now"></p>
   <form class="row" id="size" novalidate>
     <label>Disk limit <input type="text" name="value" size="8" autocomplete="off" aria-describedby="size-hint"></label>
@@ -110,8 +108,29 @@
   <p class="hint" id="size-hint">The most disk all transcripts take, such as 512m or 2g; the oldest go first.</p>
 </section>
 
-<section aria-labelledby="h-web">
-  <h2 id="h-web">Web page</h2>
+<section data-pane="runner" aria-labelledby="h-runner">
+  <h2 id="h-runner" tabindex="-1">Runner</h2>
+  <p id="version"></p>
+  <p id="runner-now" role="status"></p>
+  <form class="row">
+    <button type="button" id="update">Update</button>
+  </form>
+
+  <h3>Stop</h3>
+  <form class="row">
+    <button type="button" id="drain">Stop after the runs</button>
+    <button type="button" id="stop" class="danger">Stop now</button>
+  </form>
+
+  <h3>Certificate authority</h3>
+  <p class="muted">The egress proxy signs certificates with the runner's own CA for the hosts it refuses, so Cinderline can show the URL an agent tried.</p>
+  <form class="row">
+    <button type="button" id="rotate-ca">Replace the CA</button>
+  </form>
+</section>
+
+<section data-pane="web" aria-labelledby="h-web">
+  <h2 id="h-web" tabindex="-1">Web page</h2>
   <p id="web-now"></p>
   <form class="row" id="port" novalidate>
     <label>Port <input type="number" name="value" min="1024" max="65535" aria-describedby="port-hint"></label>
@@ -119,22 +138,23 @@
   </form>
   <p class="hint" id="port-hint">1024 to 65535. After a change this page answers only at the new address.</p>
   <p class="attention" id="moved" role="status" hidden></p>
+  <h3>Turn off</h3>
   <form id="off">
     <label class="switch"><input type="checkbox" role="switch" name="off"> Turn the web page off</label>
   </form>
   <div id="is-off" role="status" hidden></div>
 </section>
 
-<section aria-labelledby="h-fixed">
-  <h2 id="h-fixed">Set in config.json</h2>
+<section data-pane="advanced" aria-labelledby="h-advanced">
+  <h2 id="h-advanced" tabindex="-1">Advanced</h2>
+  <h3>Set in config.json</h3>
   <p class="muted">These have no command: they are set in the runner's config.json.</p>
   <div id="fixed"></div>
-</section>
-<section aria-labelledby="h-terminal">
-  <h2 id="h-terminal">In the terminal</h2>
+  <h3>In the terminal</h3>
   <p class="muted">What this page does not offer: type these in a terminal.</p>
   <div id="terminal"></div>
 </section>
+</div>
 </div>
 </main>
 </body>

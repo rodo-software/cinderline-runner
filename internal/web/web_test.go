@@ -3,10 +3,12 @@ package web
 import (
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -206,6 +208,30 @@ func TestHandlerServesTheSettingsPage(t *testing.T) {
 	}
 	if w := do(t, dir, "GET", "/settings.html", tok, nil); !strings.Contains(w.Body.String(), `src="settings.js"`) {
 		t.Error("GET /settings.html does not load settings.js")
+	}
+}
+
+// CLR-321: each link of the Settings menu opens a section of the page, and
+// no element has a section's name as its id, else the browser would scroll to
+// it on opening the section.
+func TestSettingsMenuNamesItsSections(t *testing.T) {
+	b, err := fs.ReadFile(static, "settings.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(b)
+	links := regexp.MustCompile(`<a href="#([\w-]+)"`).FindAllStringSubmatch(page, -1)
+	panes := regexp.MustCompile(`data-pane="([\w-]+)"`).FindAllStringSubmatch(page, -1)
+	if len(links) == 0 || len(links) != len(panes) {
+		t.Fatalf("%d links in the menu, %d sections", len(links), len(panes))
+	}
+	for i, l := range links {
+		if l[1] != panes[i][1] {
+			t.Errorf("link %d opens #%s, section %d is %q", i, l[1], i, panes[i][1])
+		}
+		if strings.Contains(page, `id="`+l[1]+`"`) {
+			t.Errorf("an element has the id %q of a section", l[1])
+		}
 	}
 }
 

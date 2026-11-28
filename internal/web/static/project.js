@@ -34,7 +34,7 @@
     ? el("ul", "items", ...own.map((x) => el("li", "", show(x), button("Remove", "danger", "Remove " + label(x), (b) => remove(b, x)))),
       ...all.map((x) => {
         const a = el("a", "", "Settings");
-        a.href = "/settings.html";
+        a.href = "/settings.html#access";
         return el("li", "", show(x), el("span", "muted small", "all projects, on ", a));
       }))
     : none("None.");
