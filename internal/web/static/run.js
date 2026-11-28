@@ -66,8 +66,27 @@
     const out = el("pre", "box");
     out.setAttribute("role", "region");
     const lines = scroller(out, "Output lines");
-    const v = { text, prompt, hosts, refused, earlier, out, lines, pending: [], dropped: 0, frame: 0, has: false };
-    const kids = [prompt, refused, earlier, lines.root];
+    // The filter shows only the lines, or timeline entries, that hold its text, case aside.
+    const find = el("input");
+    find.type = "search";
+    find.autocomplete = "off";
+    find.placeholder = "Any text";
+    const count = el("span", "muted small");
+    const bar = el("form", "row out-bar", el("label", "", "Filter lines", find), count);
+    bar.setAttribute("role", "search");
+    bar.addEventListener("submit", (e) => e.preventDefault()); // Enter must not reload the page
+    const v = { text, prompt, hosts, refused, bar, count, earlier, out, lines, pending: [], dropped: 0, frame: 0, has: false, q: "" };
+    v.match = (n) => !v.q || n.textContent.toLowerCase().includes(v.q);
+    find.addEventListener("input", () => {
+      v.q = find.value.trim().toLowerCase();
+      for (const box of [v.out, v.tl]) {
+        if (!box) continue;
+        for (const n of box.children) n.hidden = !v.match(n);
+        box.scrollTop = box.scrollHeight;
+      }
+      counted(v);
+    });
+    const kids = [prompt, refused, bar, earlier, lines.root];
     if (turn) {
       v.tl = el("ol", "timeline box");
       v.timeline = scroller(v.tl, "Timeline");
@@ -80,11 +99,12 @@
         rawLines = v.raw.checked;
         try { localStorage.setItem("raw-lines", rawLines ? "1" : "0"); } catch { /* kept for this page only */ }
         show(v);
+        counted(v);
         const box = rawLines ? v.out : v.tl;
         box.scrollTop = box.scrollHeight;
       });
-      v.toggle = el("p", "raw-toggle", el("label", "switch", v.raw, " Raw lines"));
-      kids.splice(2, 0, v.toggle);
+      v.toggle = el("label", "switch", v.raw, " Raw lines");
+      bar.append(v.toggle);
       kids.push(v.timeline.root);
     }
     for (const n of kids) n.hidden = true;
@@ -95,11 +115,85 @@
   // show shows the plain box or the timeline, once there are lines.
   const show = (v) => {
     const raw = !v.tl || v.raw.checked;
+    v.bar.hidden = !v.has;
     v.lines.root.hidden = !v.has || !raw;
-    if (v.tl) {
-      v.timeline.root.hidden = !v.has || raw;
-      v.toggle.hidden = !v.has;
+    if (v.tl) v.timeline.root.hidden = !v.has || raw;
+  };
+
+  // counted says, while the filter has text, how many of the shown box's lines or entries match.
+  const counted = (v) => {
+    const tl = v.tl && !v.raw.checked;
+    const all = (tl ? v.tl : v.out).children;
+    const shown = v.q ? [...all].filter((n) => !n.hidden).length : 0;
+    v.count.textContent = v.q ? shown + " of " + all.length + (tl ? " entries" : " lines") : "";
+  };
+
+  // sgr is the style after colour codes params (a code's digits, ; and :) on style s.
+  const sgr = (s, params) => {
+    const c = params.split(/[;:]/).map(Number); // "" is 0, a reset
+    const cube = [0, 95, 135, 175, 215, 255];
+    // color is the colour of a 38 or 48 at c[j]: a palette number from 0 to 15,
+    // an rgb() of the 256 colours or of 2;r;g;b, or undefined; and the codes it took.
+    const color = (j) => {
+      const [k, r, g, b] = c.slice(j + 1, j + 5);
+      // shortcut: 38:2::r:g:b, with its colour space, reads the wrong three; no tool seen sends it.
+      if (k === 2) return [`rgb(${r | 0} ${g | 0} ${b | 0})`, 4];
+      if (k !== 5 || !(r >= 0 && r < 256)) return [undefined, 1];
+      if (r < 16) return [r, 2];
+      if (r >= 232) return [`rgb(${Array(3).fill(8 + 10 * (r - 232)).join(" ")})`, 2];
+      const n = r - 16;
+      return [`rgb(${cube[Math.floor(n / 36)]} ${cube[Math.floor(n / 6) % 6]} ${cube[n % 6]})`, 2];
+    };
+    s = { ...s };
+    for (let j = 0; j < c.length; j++) {
+      const n = c[j];
+      if (n === 0) s = {};
+      else if (n === 1) s.bold = true;
+      else if (n === 2) s.dim = true;
+      else if (n === 3) s.italic = true;
+      else if (n === 4) s.under = true;
+      else if (n === 7) s.inverse = true;
+      else if (n === 9) s.strike = true;
+      else if (n === 22) s.bold = s.dim = false;
+      else if (n === 23) s.italic = false;
+      else if (n === 24) s.under = false;
+      else if (n === 27) s.inverse = false;
+      else if (n === 29) s.strike = false;
+      else if (n >= 30 && n <= 37) s.fg = n - 30;
+      else if (n >= 90 && n <= 97) s.fg = n - 82;
+      else if (n >= 40 && n <= 47) s.bg = n - 40;
+      else if (n >= 100 && n <= 107) s.bg = n - 92;
+      else if (n === 39) s.fg = undefined;
+      else if (n === 49) s.bg = undefined;
+      else if (n === 38 || n === 48) {
+        const [v, took] = color(j);
+        s[n === 38 ? "fg" : "bg"] = v;
+        j += took;
+      }
     }
+    return s;
+  };
+
+  // ansi is text with colour codes, all the daemon leaves of a line's escapes
+  // (internal/ansi), as nodes: its text in spans with the codes' look.
+  const ansi = (text) => {
+    const out = [];
+    let s = {};
+    text.split(/\x1b\[([0-9;:]*)m/).forEach((part, i) => {
+      if (i % 2) { s = sgr(s, part); return; }
+      if (!part) return;
+      const fg = s.inverse ? s.bg : s.fg, bg = s.inverse ? s.fg : s.bg;
+      const cls = ["bold", "dim", "italic", "under", "strike"].filter((k) => s[k]).map((k) => "sgr-" + k);
+      if (typeof fg === "number") cls.push("sgr-f" + fg);
+      if (typeof bg === "number") cls.push("sgr-b" + bg);
+      else if (s.inverse && bg === undefined) cls.push("sgr-bt"); // the default colours swapped
+      if (!cls.length && !fg && !bg) { out.push(part); return; }
+      const n = el("span", cls.join(" "), part);
+      if (typeof fg === "string") n.style.color = fg;
+      if (typeof bg === "string") n.style.backgroundColor = bg;
+      out.push(n);
+    });
+    return out;
   };
 
   const tokens = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
@@ -145,11 +239,12 @@
           const lines = text.trimEnd().split("\n");
           const sum = el("summary", "", !text ? "Result, empty" : "Result, " + lines.length + (lines.length === 1 ? " line" : " lines"));
           if (e.error) sum.append(el("span", "badge error", "error"));
-          const res = el("div", e.error ? "result error" : "result", el("details", "fold", sum, el("pre", "", text)));
-          if (text) res.append(el("pre", "peek", lines.slice(0, peekLines).join("\n") + (lines.length > peekLines ? "\n…" : "")));
+          const res = el("div", e.error ? "result error" : "result", el("details", "fold", sum, el("pre", "", ...ansi(text))));
+          if (text) res.append(el("pre", "peek", ...ansi(lines.slice(0, peekLines).join("\n") + (lines.length > peekLines ? "\n…" : ""))));
           const call = e.id && v.calls.get(e.id);
           if (call?.li.parentNode) { // not dropped from the top of the timeline
             call.li.append(res);
+            call.li.hidden = !v.match(call.li);
             call.mark.remove();
             v.calls.delete(e.id);
           } else {
@@ -165,7 +260,7 @@
           break;
         }
         default:
-          if (!raw) f.append(el("li", "unknown", el("pre", "muted", ev.line ?? "")));
+          if (!raw) f.append(el("li", "unknown", el("pre", "muted", ...ansi(ev.text ?? ev.line ?? ""))));
           raw = true;
       }
     }
@@ -180,7 +275,11 @@
     v.dropped += v.pending.length - lines.length;
     v.pending = [];
     const f = document.createDocumentFragment();
-    for (const ev of lines) f.append(el("span", "", (ev.line ?? "") + "\n")); // a span a line, to drop the oldest
+    for (const ev of lines) {
+      const n = el("span", "", ...ansi(ev.text ?? ev.line ?? ""), "\n"); // a span a line, to drop the oldest
+      n.hidden = !v.match(n);
+      f.append(n);
+    }
     v.lines.keep(() => {
       v.out.append(f);
       for (; v.out.childElementCount > maxLines; v.dropped++) v.out.firstElementChild.remove();
@@ -189,6 +288,7 @@
       v.timeline.keep(() => { // in here, as a result goes under its call, which may be on the page
         const t = document.createDocumentFragment();
         for (const ev of lines) entries(p, t, ev);
+        for (const n of t.children) n.hidden = !v.match(n);
         v.tl.append(t);
         while (v.tl.childElementCount > maxLines) v.tl.firstElementChild.remove();
       });
@@ -197,6 +297,7 @@
     v.earlier.hidden = !v.dropped;
     v.has = true;
     show(v);
+    if (v.q) counted(v);
   };
 
   const add = (p, ev) => {

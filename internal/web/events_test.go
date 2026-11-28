@@ -14,6 +14,7 @@ import (
 
 	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/name"
+	"github.com/rodo-software/cinderline-runner/internal/redact"
 	"github.com/rodo-software/cinderline-runner/internal/transcript"
 )
 
@@ -32,6 +33,7 @@ type eventOut struct {
 	I      *int
 	Type   string
 	Line   string
+	Text   string
 	Events []Event
 }
 
@@ -202,5 +204,43 @@ func TestEventsParseOutLinesByClient(t *testing.T) {
 	wantEvent(t, e, 1, "out", text)
 	if want := []Event{{Kind: "raw"}}; !reflect.DeepEqual(e.Events, want) {
 		t.Errorf("gemini events %+v, want %+v", e.Events, want)
+	}
+}
+
+// An out line with escapes, and a tool result's text, come as a terminal
+// shows them: colour codes only (decision 2026-11-18-verbose-agent-output).
+// A plain line comes without text; a secret its colour codes split is
+// redacted, and that line loses its colours.
+func TestEventsCleanOutLines(t *testing.T) {
+	const secret = "sk-events-test-0123456789"
+	redact.Add("test key", secret)
+	result := `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"\u001b[31mFAIL\u001b[39m a\r\nb"}]}}`
+	s := transcript.Store{Dir: t.TempDir()}
+	run := s.Begin("CLR", "CLR-7", t1)
+	check := run.Step("check", transcript.Start{})
+	check.Out("plain")
+	check.Out("\x1b[32m✓\x1b[39m ok\x1b]0;title\x07\r")
+	check.Out("\x1b[2m" + secret[:8] + "\x1b[0m" + secret[8:])
+	check.End("ok", "")
+	turn := run.Step("run", transcript.Start{Client: "claude"})
+	turn.Out(result)
+	turn.End("ok", "")
+	cfg := &config.Config{}
+	h := Handlers{Transcripts: s, Config: func() *config.Config { return cfg }, Tick: time.Hour}
+
+	data, _ := streamPath(t, h, eventsPath+"?from=1")
+	for _, want := range []string{"", "\x1b[32m✓\x1b[39m ok\x1b[0m", "[redacted test key]"} {
+		if e := nextEvent(t, data); e.Text != want {
+			t.Errorf("line %q: text %q, want %q", e.Line, e.Text, want)
+		}
+	}
+
+	data, _ = streamPath(t, h, strings.Replace(eventsPath, "steps/1", "steps/2", 1)+"?from=1")
+	e := nextEvent(t, data)
+	if e.Text != "" {
+		t.Errorf("stream-json line has text %q", e.Text)
+	}
+	if want := []Event{{Kind: "tool_result", ID: "t1", Text: "\x1b[31mFAIL\x1b[39m a\x1b[0m\nb"}}; !reflect.DeepEqual(e.Events, want) {
+		t.Errorf("events %+v, want %+v", e.Events, want)
 	}
 }

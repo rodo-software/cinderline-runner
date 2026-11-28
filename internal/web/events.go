@@ -2,7 +2,11 @@ package web
 
 import (
 	"fmt"
+	"strings"
 	"unicode/utf8"
+
+	"github.com/rodo-software/cinderline-runner/internal/ansi"
+	"github.com/rodo-software/cinderline-runner/internal/redact"
 )
 
 // maxEventText is the most characters of a tool call's input or a tool
@@ -46,4 +50,20 @@ func cut(s string) string {
 		return s
 	}
 	return string([]rune(s)[:maxEventText]) + fmt.Sprintf("… [cut: %d characters in all]", n)
+}
+
+// shown is s as a terminal shows it, line by line, with its colour codes
+// (decision 2026-11-18-verbose-agent-output); the page draws the codes. Text
+// that holds a secret once they are gone, which removing escapes may join,
+// is that text redacted, without colours.
+func shown(s string) string {
+	lines := strings.Split(s, "\n")
+	plain := make([]string, len(lines))
+	for i, l := range lines {
+		lines[i], plain[i] = ansi.Clean(l, true), ansi.Clean(l, false)
+	}
+	if p := strings.Join(plain, "\n"); redact.String(p) != p {
+		return redact.String(p)
+	}
+	return strings.Join(lines, "\n")
 }

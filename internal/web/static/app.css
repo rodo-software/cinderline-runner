@@ -389,7 +389,10 @@ td.num, th.num { text-align: right; white-space: nowrap; }
 .timeline .result.error pre { border-left: 3px solid var(--err); }
 .timeline .badge.pending { display: none; }
 .live .timeline .badge.pending { display: inline-block; }
-.raw-toggle { display: flex; justify-content: flex-end; margin: var(--s2) 0; }
+/* Above a step's output: its filter, and for an agent turn the Raw lines switch at the right. */
+form.out-bar { align-items: center; margin: var(--s2) 0; }
+form.out-bar label:not(.switch) { grid-template-columns: auto minmax(0, 16rem); align-items: center; gap: var(--s2); }
+form.out-bar .switch { margin-left: auto; }
 
 /* Collapsed blocks inside a row: the prompt, a tool call's input and result. */
 details.fold { margin-top: var(--s2); }
@@ -424,6 +427,36 @@ details.fold > summary .badge { margin-left: var(--s1); }
 .box:focus-visible { outline-offset: -2px; }
 /* A box that scrolls clips what sticks out: the focus ring goes inside. */
 .box :focus-visible, .scroll :focus-visible { outline-offset: -2px; }
+
+/* Colour codes in output (ansi in run.js): the 16 colours in light and dark,
+   each readable on the page and with the page's colour on it, as a
+   background. The output's own colours, so the one place colour is not status. */
+:root {
+  --a0: light-dark(#1d1d1b, #8e8d85); --a8: light-dark(#6f6e68, #a9a89f);
+  --a1: light-dark(#b3261e, #f27a72); --a9: light-dark(#d0342c, #ff9a92);
+  --a2: light-dark(#1d7324, #5cc65c); --a10: light-dark(#2a8a32, #7ee07e);
+  --a3: light-dark(#8a5a00, #eab54a); --a11: light-dark(#9e6a00, #f5cf6a);
+  --a4: light-dark(#1f5fae, #79aef0); --a12: light-dark(#2b6fd0, #9cc4ff);
+  --a5: light-dark(#9c2f8f, #e08ad6); --a13: light-dark(#b23aa3, #f0a8e8);
+  --a6: light-dark(#0f6f7a, #5cc8d4); --a14: light-dark(#12808c, #7fdce6);
+  --a7: light-dark(#5f5e59, #c9c8c0); --a15: light-dark(#3d3c38, #ebeae6);
+}
+/* Backgrounds first, so a colour of its own on one wins; else the page's colour is on it. */
+.sgr-b0 { background: var(--a0); color: var(--page); } .sgr-b1 { background: var(--a1); color: var(--page); } .sgr-b2 { background: var(--a2); color: var(--page); } .sgr-b3 { background: var(--a3); color: var(--page); }
+.sgr-b4 { background: var(--a4); color: var(--page); } .sgr-b5 { background: var(--a5); color: var(--page); } .sgr-b6 { background: var(--a6); color: var(--page); } .sgr-b7 { background: var(--a7); color: var(--page); }
+.sgr-b8 { background: var(--a8); color: var(--page); } .sgr-b9 { background: var(--a9); color: var(--page); } .sgr-b10 { background: var(--a10); color: var(--page); } .sgr-b11 { background: var(--a11); color: var(--page); }
+.sgr-b12 { background: var(--a12); color: var(--page); } .sgr-b13 { background: var(--a13); color: var(--page); } .sgr-b14 { background: var(--a14); color: var(--page); } .sgr-b15 { background: var(--a15); color: var(--page); }
+.sgr-bt { background: var(--text); color: var(--page); }
+.sgr-f0 { color: var(--a0); } .sgr-f1 { color: var(--a1); } .sgr-f2 { color: var(--a2); } .sgr-f3 { color: var(--a3); }
+.sgr-f4 { color: var(--a4); } .sgr-f5 { color: var(--a5); } .sgr-f6 { color: var(--a6); } .sgr-f7 { color: var(--a7); }
+.sgr-f8 { color: var(--a8); } .sgr-f9 { color: var(--a9); } .sgr-f10 { color: var(--a10); } .sgr-f11 { color: var(--a11); }
+.sgr-f12 { color: var(--a12); } .sgr-f13 { color: var(--a13); } .sgr-f14 { color: var(--a14); } .sgr-f15 { color: var(--a15); }
+.sgr-bold { font-weight: 700; }
+.sgr-dim { opacity: 0.7; }
+.sgr-italic { font-style: italic; }
+.sgr-under { text-decoration: underline; }
+.sgr-strike { text-decoration: line-through; }
+.sgr-under.sgr-strike { text-decoration: underline line-through; }
 
 /* Small graphs, inline SVG: a 2px line over a soft area. */
 

@@ -215,7 +215,8 @@ func streamStats(r *http.Request, s sse, h *Handlers, project, issue string) {
 }
 
 // streamStep sends each line of a step's file from line from on, an out
-// line with the events parsed from it in front, so the stored line stays
+// line with the events parsed from it and, when it has escapes, its text as
+// shown in front, so the stored line stays
 // raw and parsing never slows the writing of a transcript, then
 // follows the file until its end line or the request's end. A bufio.Reader
 // tries its reader again after io.EOF, so reading on picks up what was
@@ -249,8 +250,18 @@ func streamStep(r *http.Request, s sse, f io.Reader, from int, pingEvery time.Du
 			if ok && i >= from {
 				head := fmt.Appendf(nil, `{"i":%d,`, i)
 				if l.Type == "out" {
-					ev, _ := json.Marshal(parseOut(client, l.Line)) // cannot fail: strings, numbers, bools
+					events := parseOut(client, l.Line)
+					for i := range events {
+						if events[i].Kind == "tool_result" {
+							events[i].Text = shown(events[i].Text)
+						}
+					}
+					ev, _ := json.Marshal(events) // cannot fail: strings, numbers, bools
 					head = fmt.Appendf(head, `"events":%s,`, ev)
+					if text := shown(l.Line); text != l.Line { // a line with escapes or controls
+						t, _ := json.Marshal(text)
+						head = fmt.Appendf(head, `"text":%s,`, t)
+					}
 				}
 				if s.send(append(head, line[1:]...)) != nil {
 					return
