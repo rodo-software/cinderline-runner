@@ -174,7 +174,7 @@ func TestClaudeRunFresh(t *testing.T) {
 	if len(calls) != 1 {
 		t.Fatalf("Environment calls = %+v", calls)
 	}
-	s := calls[0].Args[0].(environment.Spec)
+	s := turnSpec(calls[0])
 	session := s.Cmd[3]
 	if !regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`).MatchString(session) {
 		t.Errorf("session ID %q is not a UUID v4", session)

@@ -19,7 +19,8 @@ var claude = kind{
 	cmd: func(c *CLI, t Turn, session string) []string {
 		return append([]string{tools.Path + "/bin/claude"}, claudeArgs(t, session, c.MCPURL)...)
 	},
-	parse: parseClaude,
+	parse:    parseClaude,
+	timeLine: timeClaude,
 	// Anthropic's API.
 	hosts: func(c *CLI, _ Turn) []string {
 		if c.Credential == "" {
@@ -167,3 +168,54 @@ func parseClaude(out string) Result {
 	}
 	return res
 }
+
+// timeClaude times Claude Code's tool calls: a tool_use block of an
+// assistant message, a subagent's too, to the tool_result of the same ID.
+// A Bash call in the background, started there or moved there at its
+// timeout, has a backgroundTaskId in its result and ends at the
+// task_notification of that task; without one, at the end of the turn
+// (checked with 2.1.316).
+func timeClaude(cs *calls, at time.Time, line string) {
+	var e struct {
+		Type, Subtype string
+		TaskID        string `json:"task_id"`
+		Message       struct {
+			Content []struct {
+				Type, ID, Name string
+				ToolUseID      string                   `json:"tool_use_id"`
+				Input          struct{ Command string } // a tool's other input of that name but another type stays empty
+			} `json:"content"` // a user message's text fails and stays empty
+		} `json:"message"`
+		Result struct {
+			BackgroundTaskID string `json:"backgroundTaskId"`
+		} `json:"tool_use_result"` // another tool's result stays empty
+	}
+	_ = json.Unmarshal([]byte(line), &e)
+	switch e.Type {
+	case "assistant":
+		for _, b := range e.Message.Content {
+			if b.Type == "tool_use" {
+				cs.start(b.ID, b.Name, b.Input.Command, at)
+			}
+		}
+	case "user":
+		for _, b := range e.Message.Content {
+			if b.Type != "tool_result" {
+				continue
+			}
+			// A message holds one tool's result, so its tool_use_result is that of its one block.
+			if c := cs.byID[b.ToolUseID]; c != nil && e.Result.BackgroundTaskID != "" {
+				c.background = true
+				cs.byID[claudeTask+e.Result.BackgroundTaskID] = c
+			}
+			cs.end(b.ToolUseID, at)
+		}
+	case "system":
+		if c := cs.byID[claudeTask+e.TaskID]; c != nil && e.Subtype == "task_notification" && e.TaskID != "" {
+			c.end = at
+		}
+	}
+}
+
+// claudeTask is the prefix of a background task's ID among the tool_use IDs.
+const claudeTask = "task "

@@ -60,6 +60,9 @@ type kind struct {
 	env   func(c *CLI, t Turn) []string                 // the CLI's own environment
 	cmd   func(c *CLI, t Turn, session string) []string // the argv in the container
 	parse func(out string) Result
+	// timeLine times the tool calls of the turn, one JSON line of its
+	// output at a time, as the line arrived (app decision 2026-11-29-time-per-prompt).
+	timeLine func(cs *calls, at time.Time, line string)
 	// hosts are the provider host:port pairs a turn needs, for its network
 	// allowlist. Without a key the turn uses the stored sign-in (CSR-58),
 	// which also needs the provider's sign-in hosts: decision
@@ -125,6 +128,20 @@ func (c *CLI) Run(ctx context.Context, t Turn) (Result, error) {
 	if k.skillMounts != nil {
 		mounts = append(mounts, k.skillMounts(t)...)
 	}
+	// The calls are timed as their lines arrive, not by a clock inside the CLI.
+	// shortcut: a line over the Environment's line limit never reaches
+	// OnLine, so a call that line ends counts until the turn ends; hand the
+	// timer such lines' start if reports show it.
+	var cs calls
+	began := time.Now()
+	onLine := func(line string) {
+		if strings.HasPrefix(line, "{") {
+			k.timeLine(&cs, time.Now(), line)
+		}
+		if t.OnLine != nil {
+			t.OnLine(line)
+		}
+	}
 	out, err := c.Env.Run(ctx, environment.Spec{
 		Issue:    path.Base(t.Dir), // the clone is RunsPath/<REF>
 		Dir:      t.Dir,
@@ -136,15 +153,17 @@ func (c *CLI) Run(ctx context.Context, t Turn) (Result, error) {
 		Idle:     t.Idle,
 		Allow:    k.hosts(c, t),
 		AppAllow: t.Allow,
-		OnLine:   t.OnLine,
+		OnLine:   onLine,
 		OnStart:  t.OnStart,
 	})
+	ended := time.Now()
 	if err != nil {
 		c.forgetState()
 	}
 	res := k.parse(out)
 	res.SessionID = cmp.Or(res.SessionID, t.SessionID)
 	res.Tail = environment.Tail(out)
+	res.CommandSeconds, res.Commands = cs.report(began, ended)
 	if err == nil && res.HitUsageLimit {
 		err = fmt.Errorf("%s: usage limit reached", c.Name)
 	}

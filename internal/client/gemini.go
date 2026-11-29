@@ -3,6 +3,7 @@ package client
 import (
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/name"
 	"github.com/rodo-software/cinderline-runner/internal/tools"
@@ -17,6 +18,7 @@ var gemini = kind{
 		return append([]string{"sh", "-c", geminiShell(`"$` + geminiSettingsVar + `"`), tools.Path + "/bin/node", tools.Path + "/gemini/bundle/gemini.js"}, geminiArgs(t)...)
 	},
 	parse:       parseGemini,
+	timeLine:    timeGemini,
 	skillMounts: geminiSkillMounts,
 	stateDirs:   []string{"gemini", "gemini/.gemini", "gemini/.gemini/extensions", "gemini/.agents", "gemini/.agents/skills"},
 	// The Gemini API, or Vertex AI's global endpoint for an express-mode key.
@@ -207,4 +209,29 @@ func parseGemini(out string) Result {
 	}
 	res.Report = strings.TrimSpace(strings.Join(report, ""))
 	return res
+}
+
+// timeGemini times Gemini CLI's tool calls from a tool_use event to the
+// tool_result of the same tool_id. A run_shell_command with is_background
+// returns at once, and stream-json shows no end of the shell, so it counts
+// until the turn ends (checked with 0.67.0).
+func timeGemini(cs *calls, at time.Time, line string) {
+	var e struct {
+		Type     string `json:"type"`
+		ToolName string `json:"tool_name"`
+		ToolID   string `json:"tool_id"`
+		Params   struct {
+			Command    string
+			Background bool `json:"is_background"`
+		} `json:"parameters"` // a tool's other parameter of that name but another type stays empty
+	}
+	_ = json.Unmarshal([]byte(line), &e)
+	switch e.Type {
+	case "tool_use":
+		if c := cs.start(e.ToolID, e.ToolName, e.Params.Command, at); c != nil && e.Params.Background && e.ToolName == "run_shell_command" {
+			c.background = true
+		}
+	case "tool_result":
+		cs.end(e.ToolID, at)
+	}
 }

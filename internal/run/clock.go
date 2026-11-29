@@ -16,6 +16,9 @@ var now = time.Now
 type stepClock struct {
 	start                  time.Time
 	setup, wait, mergeWait part
+	// The agent turn's time inside its tool calls, as StepTime's.
+	commandSeconds *int
+	commands       []cinderline.StepCommand
 }
 
 // part is time spent inside a step on one thing; timed: the step had it.
@@ -37,7 +40,7 @@ func lap(p *part) func() {
 
 // time is the step's time so far, for its report.
 func (c *stepClock) time() *cinderline.StepTime {
-	return &cinderline.StepTime{Seconds: seconds(now().Sub(c.start)), SetupSeconds: c.setup.seconds(), WaitSeconds: c.wait.seconds(), MergeWaitSeconds: c.mergeWait.seconds()}
+	return &cinderline.StepTime{Seconds: seconds(now().Sub(c.start)), SetupSeconds: c.setup.seconds(), WaitSeconds: c.wait.seconds(), MergeWaitSeconds: c.mergeWait.seconds(), CommandSeconds: c.commandSeconds, Commands: c.commands}
 }
 
 // seconds is p in whole seconds; nil when the step did not have it.

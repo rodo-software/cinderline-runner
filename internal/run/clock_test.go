@@ -221,3 +221,22 @@ func timeJSON(t *cinderline.StepTime) string {
 	b, _ := json.Marshal(t)
 	return string(b)
 }
+
+// A run step's time has its turn's time inside tool calls and its slowest
+// calls, as the client measured them (CLR-325).
+func TestARunReportsItsCommandTime(t *testing.T) {
+	useFakeClock(t)
+	f := newFixture(t)
+	f.p.Clients["claude"] = &client.Fake{Runs: []client.RunReply{{Result: client.Result{
+		SessionID: "s1", Report: "Done.", CommandSeconds: ptr(45),
+		Commands: []client.Command{{Tool: "Bash", Text: "go test ./...", Seconds: 40, Background: true}},
+	}}}}
+	app := &fakeApp{onNext: stepsOf(runNew)}
+	if _, err := f.run(t, app); err != nil {
+		t.Fatal(err)
+	}
+	want := cinderline.StepTime{Seconds: 0, SetupSeconds: ptr(0), CommandSeconds: ptr(45), Commands: []cinderline.StepCommand{{Tool: "Bash", Text: "go test ./...", Seconds: 40, Background: true}}}
+	if got := app.lasts()[0].Time; got == nil || !sameTime(*got, want) {
+		t.Errorf("run time = %s, want %s", timeJSON(got), timeJSON(&want))
+	}
+}

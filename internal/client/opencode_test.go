@@ -224,7 +224,7 @@ func TestOpenCodeRunFresh(t *testing.T) {
 		Idle:    10 * time.Minute,
 		Allow:   []string{"openrouter.ai:443"},
 	}
-	if s := calls[0].Args[0].(environment.Spec); !reflect.DeepEqual(s, want) {
+	if s := turnSpec(calls[0]); !reflect.DeepEqual(s, want) {
 		t.Errorf("Spec =\n%+v\nwant\n%+v", s, want)
 	}
 	if res.SessionID != "ses_1" || res.Report != "Done." || res.Tail != environment.Tail(out) || res.Usage == nil || res.HitTurnLimit {

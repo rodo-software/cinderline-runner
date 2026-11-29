@@ -567,6 +567,10 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 		return p.Clients[agent.Client].Run(tctx, turn)
 	}()
 	stopped := end()
+	j.clock.commandSeconds = res.CommandSeconds
+	for _, cm := range res.Commands {
+		j.clock.commands = append(j.clock.commands, cinderline.StepCommand{Tool: cm.Tool, Text: cm.Text, Seconds: cm.Seconds, Background: cm.Background})
+	}
 	if ctx.Err() != nil {
 		return last, res, ctx.Err()
 	}

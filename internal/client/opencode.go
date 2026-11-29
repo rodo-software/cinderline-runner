@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/name"
@@ -23,7 +24,8 @@ var opencode = kind{
 	cmd: func(_ *CLI, t Turn, _ string) []string {
 		return append([]string{"sh", "-c", rgExec, tools.Path + "/bin/opencode"}, opencodeArgs(t)...)
 	},
-	parse: parseOpenCode,
+	parse:    parseOpenCode,
+	timeLine: timeOpenCode,
 	hosts: func(c *CLI, t Turn) []string {
 		if p, _ := c.provider(t); p != nil {
 			_, hp := environment.ProviderURL(p.BaseURL)
@@ -236,4 +238,28 @@ func parseOpenCode(out string) Result {
 	}
 	res.Report = strings.Join(report, "\n\n")
 	return res
+}
+
+// timeOpenCode times OpenCode's tool calls. It prints a call once, as its
+// tool_use event when it completed or failed, so the call ends as that line
+// arrives and lasts what the CLI measured, its state's end less its start
+// in milliseconds of one process's clock. Its bash tool has no background
+// mode (checked in the 1.19.5 source).
+func timeOpenCode(cs *calls, at time.Time, line string) {
+	var e struct {
+		Type string `json:"type"`
+		Part struct {
+			ID, Tool string
+			State    struct {
+				Input struct{ Command string } // a tool's other input of that name but another type stays empty
+				Time  struct{ Start, End int64 }
+			} `json:"state"`
+		} `json:"part"`
+	}
+	_ = json.Unmarshal([]byte(line), &e)
+	if p := e.Part; e.Type == "tool_use" {
+		took := time.Duration(max(p.State.Time.End-p.State.Time.Start, 0)) * time.Millisecond
+		cs.start(p.ID, p.Tool, p.State.Input.Command, at.Add(-took))
+		cs.end(p.ID, at)
+	}
 }

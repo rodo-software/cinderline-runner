@@ -366,6 +366,23 @@ type StepTime struct {
 	SetupSeconds     *int `json:"setup_seconds,omitempty"`      // run, resolve, check: the container and its services, and attachments
 	WaitSeconds      *int `json:"wait_seconds,omitempty"`       // run, resolve: for a place on a model provider
 	MergeWaitSeconds *int `json:"merge_wait_seconds,omitempty"` // publish: for the forge to merge
+	// CommandSeconds is, on run and resolve, the time inside the agent's
+	// tool calls, background shells included, overlapping calls once; nil:
+	// the turn made none.
+	CommandSeconds *int `json:"command_seconds,omitempty"`
+	// Commands are the turn's tool calls of 30 seconds or more, the slowest
+	// first, at most 10.
+	Commands []StepCommand `json:"commands,omitempty"`
+}
+
+// StepCommand is one of a turn's slow tool calls: the tool as the CLI names
+// it, and its command line or the nearest thing, after the runner's secret
+// redaction. Untrusted: the agent chose it.
+type StepCommand struct {
+	Tool       string `json:"tool"`
+	Text       string `json:"text"`
+	Seconds    int    `json:"seconds"`
+	Background bool   `json:"background"`
 }
 
 // RefusedHost is a host the step's egress proxy refused, why, and the first

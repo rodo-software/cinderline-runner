@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/name"
@@ -18,6 +19,7 @@ var codex = kind{
 		return append([]string{"sh", "-c", codexShell, tools.Path + "/bin/codex"}, codexArgs(t, c.MCPURL, c.BaseURL)...)
 	},
 	parse:       parseCodex,
+	timeLine:    timeCodex,
 	skillMounts: codexSkillMounts,
 	stateDirs:   []string{"codex", "codex/skills"},
 	// OpenAI's API, or the configured base URL's.
@@ -149,14 +151,8 @@ func parseCodex(out string) Result {
 				if it.Text != "" {
 					res.Report = strings.TrimSpace(it.Text)
 				}
-			case "mcp_tool_call":
-				if it.Server != "" && it.Tool != "" {
-					res.countTool("mcp__" + it.Server + "__" + it.Tool)
-					break
-				}
-				fallthrough
-			case "command_execution", "file_change", "web_search":
-				res.countTool(it.Type)
+			default:
+				res.countTool(codexTool(it.Type, it.Server, it.Tool))
 			}
 		case "turn.completed": // the thread's total so far, a resumed thread's earlier turns included; the last one wins
 			if u := e.Usage; u != nil {
@@ -171,4 +167,42 @@ func parseCodex(out string) Result {
 		}
 	}
 	return res
+}
+
+// codexTool is the name of a tool-call item of type typ, as the tool counts
+// name it; "" for an item that is no tool call.
+func codexTool(typ, server, tool string) string {
+	switch typ {
+	case "mcp_tool_call":
+		if server != "" && tool != "" {
+			return "mcp__" + server + "__" + tool
+		}
+		return typ
+	case "command_execution", "file_change", "web_search":
+		return typ
+	}
+	return ""
+}
+
+// timeCodex times Codex's tool calls from the item.started to the
+// item.completed of the same item; a file_change has only the latter, so
+// takes no time. A command that goes on running after its exec_command call
+// returned completes its item when its process exits, or when the turn ends
+// (checked in the 0.167.0 source). Nothing in the events marks it, so Codex
+// reports no background shell.
+func timeCodex(cs *calls, at time.Time, line string) {
+	var e struct {
+		Type string `json:"type"`
+		Item struct {
+			ID, Type, Command, Server, Tool string
+		} `json:"item"`
+	}
+	_ = json.Unmarshal([]byte(line), &e)
+	switch it := e.Item; e.Type {
+	case "item.started":
+		tool := codexTool(it.Type, it.Server, it.Tool)
+		cs.start(it.ID, tool, it.Command, at)
+	case "item.completed":
+		cs.end(it.ID, at)
+	}
 }

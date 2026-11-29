@@ -98,6 +98,12 @@ type Result struct {
 	// Tools is the turn's tool calls per tool name, as the CLI names the
 	// tool; nil when it made none (decision 2026-11-24-tool-use-counts).
 	Tools map[string]int
+	// CommandSeconds is the turn's whole seconds inside its tool calls,
+	// background shells included and overlapping calls counted once; nil
+	// when it made none. Commands are its calls of at least 30 seconds, the
+	// slowest first, at most 10 (app decision 2026-11-29-time-per-prompt).
+	CommandSeconds *int
+	Commands       []Command
 }
 
 // countTool counts one call of the tool name; a call without a name is not counted.
