@@ -7,7 +7,7 @@ import "github.com/rodo-software/cinderline-runner/internal/config"
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "288db4b83778e761cba54d4f1110f8d6df0efda6cbd994d13fd44a85e724b0ac"
+const contractSHA256 = "c1a3a4bee3c77be1e583754de305739d2b4c0d5bf8cc4d7ce4fcafeb08620fe4"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -287,6 +287,9 @@ type RunWorkspace struct {
 	// Skills are the state of each skill package the job named; left out
 	// when it named none.
 	Skills []SkillState `json:"skills,omitempty"`
+	// SetupSeconds is, on the run's first request only, the whole seconds
+	// from taking the job to that request (app decision 2026-11-29-time-per-prompt).
+	SetupSeconds *int `json:"setup_seconds,omitempty"`
 }
 
 // SkillState is whether the run loaded a skill package the job named: one of
@@ -350,6 +353,19 @@ type LastStep struct {
 	// there (app decision 2026-11-25-blocked-host-urls). Untrusted: the
 	// agent chose them.
 	Refused []RefusedHost `json:"refused,omitempty"`
+	// Time is how long the step took; nil on a fact that is no step of its
+	// own, as the base merge of the run's first request.
+	Time *StepTime `json:"time,omitempty"`
+}
+
+// StepTime is how long a step took on the runner's own clock, in whole
+// seconds (app decision 2026-11-29-time-per-prompt). Every part is inside
+// Seconds; a nil part is one the step did not have.
+type StepTime struct {
+	Seconds          int  `json:"seconds"`
+	SetupSeconds     *int `json:"setup_seconds,omitempty"`      // run, resolve, check: the container and its services, and attachments
+	WaitSeconds      *int `json:"wait_seconds,omitempty"`       // run, resolve: for a place on a model provider
+	MergeWaitSeconds *int `json:"merge_wait_seconds,omitempty"` // publish: for the forge to merge
 }
 
 // RefusedHost is a host the step's egress proxy refused, why, and the first

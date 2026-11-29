@@ -64,6 +64,9 @@ type Spec struct {
 	// OnLine is called with each line of the output as it comes, the last
 	// one without its newline too; nil: none.
 	OnLine func(line string)
+	// OnStart is called once, in Run's goroutine, when everything the
+	// container needs is up and Timeout begins; nil: none.
+	OnStart func()
 }
 
 // Tail is the end of a turn's output kept for comments: the last 40 lines,

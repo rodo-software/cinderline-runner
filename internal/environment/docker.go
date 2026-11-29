@@ -229,6 +229,9 @@ func (d *Docker) Run(ctx context.Context, s Spec) (string, error) {
 	// environment, never in its argv.
 	argv = slices.Concat(argv, names, s.Mounts, trust, []string{image}, cmd)
 
+	if s.OnStart != nil {
+		s.OnStart()
+	}
 	var timedOut atomic.Bool
 	if s.Timeout > 0 {
 		t := time.AfterFunc(s.Timeout, func() {

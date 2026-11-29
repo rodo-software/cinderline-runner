@@ -1093,3 +1093,25 @@ func TestRunLogsOutputOnlyWithoutOnLine(t *testing.T) {
 		}
 	}
 }
+
+// CLR-324: OnStart comes once, when the network and proxy are up and just
+// before the agent's container runs, so the turn's setup ends there.
+func TestRunCallsOnStartBeforeTheAgentRuns(t *testing.T) {
+	d, calls, _ := runner(nil, func(context.Context, io.Writer) error { return nil })
+	var atStart []execCall
+	s, n := turn, 0
+	s.OnStart = func() { n++; atStart = calls() }
+	if _, err := d.Run(context.Background(), s); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("OnStart called %d times, want once", n)
+	}
+	all := calls()
+	i := slices.IndexFunc(all, func(c execCall) bool {
+		return len(c.Argv) > 1 && c.Argv[1] == "run" && slices.Contains(c.Argv, "cinderline-CSR-CSR-31-agent")
+	})
+	if i < 0 || len(atStart) != i {
+		t.Errorf("OnStart after %d of %d calls; want just before the agent's docker run at %d", len(atStart), len(all), i)
+	}
+}

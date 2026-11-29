@@ -58,6 +58,9 @@ type job struct {
 	// the code that does the step to write to; nil writes nothing.
 	transcript *transcript.Run
 	tstep      *transcript.Step
+	// clock times the step in flight, for its report; the code that does
+	// the step times its parts on it.
+	clock stepClock
 }
 
 func (j *job) isTeam() bool { return len(j.team.Agents) > 1 }
@@ -147,6 +150,7 @@ func malformed(c *cinderline.Client, kind, why string) error {
 // when the app took the job back (a 409 on the first call). Nothing is
 // claimed before the first call, so a run that did not start wrote nothing.
 func (p *Project) run(ctx context.Context, c *cinderline.Client, proj cinderline.Project, jb cinderline.Job, slot int) (started bool, err error) {
+	began := now() // the job is taken; its prepare may wait behind another slot's
 	defer func() {
 		if r := recover(); r != nil {
 			p.Log.Error("panic", "project", p.Config.Key, "issue", jb.Issue.Ref, "stack", string(debug.Stack()))
@@ -174,6 +178,7 @@ func (p *Project) run(ctx context.Context, c *cinderline.Client, proj cinderline
 	if j.manager {
 		defer p.removeClone(context.WithoutCancel(ctx), j) // also after a plain stop
 	}
+	j.ws.SetupSeconds = ptr(seconds(now().Sub(began)))
 	return p.steps(ctx, c, j, cf, h)
 }
 
@@ -215,6 +220,7 @@ func (p *Project) steps(ctx context.Context, c *cinderline.Client, j *job, cf *c
 			return true, nil
 		}
 		req.State, req.Last = &ans.State, nil
+		req.Workspace.SetupSeconds = nil // the first request's only
 		step := ans.Step
 		log.Info("step", "kind", step.Kind, "reason", step.Reason)
 
@@ -235,6 +241,8 @@ func (p *Project) steps(ctx context.Context, c *cinderline.Client, j *job, cf *c
 			log.Error("run stopped by the runner", "err", err)
 			stop := p.stop(ctx, j)
 			stop.Error = ptr(err.Error())
+			// The whole step the app asked for, the failed one included.
+			stop.Time = &cinderline.StepTime{Seconds: seconds(now().Sub(j.clock.start))}
 			last, failing = &stop, true
 		}
 		req.Last = last
@@ -248,8 +256,16 @@ func (p *Project) steps(ctx context.Context, c *cinderline.Client, j *job, cf *c
 // step does one step and returns its facts. An error, a panic too, is the
 // runner's own failure, as is a step it does not know.
 func (p *Project) step(ctx context.Context, c *cinderline.Client, j *job, h *held, step cinderline.Step, pending **conflict) (last *cinderline.LastStep, err error) {
+	// The clock and the transcript take the step at the same points, so the
+	// runner's page and Cinderline agree.
+	j.clock = stepClock{start: now()}
 	j.tstep = j.transcript.Step(step.Kind, stepStart(j, step))
-	defer func() { j.tstep.End(stepEnd(ctx, last, err)) }() // after the recovery below, which sets err
+	defer func() { // after the recovery below, which sets err
+		if last != nil {
+			last.Time = j.clock.time()
+		}
+		j.tstep.End(stepEnd(ctx, last, err))
+	}()
 	defer func() {
 		if r := recover(); r != nil {
 			p.Log.Error("panic", "project", p.Config.Key, "issue", j.ref, "stack", string(debug.Stack()))
@@ -512,7 +528,10 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 		turn.Token = *step.Token
 	}
 	if step.Attachments != nil {
-		if err := p.stepAttachments(ctx, c, j.ref, step.Attachments); err != nil {
+		downloaded := lap(&j.clock.setup)
+		err := p.stepAttachments(ctx, c, j.ref, step.Attachments)
+		downloaded()
+		if err != nil {
 			return notStarted(err)
 		}
 	}
@@ -530,8 +549,10 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 				p.setWaiting(j.ref, pr.Name)
 				waited = true
 			}
+			placed := lap(&j.clock.wait)
 			err := p.Turns.take(tctx, j.slot, pr.Name, pr.MaxAgents, waiting)
 			if waited {
+				placed()
 				p.setWaiting(j.ref, "") // with a place, or ended by the stop or ctx
 			}
 			if err != nil {
@@ -540,6 +561,9 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 			defer p.Turns.done(pr.Name)
 		}
 		p.Log.Info("turn started", "project", p.Config.Key, "issue", issue, "agent", agent.Name, "session", turn.SessionID)
+		// Setup until the container starts; all of the turn, if it never did.
+		turn.OnStart = lap(&j.clock.setup)
+		defer turn.OnStart()
 		return p.Clients[agent.Client].Run(tctx, turn)
 	}()
 	stopped := end()
@@ -736,7 +760,9 @@ func (p *Project) checkStep(ctx context.Context, c *cinderline.Client, j *job, h
 		p.Log.Warn("push failed", "project", p.Config.Key, "issue", issue, "err", err)
 	}
 	cctx, end := p.stoppable(ctx, j.ref)
-	failed, tail, err := p.runCheck(cctx, j.dir, j.check, j.team.MaxMinutes, p.allowHosts(issue, step.AllowHosts), j.tstep.Out)
+	ready := lap(&j.clock.setup) // until the container starts; all of the check, if it never did
+	failed, tail, err := p.runCheck(cctx, j.dir, j.check, j.team.MaxMinutes, p.allowHosts(issue, step.AllowHosts), j.tstep.Out, ready)
+	ready()
 	var oom *environment.OutOfMemoryError
 	switch {
 	case ctx.Err() != nil:

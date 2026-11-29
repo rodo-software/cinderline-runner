@@ -26,7 +26,7 @@ type RunReply struct {
 }
 
 // Fake is a scripted Environment. Fill the queues before use; each call pops
-// the next reply in order and is recorded; Run hands its output to OnLine. An empty queue returns the zero
+// the next reply in order and is recorded; Run calls OnStart and hands its output to OnLine. An empty queue returns the zero
 // value and ErrNotScripted.
 type Fake struct {
 	Runs     []RunReply
@@ -47,6 +47,9 @@ func (f *Fake) Run(_ context.Context, s Spec) (string, error) {
 	r, err := f.pop(s)
 	if err != nil {
 		return "", err
+	}
+	if s.OnStart != nil {
+		s.OnStart()
 	}
 	for l := range strings.Lines(r.Output) {
 		if s.OnLine != nil {

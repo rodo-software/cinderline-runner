@@ -56,6 +56,9 @@ type Turn struct {
 	// OnLine is called with each line the turn's container prints, as it
 	// comes; nil: none.
 	OnLine func(line string)
+	// OnStart is called once the turn's container starts, as
+	// environment.Spec's; nil: none.
+	OnStart func()
 }
 
 // SkillMount is a skill package a run loaded: its name, its read-only volume

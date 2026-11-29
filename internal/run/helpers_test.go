@@ -56,6 +56,7 @@ type fakeApp struct {
 	onPoll func(n int, req cinderline.PollRequest) reply
 	onNext func(n int, ref string, req cinderline.NextRequest) reply
 	files  map[string]string
+	onFile func() // called as a file is served
 }
 
 func (a *fakeApp) client(t *testing.T) *cinderline.Client {
@@ -84,6 +85,9 @@ func (a *fakeApp) client(t *testing.T) *cinderline.Client {
 			parts := strings.Split(strings.TrimPrefix(path, "/issues/"), "/attachments/")
 			if body, ok := a.files[strings.Join(parts, "/")]; ok {
 				rep = reply{200, body}
+				if a.onFile != nil {
+					a.onFile()
+				}
 			}
 		}
 		a.mu.Unlock()

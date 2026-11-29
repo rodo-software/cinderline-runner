@@ -137,6 +137,7 @@ func (c *CLI) Run(ctx context.Context, t Turn) (Result, error) {
 		Allow:    k.hosts(c, t),
 		AppAllow: t.Allow,
 		OnLine:   t.OnLine,
+		OnStart:  t.OnStart,
 	})
 	if err != nil {
 		c.forgetState()

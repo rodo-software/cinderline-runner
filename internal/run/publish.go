@@ -114,7 +114,9 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 		return last, nil
 	}
 	log.Info("waiting for the merge", "pull_request", pr.URL)
+	merged := lap(&j.clock.mergeWait)
 	state, err := p.awaitMerge(sctx, j.fg, j.branch, deref(last.Commit))
+	merged()
 	if stopped(sctx) {
 		log.Info("stopped during the publish, merge not waited for", "pull_request", pr.URL)
 		last.Merge = ptr(string(forge.MergePending))

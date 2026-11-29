@@ -266,7 +266,7 @@ components:
   schemas:
     IssueStatus:
       type: string
-      enum: [backlog, todo, in_progress, blocked, review, done, cancelled]
+      enum: [backlog, paused, todo, in_progress, blocked, review, done, cancelled]
 
     PollRequest:
       type: object
@@ -639,7 +639,7 @@ components:
             of its own.
         stop:
           type: array
-          description: The `running` issues whose turn must end now, with the outcome `stopped`. The issue is unknown, archived, Cancelled or in Backlog, or Blocked; only a Blocked issue whose latest comment is an agent's is left alone for one poll interval, because an agent that asked a person a question is ending its turn itself.
+          description: The `running` issues whose turn must end now, with the outcome `stopped`. The issue is unknown, archived, Cancelled, in Backlog or Paused, or Blocked; only a Blocked issue whose latest comment is an agent's is left alone for one poll interval, because an agent that asked a person a question is ending its turn itself.
           items:
             type: string
         held:
@@ -654,7 +654,7 @@ components:
               session:
                 type: string
                 enum: [keep, expire, drop]
-                description: '`keep`: part of a run (To do, In progress, Blocked). `expire`: the runner may delete the session and clone by its own age and disk limits. `drop`: delete them now (Done, Cancelled, archived, unknown).'
+                description: '`keep`: part of a run (Paused, To do, In progress, Blocked). `expire`: the runner may delete the session and clone by its own age and disk limits. `drop`: delete them now (Done, Cancelled, archived, unknown).'
         review:
           type: array
           maxItems: 200
@@ -921,6 +921,18 @@ components:
                     type: string
                     enum: [loaded, refused_strict, failed]
                     description: '`loaded`: fetched at its commit and mounted. `refused_strict`: the runner has strict host blocking on and no local `cinderline allow-skill` for it. `failed`: it failed the runner''s check of its fields, or its fetch, or its commit was not the one named.'
+            setup_seconds:
+              type: [integer, 'null']
+              minimum: 0
+              maximum: 604800
+              description: |
+                On the run's first request: the seconds from the runner taking
+                the job to this request (fetch or clone, image, tools, skill
+                packages, the merge of the base), for the issue's time ledger
+                (decision 2026-11-29-time-per-prompt). Optional; read only on
+                the first request. Read as `StepTime.seconds` is: not an
+                integer is `422`, a value outside the range counts as the
+                nearest bound.
 
     LastStep:
       type: object
@@ -936,6 +948,8 @@ components:
         | `merge` | `conflict` | `conflicts`, `commits` |
         | `publish` | `published`, `unchanged` (nothing to push), `failed` | `pull_request`, `conflicts`, `merge`, `commit`, `error`, `checks`, `reason` |
         | `stop` | `pushed`, `not_pushed` | `commit`, `error` |
+
+        Every step may also carry `time`, how long it took (`StepTime`).
 
         A `stop` the app did not ask for is the runner's own failure (an error
         or panic in its code, or a step kind it does not know): it pushes what
@@ -1062,6 +1076,84 @@ components:
             empty, none. Replaces `refused_hosts`.
           items:
             $ref: '#/components/schemas/RefusedHost'
+        time:
+          oneOf:
+            - $ref: '#/components/schemas/StepTime'
+            - type: 'null'
+          description: How long the step took, on every step. Optional; left out or null, the step's time counts as the app's "Other".
+
+    StepTime:
+      type: object
+      required: [seconds]
+      description: |
+        The runner's own clock of one step (decision
+        2026-11-29-time-per-prompt). Every part is inside `seconds`, and a
+        part is sent only on the steps it names; the app drops a part sent
+        on another step.
+
+        The app reads it leniently, so a report is never lost over its
+        time. A wrong type, a missing `seconds`, more than 10 `commands`,
+        or a `tool` or `text` over its length is the runner's own fault and
+        `422`, as for any other field. A value the runner measured never
+        refuses the step: a seconds value outside 0 to 604800 counts as the
+        nearest bound, a part left out counts as 0, and parts that add up
+        to more than `seconds` are clamped to it when read.
+
+        A turn's time is kept on its usage entry, under its agent and
+        model; a sub-issue's `run` and `check` count on that sub-issue.
+      properties:
+        seconds:
+          type: integer
+          minimum: 0
+          maximum: 604800
+          description: The whole step, from the runner getting it to its report.
+        setup_seconds:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 604800
+          description: '`run`, `resolve`, `check`: starting the container, the proxy and the compose services, and downloading attachments.'
+        wait_seconds:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 604800
+          description: '`run`, `resolve`: waiting for a place on a model provider.'
+        merge_wait_seconds:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 604800
+          description: '`publish`: waiting for the forge to merge.'
+        command_seconds:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 604800
+          description: '`run`, `resolve`: the time inside the agent''s tool calls, background shells included, overlapping calls counted once.'
+        commands:
+          type: [array, 'null']
+          maxItems: 10
+          description: |
+            `run`, `resolve`: the turn's slowest tool calls, the slowest
+            first, only those of 30 seconds or more. The one exception to
+            "counts only" (decision 2026-11-24-tool-use-counts): the app
+            stores `text` as plain text and shows it as untrusted data.
+          items:
+            type: object
+            required: [tool, text, seconds, background]
+            properties:
+              tool:
+                type: string
+                maxLength: 100
+                description: The tool's name as the CLI names it, e.g. `Bash`.
+              text:
+                type: string
+                maxLength: 200
+                description: The first 200 characters of the command, after the runner's secret redaction.
+              seconds:
+                type: integer
+                minimum: 0
+                maximum: 604800
+              background:
+                type: boolean
+                description: The call started a shell in the background.
 
     Usage:
       type: object
