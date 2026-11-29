@@ -39,6 +39,7 @@ type job struct {
 	ref, title, body string // the issue's; body is untrusted
 	slot             string // the run's slot, as the budget and the provider places name it (Project.slot)
 	branch, base     string
+	ciAllowed        string // the job's ci_files_allowed, for every push of the run
 	dir              string
 	team             cinderline.Team // the lead first
 	check            string          // the project's check command
@@ -379,8 +380,8 @@ func (p *Project) pause(ctx context.Context, j *job, h *held) {
 }
 
 // stop commits and pushes what the clone holds. A secret the runner knows
-// in its commits is the outcome secret: nothing is pushed and the clone
-// stays as it is. A manager run's clone is read-only: it is neither
+// in its commits is the outcome secret, CI files no person allowed the
+// outcome ci_files: nothing is pushed and the clone stays as it is. A manager run's clone is read-only: it is neither
 // committed nor pushed, and the stop reports not_pushed (CLR-194).
 func (p *Project) stop(ctx context.Context, j *job) cinderline.LastStep {
 	last := cinderline.LastStep{Step: "stop", Issue: j.ref}
@@ -391,15 +392,18 @@ func (p *Project) stop(ctx context.Context, j *job) cinderline.LastStep {
 	var found []workspace.Secret
 	_, err := p.Workspace.Commit(ctx, j.dir, leadAuthor(j.team), j.ref+": "+j.title)
 	if err == nil {
-		found, err = p.Workspace.Push(ctx, j.dir, j.branch)
+		found, err = p.Workspace.Push(ctx, j.dir, j.branch, j.base, j.ciAllowed)
 	}
 	if head, herr := p.Workspace.Head(ctx, j.dir); herr == nil {
 		last.Commit = &head
 	}
 	last.Outcome, last.Secrets = "pushed", stepSecrets(found)
+	var ci *workspace.CIFilesError
 	switch {
 	case errors.Is(err, workspace.ErrSecret):
 		last.Outcome, last.Error = "secret", ptr(err.Error())
+	case errors.As(err, &ci):
+		last.Outcome, last.Error, last.Commit, last.CIFiles = "ci_files", ptr(err.Error()), &ci.Commit, ci.Paths
 	case err != nil:
 		last.Outcome, last.Error = "not_pushed", ptr(err.Error())
 	}
@@ -446,7 +450,7 @@ func (p *Project) runStep(ctx context.Context, c *cinderline.Client, j *job, h *
 		return last, err
 	}
 	// A failed push only logs; the final push reports a lasting problem.
-	if _, err := p.Workspace.Push(ctx, j.dir, j.branch); err != nil {
+	if _, err := p.Workspace.Push(ctx, j.dir, j.branch, j.base, j.ciAllowed); err != nil {
 		p.Log.Warn("push failed", "project", p.Config.Key, "issue", issue, "err", err)
 	}
 	return last, nil
@@ -760,7 +764,7 @@ func (p *Project) checkStep(ctx context.Context, c *cinderline.Client, j *job, h
 	if _, err := p.Workspace.Commit(ctx, j.dir, gitAuthor(j.team, agent), issue+": "+title); err != nil {
 		return fail(err)
 	}
-	if _, err := p.Workspace.Push(ctx, j.dir, j.branch); err != nil {
+	if _, err := p.Workspace.Push(ctx, j.dir, j.branch, j.base, j.ciAllowed); err != nil {
 		p.Log.Warn("push failed", "project", p.Config.Key, "issue", issue, "err", err)
 	}
 	cctx, end := p.stoppable(ctx, j.ref)

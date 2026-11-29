@@ -40,6 +40,7 @@ const (
 	maxSessions      = 2     // sessions
 	maxPath          = 255   // workspace branch, base and paths
 	maxSecrets       = 50    // last.secrets
+	maxCIFiles       = 100   // last.ci_files
 	maxHostPort      = 260   // one refused host:port; a longer one is left out
 	maxMethod        = 20    // a refused request's method; a longer one is left out with its URL
 	maxRefusedURL    = 2000  // a refused request's URL; a longer one is left out with its method

@@ -73,6 +73,14 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 			last.Commit = p.head(ctx, j)
 			return last, nil
 		}
+		if ci := (*workspace.CIFilesError)(nil); errors.As(err, &ci) {
+			// Not tried again either: the guard would find the same files
+			// (app decision 2026-11-29-ci-files-push-guard).
+			log.Warn("push stopped by the CI files guard", "err", err)
+			last.Outcome, last.Error, last.Secrets = "ci_files", ptr(err.Error()), stepSecrets(found)
+			last.Commit, last.CIFiles = &ci.Commit, ci.Paths
+			return last, nil
+		}
 		if attempt == publishAttempts {
 			last.Outcome, last.Error = "failed", ptr(err.Error())
 			last.Commit = p.head(ctx, j)
@@ -149,7 +157,7 @@ func (p *Project) attempt(ctx context.Context, j *job, title string) (conflicts 
 		return conflicts, unchanged, pr, nil, err
 	}
 	// Built here from the ref, never passed in, so the push can never target the base.
-	if found, err = p.Workspace.Push(ctx, j.dir, j.branch); err != nil {
+	if found, err = p.Workspace.Push(ctx, j.dir, j.branch, j.base, j.ciAllowed); err != nil {
 		return nil, false, pr, found, err
 	}
 	pr, err = j.fg.OpenPullRequest(ctx, forge.PullRequestInput{Branch: j.branch, Base: j.base, Title: title, Body: pullRequestBody(j.ref, j.body)})

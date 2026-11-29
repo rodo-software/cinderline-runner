@@ -163,6 +163,27 @@ func TestNextSecretsFitAndAreRedacted(t *testing.T) {
 	}
 }
 
+// The CI files of an outcome ci_files are cut to the app's limits, the
+// first 100, each at most 1000 characters, and a name that holds a value
+// is redacted.
+func TestNextCIFilesFitAndAreRedacted(t *testing.T) {
+	redact.Add("test secret", "secret-value-1234567890")
+	s := &server{status: []int{200}, body: `{"state":"x","step":{"kind":"done"}}`}
+	c := s.client(t)
+	files := append([]string{".github/secret-value-1234567890.yml", ".gitea/" + strings.Repeat("a", 2000)}, slices.Repeat([]string{".forgejo/x.yml"}, 150)...)
+	if _, err := c.Next(context.Background(), "CSR-1", NextRequest{ID: "id", Last: &LastStep{Step: "publish", Outcome: "ci_files", CIFiles: files}}); err != nil {
+		t.Fatal(err)
+	}
+	var next NextRequest
+	_ = json.Unmarshal([]byte(s.bodies[0]), &next)
+	if got := next.Last.CIFiles; len(got) != maxCIFiles || got[0] != ".github/[redacted test secret].yml" || len(got[1]) != maxText {
+		t.Errorf("sent %s", s.bodies[0])
+	}
+	if files[0] != ".github/secret-value-1234567890.yml" {
+		t.Error("the caller's text was changed")
+	}
+}
+
 // CLR-193, CLR-248: the refused hosts are cut to the app's limits, the
 // first 20 that fit 260 characters with a known reason; a host that holds a
 // secret is left out, not redacted, so every entry stays a host:port. A
@@ -254,6 +275,19 @@ func TestJobSkillsDecode(t *testing.T) {
 	}
 	if len(j.Skills) != 2 || j.Skills[0].Path != "plugin" || j.Skills[1].Path != "" || j.Skills[1].URL != "https://git.example/p" {
 		t.Errorf("skills %+v", j.Skills)
+	}
+}
+
+// The commit a person allowed CI files at comes on the job and on a Review
+// entry; left out, none.
+func TestCIFilesAllowedDecodes(t *testing.T) {
+	var a PollAnswer
+	body := `{"job":{"issue":{"ref":"CSR-1"},"ci_files_allowed":"abc1234"},"review":[{"ref":"CSR-2","title":"t","merge":false,"ci_files_allowed":"def5678"},{"ref":"CSR-3","title":"t","merge":false}]}`
+	if err := json.Unmarshal([]byte(body), &a); err != nil {
+		t.Fatal(err)
+	}
+	if a.Job == nil || a.Job.CIFilesAllowed != "abc1234" || a.Review[0].CIFilesAllowed != "def5678" || a.Review[1].CIFilesAllowed != "" {
+		t.Errorf("answer %+v", a)
 	}
 }
 

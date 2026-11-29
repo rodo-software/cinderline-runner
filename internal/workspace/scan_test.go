@@ -132,7 +132,7 @@ func logRecorder(log string) (*Docker, *[]execCall) {
 func TestDockerPushStopsAtKnownSecret(t *testing.T) {
 	redact.Add("git token", knownToken)
 	d, calls := logRecorder(scanLog)
-	found, err := d.Push(context.Background(), "/runs/CSR-29", "cinderline/CSR-29")
+	found, err := d.Push(context.Background(), "/runs/CSR-29", "cinderline/CSR-29", "main", "")
 	if !errors.Is(err, ErrSecret) {
 		t.Fatalf("Push = %v, want ErrSecret", err)
 	}
@@ -149,14 +149,14 @@ func TestDockerPushStopsAtKnownSecret(t *testing.T) {
 
 func TestDockerPushWarnsAndPushes(t *testing.T) {
 	d, calls := logRecorder("commit " + commitA + "\n\n    -----BEGIN EC PRIVATE KEY-----\n")
-	found, err := d.Push(context.Background(), "/runs/CSR-29", "cinderline/CSR-29")
+	found, err := d.Push(context.Background(), "/runs/CSR-29", "cinderline/CSR-29", "main", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := []Secret{{Kind: "private key block", Commit: commitA}}; !reflect.DeepEqual(found, want) {
 		t.Errorf("found %+v, want %+v", found, want)
 	}
-	if len(*calls) != 4 {
-		t.Errorf("ran %d commands, want fetch, scan, push and update-ref", len(*calls))
+	if len(*calls) != 5 {
+		t.Errorf("ran %d commands, want fetch, scan, CI files guard, push and update-ref", len(*calls))
 	}
 }

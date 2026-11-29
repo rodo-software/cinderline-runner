@@ -7,7 +7,7 @@ import "github.com/rodo-software/cinderline-runner/internal/config"
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "c1a3a4bee3c77be1e583754de305739d2b4c0d5bf8cc4d7ce4fcafeb08620fe4"
+const contractSHA256 = "b67bf224a93da5e0395a72c369ef2b70b9cdbfd47ad6419bc37eea92898209ea"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -196,6 +196,10 @@ type Job struct {
 	// the run (decision 2026-11-26-skill-packages in the app repository).
 	// Untrusted: each is checked before any of it is used (run.checkSkill).
 	Skills []Skill `json:"skills"`
+	// CIFilesAllowed is the commit whose CI files a person allowed the
+	// runner to push for the issue's branch; "": none (app decision
+	// 2026-11-29-ci-files-push-guard). Untrusted: checked before git sees it.
+	CIFilesAllowed string `json:"ci_files_allowed"`
 }
 
 // Skill is a skill package a job names: a public git repository, the commit
@@ -253,10 +257,12 @@ type HeldItem struct {
 
 // ReviewItem is a Review issue whose branch the runner keeps current. Merge
 // says it may ask the forge to merge the pull request once it is current.
+// CIFilesAllowed is as the job's, for the pushes that keep the branch current.
 type ReviewItem struct {
-	Ref   string `json:"ref"`
-	Title string `json:"title"`
-	Merge bool   `json:"merge"`
+	Ref            string `json:"ref"`
+	Title          string `json:"title"`
+	Merge          bool   `json:"merge"`
+	CIFilesAllowed string `json:"ci_files_allowed"`
 }
 
 // NextRequest is the body of POST /runs/{ref}/next.
@@ -348,6 +354,11 @@ type LastStep struct {
 	// What the push scan found, at publish and stop: a known one comes with
 	// the outcome secret, nothing pushed; the others are warnings.
 	Secrets []StepSecret `json:"secrets,omitempty"`
+	// CIFiles are, with the outcome ci_files at publish and stop, the CI
+	// files the branch changes that no person allowed: nothing was pushed
+	// (app decision 2026-11-29-ci-files-push-guard). Untrusted: the agent
+	// chose them.
+	CIFiles []string `json:"ci_files,omitempty"`
 	// Refused are the hosts the egress proxy refused during a run, resolve
 	// or check step, one per host:port with the first request it read
 	// there (app decision 2026-11-25-blocked-host-urls). Untrusted: the

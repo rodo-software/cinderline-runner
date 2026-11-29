@@ -111,6 +111,17 @@ func TestStepFacts(t *testing.T) {
 			f.ws.Pushes = []error{errSecret}
 			f.ws.Found = [][]workspace.Secret{{knownSecret}}
 		}, cinderline.LastStep{Step: "publish", Issue: "CSR-1", Outcome: "secret", Commit: ptr("abc123"), Error: ptr(errSecret.Error()), Secrets: stepSecrets([]workspace.Secret{knownSecret})}},
+		// App decision 2026-11-29-ci-files-push-guard: CI files no person
+		// allowed stop the push, at once and without retries, with the head
+		// the guard did not push.
+		{"stop ci_files", `{"kind":"stop"}`, func(f *fixture) {
+			f.ws.Pushes = []error{errCIFiles}
+			f.ws.Found = [][]workspace.Secret{{shapeSecret}}
+		}, cinderline.LastStep{Step: "stop", Issue: "CSR-1", Outcome: "ci_files", Commit: ptr("def456"), Error: ptr(errCIFiles.Error()), CIFiles: errCIFiles.Paths, Secrets: stepSecrets([]workspace.Secret{shapeSecret})}},
+		{"publish ci_files", `{"kind":"publish","merge":true}`, func(f *fixture) {
+			f.ws.Ancestors = []workspace.IsAncestorReply{{Yes: false}}
+			f.ws.Pushes = []error{errCIFiles}
+		}, cinderline.LastStep{Step: "publish", Issue: "CSR-1", Outcome: "ci_files", Commit: ptr("def456"), Error: ptr(errCIFiles.Error()), CIFiles: errCIFiles.Paths}},
 		{"publish warns", `{"kind":"publish"}`, func(f *fixture) {
 			f.ws.Ancestors = []workspace.IsAncestorReply{{Yes: false}}
 			f.ws.Found = [][]workspace.Secret{{shapeSecret}}
@@ -204,6 +215,7 @@ var (
 	errSecret   = fmt.Errorf("push cinderline/CSR-1: %w: git token in c1 a.go", workspace.ErrSecret)
 	knownSecret = workspace.Secret{Kind: "git token", Commit: "c1", Path: "a.go", Known: true}
 	shapeSecret = workspace.Secret{Kind: "private key block", Commit: "c1"}
+	errCIFiles  = &workspace.CIFilesError{Branch: "cinderline/CSR-1", Commit: "def456", Paths: []string{".github/workflows/ci.yml", ".gitlab-ci.yml"}}
 )
 
 type exitError int
@@ -223,7 +235,7 @@ func show(l cinderline.LastStep) string {
 	if l.MemoryLimit != nil {
 		limit = fmt.Sprint(*l.MemoryLimit)
 	}
-	return strings.Join([]string{l.Step, l.Issue, s(l.Agent), l.Outcome, s(l.Error), s(l.Tail), s(l.PullRequest), s(l.Merge), s(l.Commit), strings.Join(l.Conflicts, ","), strings.Join(found, ","), fmt.Sprintf("%+v", l.Checks), limit, s(l.Reason)}, "|")
+	return strings.Join([]string{l.Step, l.Issue, s(l.Agent), l.Outcome, s(l.Error), s(l.Tail), s(l.PullRequest), s(l.Merge), s(l.Commit), strings.Join(l.Conflicts, ","), strings.Join(found, ","), fmt.Sprintf("%+v", l.Checks), limit, s(l.Reason), strings.Join(l.CIFiles, ",")}, "|")
 }
 
 // A step the runner cannot do, and a failure in its own code, end the run
@@ -387,6 +399,38 @@ func TestASubIssueTurnIsCommittedAndPushed(t *testing.T) {
 	}
 	if turns(f.cl)[0].Token != "" {
 		t.Error("a null token gave the turn one")
+	}
+}
+
+// Every push of a run is guarded against its base with the job's
+// ci_files_allowed: after a sub-issue, before a check, at publish and at
+// stop (app decision 2026-11-29-ci-files-push-guard). The guard's hit
+// after a sub-issue only logs, and the run goes on.
+func TestEveryPushOfARunCarriesTheJobsAllowedCommit(t *testing.T) {
+	f := newFixture(t)
+	f.cl.Runs = []client.RunReply{ok("w1", "Sub done.")}
+	f.env.Runs = []environment.RunReply{{Output: "ok"}}
+	f.ws.Ancestors = []workspace.IsAncestorReply{{Yes: false}}
+	f.ws.Pushes = append([]error{errCIFiles}, f.ws.Pushes...)
+	f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{URL: "u"}}}
+	app := &fakeApp{onNext: stepsOf(`{"kind":"run","issue":{"ref":"CSR-1.2","title":"Part"},"agent":"Coder","session":"new","token":null,"prompt":"Part."}`,
+		`{"kind":"check","issue":{"ref":"CSR-1.2","title":"Part"}}`, `{"kind":"publish"}`, `{"kind":"stop"}`)}
+	jb := soloJob()
+	jb.CIFilesAllowed = "abc1234"
+	if _, err := f.p.run(context.Background(), app.client(t), proj, jb, 0); err != nil {
+		t.Fatal(err)
+	}
+	var pushes int
+	for _, c := range f.ws.Calls() {
+		if c.Method == "Push" {
+			pushes++
+			if !slices.Equal(c.Args, []any{"/runs/CSR-1", "cinderline/CSR-1", "main", "abc1234"}) {
+				t.Errorf("push %v; want the job's base and allowed commit", c.Args)
+			}
+		}
+	}
+	if lasts := app.lasts(); pushes != 4 || len(lasts) != 4 || lasts[2].Outcome != "published" || lasts[3].Outcome != "pushed" {
+		t.Errorf("%d pushes, lasts %+v; want 4, the run going on past the hit", pushes, lasts)
 	}
 }
 
@@ -716,9 +760,9 @@ func TestTheMergeWaitEndsAtItsLimit(t *testing.T) {
 
 // Before a fresh clone replaces the issue's clone, what it holds is
 // committed and pushed; when the push fails the clone stays and the run
-// does not start.
+// does not start, also when the CI files guard refused it.
 func TestAFreshCloneKeepsTheWorkOfTheOldOne(t *testing.T) {
-	for _, pushErr := range []error{nil, errors.New("denied")} {
+	for _, pushErr := range []error{nil, errors.New("denied"), errCIFiles} {
 		f := newFixture(t)
 		f.ws.Clones = []string{"/runs/CSR-1"}
 		f.ws.Strandeds = []workspace.StrandedReply{{Clones: []workspace.Clone{{Dir: "/runs/CSR-1", Branch: "cinderline/CSR-1"}}}}

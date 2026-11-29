@@ -100,7 +100,7 @@ func TestPushFailsAtOnceOnAuthentication(t *testing.T) {
 		}
 		return "", nil
 	}
-	_, err := d.Push(context.Background(), dir, "cinderline/CSR-30")
+	_, err := d.Push(context.Background(), dir, "cinderline/CSR-30", "main", "")
 	if err == nil || !strings.Contains(err.Error(), "Authentication failed") {
 		t.Errorf("Push = %v, want the authentication failure", err)
 	}

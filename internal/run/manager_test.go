@@ -372,7 +372,7 @@ func TestTidyNeverPushesAManagerClone(t *testing.T) {
 		t.Fatal(err)
 	}
 	stranded := []workspace.Clone{{Dir: "/runs/CSR-2", Branch: "cinderline/CSR-2"}}
-	f.p.tidy(context.Background(), []string{"CSR-2"}, []cinderline.HeldItem{{Ref: "CSR-2", Session: "drop"}}, stranded)
+	f.p.tidy(context.Background(), proj, []string{"CSR-2"}, []cinderline.HeldItem{{Ref: "CSR-2", Session: "drop"}}, stranded)
 	got := methods(f.ws)
 	if slices.Contains(got, "Push") || slices.Contains(got, "Commit") || !slices.Contains(got, "Remove") {
 		t.Errorf("workspace calls = %v; want Remove, no Commit or Push", got)
@@ -491,7 +491,7 @@ func TestTidyDeletesATeamIssuesAttachments(t *testing.T) {
 	if err := os.MkdirAll(att, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	f.p.tidy(context.Background(), []string{"CSR-1"}, []cinderline.HeldItem{{Ref: "CSR-1", Session: "drop"}}, nil)
+	f.p.tidy(context.Background(), proj, []string{"CSR-1"}, []cinderline.HeldItem{{Ref: "CSR-1", Session: "drop"}}, nil)
 	if _, err := os.Stat(att); !os.IsNotExist(err) {
 		t.Errorf("attachments folder kept: %v", err)
 	}

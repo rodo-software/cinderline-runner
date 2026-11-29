@@ -191,7 +191,7 @@ func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb ci
 	}
 	j := &job{
 		ref: ref, title: jb.Issue.Title, body: jb.Issue.Body, slot: p.slot(slot), branch: name.Name + "/" + ref, base: base,
-		team: team, check: proj.CheckCommand, idle: time.Duration(max(proj.IdleMinutes, 0)) * time.Minute, fg: fg, manager: manager, tools: mount,
+		ciAllowed: jb.CIFilesAllowed, team: team, check: proj.CheckCommand, idle: time.Duration(max(proj.IdleMinutes, 0)) * time.Minute, fg: fg, manager: manager, tools: mount,
 	}
 	extras, notes := p.extraRepositories(ctx, ref)
 	// Fetched on every run, so a resume and a follow-up read fresh code too.
@@ -226,7 +226,7 @@ func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb ci
 	}
 	if resumed {
 		j.dir, h.lead.id, h.lead.origin, h.lead.total = n.Dir, n.Session, n.Origin, n.Total
-	} else if err := p.keepWork(ctx, ref, leadAuthor(team), ref+": "+j.title); err != nil {
+	} else if err := p.keepWork(ctx, ref, leadAuthor(team), ref+": "+j.title, base, j.ciAllowed); err != nil {
 		return nil, nil, nil, err
 	} else if j.dir, err = p.Workspace.Prepare(ctx, j.branch, base); err != nil {
 		return nil, nil, nil, err
@@ -291,8 +291,9 @@ func (p *Project) resume(ctx context.Context, j *job, cl string) (Note, bool, []
 // keepWork commits what the issue's clone at RunsPath/<ref> holds and
 // pushes its branch when it has commits no remote branch has, before the
 // clone is replaced or deleted: uncommitted or unpushed work is never lost.
-// A clone that is not there is no error; an error keeps the clone.
-func (p *Project) keepWork(ctx context.Context, ref, author, message string) error {
+// The push is guarded against base with allowed, as Workspace.Push. A clone
+// that is not there is no error; an error keeps the clone.
+func (p *Project) keepWork(ctx context.Context, ref, author, message, base, allowed string) error {
 	dir, branch := workspace.RunsPath+"/"+ref, name.Name+"/"+ref
 	if ok, err := p.Workspace.Exists(ctx, dir); !ok || err != nil {
 		return err
@@ -310,7 +311,7 @@ func (p *Project) keepWork(ctx context.Context, ref, author, message string) err
 		case c.Branch != branch:
 			return fmt.Errorf("the issue's clone has unpushed commits on %s, not %s, so it is kept", c.Branch, branch)
 		default:
-			if _, err := p.Workspace.Push(ctx, dir, branch); err != nil {
+			if _, err := p.Workspace.Push(ctx, dir, branch, base, allowed); err != nil {
 				return fmt.Errorf("the issue's clone has unpushed commits, kept: %w", err)
 			}
 			p.Log.Info("unpushed work pushed", "project", p.Config.Key, "issue", ref, "branch", branch)

@@ -285,7 +285,7 @@ func (l *loop) poll() (wait time.Duration) {
 	}
 	if tidy {
 		if len(asked) > 0 {
-			p.tidy(l.ctx, asked, ans.Held, stranded)
+			p.tidy(l.ctx, proj, asked, ans.Held, stranded)
 		}
 		if p.tidySkills != nil {
 			p.tidySkills(l.ctx)

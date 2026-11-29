@@ -231,6 +231,14 @@ func redacted(r NextRequest) NextRequest {
 			}
 			l.Secrets = found
 		}
+		if l.CIFiles != nil {
+			// A file's name is the agent's text, so it may hold a value too.
+			files := make([]string, 0, min(len(l.CIFiles), maxCIFiles))
+			for _, f := range first(l.CIFiles, maxCIFiles) {
+				files = append(files, clip(redact.String(f), maxText))
+			}
+			l.CIFiles = files
+		}
 		l.Refused = refused(l.Refused)
 		l.Issue, l.Agent = clip(l.Issue, maxIssue), text(l.Agent, maxName)
 		if u := l.Usage; u != nil {

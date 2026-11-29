@@ -181,10 +181,14 @@ const initRepoScript = `git init --quiet --bare "$1" && rm -f -- "$1/FETCH_HEAD"
 // secrets, then pushes it from there. No git runs inside the agent's clone
 // with the token, so its hooks and config can't run with it or redirect it.
 // It returns what the scan found; a secret the runner knows stops the push
-// with ErrSecret, and the clone stays as it is.
-func (d *Docker) Push(ctx context.Context, dir, branch string) ([]Secret, error) {
+// with ErrSecret, and CI files changed against base that are not as at
+// allowed stop it with a *CIFilesError. Either way the clone stays as it is.
+func (d *Docker) Push(ctx context.Context, dir, branch, base, allowed string) ([]Secret, error) {
 	if err := checkDir(dir); err != nil {
 		return nil, fmt.Errorf("push %s: %w", branch, err)
+	}
+	if base == "" {
+		return nil, fmt.Errorf("push %s: no base branch to check its CI files against", branch)
 	}
 	labels := d.labels(strings.TrimPrefix(branch, name.Name+"/"))
 	scratch := "refs/push/" + branch
@@ -204,6 +208,17 @@ func (d *Docker) Push(ctx context.Context, dir, branch string) ([]Secret, error)
 	found := scan(log)
 	if hasKnown(found) {
 		return found, fmt.Errorf("push %s: %w: %s", branch, ErrSecret, describe(found))
+	}
+	files, err := d.ciFiles(ctx, labels, base, scratch, allowed)
+	if err != nil {
+		return found, err
+	}
+	if len(files) > 0 {
+		head, err := d.helperOutput(ctx, labels, false, false, "-C", RepoPath, "rev-parse", "--verify", scratch+"^{commit}")
+		if err != nil {
+			return found, err
+		}
+		return found, &CIFilesError{Branch: branch, Commit: strings.TrimSpace(head), Paths: files}
 	}
 	// No "+" and no --force: a retry after a push whose answer got lost is
 	// "up to date", never a force push (CLR-220).

@@ -57,7 +57,7 @@ func TestTidy(t *testing.T) {
 		t.Fatalf("held = %v, %v", asked, ok)
 	}
 	asked = slices.DeleteFunc(asked, func(r string) bool { return r == "CSR-13" })
-	p.tidy(context.Background(), asked, []cinderline.HeldItem{
+	p.tidy(context.Background(), proj, asked, []cinderline.HeldItem{
 		{Ref: "CSR-9", Session: "expire"}, {Ref: "CSR-10", Session: "expire"}, {Ref: "CSR-11", Session: "drop"},
 		{Ref: "CSR-12", Session: "drop"}, {Ref: "CSR-13", Session: "drop"}, {Ref: "../x", Session: "drop"},
 		{Ref: "CSR-14", Session: "expire"}, {Ref: "CSR-15", Session: "drop"},
@@ -175,7 +175,7 @@ func TestUpkeepPushesOnlyTheIssuesOwnClone(t *testing.T) {
 			f.ws.Strandeds = []workspace.StrandedReply{{Clones: tc.clones}}
 			f.ws.Behinds = []workspace.BehindReply{{}}
 			f.fg.MergeStates = []forge.MergeStateReply{{State: forge.MergePending}}
-			facts := f.p.upkeep(context.Background(), proj, []cinderline.ReviewItem{{Ref: "CSR-7", Title: "Seven"}})
+			facts := f.p.upkeep(context.Background(), proj, []cinderline.ReviewItem{{Ref: "CSR-7", Title: "Seven", CIFilesAllowed: "abc1234"}})
 			if len(facts) != 1 || facts[0].Ref != "CSR-7" || facts[0].PullRequest != "open" {
 				t.Fatalf("facts = %+v; want CSR-7 with an open pull request", facts)
 			}
@@ -183,8 +183,9 @@ func TestUpkeepPushesOnlyTheIssuesOwnClone(t *testing.T) {
 			for _, c := range f.ws.Calls() {
 				if c.Method == "Push" {
 					pushes = append(pushes, c.Args[0].(string))
-					if c.Args[1].(string) != branch {
-						t.Errorf("pushed branch %v; want %s", c.Args[1], branch)
+					// The Review entry's allowed commit (app decision 2026-11-29-ci-files-push-guard).
+					if !slices.Equal(c.Args[1:], []any{branch, "main", "abc1234"}) {
+						t.Errorf("push %v; want %s against main with the entry's allowed commit", c.Args, branch)
 					}
 				}
 			}
@@ -213,13 +214,14 @@ func TestTidyPushesOnlyTheIssuesOwnClone(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.ws.Pushes = []error{nil}
-			f.p.tidy(context.Background(), nil, nil, tc.clones)
+			f.p.tidy(context.Background(), proj, nil, nil, tc.clones)
 			var pushes []string
 			for _, c := range f.ws.Calls() {
 				if c.Method == "Push" {
 					pushes = append(pushes, c.Args[0].(string))
-					if c.Args[1].(string) != branch {
-						t.Errorf("pushed branch %v; want %s", c.Args[1], branch)
+					// No job, so no allowed commit (app decision 2026-11-29-ci-files-push-guard).
+					if !slices.Equal(c.Args[1:], []any{branch, "main", ""}) {
+						t.Errorf("push %v; want %s against main, nothing allowed", c.Args, branch)
 					}
 				}
 			}
@@ -227,6 +229,25 @@ func TestTidyPushesOnlyTheIssuesOwnClone(t *testing.T) {
 				t.Errorf("pushes %v; want %v", pushes, tc.want)
 			}
 		})
+	}
+}
+
+// A stranded clone is pushed only against a known base: when the forge
+// cannot name it, the push gets none, which Workspace.Push refuses, and
+// the forge is asked only when there is a stranded clone.
+func TestTidyWithoutABase(t *testing.T) {
+	noBase := proj
+	noBase.BaseBranch = ""
+	f := newFixture(t)
+	f.fg.DefaultBranches = []forge.DefaultBranchReply{{Err: errors.New("offline")}}
+	f.p.tidy(context.Background(), noBase, nil, nil, nil)
+	if len(f.fg.DefaultBranches) != 1 {
+		t.Error("the forge was asked for the base with no stranded clone")
+	}
+	f.ws.Pushes = []error{errors.New("no base")}
+	f.p.tidy(context.Background(), noBase, nil, nil, []workspace.Clone{{Dir: workspace.RunsPath + "/CSR-7", Branch: name.Name + "/CSR-7"}})
+	if got := f.ws.Calls(); got[len(got)-1].Method != "Push" || got[len(got)-1].Args[2] != "" {
+		t.Errorf("workspace calls %v; want a push with no base last", got)
 	}
 }
 

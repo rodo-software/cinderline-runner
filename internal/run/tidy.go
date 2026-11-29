@@ -68,8 +68,20 @@ func ownClone(c workspace.Clone) bool {
 // then min_free_disk to a session, oldest first, and keep leaves it. Work
 // in a clone is committed and pushed before it is deleted, and a clone
 // whose work cannot be pushed stays. Only refs in asked are touched: the
-// app's answer never names a path. Every failure only logs.
-func (p *Project) tidy(ctx context.Context, asked []string, items []cinderline.HeldItem, stranded []workspace.Clone) {
+// app's answer never names a path. Every failure only logs. A push here has
+// no job, so its CI files must be as on the base (app decision
+// 2026-11-29-ci-files-push-guard).
+func (p *Project) tidy(ctx context.Context, proj cinderline.Project, asked []string, items []cinderline.HeldItem, stranded []workspace.Clone) {
+	var base string // only a stranded clone is pushed, so only then is it looked up
+	if len(stranded) > 0 {
+		fg, err := p.Forge(proj.Forge)
+		if err == nil {
+			base, err = baseBranch(ctx, proj, fg)
+		}
+		if err != nil {
+			p.Log.Warn("base branch not known, so no stranded clone is pushed", "project", p.Config.Key, "err", err)
+		}
+	}
 	for _, c := range stranded {
 		ref := path.Base(c.Dir)
 		if n, _ := p.readNote(ref); n.Manager {
@@ -79,7 +91,7 @@ func (p *Project) tidy(ctx context.Context, asked []string, items []cinderline.H
 			p.Log.Warn("stranded branch not pushed: the clone is on another issue's branch", "project", p.Config.Key, "issue", ref, "branch", c.Branch)
 			continue
 		}
-		if _, err := p.Workspace.Push(ctx, c.Dir, c.Branch); err != nil {
+		if _, err := p.Workspace.Push(ctx, c.Dir, c.Branch, base, ""); err != nil {
 			p.Log.Warn("stranded branch not pushed", "project", p.Config.Key, "issue", ref, "err", err)
 			continue
 		}
@@ -99,15 +111,15 @@ func (p *Project) tidy(ctx context.Context, asked []string, items []cinderline.H
 		n.Dir = cmp.Or(n.Dir, workspace.RunsPath+"/"+it.Ref)
 		switch it.Session {
 		case "drop":
-			p.remove(ctx, it.Ref, n, "issue closed")
+			p.remove(ctx, it.Ref, n, "issue closed", base)
 		case "expire":
 			switch {
 			case !noted:
-				p.remove(ctx, it.Ref, n, "no session resumes the clone")
+				p.remove(ctx, it.Ref, n, "no session resumes the clone", base)
 			case n.Pruned != "" || n.Session == "":
 				// Nothing to expire: a pruned note waits for the next run.
 			case p.KeepFor > 0 && time.Since(n.Time) > p.KeepFor:
-				p.remove(ctx, it.Ref, n, prunedAge)
+				p.remove(ctx, it.Ref, n, prunedAge, base)
 			default:
 				idle = append(idle, kept{it.Ref, n})
 			}
@@ -122,7 +134,7 @@ func (p *Project) tidy(ctx context.Context, asked []string, items []cinderline.H
 	slices.SortFunc(idle, func(a, b kept) int { return a.n.Time.Compare(b.n.Time) })
 	free, err := p.Workspace.Free(ctx)
 	for ; err == nil && free < p.MinFree && len(idle) > 0; idle = idle[1:] {
-		p.remove(ctx, idle[0].ref, idle[0].n, prunedDisk)
+		p.remove(ctx, idle[0].ref, idle[0].n, prunedDisk, base)
 		free, err = p.Workspace.Free(ctx)
 	}
 	switch {
@@ -153,12 +165,13 @@ func (p *Project) removeClone(ctx context.Context, j *job) {
 // remove deletes ref's clone, once its work is kept, its client session
 // files and its note, in that order, so a failure leaves the note for the
 // next tidy. why is logged; for a session pruned by the limits it replaces
-// the note, so the next run says why it starts fresh.
-func (p *Project) remove(ctx context.Context, ref string, n Note, why string) {
+// the note, so the next run says why it starts fresh. base is what a push
+// of its unpushed work is guarded against.
+func (p *Project) remove(ctx context.Context, ref string, n Note, why, base string) {
 	log := p.Log.With("project", p.Config.Key, "issue", ref)
 	if n.Dir != "" && p.Workspace != nil {
 		if !n.Manager {
-			if err := p.keepWork(ctx, ref, "", ref+": work left in the clone"); err != nil {
+			if err := p.keepWork(ctx, ref, "", ref+": work left in the clone", base, ""); err != nil {
 				log.Warn("clone not deleted", "err", err)
 				return
 			}

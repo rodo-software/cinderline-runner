@@ -670,6 +670,10 @@ components:
               merge:
                 type: boolean
                 description: The runner may ask the forge to merge the pull request once it is current (a trusted team).
+              ci_files_allowed:
+                type: string
+                maxLength: 100
+                description: As the job's `ci_files_allowed`, for the pushes that keep this branch current. Left out, none.
 
     Project:
       type: object
@@ -768,6 +772,23 @@ components:
             because a step never carries a URL. Left out or empty: none.
           items:
             $ref: '#/components/schemas/SkillPackage'
+        ci_files_allowed:
+          type: string
+          maxLength: 100
+          description: |
+            The commit whose CI files a person allowed the runner to push for
+            the issue's branch (decision 2026-11-29-ci-files-push-guard). The
+            CI files are everything under `.forgejo/`, `.gitea/`, `.github/`
+            and `.gitlab/`, and `.gitlab-ci.yml` and `bitbucket-pipelines.yml`
+            at the root. Before every push of the branch (publish, stop, after
+            a sub-issue, before a check, of a stranded clone, of a Review
+            branch), the runner compares the head it would push with the base:
+            when `git diff <base>...<head>` touches a CI file and
+            `git diff <ci_files_allowed> <head>` does too, or there is no
+            `ci_files_allowed`, it pushes nothing and leaves the clone as it
+            is. Only `publish` and `stop` report that, with outcome `ci_files`;
+            the other pushes log it, as a failed push. An allowed commit the
+            clone does not have allows nothing. Left out, none.
         team:
           type: object
           required: [name, max_minutes, max_turns, agents]
@@ -946,8 +967,8 @@ components:
         | `resolve` | as `run` except `usage_limit` and `out_of_memory`, and `not_verified` (the runner undid a merge it could not verify) | `report`, `tail`, `error`, `usage` |
         | `check` | `passed`, `failed`, `out_of_memory` (killed at the container's memory limit), `not_started`, `stopped` (the poll's `stop` cancelled the check) | `tail`, `error`, `report` (the checked turn's), `memory_limit` |
         | `merge` | `conflict` | `conflicts`, `commits` |
-        | `publish` | `published`, `unchanged` (nothing to push), `failed` | `pull_request`, `conflicts`, `merge`, `commit`, `error`, `checks`, `reason` |
-        | `stop` | `pushed`, `not_pushed` | `commit`, `error` |
+        | `publish` | `published`, `unchanged` (nothing to push), `failed`, `ci_files` (nothing pushed) | `pull_request`, `conflicts`, `merge`, `commit`, `error`, `checks`, `reason`, `ci_files` |
+        | `stop` | `pushed`, `not_pushed`, `ci_files` (nothing pushed) | `commit`, `error`, `ci_files` |
 
         Every step may also carry `time`, how long it took (`StepTime`).
 
@@ -985,6 +1006,16 @@ components:
         instead of to Review, a few times per issue (decision
         2026-11-17-failed-ci-goes-back-to-todo).
 
+        A `publish` or `stop` with `ci_files` pushed nothing, because the
+        branch changes CI files no person allowed (the job's
+        `ci_files_allowed`); no pull request was opened or merged, and the
+        clone is left as it is. It names the head it did not push in `commit`
+        and the CI files the branch changes in `ci_files`. The app asks a
+        person, which blocks the issue, and answers `done` with session
+        `paused`. "Allow" puts `commit` in the next job's `ci_files_allowed`;
+        "Undo" has the agent revert the files in its next turn. Deploy app
+        support before releasing a runner that sends this outcome (CL-434).
+
         A `publish` whose pull request was not merged for a reason the runner
         read (the forge refused the merge, or a conflict it could not resolve)
         reports it in `reason`. The app then moves the issue to To do with it
@@ -1003,7 +1034,7 @@ components:
           maxLength: 100
         outcome:
           type: string
-          enum: [finished, failed, turn_limit, time_limit, usage_limit, out_of_memory, stopped, idle, not_started, not_verified, passed, conflict, published, unchanged, pushed, not_pushed]
+          enum: [finished, failed, turn_limit, time_limit, usage_limit, out_of_memory, stopped, idle, not_started, not_verified, passed, conflict, published, unchanged, pushed, not_pushed, ci_files]
         resets_at:
           type: [string, 'null']
           format: date-time
@@ -1049,7 +1080,15 @@ components:
         commit:
           type: [string, 'null']
           maxLength: 100
-          description: The last commit of the work.
+          description: The last commit of the work. Required with `ci_files`, as its full or abbreviated hexadecimal hash (7 to 64 characters).
+        ci_files:
+          type: array
+          minItems: 1
+          maxItems: 100
+          description: 'With `ci_files`, required, the CI files the branch changes against the base, as paths from the repository''s root. Untrusted: the agent chose them.'
+          items:
+            type: string
+            maxLength: 1000
         checks:
           type: [array, 'null']
           maxItems: 20

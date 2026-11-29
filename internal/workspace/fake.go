@@ -146,8 +146,8 @@ func (f *Fake) IsAncestor(_ context.Context, dir, ancestor, descendant string) (
 	return r.Yes, cmp.Or(err, r.Err)
 }
 
-func (f *Fake) Push(_ context.Context, dir, branch string) ([]Secret, error) {
-	r, err := pop(f, &f.Pushes, "Push", dir, branch)
+func (f *Fake) Push(_ context.Context, dir, branch, base, allowed string) ([]Secret, error) {
+	r, err := pop(f, &f.Pushes, "Push", dir, branch, base, allowed)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var found []Secret

@@ -111,7 +111,7 @@ func (p *Project) keepCurrent(ctx context.Context, fg forge.Forge, base string, 
 	if i := slices.IndexFunc(stranded, func(c workspace.Clone) bool {
 		return c.Branch == branch && ownClone(c)
 	}); i >= 0 && (open || state == "") {
-		if _, err := p.Workspace.Push(ctx, stranded[i].Dir, branch); err != nil {
+		if _, err := p.Workspace.Push(ctx, stranded[i].Dir, branch, base, it.CIFilesAllowed); err != nil {
 			// The unpushed work must not be replaced by a fresh clone.
 			log.Warn("stranded branch not pushed", "err", err)
 			fact.PullRequest = pullRequestState[state]
@@ -171,7 +171,7 @@ func (p *Project) keepCurrent(ctx context.Context, fg forge.Forge, base string, 
 // and its files returned. The work of a clone it replaces is kept first.
 func (p *Project) updateReviewBranch(ctx context.Context, it cinderline.ReviewItem, branch, base string) (updated bool, conflicts []string, err error) {
 	ws, ref := p.Workspace, it.Ref
-	if err := p.keepWork(ctx, ref, "", ref+": "+it.Title); err != nil {
+	if err := p.keepWork(ctx, ref, "", ref+": "+it.Title, base, it.CIFilesAllowed); err != nil {
 		return false, nil, err
 	}
 	dir, err := ws.Prepare(ctx, branch, base)
@@ -193,7 +193,7 @@ func (p *Project) updateReviewBranch(ctx context.Context, it cinderline.ReviewIt
 		return false, files, err
 	}
 	// Never the base branch: the target is always the issue's own.
-	if _, err := ws.Push(ctx, dir, branch); err != nil {
+	if _, err := ws.Push(ctx, dir, branch, base, it.CIFilesAllowed); err != nil {
 		return false, nil, err
 	}
 	p.Log.Info("base merged in", "project", p.Config.Key, "issue", ref, "base", base, "branch", branch)

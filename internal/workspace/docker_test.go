@@ -77,7 +77,7 @@ func TestDockerFetch(t *testing.T) {
 
 func TestDockerPush(t *testing.T) {
 	d, calls := recorder(nil)
-	if found, err := d.Push(context.Background(), "/runs/CSR-29", "cinderline/CSR-29"); err != nil || found != nil {
+	if found, err := d.Push(context.Background(), "/runs/CSR-29", "cinderline/CSR-29", "main", ""); err != nil || found != nil {
 		t.Fatal(found, err)
 	}
 	want := []execCall{
@@ -89,6 +89,11 @@ func TestDockerPush(t *testing.T) {
 		{nil, helperArgv(issueLabels, noTokenEnv, repoMount,
 			"-C", "/repo", "log", "-p", "--text", "--no-color", "--no-textconv", "--no-ext-diff", "--diff-merges=remerge", "--pretty=medium", "--no-decorate",
 			"refs/push/cinderline/CSR-29", "--not", "--exclude=refs/heads/cinderline/CSR-29", "--glob=refs/heads/*")},
+		// The CI files guard: what the branch changes since it left the base
+		// (app decision 2026-11-29-ci-files-push-guard).
+		{nil, helperArgv(issueLabels, noTokenEnv, repoMount,
+			"-C", "/repo", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z",
+			"refs/heads/main...refs/push/cinderline/CSR-29", "--", ".forgejo", ".gitea", ".github", ".gitlab", ".gitlab-ci.yml", "bitbucket-pipelines.yml")},
 		{tokenVar, helperArgv(issueLabels, tokenEnv, repoMount,
 			"-C", "/repo", "push", "--quiet", "https://git.example.com/o/r.git", "refs/push/cinderline/CSR-29:refs/heads/cinderline/CSR-29")},
 		// After the push, the clone's remote-tracking ref is updated so "ahead of
@@ -123,7 +128,7 @@ func TestDockerWritesTheRepoOneAtATime(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 3 {
 		wg.Go(func() { _ = d.Fetch(context.Background()) })
-		wg.Go(func() { _, _ = d.Push(context.Background(), "/runs/CSR-29", "cinderline/CSR-29") })
+		wg.Go(func() { _, _ = d.Push(context.Background(), "/runs/CSR-29", "cinderline/CSR-29", "main", "") })
 	}
 	wg.Wait()
 	if most.Load() != 1 {
@@ -134,7 +139,7 @@ func TestDockerWritesTheRepoOneAtATime(t *testing.T) {
 func TestDockerPushRefusesDirOutsideRuns(t *testing.T) {
 	for _, dir := range []string{"/repo", "/runs", "/runs/", "/runs/../repo", "--upload-pack=x", "runs/CSR-29"} {
 		d, calls := recorder(nil)
-		if _, err := d.Push(context.Background(), dir, "cinderline/CSR-29"); err == nil {
+		if _, err := d.Push(context.Background(), dir, "cinderline/CSR-29", "main", ""); err == nil {
 			t.Errorf("Push(%q) = nil, want an error", dir)
 		}
 		if len(*calls) != 0 {
@@ -146,7 +151,7 @@ func TestDockerPushRefusesDirOutsideRuns(t *testing.T) {
 func TestDockerStopsAtFirstFailure(t *testing.T) {
 	boom := errors.New("boom")
 	d, calls := recorder(map[int]error{0: boom})
-	if _, err := d.Push(context.Background(), "/runs/CSR-29", "cinderline/CSR-29"); !errors.Is(err, boom) {
+	if _, err := d.Push(context.Background(), "/runs/CSR-29", "cinderline/CSR-29", "main", ""); !errors.Is(err, boom) {
 		t.Errorf("Push = %v, want boom", err)
 	}
 	if len(*calls) != 1 {
@@ -200,7 +205,7 @@ func TestCommandErrorCommand(t *testing.T) {
 	if _, err := d.Prepare(context.Background(), "cinderline/CSR-29", "main"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Push(context.Background(), "/runs/CSR-29", "cinderline/CSR-29"); err != nil {
+	if _, err := d.Push(context.Background(), "/runs/CSR-29", "cinderline/CSR-29", "main", ""); err != nil {
 		t.Fatal(err)
 	}
 	var got []string
@@ -210,7 +215,7 @@ func TestCommandErrorCommand(t *testing.T) {
 	want := []string{
 		"docker volume create", "docker run", "git fetch", // Fetch: init is a script
 		"docker volume create", "docker run", "git clone", "git rev-parse", "git checkout", // Prepare
-		"git fetch", "git log", "git push", "git update-ref", // Push
+		"git fetch", "git log", "git diff", "git push", "git update-ref", // Push
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("commands = %q, want %q", got, want)
