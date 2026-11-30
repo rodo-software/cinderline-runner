@@ -214,7 +214,17 @@ main { max-width: var(--column); margin: 0 auto; padding: var(--s6) var(--s4) va
 .attention .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); margin-top: var(--s3); }
 .attention ul { margin: var(--s2) 0 0; padding-left: var(--s5); }
 .attention li + li { margin-top: var(--s1); }
-.all-good { display: flex; align-items: baseline; gap: var(--s3); color: var(--muted); }
+/* The welcome while there is no project: what needs a new user, in a calm box. */
+.welcome { border: 1px solid var(--line-strong); border-radius: var(--radius); padding: var(--s4) var(--s5); }
+.welcome > h2:first-child { margin-top: 0; }
+
+/* The setup's steps: their names in a row, the one shown marked, then Back and Continue. */
+.wizard { list-style: none; counter-reset: step; display: flex; flex-wrap: wrap; gap: var(--s2) var(--s5); margin: 0 0 var(--s5); padding: 0 0 var(--s2); border-bottom: 1px solid var(--line); color: var(--muted); font-size: var(--t-1); }
+.wizard li::before { counter-increment: step; content: counter(step) ". "; }
+.wizard li[aria-current="step"] { color: var(--text); font-weight: 600; }
+.wizard-nav { display: flex; flex-wrap: wrap; gap: var(--s3); margin-top: var(--s6); }
+.wizard-nav > .primary { margin-left: auto; }
+.all-good {display: flex; align-items: baseline; gap: var(--s3); color: var(--muted); }
 
 /* Runs in flight, one per row: its step, what it does now, and at the right
    edge who runs it and for how long. */

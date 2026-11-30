@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/manage"
 	"github.com/rodo-software/cinderline-runner/internal/name"
 )
@@ -470,5 +471,85 @@ func TestHeaders(t *testing.T) {
 		if got := w.Header().Get("Cache-Control") == "no-store"; got != c.noStore {
 			t.Errorf("GET %s: Cache-Control %q, want no-store %v", c.path, w.Header().Get("Cache-Control"), c.noStore)
 		}
+	}
+}
+
+// CLR-332: the setup page, its four steps, and the links to it.
+func TestHandlerServesTheSetupPage(t *testing.T) {
+	dir := t.TempDir()
+	tok := token(t, dir)
+	for path, want := range map[string]string{
+		"/setup.html": "text/html; charset=utf-8",
+		"/setup.js":   "text/javascript; charset=utf-8",
+	} {
+		w := do(t, dir, "GET", path, tok, nil)
+		if w.Code != http.StatusOK || w.Header().Get("Content-Type") != want {
+			t.Errorf("GET %s = %d, %q, want 200 %q", path, w.Code, w.Header().Get("Content-Type"), want)
+		}
+	}
+	if w := do(t, dir, "GET", "/setup.html", tok, nil); !strings.Contains(w.Body.String(), `src="setup.js"`) {
+		t.Error("GET /setup.html does not load setup.js")
+	}
+}
+
+// CLR-332: the setup has one section and one mark per step, in order, and a
+// heading setup.js can focus; it shows Docker's every state, and keeps no
+// progress of its own: no storage and no write to the daemon.
+func TestSetupPageHasItsSteps(t *testing.T) {
+	hasItsElements(t, "setup.html", "setup.js")
+	b, err := fs.ReadFile(static, "setup.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(b)
+	names := []string{"Docker", "Models", "Project", "Done"}
+	marks := regexp.MustCompile(`(?s)<ol class="wizard"[^>]*>(.*?)</ol>`).FindStringSubmatch(page)
+	if marks == nil {
+		t.Fatal("no list of steps")
+	}
+	heads := regexp.MustCompile(`(?s)<section data-step[^>]*>\s*<h2 id="[\w-]+" tabindex="-1">([^<]*)</h2>`).FindAllStringSubmatch(page, -1)
+	if len(heads) != len(names) || strings.Count(marks[1], "<li>") != len(names) {
+		t.Fatalf("%d steps with a focusable heading, %d marks, want %d of each", len(heads), strings.Count(marks[1], "<li>"), len(names))
+	}
+	for i, n := range names {
+		if !strings.Contains(marks[1], "<li>"+n+"</li>") || !strings.HasSuffix(heads[i][1], ": "+n) {
+			t.Errorf("step %d is %q, marked in %q, want %s", i+1, heads[i][1], marks[1], n)
+		}
+	}
+	js, err := fs.ReadFile(static, "setup.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{environment.DockerFine, environment.DockerNotInstalled, environment.DockerNotRunning, environment.DockerTooOld, environment.DockerLowDisk, environment.DockerUnchecked, "checking"} {
+		if !regexp.MustCompile(`\b` + s + `: \["`).Match(js) {
+			t.Errorf("setup.js has no sentence for Docker's state %q", s)
+		}
+	}
+	for _, s := range []string{"localStorage", "sessionStorage", "document.cookie", "send("} {
+		if strings.Contains(string(js), s) {
+			t.Errorf("setup.js uses %s: the setup stores no progress", s)
+		}
+	}
+	for _, f := range []string{"index.html", "settings.html"} {
+		b, err := fs.ReadFile(static, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), `href="/setup.html"`) {
+			t.Errorf("%s does not link to the setup", f)
+		}
+	}
+}
+
+// CLR-332: the welcome is on the Overview, and overview.js shows it only
+// while there is no project.
+func TestOverviewHasTheWelcome(t *testing.T) {
+	hasItsElements(t, "index.html", "overview.js")
+	js, err := fs.ReadFile(static, "overview.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(js), `$("welcome").hidden = !!projects.length;`) {
+		t.Error("overview.js does not show the welcome only while there is no project")
 	}
 }

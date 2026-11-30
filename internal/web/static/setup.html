@@ -1,0 +1,76 @@
+<!doctype html>
+<!-- The setup: four steps for a new user, one shown at a time (decision
+     2026-11-30-setup-wizard). setup.js walks them and fills the Docker step
+     from /api/status/stream; nothing of it is stored. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Setup · Cinderline runner</title>
+<link rel="stylesheet" href="app.css">
+<script src="app.js"></script>
+<script src="setup.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <a class="brand" href="/">Cinderline runner</a>
+  <nav aria-label="Main">
+    <ul>
+      <li><a href="/">Overview</a></li>
+      <li><a href="/runs.html">Runs</a></li>
+      <li><a href="/projects.html">Projects</a></li>
+      <li><a href="/log.html">Log</a></li>
+      <li><a href="/providers.html">Providers</a></li>
+      <li><a href="/settings.html">Settings</a></li>
+    </ul>
+  </nav>
+  <div class="end">
+    <span class="status" data-runner-state>Connecting</span>
+    <label class="switch"><input type="checkbox" role="switch" data-theme-switch> Dark</label>
+  </div>
+</header>
+
+<main id="main">
+<header class="page-head">
+  <h1>Setup</h1>
+  <p class="lead">Four short steps to get the runner working. You can skip any of them and come back later.</p>
+</header>
+
+<ol class="wizard" aria-label="Steps">
+  <li>Docker</li>
+  <li>Models</li>
+  <li>Project</li>
+  <li>Done</li>
+</ol>
+
+<section data-step aria-labelledby="h-docker">
+  <h2 id="h-docker" tabindex="-1">Step 1 of 4: Docker</h2>
+  <p>The runner does each piece of work inside Docker, a free app that keeps that work apart from the rest of your computer.</p>
+  <!-- A live region in place before it says anything: one inserted with its text is not announced everywhere. -->
+  <div id="docker" aria-live="polite"><p><span class="status">Checking Docker…</span></p></div>
+</section>
+
+<section data-step aria-labelledby="h-models" hidden>
+  <h2 id="h-models" tabindex="-1">Step 2 of 4: Models</h2>
+  <p>The AI agents need a key from the company whose models they use, such as Anthropic for Claude. Add one in <a href="/settings.html#keys">Settings, under Model keys</a>.</p>
+</section>
+
+<section data-step aria-labelledby="h-project" hidden>
+  <h2 id="h-project" tabindex="-1">Step 3 of 4: Project</h2>
+  <p>A project is where your issues live in Cinderline. Connect the runner to one in <a href="/project-add.html">Projects, under Add project</a>.</p>
+</section>
+
+<section data-step aria-labelledby="h-done" hidden>
+  <h2 id="h-done" tabindex="-1">Step 4 of 4: Done</h2>
+  <p>That is all. The <a href="/">Overview</a> shows what the runner does, and you can open this setup again from Settings.</p>
+</section>
+
+<div class="wizard-nav">
+  <button type="button" id="back">Back</button>
+  <button type="button" class="primary" id="next">Continue</button>
+  <a class="btn primary" id="finish" href="/" hidden>Go to the Overview</a>
+</div>
+</main>
+</body>
+</html>

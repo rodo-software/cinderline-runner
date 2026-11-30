@@ -49,6 +49,7 @@
 
   const render = (st) => {
     const projects = st.projects || [];
+    $("welcome").hidden = !!projects.length;
 
     const needs = projects.filter((p) => p.last_error);
     // No project runs until Docker is fine (decision 2026-11-30-runner-starts-without-docker).
