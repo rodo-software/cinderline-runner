@@ -201,6 +201,19 @@ func TestForgejoRequestMergeGivesUp(t *testing.T) {
 	}
 }
 
+// A 409 for a pull request already scheduled to auto merge, as after a
+// failed CI run and a fix, is the merge already asked for (CLR-342).
+func TestForgejoRequestMergeAlreadyScheduled(t *testing.T) {
+	f, reqs, _ := recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git",
+		reply{409, `{"message":"pull request is already scheduled to auto merge when checks succeed [pull_id: 865]"}`})
+	if err := f.RequestMerge(context.Background(), PullRequest{Number: 7}); err != nil {
+		t.Errorf("RequestMerge = %v, want nil", err)
+	}
+	if len(*reqs) != 1 {
+		t.Errorf("%d requests, want 1", len(*reqs))
+	}
+}
+
 // Other refusals are not retried, and a cancelled wait ends
 // the retries with the context's error.
 func TestForgejoRequestMergeStops(t *testing.T) {

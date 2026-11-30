@@ -2,6 +2,7 @@ package forge
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -90,7 +91,10 @@ func (f *Forgejo) FindPullRequest(ctx context.Context, branch string) (PullReque
 // RequestMerge asks Forgejo to squash-merge the pull request and delete
 // its branch once its checks succeed. Forgejo answers 405 while it is still
 // checking a new pull request's mergeability, so a 405 is tried again every
-// 5 seconds, 12 times in all; other refusals are not.
+// 5 seconds, 12 times in all; other refusals are not. A 409 saying the pull
+// request is already scheduled to auto merge is the merge already asked for:
+// the schedule outlives a failed CI run and merges the new head once its
+// checks pass (CLR-342). Gitea answers with the same words.
 func (f *Forgejo) RequestMerge(ctx context.Context, pr PullRequest) error {
 	for attempt := 1; ; attempt++ {
 		err := f.do(ctx, http.MethodPost, f.repo+"/pulls/"+strconv.Itoa(pr.Number)+"/merge", map[string]any{
@@ -98,6 +102,9 @@ func (f *Forgejo) RequestMerge(ctx context.Context, pr PullRequest) error {
 			"merge_when_checks_succeed": true,
 			"delete_branch_after_merge": true,
 		}, nil)
+		if alreadyScheduled(err) {
+			return nil
+		}
 		if status(err) != http.StatusMethodNotAllowed || attempt == 12 {
 			return err
 		}
@@ -105,6 +112,14 @@ func (f *Forgejo) RequestMerge(ctx context.Context, pr PullRequest) error {
 			return err
 		}
 	}
+}
+
+// alreadyScheduled is whether err is Forgejo's 409 for a pull request that
+// is already scheduled to merge. Other 409s, such as a changed head, stay
+// refusals.
+func alreadyScheduled(err error) bool {
+	var e *apiError
+	return errors.As(err, &e) && e.status == http.StatusConflict && strings.Contains(e.message, "already scheduled to auto merge")
 }
 
 // MergeState reads the open pull request of branch first: the list is by
