@@ -180,7 +180,7 @@ func (l *loop) poll() (wait time.Duration) {
 	// frees it again (decision 2026-11-24-agent-memory-limit).
 	req := cinderline.PollRequest{Report: l.report(), Running: l.runningRefs(), Waiting: p.waitingRuns()}
 	if len(l.running) > 1 {
-		req.MaxParallel = len(l.running) // decision 2026-11-24-lanes in the app repository
+		req.MaxParallel = len(l.running) // decision 2026-11-30-one-queue in the app repository
 	}
 	team, mgr := idle, managerIdle
 	var offered []int // the team slots reserved for this poll
@@ -302,7 +302,7 @@ func (l *loop) poll() (wait time.Duration) {
 	}
 	jobs := ans.Jobs
 	if jobs == nil && ans.Job != nil && !l.teamBusy() {
-		// An app before lanes answers with one job and runs one at a time.
+		// An app before parallel runs answers with one job and runs one at a time.
 		jobs = []cinderline.Job{*ans.Job}
 	}
 	if req.Idle && !l.draining && l.mismatch == "" {

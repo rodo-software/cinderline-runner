@@ -499,7 +499,7 @@ func (p *Project) Status() localapi.ProjectStatus {
 }
 
 // managerSlot is the Project Manager's slot; the team's are 0 up to the
-// project's Parallel (decision 2026-11-24-lanes in the app repository).
+// project's Parallel (decision 2026-11-30-one-queue in the app repository).
 const managerSlot = -1
 
 // slot names one of the project's slots in the budget.

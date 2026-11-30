@@ -7,7 +7,7 @@ import "github.com/rodo-software/cinderline-runner/internal/config"
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "b67bf224a93da5e0395a72c369ef2b70b9cdbfd47ad6419bc37eea92898209ea"
+const contractSHA256 = "218143c81f1136e273e0daec5bbf13d507cc7b73059a38e956f7aaeb0e5fe4d0"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -21,7 +21,7 @@ type PollRequest struct {
 	ManagerIdle bool `json:"manager_idle"`
 	// MaxParallel is the most team runs at once; only a runner with more
 	// than one team slot sends it, and then gets Jobs (decision
-	// 2026-11-24-lanes in the app repository).
+	// 2026-11-30-one-queue in the app repository).
 	MaxParallel int `json:"max_parallel,omitempty"`
 	// Held, when set, asks what to do with these issues' sessions and clones.
 	Held []string `json:"held,omitzero"`
@@ -142,8 +142,11 @@ type PollAnswer struct {
 	// none. Only when the poll said ManagerIdle, null unless it was true
 	// (decision 2026-11-17-project-manager).
 	ManagerJob *Job `json:"manager_job"`
-	// Jobs are the jobs for free team slots, one per lane, when the poll
-	// had MaxParallel; nil: the app sent none, as one before lanes does.
+	// Jobs are the jobs for free team slots, the first To do issues up to
+	// the free slots and the project's own cap, when the poll had
+	// MaxParallel; nil: the app sent none, as one before parallel runs does
+	// (decisions 2026-11-30-one-queue and 2026-11-30-project-max-parallel
+	// in the app repository).
 	Jobs []Job    `json:"jobs"`
 	Stop []string `json:"stop"`
 	// Held and Review are nil when the poll did not ask for them.

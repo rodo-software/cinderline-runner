@@ -293,7 +293,9 @@ type Project struct {
 	// MaxParallelRuns is the most team runs of the project at once, each
 	// in its own slot, clone and branch, 1 to MaxParallel; 0 is the
 	// config's MaxParallelRuns (see Parallel). The Project Manager's run is
-	// not one of them (decision 2026-11-24-lanes in the app repository).
+	// not one of them. It is the machine's limit: the app may offer fewer
+	// because of the project's own cap (decision
+	// 2026-11-30-project-max-parallel in the app repository).
 	MaxParallelRuns int `json:"max_parallel_runs,omitempty"`
 	// TranscriptDays is the project's own transcript_days, which wins over
 	// the config's; nil is the config's (see TranscriptDaysFor).
