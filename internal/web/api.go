@@ -467,7 +467,8 @@ func readBody(w http.ResponseWriter, r *http.Request, v any) error {
 	return nil
 }
 
-// writeError answers err as {"error": "..."}: 400 for a refused value, 404
+// writeError answers err as {"error": "..."}, with "field" for a
+// manage.Field: 400 for a refused value, 404
 // for a project the config does not have, 500 for anything else. A
 // refusal wins: a route that names its project in the body answers 400.
 func writeError(w http.ResponseWriter, err error) {
@@ -478,7 +479,11 @@ func writeError(w http.ResponseWriter, err error) {
 	case errors.As(err, new(manage.NotFound)):
 		code = http.StatusNotFound
 	}
+	body := map[string]string{"error": err.Error()}
+	if f := new(manage.Field); errors.As(err, f) {
+		body["field"] = f.Name // the page shows it at that field
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+	json.NewEncoder(w).Encode(body)
 }

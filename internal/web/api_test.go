@@ -906,18 +906,24 @@ func TestAPIAddProject(t *testing.T) {
 		b, _ := json.Marshal(map[string]string{"url": url, "runner_token": runner, "repository": repo, "git_token": git})
 		return string(b)
 	}
-	for what, c := range map[string]struct{ body, want string }{
-		"plain http":       {body("http://cinderline.example.com", runnerToken, "", gitToken), "must be an absolute https URL"},
-		"wrong token":      {body(u, "a-wrong-runner-token", "", gitToken), "the instance rejected this runner token"},
-		"other repository": {body(u, runnerToken, "https://git.example.com/o/web", gitToken), "is not the project's repository"},
-		"no git token":     {body(u, runnerToken, "", ""), "a git token is needed"},
-		"unknown field":    {`{"url": "` + u + `", "runner_token": "` + runnerToken + `", "key": "NEW"}`, "unknown field"},
+	notAnInstance := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(notAnInstance.Close)
+	// CLR-337: each refusal names the field it belongs to, for the page to
+	// show it there; "" is one of the whole form.
+	for what, c := range map[string]struct{ body, want, field string }{
+		"plain http":       {body("http://cinderline.example.com", runnerToken, "", gitToken), "must be an absolute https URL", "url"},
+		"not an instance":  {body(notAnInstance.URL, runnerToken, "", gitToken), "could not be reached as a", "url"},
+		"no runner token":  {body(u, "", "", gitToken), "a runner token is needed", "runner_token"},
+		"wrong token":      {body(u, "a-wrong-runner-token", "", gitToken), "the instance rejected this runner token", "runner_token"},
+		"other repository": {body(u, runnerToken, "https://git.example.com/o/web", gitToken), "is not the project's repository", "repository"},
+		"no git token":     {body(u, runnerToken, "", ""), "a git token is needed", "git_token"},
+		"unknown field":    {`{"url": "` + u + `", "runner_token": "` + runnerToken + `", "key": "NEW"}`, "unknown field", ""},
 	} {
 		w := send(t, h, "POST", tok, "/api/projects", c.body)
 		answers.WriteString(w.Body.String())
-		var e struct{ Error string }
-		if json.Unmarshal(w.Body.Bytes(), &e); w.Code != http.StatusBadRequest || !strings.Contains(e.Error, c.want) {
-			t.Errorf("%s: %d %s, want 400 containing %q", what, w.Code, w.Body, c.want)
+		var e struct{ Error, Field string }
+		if json.Unmarshal(w.Body.Bytes(), &e); w.Code != http.StatusBadRequest || !strings.Contains(e.Error, c.want) || e.Field != c.field {
+			t.Errorf("%s: %d %s, want 400 containing %q at field %q", what, w.Code, w.Body, c.want, c.field)
 		}
 	}
 	load := func() []config.Project {

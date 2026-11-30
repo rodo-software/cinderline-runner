@@ -1,8 +1,9 @@
 <!doctype html>
 <!-- The setup: four steps for a new user, one shown at a time (decision
      2026-11-30-setup-wizard). setup.js walks them, fills the Docker step
-     from /api/status/stream and the Models step from /api/keys and
-     /api/signins; nothing of the setup's own is stored. -->
+     from /api/status/stream, the Models step from /api/keys and
+     /api/signins, the Project step and Done from all three; nothing of the
+     setup's own is stored. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -64,12 +65,45 @@
 
 <section data-step aria-labelledby="h-project" hidden>
   <h2 id="h-project" tabindex="-1">Step 3 of 4: Project</h2>
-  <p>A project is where your issues live in Cinderline. Connect the runner to one in <a href="/project-add.html">Projects, under Add project</a>.</p>
+  <p>The runner works on the issues of a project in Cinderline. Connect it to one now.</p>
+  <!-- setup.js shows this or the form, from the projects in /api/status/stream. -->
+  <p id="project-has" hidden>The runner already works on <strong id="project-names"></strong>. To add another project, go to <a href="/project-add.html">Projects, under Add project</a>.</p>
+  <!-- The fields of project-add.html, sent by addProject in app.js. method
+       post: a submit before the scripts run never puts a token in the URL.
+       novalidate: the daemon checks the values, the browser only sends them. -->
+  <form class="stack" id="add" method="post" novalidate hidden>
+    <div>
+      <label>Cinderline URL <input type="text" name="url" placeholder="https://cinderline.example.com" autocomplete="off" aria-describedby="url-hint"></label>
+      <p class="hint" id="url-hint">The address of your Cinderline, as in your browser's address bar.</p>
+    </div>
+    <div>
+      <label>Runner token <input type="password" name="runner_token" autocomplete="off" aria-describedby="runner-hint"></label>
+      <p class="hint" id="runner-hint">In Cinderline, open the project's settings and create one under "Runner token". Cinderline shows it only once, so copy it from there. The runner checks it, stores it, and never shows it again.</p>
+    </div>
+    <div>
+      <label>Git token <input type="password" name="git_token" autocomplete="off" aria-describedby="git-hint"></label>
+      <p class="hint" id="git-hint">A token of your git host, such as GitHub or GitLab, that may push branches and open pull requests on the project's repository. <a href="https://github.com/rodo-software/cinderline-runner#the-git-token" target="_blank" rel="noopener">The permissions it needs, per git host</a>. It is stored, not checked, and never shown again.</p>
+    </div>
+    <div>
+      <label>Repository (optional) <input type="text" name="repository" placeholder="the one Cinderline names" autocomplete="off" aria-describedby="repo-hint"></label>
+      <p class="hint" id="repo-hint">Leave this empty to use the repository Cinderline names for the project.</p>
+    </div>
+    <div class="actions"><button type="submit" class="primary">Connect project</button> <a class="btn quiet" href="/projects.html">I'll do this later</a></div>
+  </form>
 </section>
 
 <section data-step aria-labelledby="h-done" hidden>
   <h2 id="h-done" tabindex="-1">Step 4 of 4: Done</h2>
-  <p>That is all. The <a href="/">Overview</a> shows what the runner does, and you can open this setup again from Settings.</p>
+  <!-- Shown once a project was added in step 3: the reminder `add` gives. -->
+  <div class="attention warn" id="ci-reminder" hidden>
+    <p class="what">Check that your repository's CI cannot read secrets from the runner's branches.</p>
+    <p class="muted">The runner's agents push their work to branches of their own, and CI runs it. <a href="https://github.com/rodo-software/cinderline-runner#ci-secrets" target="_blank" rel="noopener">How to check, per git host</a>.</p>
+  </div>
+  <!-- setup.js fills both from the runner's real state. -->
+  <h3>Set up</h3>
+  <ul class="items" id="done-set"></ul>
+  <div id="done-missing"></div>
+  <p>What happens next: the runner waits for issues in To do in Cinderline and starts work on them by itself. The <a href="/">Overview</a> shows what it does, and you can open this setup again from Settings.</p>
 </section>
 
 <div class="wizard-nav">

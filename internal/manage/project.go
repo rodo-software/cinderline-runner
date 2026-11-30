@@ -40,23 +40,24 @@ func CheckInstanceURL(v string) (string, error) {
 
 // Instance asks the instance at url, checked first, which project token is
 // for. A refused token is Refused with ErrTokenRejected, any other failure
-// Refused too: add asks the URL again. No error holds the token.
+// Refused too: add asks the URL again. Each is a Field of NewProject's.
+// No error holds the token.
 func Instance(ctx context.Context, url, token, version string) (cinderline.Project, error) {
 	url, err := CheckInstanceURL(url)
 	if err != nil {
-		return cinderline.Project{}, err
+		return cinderline.Project{}, Field{"url", err}
 	}
 	if token == "" {
-		return cinderline.Project{}, Refused{errors.New("a runner token is needed")}
+		return cinderline.Project{}, Field{"runner_token", Refused{errors.New("a runner token is needed")}}
 	}
 	proj, err := cinderline.New(url, token, version).Project(ctx)
 	var apiErr *cinderline.APIError
 	if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden) {
-		return proj, Refused{ErrTokenRejected}
+		return proj, Field{"runner_token", Refused{ErrTokenRejected}}
 	}
 	if err != nil {
 		msg := strings.ReplaceAll(err.Error(), token, "[redacted runner token]") // an app could echo it
-		return proj, Refused{fmt.Errorf("%s could not be reached as a %s instance: %s", url, name.Name, msg)}
+		return proj, Field{"url", Refused{fmt.Errorf("%s could not be reached as a %s instance: %s", url, name.Name, msg)}}
 	}
 	return proj, nil
 }
@@ -114,10 +115,10 @@ func AddProject(ctx context.Context, paths config.Paths, sec *secrets.Secrets, v
 		return config.Project{}, stores, err
 	}
 	if p.Repository, err = CheckRepository(proj, in.Repository); err != nil {
-		return config.Project{}, stores, err
+		return config.Project{}, stores, Field{"repository", err}
 	}
 	if in.GitToken == "" {
-		return config.Project{}, stores, Refused{errors.New("a git token is needed")}
+		return config.Project{}, stores, Field{"git_token", Refused{errors.New("a git token is needed")}}
 	}
 	redact.Add("runner token", in.RunnerToken) // so the log never shows them either
 	redact.Add("git token", in.GitToken)

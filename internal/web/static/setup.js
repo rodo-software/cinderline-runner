@@ -1,12 +1,27 @@
 // The setup: walks setup.html's four steps with Back and Continue, draws
-// Docker's state from /api/status/stream into step 1, live, and the clients'
-// keys and sign-ins into step 2. It keeps no progress: each step shows the
-// runner's real state (decision 2026-11-30-setup-wizard).
+// Docker's state from /api/status/stream into step 1, live, the clients'
+// keys and sign-ins into step 2, the runner's projects or the add-project
+// form into step 3, and all of it into Done. It keeps no progress: each step
+// shows the runner's real state (decision 2026-11-30-setup-wizard).
 (() => {
   const $ = (id) => document.getElementById(id);
   const steps = [...document.querySelectorAll("[data-step]")];
   const marks = [...document.querySelectorAll(".wizard li")];
+  const projectStep = $("h-project").closest("section");
+  const doneStep = $("h-done").closest("section");
   let at = 0;
+  // The runner's projects and Docker's state, from /api/status/stream;
+  // projects is undefined until its first answer.
+  let projects, dockerState;
+
+  // nav shows Back and Continue for the step shown. Step 3 has no Continue
+  // while there is no project: its form's "I'll do this later" passes it.
+  const nav = () => {
+    const last = at === steps.length - 1;
+    $("back").hidden = at === 0;
+    $("next").hidden = last || (steps[at] === projectStep && !projects?.length);
+    $("finish").hidden = !last;
+  };
 
   // show shows step i, marks it in the list of steps, and puts the focus on
   // its heading, so a screen reader says where the user is now.
@@ -17,11 +32,13 @@
       if (j === i) m.setAttribute("aria-current", "step");
       else m.removeAttribute("aria-current");
     });
-    const last = i === steps.length - 1;
-    $("back").hidden = i === 0;
-    $("next").hidden = last;
-    $("finish").hidden = !last;
+    nav();
     if (focus) steps[i].querySelector("h2").focus();
+    // Done reads the keys and sign-ins again: one may have changed since step 2.
+    if (steps[i] === doneStep) {
+      loadKeys();
+      askSignIns();
+    }
   };
   $("back").addEventListener("click", () => show(at - 1, true));
   $("next").addEventListener("click", () => show(at + 1, true));
@@ -60,6 +77,28 @@
     const now = JSON.stringify(st.docker);
     if (now !== last) docker(st.docker);
     last = now;
+    dockerState = st.docker?.state;
+    projects = st.projects || [];
+    drawProject();
+    drawDone();
+  });
+
+  // Step 3, Project: the runner's projects when it has one, else the form of
+  // Projects' Add project, sent as that page sends it.
+  const drawProject = () => {
+    const names = projects.map((p) => p.project).join(", ");
+    $("project-has").hidden = !names;
+    $("project-names").textContent = names;
+    $("add").hidden = !!names;
+    nav();
+  };
+  $("add").addEventListener("submit", (e) => {
+    e.preventDefault();
+    addProject(e.submitter).then((ok) => {
+      if (!ok) return;
+      $("ci-reminder").hidden = false; // the reminder `add` gives
+      show(steps.indexOf(doneStep), true);
+    });
   });
 
   // Step 2, Models: a card per client with its state, a field for its key
@@ -115,18 +154,23 @@
     return el("li", "card", ...parts);
   };
 
-  // draw shows each client's state: its key wins over its sign-in, as in a
-  // turn; and the line for when none is set up.
+  // toolState is client c's status class and word: its key wins over its
+  // sign-in, as in a turn.
+  const toolState = (c) => {
+    const k = keys.find((x) => x.kind === c);
+    const s = signIns.find((x) => x.client === c);
+    return k && k.set ? ["ok", "Key set"]
+      : s && s.signed_in ? ["ok", "Signed in"]
+        : s && s.signed_in === null ? ["warn", "Sign-in not known while Docker does not run"]
+          : ["", "Not set up"];
+  };
+  // draw shows each client's state and the line for when none is set up.
   const draw = () => {
     if (!keys || !signIns) return; // "Not set up" only once both answered
+    drawDone();
     let any = false;
     for (const [c] of clients) {
-      const k = keys.find((x) => x.kind === c);
-      const s = signIns.find((x) => x.client === c);
-      const [cls, word] = k && k.set ? ["ok", "Key set"]
-        : s && s.signed_in ? ["ok", "Signed in"]
-          : s && s.signed_in === null ? ["warn", "Sign-in not known while Docker does not run"]
-            : ["", "Not set up"];
+      const [cls, word] = toolState(c);
       any ||= cls === "ok";
       if (stateOf[c].textContent !== word) stateOf[c].replaceChildren(el("span", "status " + cls, word));
     }
@@ -160,4 +204,46 @@
   setInterval(() => {
     if (!models.hidden && document.visibilityState === "visible") askSignIns();
   }, 4000);
+
+  // Step 4, Done: what is set up and what is still missing, each with where
+  // to do it, from the runner's real state. Drawn again only when that
+  // changed, so a focused button keeps its focus.
+  let doneSeen = "";
+  const drawDone = () => {
+    if (!projects || !keys || !signIns) return;
+    const tools = clients.map(([c, label]) => [label, ...toolState(c)]).filter(([, cls]) => cls === "ok");
+    const set = [
+      ...dockerState === "fine" ? [["Docker", "ok", "Ready"]] : [],
+      ...tools,
+      // The words of projectState's, the Overview's.
+      ...projects.map((p) => ["Project " + p.project, ...p.connected ? ["ok", "Connected"] : p.last_error ? ["error", "Not connected"] : ["", "Connecting"]]),
+    ];
+    // Each missing thing, and the step (its index) or page where it is done.
+    const missing = [
+      ...dockerState === "fine" ? [] : [["Docker is not ready yet.", "Go to the Docker step", 0]],
+      ...tools.length ? [] : [["No AI coding tool has a key or a sign-in yet.", "Go to the Models step", 1]],
+      ...projects.length ? [] : [["No project yet.", "Add one on the Projects page", "/projects.html"]],
+    ];
+    const now = JSON.stringify([set, missing]);
+    if (now === doneSeen) return;
+    doneSeen = now;
+    $("done-set").replaceChildren(...set.length
+      ? set.map(([what, cls, word]) => el("li", "", el("span", "", what), el("span", "status " + cls, word)))
+      : [el("li", "", el("span", "muted", "Nothing yet."))]);
+    const to = (label, where) => {
+      if (typeof where === "string") {
+        const a = el("a", "", label);
+        a.href = where;
+        return a;
+      }
+      const b = el("button", "", label);
+      b.type = "button";
+      b.addEventListener("click", () => show(where, true));
+      return b;
+    };
+    $("done-missing").replaceChildren(...missing.length
+      ? [el("div", "attention warn", el("p", "what", "Still missing"),
+        el("ul", "", ...missing.map(([what, label, where]) => el("li", "", what + " ", to(label, where)))))]
+      : []);
+  };
 })();

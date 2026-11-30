@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -532,9 +533,9 @@ func TestSetupPageHasItsSteps(t *testing.T) {
 			t.Errorf("setup.js uses %s: the setup stores no progress", s)
 		}
 	}
-	// CLR-336: its one write is a key, the runner's real state.
+	// CLR-336, CLR-337: its writes are a key and a project, the runner's real state.
 	if sends := regexp.MustCompile(`send\([^)]*`).FindAllString(string(js), -1); len(sends) != 1 || !strings.Contains(sends[0], `"PUT", "/api/keys/" + c`) {
-		t.Errorf("setup.js sends %q, want only the PUT of a runner's key", sends)
+		t.Errorf("setup.js sends %q, want only the PUT of a runner's key, and addProject", sends)
 	}
 	for _, f := range []string{"index.html", "settings.html"} {
 		b, err := fs.ReadFile(static, f)
@@ -581,6 +582,77 @@ func TestSetupModelsStep(t *testing.T) {
 	for _, s := range []string{`id="clients"`, `id="models-none"`, `href="/providers.html"`} {
 		if !strings.Contains(string(m), s) {
 			t.Errorf("step 2 has no %s", s)
+		}
+	}
+}
+
+// CLR-337: step 3 has the fields of Projects' Add project, sent by the one
+// addProject both pages call, with secret tokens that a submit before the
+// scripts ran never puts in a URL, and "I'll do this later" to the Projects
+// page; Done draws the real state into its lists and links to the Overview.
+// The README sections both steps link to exist.
+func TestSetupProjectAndDoneSteps(t *testing.T) {
+	section := func(page, re string) string {
+		t.Helper()
+		b, err := fs.ReadFile(static, page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := regexp.MustCompile(`(?s)` + re).Find(b)
+		if m == nil {
+			t.Fatalf("%s has no %s", page, re)
+		}
+		return string(m)
+	}
+	field := regexp.MustCompile(`<input type="(\w+)" name="(\w+)"`)
+	fields := func(form string) map[string]string {
+		got := map[string]string{}
+		for _, m := range field.FindAllStringSubmatch(form, -1) {
+			got[m[2]] = m[1]
+		}
+		return got
+	}
+	add := section("project-add.html", `<form [^>]*id="add".*?</form>`)
+	step := section("setup.html", `aria-labelledby="h-project".*?</section>`)
+	form := regexp.MustCompile(`(?s)<form [^>]*id="add".*?</form>`).FindString(step)
+	want := map[string]string{"url": "text", "runner_token": "password", "repository": "text", "git_token": "password"}
+	for what, got := range map[string]map[string]string{"Add project": fields(add), "step 3": fields(form)} {
+		if !maps.Equal(got, want) {
+			t.Errorf("%s has the fields %v, want %v", what, got, want)
+		}
+	}
+	for _, s := range []string{`method="post"`, `href="/projects.html">I'll do this later</a>`, `#the-git-token"`} {
+		if !strings.Contains(form, s) {
+			t.Errorf("step 3's form has no %s", s)
+		}
+	}
+	for _, s := range []string{`id="project-has"`, `href="/project-add.html"`} {
+		if !strings.Contains(step, s) {
+			t.Errorf("step 3 has no %s", s)
+		}
+	}
+	done := section("setup.html", `aria-labelledby="h-done".*?</section>`)
+	for _, s := range []string{`id="ci-reminder"`, `#ci-secrets"`, `id="done-set"`, `id="done-missing"`, `To do`, `href="/"`} {
+		if !strings.Contains(done, s) {
+			t.Errorf("Done has no %s", s)
+		}
+	}
+	for _, f := range []string{"setup.js", "project-add.js"} {
+		if js, err := fs.ReadFile(static, f); err != nil || !strings.Contains(string(js), "addProject(e.submitter)") {
+			t.Errorf("%s does not add with addProject: %v", f, err)
+		}
+	}
+	js, err := fs.ReadFile(static, "app.js")
+	if err != nil || !strings.Contains(string(js), `send(button, "POST", "/api/projects", {`) {
+		t.Errorf("app.js's addProject does not send to POST /api/projects: %v", err)
+	}
+	readme, err := os.ReadFile("../../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range []string{"### The git token", "## CI secrets"} {
+		if !regexp.MustCompile(`(?m)^` + h + `$`).Match(readme) {
+			t.Errorf("README.md has no heading %q, which the setup links to", h)
 		}
 	}
 }
