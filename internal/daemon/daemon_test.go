@@ -400,11 +400,15 @@ func TestReload(t *testing.T) {
 	if _, ok := status(t, c)["B"]; !ok {
 		t.Fatal("status does not list B after reload")
 	}
-	// A's new loop polls again at once, B's for the first time.
+	// A's new loop polls again at once, B's for the first time. Between the
+	// end of A's old loop and the start of its new one, A shows as not
+	// draining while its start is not logged yet, so wait for that too.
+	var raw []byte
 	waitFor(t, "both loops to poll", func() bool {
-		return a.countOf("A") > before && a.countOf("B") >= 1 && !status(t, c)["A"].Draining
+		raw, _ = os.ReadFile(p.Log)
+		return a.countOf("A") > before && a.countOf("B") >= 1 && !status(t, c)["A"].Draining &&
+			strings.Count(string(raw), `"msg":"project started","project":"A"`) >= 2
 	})
-	raw, _ := os.ReadFile(p.Log)
 	// Decision 2026-11-24-rolling-reload: A, idle, drains and starts again; B starts.
 	if a, b, m := strings.Count(string(raw), `"msg":"project started","project":"A"`), strings.Count(string(raw), `"msg":"project started","project":"B"`), strings.Count(string(raw), `"msg":"project stopped"`); a != 2 || b != 1 || m != 1 {
 		t.Errorf("A started %d, B %d times, a project stopped %d times; want 2, 1 and 1:\n%s", a, b, m, raw)
