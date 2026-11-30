@@ -5,23 +5,28 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/zalando/go-keyring"
 
 	"github.com/rodo-software/cinderline-runner/internal/config"
+	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/localapi"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
+	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
 // app is a fake Cinderline: it answers every poll with the token's project
@@ -117,12 +122,21 @@ func setToken(t *testing.T, p config.Paths, pr config.Project) {
 	}
 }
 
-// start runs the daemon until the test ends and waits for its socket.
+// start runs the daemon, with a Docker that is fine, until the test ends and
+// waits for its socket.
 func start(t *testing.T, p config.Paths) (localapi.Client, <-chan error) {
+	t.Helper()
+	var fine atomic.Value
+	fine.Store(environment.DockerFine)
+	return startWith(t, Options{Paths: p, Version: "1.2.3", Exec: dockerAs(&fine)})
+}
+
+// startWith is start with o.
+func startWith(t *testing.T, o Options) (localapi.Client, <-chan error) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done, exited := make(chan error, 1), make(chan struct{})
-	go func() { done <- Run(ctx, Options{Paths: p, Version: "1.2.3"}); close(exited) }()
+	go func() { done <- Run(ctx, o); close(exited) }()
 	t.Cleanup(func() {
 		cancel()
 		select {
@@ -131,7 +145,7 @@ func start(t *testing.T, p config.Paths) (localapi.Client, <-chan error) {
 			t.Error("Run did not return after cancel")
 		}
 	})
-	c := localapi.Client{Socket: p.Socket}
+	c := localapi.Client{Socket: o.Paths.Socket}
 	waitFor(t, "the socket", func() bool { _, err := c.Status(ctxT(t)); return err == nil })
 	return c, done
 }
@@ -598,4 +612,71 @@ func TestSweepsTranscriptsAtStart(t *testing.T) {
 		b, _ := os.ReadFile(p.Log)
 		return strings.Contains(string(b), `"msg":"transcripts removed","runs":2,"by_age":2,"by_size":0`)
 	})
+}
+
+// dockerAs answers environment.CheckDocker's docker calls as a Docker in
+// state does, the state of the moment.
+func dockerAs(state *atomic.Value) workspace.Exec {
+	return func(_ context.Context, _ []string, argv ...string) (string, error) {
+		s := state.Load().(string)
+		if argv[1] == "version" {
+			switch s {
+			case environment.DockerNotInstalled:
+				return "", &exec.Error{Name: "docker", Err: exec.ErrNotFound}
+			case environment.DockerNotRunning:
+				return "", errors.New("exit status 1")
+			case environment.DockerTooOld:
+				return "25.0.5\n", nil
+			}
+			return "27.3.1\n", nil
+		}
+		free := 40 << 20
+		if s == environment.DockerLowDisk {
+			free = 1 << 20
+		}
+		return fmt.Sprintf("Filesystem 1024-blocks Used Available Capacity Mounted on\noverlay 61202244 20414012 %d 36%% /\n", free), nil
+	}
+}
+
+// Decision 2026-11-30-runner-starts-without-docker: while Docker is not fine
+// the daemon answers, says why in its status and starts no project; once it
+// turns fine the projects start, without a restart.
+func TestProjectsWaitForDocker(t *testing.T) {
+	old := dockerEvery
+	t.Cleanup(func() { dockerEvery = old })
+	dockerEvery = 10 * time.Millisecond
+	for _, want := range []string{environment.DockerNotInstalled, environment.DockerNotRunning, environment.DockerTooOld, environment.DockerLowDisk} {
+		t.Run(want, func(t *testing.T) {
+			var state atomic.Value
+			state.Store(want)
+			keyring.MockInit()
+			a := newApp(t)
+			p := paths(t)
+			pa := project(a.url, "A")
+			writeConfig(t, p, pa)
+			setToken(t, p, pa)
+			c, _ := startWith(t, Options{Paths: p, Version: "1.2.3", Exec: dockerAs(&state)})
+			docker := func() localapi.Docker {
+				s, err := c.Status(ctxT(t))
+				if err != nil || s.Docker == nil {
+					t.Fatalf("status = %+v, %v; want Docker's state", s, err)
+				}
+				return *s.Docker
+			}
+			waitFor(t, "Docker's state", func() bool { return docker().State == want })
+			_, sentence := environment.CheckDocker(t.Context(), dockerAs(&state))
+			if got := docker(); got.Sentence != sentence || sentence == "" {
+				t.Errorf("docker = %+v, want sentence %q", got, sentence)
+			}
+			time.Sleep(50 * time.Millisecond) // several checks
+			if n := a.count(); n != 0 {
+				t.Fatalf("%d polls while Docker is %s, want none", n, want)
+			}
+			state.Store(environment.DockerFine)
+			waitFor(t, "a poll once Docker is fine", func() bool { return a.count() > 0 })
+			if got := docker(); got != (localapi.Docker{State: environment.DockerFine}) {
+				t.Errorf("docker = %+v once fine, want fine without a sentence", got)
+			}
+		})
+	}
 }

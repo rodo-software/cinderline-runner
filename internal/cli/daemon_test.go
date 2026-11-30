@@ -58,7 +58,10 @@ func startDaemon(t *testing.T, c *CLI) <-chan error {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done, exited := make(chan error, 1), make(chan struct{})
-	go func() { done <- daemon.Run(ctx, daemon.Options{Paths: c.Paths, Version: "1.2.3"}); close(exited) }()
+	go func() {
+		done <- daemon.Run(ctx, daemon.Options{Paths: c.Paths, Version: "1.2.3", Exec: c.exec})
+		close(exited)
+	}()
 	t.Cleanup(func() {
 		cancel()
 		select {

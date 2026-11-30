@@ -54,7 +54,7 @@ func (c *CLI) addRepo(args []string) int {
 		return code
 	}
 	p := cfg.Projects[i]
-	if err := c.checkDocker(context.Background(), false); err != nil {
+	if err := c.checkDocker(context.Background()); err != nil {
 		return c.fail(err)
 	}
 	ask := c.lineAsk()

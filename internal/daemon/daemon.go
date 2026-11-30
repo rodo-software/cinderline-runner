@@ -40,8 +40,9 @@ import (
 // Options configure Run.
 type Options struct {
 	Paths   config.Paths
-	Version string    // the build version, sent in the client's version header
-	Verbose io.Writer // non-nil (run -v): the log also goes here as text, and both outputs log at Debug
+	Version string         // the build version, sent in the client's version header
+	Verbose io.Writer      // non-nil (run -v): the log also goes here as text, and both outputs log at Debug
+	Exec    workspace.Exec // runs the Docker check's commands; nil: workspace.RunCommand
 }
 
 // errStopping answers a reload that arrives while the daemon stops.
@@ -71,6 +72,10 @@ var dockerMemory = func(ctx context.Context) (int64, error) {
 	return environment.DockerMemory(ctx, workspace.RunCommand)
 }
 
+// dockerEvery is how often the daemon checks Docker again until it is fine
+// (decision 2026-11-30-runner-starts-without-docker); a variable so tests are quick.
+var dockerEvery = 10 * time.Second
+
 // slot is one project's loop. It holds the project ID's Docker names until it ends.
 type slot struct {
 	id    string
@@ -88,6 +93,7 @@ type daemon struct {
 	ids      []string                 // per entry of projects, its ID
 	live     []*run.Project           // per entry of projects, its loop under this config; nil while it does not run
 	slots    map[string]*slot         // by ID: the loop that runs now, under this config or an older one
+	docker   localapi.Docker          // Docker's state as last checked
 
 	// Only Run's goroutine uses these.
 	ctx        context.Context
@@ -103,6 +109,7 @@ type daemon struct {
 	web        *http.Server       // serves the local web page; nil while it does not
 	webAddr    string             // the address the config asks the page on, "" for off
 	transcript *transcript.Store  // every project's transcripts
+	dockerOK   bool               // Docker was fine once: projects and agent CLI updates may start
 
 	// snapshot is the status GET /status answers, which the page shows too.
 	snapshot func() localapi.Status
@@ -138,7 +145,8 @@ func Run(ctx context.Context, o Options) error {
 	defer lf.Close()
 	f, isFile := o.Verbose.(*os.File)
 	log := logger(lf, o.Verbose, isFile && term.IsTerminal(int(f.Fd())))
-	d := &daemon{ctx: ctx, log: log, o: o, slots: map[string]*slot{}, ended: make(chan *slot), stopModels: func() {}, stopTools: func() {}, budget: run.NewBudget(dockerMemory), turns: &run.ProviderTurns{}}
+	d := &daemon{ctx: ctx, log: log, o: o, slots: map[string]*slot{}, ended: make(chan *slot), stopModels: func() {}, stopTools: func() {}, budget: run.NewBudget(dockerMemory), turns: &run.ProviderTurns{},
+		docker: localapi.Docker{State: "checking"}}
 	d.transcript = &transcript.Store{Dir: filepath.Join(o.Paths.State, "transcripts"), Log: log}
 	defer func() {
 		d.stopModels()
@@ -158,6 +166,11 @@ func Run(ctx context.Context, o Options) error {
 		Memory: func() localapi.Memory {
 			size, reserved := d.budget.Status()
 			return localapi.Memory{Budget: size, Reserved: reserved}
+		},
+		Docker: func() localapi.Docker {
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			return d.docker
 		},
 		Stop:   stop,
 		Drain:  func() { drainOnce.Do(func() { close(drain) }) },
@@ -201,6 +214,14 @@ func Run(ctx context.Context, o Options) error {
 	}
 	log.Info("runner CA", "certificate", authority.CertFile, "expires", authority.Cert.NotAfter)
 	log.Info("started", "version", o.Version, "socket", o.Paths.Socket)
+	// The page comes up whatever Docker's state is; the projects wait for it
+	// (decision 2026-11-30-runner-starts-without-docker).
+	dockerFine := make(chan struct{})
+	x := o.Exec
+	if x == nil {
+		x = workspace.RunCommand
+	}
+	go d.watchDocker(ctx, x, dockerEvery, dockerFine)
 	d.apply(cfg)
 	d.sweep()
 	sweep := time.NewTicker(sweepInterval)
@@ -225,6 +246,13 @@ func Run(ctx context.Context, o Options) error {
 			done = nil // every loop sees ctx and ends
 		case <-sweep.C:
 			d.sweep()
+		case <-dockerFine:
+			dockerFine = nil
+			if done != nil && drained != nil {
+				d.dockerOK = true
+				d.startTools()
+				d.fill()
+			}
 		case s := <-d.ended:
 			d.end(s)
 			if done != nil && drained != nil {
@@ -293,20 +321,10 @@ func (d *daemon) apply(cfg *config.Config) {
 	} else {
 		d.stopModels = func() {}
 	}
-	// The agent CLIs follow their vendors' releases, checked by the
-	// projects that run (CLR-317), with this config's pins.
-	d.stopTools()
-	d.stopTools = func() {}
-	if len(cfg.Projects) > 0 {
-		var ctx context.Context
-		ctx, d.stopTools = context.WithCancel(d.ctx)
-		u := &tools.Updater{State: d.o.Paths.State, Exec: workspace.RunCommand, HTTP: &http.Client{Timeout: time.Minute},
-			Pins: cfg.Pinned, Check: d.checkTools, Switched: d.toolsSwitched, Log: d.log}
-		go u.Run(ctx)
-	}
 	d.shown.Store(cfg)
 	d.serveWeb(cfg)
 	d.cfg = cfg
+	d.startTools()
 	projects := make([]localapi.ProjectStatus, len(cfg.Projects))
 	ids := make([]string, len(cfg.Projects))
 	seen := map[string]bool{}
@@ -326,6 +344,54 @@ func (d *daemon) apply(cfg *config.Config) {
 	d.projects, d.ids, d.live = projects, ids, make([]*run.Project, len(projects))
 	d.mu.Unlock()
 	d.fill()
+}
+
+// startTools makes the agent CLIs follow their vendors' releases, checked by
+// the projects that run (CLR-317), with the config's pins, once Docker is fine.
+func (d *daemon) startTools() {
+	d.stopTools()
+	d.stopTools = func() {}
+	if !d.dockerOK || len(d.cfg.Projects) == 0 {
+		return
+	}
+	var ctx context.Context
+	ctx, d.stopTools = context.WithCancel(d.ctx)
+	u := &tools.Updater{State: d.o.Paths.State, Exec: workspace.RunCommand, HTTP: &http.Client{Timeout: time.Minute},
+		Pins: d.cfg.Pinned, Check: d.checkTools, Switched: d.toolsSwitched, Log: d.log}
+	go u.Run(ctx)
+}
+
+// watchDocker checks Docker with x now and every interval until it is fine,
+// keeping what it found for the status, and then closes fine.
+func (d *daemon) watchDocker(ctx context.Context, x workspace.Exec, every time.Duration, fine chan<- struct{}) {
+	logged := ""
+	for {
+		// A Docker Desktop that hangs must not hold the check for good; the
+		// free disk check may pull the git image first.
+		cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		state, sentence := environment.CheckDocker(cctx, x)
+		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		d.mu.Lock()
+		d.docker = localapi.Docker{State: state, Sentence: sentence}
+		d.mu.Unlock()
+		if state == environment.DockerFine {
+			d.log.Info("Docker is fine")
+			close(fine)
+			return
+		}
+		if sentence != logged { // once per sentence, not every 10 s
+			logged = sentence
+			d.log.Warn("no project runs until Docker is fine", "docker", state, "err", sentence)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(every):
+		}
+	}
 }
 
 // serveWeb serves the local web page where cfg asks, moving it when that
@@ -380,10 +446,13 @@ func (d *daemon) stats(ctx context.Context, project, issue string) ([]environmen
 	return env.Stats(ctx, issue)
 }
 
-// fill starts every project of the config that does not run yet, has no
-// error, and whose ID no loop holds: an older loop must end first, as both
-// would use the same Docker names.
+// fill starts, once Docker is fine, every project of the config that does
+// not run yet, has no error, and whose ID no loop holds: an older loop must
+// end first, as both would use the same Docker names.
 func (d *daemon) fill() {
+	if !d.dockerOK {
+		return
+	}
 	// Run's goroutine is the only writer, so it reads without mu; building a
 	// project reads the keychain, which may ask the person, so mu is not
 	// held meanwhile and status still answers.

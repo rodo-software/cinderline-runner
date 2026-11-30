@@ -5,11 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
-	"runtime"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/rodo-software/cinderline-runner/internal/environment"
+	"github.com/rodo-software/cinderline-runner/internal/localapi"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
@@ -62,123 +62,6 @@ func healthyDocker(ctx context.Context, env []string, argv ...string) (string, e
 	return (&scriptedDocker{df: dfOut(40 << 20)}).exec(ctx, env, argv...)
 }
 
-func TestPrereqEnoughDiskPasses(t *testing.T) {
-	c, _, _ := newCLI(t, "")
-	d := &scriptedDocker{df: dfOut(6 << 20)}
-	c.exec = d.exec
-	if err := c.checkDocker(context.Background(), false); err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{versionArgv, dfArgv}; strings.Join(d.calls, "|") != strings.Join(want, "|") {
-		t.Fatalf("calls = %q, want %q", d.calls, want)
-	}
-}
-
-// An engine before 26.0 cannot mount only an issue's own clone
-// (volume-subpath, CLR-207), and before the fix for CVE-2024-29018 leaks DNS
-// from the agents' internal network, so it is refused (decision
-// 2026-11-19-docker-26).
-func TestPrereqRefusesAnEngineBefore26(t *testing.T) {
-	for v, ok := range map[string]bool{
-		"20.10.24": false, "23.0.11": false, "24.0.9": false, "25.0.5": false, "25.0.99": false,
-		"26.0.0": true, "26.1": true, "27.3.1": true, "28.0.0-rc.1": true, "29.0.1+dfsg1": true, "20.10.24+dfsg1": false, "dev": false,
-	} {
-		c, _, _ := newCLI(t, "")
-		d := &scriptedDocker{version: v, df: dfOut(40 << 20)}
-		c.exec = d.exec
-		err := c.checkDocker(context.Background(), false)
-		if ok && err != nil || !ok && (err == nil || !strings.Contains(err.Error(), "26.0 or later") || len(d.calls) != 1) {
-			t.Errorf("engine %s: err = %v after %q; want ok = %v", v, err, d.calls, ok)
-		}
-	}
-}
-
-func TestPrereqDockerNotOnPath(t *testing.T) {
-	c, _, _ := newCLI(t, "")
-	d := &scriptedDocker{versionErrs: []error{errNotFound}}
-	c.exec = d.exec
-	err := c.checkDocker(context.Background(), true) // even when waiting: a missing docker never appears
-	if err == nil || !strings.Contains(err.Error(), "not on PATH") || !strings.Contains(err.Error(), "https://docs.docker.com/get-docker/") {
-		t.Fatalf("err = %v, want docker not on PATH with the install link", err)
-	}
-	if len(d.calls) != 1 {
-		t.Fatalf("calls = %q, want only docker version", d.calls)
-	}
-}
-
-func TestPrereqDaemonNotAnswering(t *testing.T) {
-	c, _, _ := newCLI(t, "")
-	d := &scriptedDocker{versionErrs: []error{errNoDaemon}}
-	c.exec = d.exec
-	err := c.checkDocker(context.Background(), false)
-	if err == nil || !strings.Contains(err.Error(), "daemon") || !strings.Contains(err.Error(), dockerHint(runtime.GOOS)) {
-		t.Fatalf("err = %v, want daemon not answering with hint %q", err, dockerHint(runtime.GOOS))
-	}
-	if len(d.calls) != 1 {
-		t.Fatalf("calls = %q, want only docker version", d.calls)
-	}
-}
-
-func TestDockerHintPerOS(t *testing.T) {
-	for goos, want := range map[string]string{"darwin": "Docker Desktop", "windows": "Docker Desktop", "linux": "systemctl"} {
-		if h := dockerHint(goos); !strings.Contains(h, want) {
-			t.Errorf("dockerHint(%q) = %q, want it to mention %q", goos, h, want)
-		}
-	}
-}
-
-func TestPrereqLowDisk(t *testing.T) {
-	c, _, _ := newCLI(t, "")
-	c.exec = (&scriptedDocker{df: dfOut(1 << 20)}).exec
-	err := c.checkDocker(context.Background(), false)
-	if err == nil || !strings.Contains(err.Error(), "1.0 GB") || !strings.Contains(err.Error(), "5 GB") {
-		t.Fatalf("err = %v, want 1.0 GB free against the 5 GB needed", err)
-	}
-	if minFree != 5<<30 {
-		t.Fatalf("minFree = %d, want 5 GiB", minFree)
-	}
-}
-
-func TestPrereqUnreadableDf(t *testing.T) {
-	c, _, _ := newCLI(t, "")
-	c.exec = (&scriptedDocker{df: "garbage\n"}).exec
-	if err := c.checkDocker(context.Background(), false); err == nil {
-		t.Fatal("want an error for unreadable df output")
-	}
-}
-
-// Decision 2026-11-08-docker-prereq: run waits for the daemon, saying so once.
-func TestPrereqRunWaitsForDaemon(t *testing.T) {
-	old := dockerRetry
-	dockerRetry = 10 * time.Millisecond
-	t.Cleanup(func() { dockerRetry = old })
-	c, _, errb := newCLI(t, "")
-	d := &scriptedDocker{versionErrs: []error{errNoDaemon, errNoDaemon}, df: dfOut(40 << 20)}
-	c.exec = d.exec
-	if err := c.checkDocker(context.Background(), true); err != nil {
-		t.Fatal(err)
-	}
-	if n := strings.Count(strings.Join(d.calls, "|"), versionArgv); n != 3 {
-		t.Fatalf("docker version called %d times, want 3", n)
-	}
-	if n := strings.Count(errb.String(), dockerHint(runtime.GOOS)); n != 1 {
-		t.Fatalf("hint printed %d times on stderr, want once: %q", n, errb.String())
-	}
-}
-
-func TestPrereqWaitStopsOnCancel(t *testing.T) {
-	old := dockerRetry
-	dockerRetry = 10 * time.Millisecond
-	t.Cleanup(func() { dockerRetry = old })
-	c, _, _ := newCLI(t, "")
-	c.exec = func(context.Context, []string, ...string) (string, error) { return "", errNoDaemon }
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	if err := c.checkDocker(ctx, true); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("err = %v, want the context's error", err)
-	}
-}
-
 func TestAddChecksDockerFirst(t *testing.T) {
 	c, out, errb := newCLI(t, "")
 	c.exec = (&scriptedDocker{versionErrs: []error{errNotFound}}).exec
@@ -196,26 +79,32 @@ func TestAddFailsOnDaemonWithoutWaiting(t *testing.T) {
 	if code := c.Run([]string{"add"}); code != 1 {
 		t.Fatalf("exit %d, want 1", code)
 	}
-	if !strings.Contains(errb.String(), dockerHint(runtime.GOOS)) {
-		t.Fatalf("stderr %q, want the daemon hint", errb.String())
+	if !strings.Contains(errb.String(), "not running: start it") {
+		t.Fatalf("stderr %q, want what to do about a Docker that is not running", errb.String())
 	}
 }
 
-func TestRunChecksDocker(t *testing.T) {
-	c, _, errb := daemonCLI(t, "")
-	c.exec = (&scriptedDocker{df: dfOut(1 << 20)}).exec
-	if code := c.Run([]string{"run"}); code != 1 {
-		t.Fatalf("exit %d, want 1", code)
+// Decision 2026-11-30-runner-starts-without-docker: run serves without a
+// docker command, its status saying Docker is not installed, and status
+// prints that sentence.
+func TestRunServesWithoutDocker(t *testing.T) {
+	c, out, errb := daemonCLI(t, "")
+	saveConfig(t, c)
+	c.exec = (&scriptedDocker{versionErrs: []error{errNotFound}}).exec
+	ran := make(chan int, 1)
+	go func() { ran <- c.Run([]string{"run"}) }()
+	sc := localapi.Client{Socket: c.Paths.Socket}
+	waitFor(t, "Docker's state", func() bool {
+		s, err := sc.Status(context.Background())
+		return err == nil && s.Docker != nil && s.Docker.State == environment.DockerNotInstalled
+	})
+	if code := c.Run([]string{"status"}); code != 0 || !strings.Contains(out.String(), "Docker is not installed, or not on PATH") {
+		t.Errorf("status: code %d, stdout %q; want the sentence for a missing Docker", code, out.String())
 	}
-	if !strings.Contains(errb.String(), "5 GB") {
-		t.Fatalf("stderr %q, want the low disk message", errb.String())
+	if code := c.Run([]string{"stop"}); code != 0 {
+		t.Fatalf("stop: code %d, stderr %q", code, errb.String())
 	}
-}
-
-func TestPrereqFullDisk(t *testing.T) {
-	c, _, _ := newCLI(t, "")
-	c.exec = (&scriptedDocker{df: dfOut(0)}).exec
-	if err := c.checkDocker(context.Background(), false); err == nil || !strings.Contains(err.Error(), "0.0 GB") {
-		t.Fatalf("err = %v, want 0.0 GB free", err)
+	if code := <-ran; code != 0 {
+		t.Fatalf("run: code %d, stderr %q", code, errb.String())
 	}
 }

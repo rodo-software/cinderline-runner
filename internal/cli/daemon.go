@@ -32,10 +32,7 @@ func (c *CLI) run(args []string) int {
 	if c.pathsErr != nil {
 		return c.fail(c.pathsErr)
 	}
-	if err := c.checkDocker(context.Background(), true); err != nil {
-		return c.fail(err)
-	}
-	o := daemon.Options{Paths: c.Paths, Version: c.Version}
+	o := daemon.Options{Paths: c.Paths, Version: c.Version, Exec: c.exec}
 	if *verbose {
 		o.Verbose = c.Stderr
 	}
@@ -65,6 +62,9 @@ func (c *CLI) status(args []string) int {
 		return c.fail(err)
 	}
 	fmt.Fprintf(c.Stdout, "%s %s is running\n", name.Name, s.Version)
+	if s.Docker != nil && s.Docker.Sentence != "" { // no project runs until Docker is fine
+		fmt.Fprintln(c.Stdout, s.Docker.Sentence)
+	}
 	if len(s.Projects) == 0 {
 		fmt.Fprintln(c.Stdout, "no projects; add one with "+name.Name+" add")
 	}
