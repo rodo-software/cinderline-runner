@@ -21,6 +21,11 @@
   const table = (head, rows) => el("div", "scroll", el("table", "rows",
     el("thead", "", el("tr", "", ...head.map((h) => { const th = el("th", "", h); th.scope = "col"; return th; }))),
     el("tbody", "", ...rows.map((r) => el("tr", "", ...r.map((c) => el("td", "", c)))))));
+  const link = (text, href) => {
+    const a = el("a", "", text);
+    a.href = href;
+    return a;
+  };
   const button = (text, cls, label, onClick) => {
     const b = el("button", cls, text);
     b.type = "button";
@@ -161,7 +166,10 @@
         secret(input, (value) => act(set, "PUT", url, { value }));
       });
       return [
-        client ? el("div", "", k.kind, el("p", "hint", "Setting it wins over an earlier login.")) : k.kind,
+        // Not set: the project's sign-in, else the runner's key, is used
+        // (decision 2026-11-30-runner-wide-credentials).
+        client ? el("div", "", k.kind, el("p", "hint", "Setting it wins over an earlier login.",
+          ...k.set ? [] : [" Without it or a login, the ", link("runner's key", "/settings.html#keys"), " is used when there is one."])) : k.kind,
         el("span", "status" + (k.set ? " ok" : ""), k.set ? "set" : "not set"),
         own ? form : "",
         own && k.set ? button("Delete", "danger", "Delete " + k.kind, (b) => confirmed("Delete the secret " + k.kind

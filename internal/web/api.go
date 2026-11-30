@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -267,6 +268,41 @@ func configRoutes(mux *http.ServeMux, h *Handlers) {
 	writeRoute(mux, "DELETE /api/providers/{name}/key", h, func(r *http.Request, _ struct{}) error {
 		return manage.DeleteKey(h.Paths, h.Secrets, config.Project{}, "provider:"+r.PathValue("name"))
 	})
+	// The runner's model keys, a client's each, for every project without
+	// its own (decision 2026-11-30-runner-wide-credentials): the zero project.
+	mux.HandleFunc("GET /api/keys", func(w http.ResponseWriter, r *http.Request) {
+		ks, err := manage.ListKeys(h.Secrets, config.Project{})
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeJSON(w, ks)
+	})
+	writeRoute(mux, "PUT /api/keys/{client}", h, func(r *http.Request, b keyBody) error {
+		c, err := runnerClient(r)
+		if err != nil {
+			return err
+		}
+		_, err = manage.SetKey(r.Context(), h.Paths, h.Secrets, h.Version, config.Project{}, c, b.Value)
+		return err
+	})
+	writeRoute(mux, "DELETE /api/keys/{client}", h, func(r *http.Request, _ struct{}) error {
+		c, err := runnerClient(r)
+		if err != nil {
+			return err
+		}
+		return manage.DeleteKey(h.Paths, h.Secrets, config.Project{}, c)
+	})
+}
+
+// runnerClient is the client r's path names; the zero project would also
+// take provider:NAME, which has its own route.
+func runnerClient(r *http.Request) (string, error) {
+	c := r.PathValue("client")
+	if _, ok := secrets.ClientKeys[c]; !ok {
+		return "", manage.Refused{Err: fmt.Errorf("unknown client %q; use claude, opencode, codex or gemini", c)}
+	}
+	return c, nil
 }
 
 // errUnchanged is a write that changed nothing: answered 204 without a

@@ -260,21 +260,52 @@ func TestProvidersPageHasItsElements(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	script, err := fs.ReadFile(static, "providers.js")
-	if err != nil {
-		t.Fatal(err)
-	}
 	if !regexp.MustCompile(`(?s)<dialog[^>]*id="add-dialog".*<form[^>]*id="add".*</dialog>`).Match(page) {
 		t.Error("the Add form is not in the dialog add-dialog")
 	}
-	ids := regexp.MustCompile(`\$\("([\w-]+)"\)`).FindAllStringSubmatch(string(script), -1)
+	hasItsElements(t, "providers.html", "providers.js")
+}
+
+// hasItsElements checks that every element script looks up by id is on page.
+func hasItsElements(t *testing.T, page, script string) {
+	t.Helper()
+	p, err := fs.ReadFile(static, page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	js, err := fs.ReadFile(static, script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := regexp.MustCompile(`\$\("([\w-]+)"\)`).FindAllStringSubmatch(string(js), -1)
 	if len(ids) == 0 {
-		t.Fatal("providers.js looks up no element")
+		t.Fatalf("%s looks up no element", script)
 	}
 	for _, id := range ids {
-		if !strings.Contains(string(page), `id="`+id[1]+`"`) {
-			t.Errorf("providers.js looks up %q, which providers.html does not have", id[1])
+		if !strings.Contains(string(p), `id="`+id[1]+`"`) {
+			t.Errorf("%s looks up %q, which %s does not have", script, id[1], page)
 		}
+	}
+}
+
+// CLR-331: every element settings.js looks up by id is on the page, among
+// them the runner's model keys in their own section, which the project
+// page links to.
+func TestSettingsPageHasItsElements(t *testing.T) {
+	hasItsElements(t, "settings.html", "settings.js")
+	page, err := fs.ReadFile(static, "settings.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := regexp.MustCompile(`(?s)data-pane="keys".*?</section>`).Find(page); !strings.Contains(string(m), `id="runner-keys"`) {
+		t.Error("the runner's keys are not in the section keys")
+	}
+	project, err := fs.ReadFile(static, "project.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(project), `"/settings.html#keys"`) {
+		t.Error("project.js does not link to the runner's keys")
 	}
 }
 
