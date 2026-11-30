@@ -1,7 +1,8 @@
 <!doctype html>
 <!-- The setup: four steps for a new user, one shown at a time (decision
-     2026-11-30-setup-wizard). setup.js walks them and fills the Docker step
-     from /api/status/stream; nothing of it is stored. -->
+     2026-11-30-setup-wizard). setup.js walks them, fills the Docker step
+     from /api/status/stream and the Models step from /api/keys and
+     /api/signins; nothing of the setup's own is stored. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -53,7 +54,12 @@
 
 <section data-step aria-labelledby="h-models" hidden>
   <h2 id="h-models" tabindex="-1">Step 2 of 4: Models</h2>
-  <p>The AI agents need a key from the company whose models they use, such as Anthropic for Claude. Add one in <a href="/settings.html#keys">Settings, under Model keys</a>.</p>
+  <p>The runner does its work with AI coding tools. Each tool needs either an API key or a sign-in with your subscription. One tool is enough to start, and you can change all of this later in <a href="/settings.html#keys">Settings, under Model keys</a>.</p>
+  <!-- setup.js fills a card per tool from /api/keys and /api/signins. -->
+  <ul class="cards" id="clients" aria-label="AI coding tools"></ul>
+  <p class="muted">These keys and sign-ins are used by every project on this runner, and what they use is billed to those accounts.</p>
+  <p class="muted">To use a model on your own computer instead, add it on the <a href="/providers.html">Providers page</a>.</p>
+  <div id="models-none" aria-live="polite"></div>
 </section>
 
 <section data-step aria-labelledby="h-project" hidden>

@@ -13,9 +13,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rodo-software/cinderline-runner/internal/client"
 	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/manage"
 	"github.com/rodo-software/cinderline-runner/internal/name"
+	"github.com/rodo-software/cinderline-runner/internal/secrets"
 )
 
 const port = 7420
@@ -525,10 +527,14 @@ func TestSetupPageHasItsSteps(t *testing.T) {
 			t.Errorf("setup.js has no sentence for Docker's state %q", s)
 		}
 	}
-	for _, s := range []string{"localStorage", "sessionStorage", "document.cookie", "send("} {
+	for _, s := range []string{"localStorage", "sessionStorage", "document.cookie"} {
 		if strings.Contains(string(js), s) {
 			t.Errorf("setup.js uses %s: the setup stores no progress", s)
 		}
+	}
+	// CLR-336: its one write is a key, the runner's real state.
+	if sends := regexp.MustCompile(`send\([^)]*`).FindAllString(string(js), -1); len(sends) != 1 || !strings.Contains(sends[0], `"PUT", "/api/keys/" + c`) {
+		t.Errorf("setup.js sends %q, want only the PUT of a runner's key", sends)
 	}
 	for _, f := range []string{"index.html", "settings.html"} {
 		b, err := fs.ReadFile(static, f)
@@ -537,6 +543,44 @@ func TestSetupPageHasItsSteps(t *testing.T) {
 		}
 		if !strings.Contains(string(b), `href="/setup.html"`) {
 			t.Errorf("%s does not link to the setup", f)
+		}
+	}
+}
+
+// CLR-336: step 2 has a card per client with a key field, the sign-in
+// command of each client that can sign in for the runner, asks the sign-ins
+// again while shown, and links to the Providers page.
+func TestSetupModelsStep(t *testing.T) {
+	js, err := fs.ReadFile(static, "setup.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for c := range secrets.ClientKeys {
+		if !regexp.MustCompile(`\["` + c + `", "[^"]+", "[^"]+\.`).Match(js) {
+			t.Errorf("setup.js has no card for %s with the key it takes", c)
+		}
+	}
+	for _, c := range client.RunnerLogins {
+		if !regexp.MustCompile(`\["` + c + `", "[^"]+", "[^"]+", "your [^"]+"\]`).Match(js) {
+			t.Errorf("setup.js does not say what signing %s in uses", c)
+		}
+		if !regexp.MustCompile(`\b` + c + `: \["`).Match(js) {
+			t.Errorf("setup.js has no sign-in steps for %s", c)
+		}
+	}
+	for _, s := range []string{`copyable(name + " login " + c)`, `getJSON("/api/signins")`, `getJSON("/api/keys")`, `setInterval(`, `/quit`} {
+		if !strings.Contains(string(js), s) {
+			t.Errorf("setup.js has no %s", s)
+		}
+	}
+	page, err := fs.ReadFile(static, "setup.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?s)aria-labelledby="h-models".*?</section>`).Find(page)
+	for _, s := range []string{`id="clients"`, `id="models-none"`, `href="/providers.html"`} {
+		if !strings.Contains(string(m), s) {
+			t.Errorf("step 2 has no %s", s)
 		}
 	}
 }

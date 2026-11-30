@@ -294,6 +294,14 @@ details.more.danger .name { color: var(--err); }
 .card button { min-height: 1.875rem; padding: 0 var(--s3); font-size: var(--t-1); }
 .card form.row input:not([role="switch"]) { min-height: 1.875rem; font-size: var(--t-1); }
 .card form.row .switch { min-height: 1.875rem; } /* level with the fields, under their labels */
+/* The setup's cards of the AI tools: a heading, not a mono name, and the
+   sign-in folded under its key. */
+.card-head h3 { margin: 0; }
+.card-head p { margin: 0; }
+.card details { margin-top: var(--s3); }
+.card summary { cursor: pointer; }
+.card ol { margin: var(--s2) 0 0; padding-left: var(--s5); }
+.card ol li + li { margin-top: var(--s1); }
 
 /* A key and value list: the label, then the value next to it. */
 
