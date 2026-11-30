@@ -98,6 +98,7 @@ func TestLog(t *testing.T) {
 		{"text", Check{Name: "codecov", Description: "d", text: "Coverage fell 3%"}, []CheckLogReply{{}}, external + "Coverage fell 3%", false},
 		{"description", Check{Name: "jenkins", Description: "Build #4 failed"}, []CheckLogReply{{Log: " \n"}}, external + "Build #4 failed", false},
 		{"nothing", Check{Name: "x"}, []CheckLogReply{{}}, external + "The forge says only that this check failed.", false},
+		{"no log, read once", Check{Name: "test", Description: "exit 1"}, []CheckLogReply{{Err: &NoLog{"no run"}}}, external + "exit 1", true}, // CLR-343
 		{"read fails twice", Check{Name: "test", Description: "exit 1"}, []CheckLogReply{{Err: errors.New("one")}, {Err: &apiError{"GitLab", "GET", "https://gitlab.com/api/v4/x", 403, "403 Forbidden"}}},
 			"Reading this check's log failed: GitLab answered 403: 403 Forbidden\n\nexit 1", true},
 	} {

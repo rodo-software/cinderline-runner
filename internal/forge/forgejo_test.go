@@ -3,6 +3,7 @@ package forge
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strconv"
 	"strings"
@@ -423,13 +424,13 @@ func TestForgejoCheckLog(t *testing.T) {
 	wantURLs(t, *reqs, "GET "+repo+"/actions/runs?head_sha=abc", "GET "+repo+"/actions/runs/41/jobs", "GET "+repo+"/actions/jobs/92/logs")
 
 	f, _, _ = recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git", reply{200, runs}, reply{200, `[{"id":91,"html_url":"https://git.rodo.nl/x/91"}]`})
-	if log, err := f.CheckLog(context.Background(), check); log != "" || err != nil {
+	if log, err := f.CheckLog(context.Background(), check); log != "" || noLog(err) != "run https://git.rodo.nl/willem/cinderline/actions/runs/7 has 1 jobs, none at "+check.URL {
 		t.Errorf("CheckLog of a job the run does not have = %q, %v", log, err)
 	}
 
 	other := Check{Name: "woodpecker", URL: "https://ci.example.com/repos/1/pipeline/5", head: "abc"}
 	f, reqs, _ = recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git", reply{200, runs})
-	if log, err := f.CheckLog(context.Background(), other); log != "" || err != nil || len(*reqs) != 1 {
+	if log, err := f.CheckLog(context.Background(), other); log != "" || noLog(err) != "none of the 2 runs of head abc (the first at https://git.rodo.nl/willem/cinderline/actions/runs/6) has a page that the status's link "+other.URL+" starts with, followed by /jobs/<n>" || len(*reqs) != 1 {
 		t.Errorf("CheckLog of another CI's status = %q, %v after %d requests", log, err, len(*reqs))
 	}
 
@@ -438,10 +439,50 @@ func TestForgejoCheckLog(t *testing.T) {
 		t.Errorf("CheckLog on Forgejo 15 = %v, want the 404", err)
 	}
 
+	f, _, _ = recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git", reply{200, runs}, reply{200, `[{"id":91},{"id":92}]`}, reply{200, " \n"})
+	if log, err := f.CheckLog(context.Background(), check); log != "" || noLog(err) != "job 92 of run https://git.rodo.nl/willem/cinderline/actions/runs/7 has an empty log" {
+		t.Errorf("CheckLog of an empty log = %q, %v", log, err)
+	}
+
 	f, reqs, _ = recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git")
-	if log, err := f.CheckLog(context.Background(), Check{Name: "lint", head: "abc"}); log != "" || err != nil || len(*reqs) != 0 {
+	if log, err := f.CheckLog(context.Background(), Check{Name: "lint", head: "abc"}); log != "" || noLog(err) != "the status links no page" || len(*reqs) != 0 {
 		t.Errorf("CheckLog of a status without a URL = %q, %v after %d requests", log, err, len(*reqs))
 	}
+}
+
+// CLR-343: Forgejo 15.0.11 on git.rodo.nl links a status to its job by a
+// path without the host. The status is its real answer for pull request
+// #410, trimmed to the fields read; the runs and jobs are not (that
+// Forgejo has no jobs API), so they are in codeberg.org's shapes.
+func TestForgejoCheckLogOfRelativeLink(t *testing.T) {
+	const repo = "https://git.rodo.nl/api/v1/repos/willem/cinderline"
+	const sha = "6b212d45b1939876c8db4cb1728be4db4a7c7a0c"
+	f, reqs, _ := recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git",
+		reply{200, `[{"head":{"label":"cinderline/CL-507","ref":"cinderline/CL-507","sha":"` + sha + `"},"state":"open"}]`},
+		reply{200, `{"state":"failure","sha":"` + sha + `","total_count":3,"statuses":[` +
+			`{"id":6,"status":"success","target_url":"/willem/cinderline/actions/runs/919/jobs/1","description":"Has been skipped","context":"ci / deploy (pull_request)"},` +
+			`{"id":7,"status":"failure","target_url":"/willem/cinderline/actions/runs/919/jobs/0","description":"Failing after 1m55s","context":"ci / test (pull_request)"},` +
+			`{"id":10,"status":"success","target_url":"/willem/cinderline/actions/runs/919/jobs/2","description":"Successful in 2s","context":"ci / notify (pull_request)"}]}`},
+		reply{200, `{"workflow_runs":[{"id":1201,"index_in_repo":919,"html_url":"https://git.rodo.nl/willem/cinderline/actions/runs/919"}],"total_count":1}`},
+		reply{200, `[{"id":3301,"html_url":"https://git.rodo.nl/willem/cinderline/actions/runs/919/jobs/0"},{"id":3302,"html_url":"https://git.rodo.nl/willem/cinderline/actions/runs/919/jobs/1"}]`},
+		reply{200, "FAILED  ExampleTest"})
+	s, err := f.MergeState(context.Background(), "cinderline/CL-507")
+	if err != nil || len(s.Failed) != 1 || s.Failed[0].URL != "/willem/cinderline/actions/runs/919/jobs/0" {
+		t.Fatalf("MergeState = %+v, %v", s, err)
+	}
+	if log, err := f.CheckLog(context.Background(), s.Failed[0]); log != "FAILED  ExampleTest" || err != nil {
+		t.Errorf("CheckLog = %q, %v", log, err)
+	}
+	wantURLs(t, (*reqs)[2:], "GET "+repo+"/actions/runs?head_sha="+sha, "GET "+repo+"/actions/runs/1201/jobs", "GET "+repo+"/actions/jobs/3301/logs")
+}
+
+// noLog is the why of err when it is a *NoLog, else err's text.
+func noLog(err error) string {
+	var none *NoLog
+	if errors.As(err, &none) {
+		return none.Why
+	}
+	return fmt.Sprint(err)
 }
 
 // CLR-244: a combined failure without a failed status is one check that
@@ -461,7 +502,7 @@ func TestForgejoFailedWithoutStatusesAndExternalCI(t *testing.T) {
 	woodpecker := Check{Name: "ci/woodpecker/pr/test", Description: "Pipeline failed at step test", URL: "https://ci.example.com/repos/1/pipeline/5", head: "abc"}
 	f, _, _ = recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git", reply{200, `{"workflow_runs":[]}`})
 	log, err := Log(context.Background(), f, woodpecker)
-	if err != nil || !strings.Contains(log, "with the CI that reported it") || !strings.HasSuffix(log, "Pipeline failed at step test") {
+	if !strings.HasPrefix(noLog(err), "none of the 0 runs") || !strings.Contains(log, "with the CI that reported it") || !strings.HasSuffix(log, "Pipeline failed at step test") {
 		t.Errorf("Log = %q, %v", log, err)
 	}
 }

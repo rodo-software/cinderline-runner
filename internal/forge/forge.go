@@ -37,8 +37,8 @@ type Forge interface {
 	// no pull request numbers (0091).
 	MergeState(ctx context.Context, branch string) (PullState, error)
 	// CheckLog is the end of the log of a check MergeState named, at most
-	// logBytes; "" and no error when the forge has no log of it the runner
-	// can read. The runner reads it through Log.
+	// logBytes; "" and no error, or a *NoLog saying why, when the forge has
+	// no log of it the runner can read. The runner reads it through Log.
 	CheckLog(ctx context.Context, c Check) (string, error)
 }
 
@@ -95,23 +95,32 @@ type Check struct {
 // is the end of the check's CI log, read a second time when the first read
 // fails; without one, the forge's own words on the failure (its text, else
 // Description), after a line saying why there is no log. err is the read's
-// failure, for the runner's own log. URLs are left in: the app client
-// strips them from every text of a check.
+// failure, or the *NoLog saying why the forge has none, for the runner's
+// own log. URLs are left in: the app client strips them from every text of
+// a check.
 func Log(ctx context.Context, f Forge, c Check) (string, error) {
+	var none *NoLog
 	log, err := f.CheckLog(ctx, c)
-	if err != nil && ctx.Err() == nil {
+	if err != nil && !errors.As(err, &none) && ctx.Err() == nil {
 		log, err = f.CheckLog(ctx, c)
 	}
 	if err == nil && strings.TrimSpace(log) != "" {
 		return log, nil
 	}
 	why := "No log of this check can be read through the forge's API; its full log, if any, is with the CI that reported it."
-	if err != nil {
+	if err != nil && !errors.As(err, &none) {
 		why = "Reading this check's log failed: " + shortError(err)
 	}
 	text := cmp.Or(strings.TrimSpace(c.text), strings.TrimSpace(c.Description), "The forge says only that this check failed.")
 	return why + "\n\n" + text, err
 }
+
+// NoLog is CheckLog's answer when the forge answered but has no log of the
+// check, with why, so that a miss can be told from the runner's log
+// (CLR-343). Log sends it as no log, not as a failed read.
+type NoLog struct{ Why string }
+
+func (e *NoLog) Error() string { return "the forge has no log of this check: " + e.Why }
 
 // shortError is err without the request's URL when it is a forge's answer.
 func shortError(err error) string {

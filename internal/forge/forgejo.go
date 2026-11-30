@@ -186,13 +186,15 @@ type forgejoJob struct {
 // n-th. Another CI's status links no run. An instance without the Actions
 // API answers 404, as Forgejo 15.0.11 does for the jobs.
 //
-// Checked against the API description of codeberg.org (Forgejo 17.0.0
-// development build) and of a Forgejo 15.0.11 on 2026-11-19, not a run:
-// whether a job's html_url is the status's target URL is not known, so the
-// n-th job is the fallback.
+// A real Forgejo 15.0.11 links a status to a path without its host,
+// /<owner>/<repo>/actions/runs/919/jobs/0 (CLR-343), so both the link and
+// a run's page are taken on the repository's host. The rest was checked
+// against the API description of codeberg.org (Forgejo 17.0.0 development
+// build) on 2026-11-19, not a run: whether a job's html_url is the status's
+// target URL is not known, so the n-th job is the fallback.
 func (f *Forgejo) CheckLog(ctx context.Context, c Check) (string, error) {
 	if c.head == "" || c.URL == "" {
-		return "", nil
+		return "", &NoLog{"the status links no page"}
 	}
 	var runs struct {
 		Runs []struct {
@@ -203,9 +205,9 @@ func (f *Forgejo) CheckLog(ctx context.Context, c Check) (string, error) {
 	if err := f.do(ctx, http.MethodGet, f.repo+"/actions/runs?head_sha="+url.QueryEscape(c.head), nil, &runs); err != nil {
 		return "", err
 	}
-	target := strings.TrimSuffix(c.URL, "/")
+	target := f.page(c.URL)
 	for _, run := range runs.Runs {
-		n, ok := strings.CutPrefix(target, strings.TrimSuffix(run.HTMLURL, "/")+"/jobs/")
+		n, ok := strings.CutPrefix(target, f.page(run.HTMLURL)+"/jobs/")
 		index, err := strconv.Atoi(n)
 		if run.HTMLURL == "" || !ok || err != nil || index < 0 {
 			continue
@@ -214,16 +216,35 @@ func (f *Forgejo) CheckLog(ctx context.Context, c Check) (string, error) {
 		if err := f.do(ctx, http.MethodGet, f.repo+"/actions/runs/"+strconv.FormatInt(run.ID, 10)+"/jobs", nil, &jobs); err != nil {
 			return "", err
 		}
-		i := slices.IndexFunc(jobs, func(j forgejoJob) bool { return strings.TrimSuffix(j.HTMLURL, "/") == target })
+		i := slices.IndexFunc(jobs, func(j forgejoJob) bool { return f.page(j.HTMLURL) == target })
 		if i < 0 && index < len(jobs) {
 			i = index
 		}
 		if i < 0 {
-			return "", nil
+			return "", &NoLog{fmt.Sprintf("run %s has %d jobs, none at %s", run.HTMLURL, len(jobs), target)}
 		}
-		return logTail(ctx, f.HTTP, "Forgejo", f.repo+"/actions/jobs/"+strconv.FormatInt(jobs[i].ID, 10)+"/logs", f.auth())
+		log, err := logTail(ctx, f.HTTP, "Forgejo", f.repo+"/actions/jobs/"+strconv.FormatInt(jobs[i].ID, 10)+"/logs", f.auth())
+		if err == nil && strings.TrimSpace(log) == "" {
+			return "", &NoLog{fmt.Sprintf("job %d of run %s has an empty log", jobs[i].ID, run.HTMLURL)}
+		}
+		return log, err
 	}
-	return "", nil
+	first := ""
+	if len(runs.Runs) > 0 {
+		first = " (the first at " + runs.Runs[0].HTMLURL + ")"
+	}
+	return "", &NoLog{fmt.Sprintf("none of the %d runs of head %s%s has a page that the status's link %s starts with, followed by /jobs/<n>", len(runs.Runs), c.head, first, c.URL)}
+}
+
+// page is the web page u names, a full URL or a path on the repository's
+// host, without a trailing slash; u itself when it is no URL.
+func (f *Forgejo) page(u string) string {
+	base, _ := url.Parse(f.repo) // NewForgejo built it
+	ref, err := url.Parse(u)
+	if err != nil {
+		return u
+	}
+	return strings.TrimSuffix(base.ResolveReference(ref).String(), "/")
 }
 
 // forgejoPageSize is the page size used when listing pull requests, and
