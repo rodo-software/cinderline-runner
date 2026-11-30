@@ -54,6 +54,47 @@ func TestWebOnServesThePage(t *testing.T) {
 	}
 }
 
+// CLR-340: a new install starts before any config.json exists, its folder
+// too, and serves its page on the default port with no project.
+func TestStartsWithoutConfig(t *testing.T) {
+	keyring.MockInit()
+	p := paths(t)
+	if err := os.RemoveAll(p.Dir); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := start(t, p)
+	if m := status(t, c); len(m) != 0 {
+		t.Errorf("status = %+v, want no projects", m)
+	}
+	var raw string
+	waitFor(t, "the page to be served or refused", func() bool {
+		b, _ := os.ReadFile(p.Log)
+		raw = string(b)
+		return strings.Contains(raw, `"msg":"web page served"`) || strings.Contains(raw, `"msg":"web page not served"`)
+	})
+	if !strings.Contains(raw, `"msg":"web page served","url":"http://127.0.0.1:`+strconv.Itoa(config.DefaultWebPort)+`/"`) {
+		// Another runner on this machine may hold the port; its page would answer too.
+		t.Skipf("the default port is taken on this machine:\n%s", raw)
+	}
+	if !serves(config.DefaultWebPort) {
+		t.Error("the page does not answer on the default port")
+	}
+}
+
+// CLR-340: a reload while config.json is still missing keeps the runner
+// going with no project.
+func TestReloadWithoutConfig(t *testing.T) {
+	keyring.MockInit()
+	p := paths(t)
+	c, _ := start(t, p)
+	if err := c.Reload(ctxT(t)); err != nil {
+		t.Fatalf("reload without config.json: %v", err)
+	}
+	if m := status(t, c); len(m) != 0 {
+		t.Errorf("status = %+v, want no projects", m)
+	}
+}
+
 func TestWebOffDoesNotListen(t *testing.T) {
 	keyring.MockInit()
 	p, port := paths(t), freePort(t)

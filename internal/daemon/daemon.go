@@ -200,7 +200,9 @@ func Run(ctx context.Context, o Options) error {
 	go srv.Serve(ln)
 	defer srv.Close() // closes the listener, which removes the socket file
 
-	cfg, err := config.Load(o.Paths.File)
+	// A missing config.json is an empty config: a new install serves its page
+	// before any project exists (CLR-340).
+	cfg, err := manage.Load(o.Paths)
 	if err != nil {
 		log.Error("config failed to load", "err", err)
 		return err
@@ -264,7 +266,7 @@ func Run(ctx context.Context, o Options) error {
 				continue
 			}
 			log.Info("reloading")
-			next, err := config.Load(o.Paths.File)
+			next, err := manage.Load(o.Paths)
 			if err != nil {
 				log.Error("config failed to reload, keeping the old one", "err", err)
 				reply <- err
