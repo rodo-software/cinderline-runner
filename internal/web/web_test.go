@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,8 +14,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rodo-software/cinderline-runner/internal/client"
+	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/manage"
 	"github.com/rodo-software/cinderline-runner/internal/name"
+	"github.com/rodo-software/cinderline-runner/internal/secrets"
 )
 
 const port = 7420
@@ -260,21 +264,52 @@ func TestProvidersPageHasItsElements(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	script, err := fs.ReadFile(static, "providers.js")
-	if err != nil {
-		t.Fatal(err)
-	}
 	if !regexp.MustCompile(`(?s)<dialog[^>]*id="add-dialog".*<form[^>]*id="add".*</dialog>`).Match(page) {
 		t.Error("the Add form is not in the dialog add-dialog")
 	}
-	ids := regexp.MustCompile(`\$\("([\w-]+)"\)`).FindAllStringSubmatch(string(script), -1)
+	hasItsElements(t, "providers.html", "providers.js")
+}
+
+// hasItsElements checks that every element script looks up by id is on page.
+func hasItsElements(t *testing.T, page, script string) {
+	t.Helper()
+	p, err := fs.ReadFile(static, page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	js, err := fs.ReadFile(static, script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := regexp.MustCompile(`\$\("([\w-]+)"\)`).FindAllStringSubmatch(string(js), -1)
 	if len(ids) == 0 {
-		t.Fatal("providers.js looks up no element")
+		t.Fatalf("%s looks up no element", script)
 	}
 	for _, id := range ids {
-		if !strings.Contains(string(page), `id="`+id[1]+`"`) {
-			t.Errorf("providers.js looks up %q, which providers.html does not have", id[1])
+		if !strings.Contains(string(p), `id="`+id[1]+`"`) {
+			t.Errorf("%s looks up %q, which %s does not have", script, id[1], page)
 		}
+	}
+}
+
+// CLR-331: every element settings.js looks up by id is on the page, among
+// them the runner's model keys in their own section, which the project
+// page links to.
+func TestSettingsPageHasItsElements(t *testing.T) {
+	hasItsElements(t, "settings.html", "settings.js")
+	page, err := fs.ReadFile(static, "settings.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := regexp.MustCompile(`(?s)data-pane="keys".*?</section>`).Find(page); !strings.Contains(string(m), `id="runner-keys"`) {
+		t.Error("the runner's keys are not in the section keys")
+	}
+	project, err := fs.ReadFile(static, "project.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(project), `"/settings.html#keys"`) {
+		t.Error("project.js does not link to the runner's keys")
 	}
 }
 
@@ -439,5 +474,198 @@ func TestHeaders(t *testing.T) {
 		if got := w.Header().Get("Cache-Control") == "no-store"; got != c.noStore {
 			t.Errorf("GET %s: Cache-Control %q, want no-store %v", c.path, w.Header().Get("Cache-Control"), c.noStore)
 		}
+	}
+}
+
+// CLR-332: the setup page, its four steps, and the links to it.
+func TestHandlerServesTheSetupPage(t *testing.T) {
+	dir := t.TempDir()
+	tok := token(t, dir)
+	for path, want := range map[string]string{
+		"/setup.html": "text/html; charset=utf-8",
+		"/setup.js":   "text/javascript; charset=utf-8",
+	} {
+		w := do(t, dir, "GET", path, tok, nil)
+		if w.Code != http.StatusOK || w.Header().Get("Content-Type") != want {
+			t.Errorf("GET %s = %d, %q, want 200 %q", path, w.Code, w.Header().Get("Content-Type"), want)
+		}
+	}
+	if w := do(t, dir, "GET", "/setup.html", tok, nil); !strings.Contains(w.Body.String(), `src="setup.js"`) {
+		t.Error("GET /setup.html does not load setup.js")
+	}
+}
+
+// CLR-332: the setup has one section and one mark per step, in order, and a
+// heading setup.js can focus; it shows Docker's every state, and keeps no
+// progress of its own: no storage and no write to the daemon.
+func TestSetupPageHasItsSteps(t *testing.T) {
+	hasItsElements(t, "setup.html", "setup.js")
+	b, err := fs.ReadFile(static, "setup.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(b)
+	names := []string{"Docker", "Models", "Project", "Done"}
+	marks := regexp.MustCompile(`(?s)<ol class="wizard"[^>]*>(.*?)</ol>`).FindStringSubmatch(page)
+	if marks == nil {
+		t.Fatal("no list of steps")
+	}
+	heads := regexp.MustCompile(`(?s)<section data-step[^>]*>\s*<h2 id="[\w-]+" tabindex="-1">([^<]*)</h2>`).FindAllStringSubmatch(page, -1)
+	if len(heads) != len(names) || strings.Count(marks[1], "<li>") != len(names) {
+		t.Fatalf("%d steps with a focusable heading, %d marks, want %d of each", len(heads), strings.Count(marks[1], "<li>"), len(names))
+	}
+	for i, n := range names {
+		if !strings.Contains(marks[1], "<li>"+n+"</li>") || !strings.HasSuffix(heads[i][1], ": "+n) {
+			t.Errorf("step %d is %q, marked in %q, want %s", i+1, heads[i][1], marks[1], n)
+		}
+	}
+	js, err := fs.ReadFile(static, "setup.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{environment.DockerFine, environment.DockerNotInstalled, environment.DockerNotRunning, environment.DockerTooOld, environment.DockerLowDisk, environment.DockerUnchecked, "checking"} {
+		if !regexp.MustCompile(`\b` + s + `: \["`).Match(js) {
+			t.Errorf("setup.js has no sentence for Docker's state %q", s)
+		}
+	}
+	for _, s := range []string{"localStorage", "sessionStorage", "document.cookie"} {
+		if strings.Contains(string(js), s) {
+			t.Errorf("setup.js uses %s: the setup stores no progress", s)
+		}
+	}
+	// CLR-336, CLR-337: its writes are a key and a project, the runner's real state.
+	if sends := regexp.MustCompile(`send\([^)]*`).FindAllString(string(js), -1); len(sends) != 1 || !strings.Contains(sends[0], `"PUT", "/api/keys/" + c`) {
+		t.Errorf("setup.js sends %q, want only the PUT of a runner's key, and addProject", sends)
+	}
+	for _, f := range []string{"index.html", "settings.html"} {
+		b, err := fs.ReadFile(static, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), `href="/setup.html"`) {
+			t.Errorf("%s does not link to the setup", f)
+		}
+	}
+}
+
+// CLR-336: step 2 has a card per client with a key field, the sign-in
+// command of each client that can sign in for the runner, asks the sign-ins
+// again while shown, and links to the Providers page.
+func TestSetupModelsStep(t *testing.T) {
+	js, err := fs.ReadFile(static, "setup.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for c := range secrets.ClientKeys {
+		if !regexp.MustCompile(`\["` + c + `", "[^"]+", "[^"]+\.`).Match(js) {
+			t.Errorf("setup.js has no card for %s with the key it takes", c)
+		}
+	}
+	for _, c := range client.RunnerLogins {
+		if !regexp.MustCompile(`\["` + c + `", "[^"]+", "[^"]+", "your [^"]+"\]`).Match(js) {
+			t.Errorf("setup.js does not say what signing %s in uses", c)
+		}
+		if !regexp.MustCompile(`\b` + c + `: \["`).Match(js) {
+			t.Errorf("setup.js has no sign-in steps for %s", c)
+		}
+	}
+	for _, s := range []string{`copyable(name + " login " + c)`, `getJSON("/api/signins")`, `getJSON("/api/keys")`, `setInterval(`, `/quit`} {
+		if !strings.Contains(string(js), s) {
+			t.Errorf("setup.js has no %s", s)
+		}
+	}
+	page, err := fs.ReadFile(static, "setup.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?s)aria-labelledby="h-models".*?</section>`).Find(page)
+	for _, s := range []string{`id="clients"`, `id="models-none"`, `href="/providers.html"`} {
+		if !strings.Contains(string(m), s) {
+			t.Errorf("step 2 has no %s", s)
+		}
+	}
+}
+
+// CLR-337: step 3 has the fields of Projects' Add project, sent by the one
+// addProject both pages call, with secret tokens that a submit before the
+// scripts ran never puts in a URL, and "I'll do this later" to the Projects
+// page; Done draws the real state into its lists and links to the Overview.
+// The README sections both steps link to exist.
+func TestSetupProjectAndDoneSteps(t *testing.T) {
+	section := func(page, re string) string {
+		t.Helper()
+		b, err := fs.ReadFile(static, page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := regexp.MustCompile(`(?s)` + re).Find(b)
+		if m == nil {
+			t.Fatalf("%s has no %s", page, re)
+		}
+		return string(m)
+	}
+	field := regexp.MustCompile(`<input type="(\w+)" name="(\w+)"`)
+	fields := func(form string) map[string]string {
+		got := map[string]string{}
+		for _, m := range field.FindAllStringSubmatch(form, -1) {
+			got[m[2]] = m[1]
+		}
+		return got
+	}
+	add := section("project-add.html", `<form [^>]*id="add".*?</form>`)
+	step := section("setup.html", `aria-labelledby="h-project".*?</section>`)
+	form := regexp.MustCompile(`(?s)<form [^>]*id="add".*?</form>`).FindString(step)
+	want := map[string]string{"url": "text", "runner_token": "password", "repository": "text", "git_token": "password"}
+	for what, got := range map[string]map[string]string{"Add project": fields(add), "step 3": fields(form)} {
+		if !maps.Equal(got, want) {
+			t.Errorf("%s has the fields %v, want %v", what, got, want)
+		}
+	}
+	for _, s := range []string{`method="post"`, `href="/projects.html">I'll do this later</a>`, `#the-git-token"`} {
+		if !strings.Contains(form, s) {
+			t.Errorf("step 3's form has no %s", s)
+		}
+	}
+	for _, s := range []string{`id="project-has"`, `href="/project-add.html"`} {
+		if !strings.Contains(step, s) {
+			t.Errorf("step 3 has no %s", s)
+		}
+	}
+	done := section("setup.html", `aria-labelledby="h-done".*?</section>`)
+	for _, s := range []string{`id="ci-reminder"`, `#ci-secrets"`, `id="done-set"`, `id="done-missing"`, `To do`, `href="/"`} {
+		if !strings.Contains(done, s) {
+			t.Errorf("Done has no %s", s)
+		}
+	}
+	for _, f := range []string{"setup.js", "project-add.js"} {
+		if js, err := fs.ReadFile(static, f); err != nil || !strings.Contains(string(js), "addProject(e.submitter)") {
+			t.Errorf("%s does not add with addProject: %v", f, err)
+		}
+	}
+	js, err := fs.ReadFile(static, "app.js")
+	if err != nil || !strings.Contains(string(js), `send(button, "POST", "/api/projects", {`) {
+		t.Errorf("app.js's addProject does not send to POST /api/projects: %v", err)
+	}
+	readme, err := os.ReadFile("../../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range []string{"### The git token", "## CI secrets"} {
+		if !regexp.MustCompile(`(?m)^` + h + `$`).Match(readme) {
+			t.Errorf("README.md has no heading %q, which the setup links to", h)
+		}
+	}
+}
+
+// CLR-332: the welcome is on the Overview, and overview.js shows it only
+// while there is no project.
+func TestOverviewHasTheWelcome(t *testing.T) {
+	hasItsElements(t, "index.html", "overview.js")
+	js, err := fs.ReadFile(static, "overview.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(js), `$("welcome").hidden = !!projects.length;`) {
+		t.Error("overview.js does not show the welcome only while there is no project")
 	}
 }

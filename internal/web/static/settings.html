@@ -34,6 +34,7 @@
 <header class="page-head">
   <h1>Settings</h1>
   <p class="lead">What holds for all projects of this runner.</p>
+  <p class="page-links"><a href="/setup.html">Open the setup</a>, the steps for a new runner.</p>
 </header>
 
 <!-- The sections, in a narrow column at the left, with the one chosen at the
@@ -45,6 +46,7 @@
     <li><a href="#access">Hosts and skills</a></li>
     <li><a href="#runs">Runs</a></li>
     <li><a href="#runner">Runner</a></li>
+    <li><a href="#keys">Model keys</a></li>
     <li><a href="#web">Web page</a></li>
     <li><a href="#advanced">Advanced</a></li>
   </ul>
@@ -127,6 +129,16 @@
   <form class="row">
     <button type="button" id="rotate-ca">Replace the CA</button>
   </form>
+</section>
+
+<section data-pane="keys" aria-labelledby="h-keys">
+  <h2 id="h-keys" tabindex="-1">Model keys</h2>
+  <p class="muted">Every project on this runner without a key or sign-in of its own for a client uses the runner's key below, and its runs bill that account. A project sets its own on its page.</p>
+  <div id="runner-keys"></div>
+  <p class="hint">A value is never shown, only whether it is set. Prefer a spend-limited API key to a subscription.</p>
+  <h3>Sign-ins</h3>
+  <p class="muted">Instead of a key, the runner can be signed in to a subscription, in a terminal. Every project without a key or sign-in of its own then uses it, and bills that account, unless the runner has a key above for that client, which wins.</p>
+  <div id="runner-signins"></div>
 </section>
 
 <section data-pane="web" aria-labelledby="h-web">

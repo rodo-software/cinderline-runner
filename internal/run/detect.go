@@ -29,7 +29,9 @@ func allMissingBinary() []cinderline.ReportClient {
 }
 
 // detectClients is each client's state and whether OpenCode can use
-// OpenRouter: its key is set and not known to be invalid. OpenCode is ready
+// OpenRouter: its key, the project's or the runner's (modelCredential), is
+// set and not known to be invalid. A client is checked with the credential
+// its turns get from modelCredential. OpenCode is ready
 // when its binary is there and OpenRouter or one of the runner's providers
 // (providers says it has one) is usable; the app checks each agent's provider by name (decision
 // 2026-11-17-local-model-providers). Configured providers are not checked.
@@ -41,12 +43,14 @@ func detectClients(ctx context.Context, exec workspace.Exec, cfg config.Project,
 			res = append(res, cinderline.ReportClient{Name: name, State: "missing_binary"})
 			continue
 		}
-		kind, okk := keys[name]
-		if !okk {
+		if _, ok := keys[name]; !ok {
 			continue
 		}
-		cred, _, err := sec.Get(cfg, kind)
-		if err == nil {
+		cred, runnerLogin, err := modelCredential(ctx, exec, sec, cfg, name)
+		if err != nil {
+			log.Warn("model credential not read", "client", name, "err", err)
+		}
+		if cred != "" {
 			state := checkKey(ctx, exec, mount, image, name, cred, cfg, log)
 			if name == "opencode" {
 				openRouter = state == "ready"
@@ -59,7 +63,10 @@ func detectClients(ctx context.Context, exec workspace.Exec, cfg config.Project,
 		}
 		// By ID, as every run and login names the volume; by key, a project
 		// outside the default workspace never found its login (CLR-199).
-		login, _ := client.LoginExists(ctx, exec, cfg.ID(), name)
+		login := runnerLogin
+		if !login {
+			login, _ = client.LoginExists(ctx, exec, cfg.ID(), name)
+		}
 		if name == "opencode" && providers || login {
 			res = append(res, cinderline.ReportClient{Name: name, State: "ready", Version: v})
 			continue

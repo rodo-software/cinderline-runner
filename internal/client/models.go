@@ -73,7 +73,7 @@ func (c *CLI) Models(ctx context.Context, image string) ([]string, error) {
 			ids = defaultFirst(ids[:min(1, len(ids))], api)
 		}
 	case "codex":
-		argv := []string{tools.Path + "/bin/node", "-e", askScript, "sh", "-c", codexShell, tools.Path + "/bin/codex"}
+		argv := []string{tools.Path + "/bin/node", "-e", askScript, "sh", "-c", codexShell(c.RunnerLogin), tools.Path + "/bin/codex"}
 		if c.BaseURL != "" {
 			argv = append(argv, "-c", "openai_base_url="+strconv.Quote(c.BaseURL))
 		}
@@ -83,7 +83,7 @@ func (c *CLI) Models(ctx context.Context, image string) ([]string, error) {
 		}
 	case "gemini":
 		var out string
-		argv := []string{"sh", "-c", geminiShell(`"$` + geminiSettingsVar + `"`), tools.Path + "/bin/node", tools.Path + "/gemini/bundle/gemini.js", "models", "list", "--output-format", "json"}
+		argv := []string{"sh", "-c", geminiShell(`"$`+geminiSettingsVar+`"`, c.RunnerLogin), tools.Path + "/bin/node", tools.Path + "/gemini/bundle/gemini.js", "models", "list", "--output-format", "json"}
 		if out, err = c.list(ctx, image, argv, ""); err == nil {
 			ids, err = parseGeminiModels(out)
 		}
@@ -118,7 +118,7 @@ func (c *CLI) list(ctx context.Context, image string, argv []string, req string)
 	if req != "" {
 		env = append(env, "REQ="+req)
 	}
-	docker := []string{"docker", "run", "--rm", "--user", workspace.AgentUser, "-v", StateVolume(c.Project, c.Name) + ":" + StatePath}
+	docker := slices.Concat([]string{"docker", "run", "--rm", "--user", workspace.AgentUser}, stateMounts(c.Project, c.Name, c.RunnerLogin))
 	docker = append(docker, mount.Args...)
 	for _, kv := range env {
 		name, _, _ := strings.Cut(kv, "=")

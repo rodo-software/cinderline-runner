@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/zalando/go-keyring"
 
+	"github.com/rodo-software/cinderline-runner/internal/client"
 	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/name"
 	"github.com/rodo-software/cinderline-runner/internal/run"
@@ -447,6 +449,10 @@ func TestRemove(t *testing.T) {
 	// Its volumes hold the clones and the clients' sign-ins (decision 2026-11-11-audit-fixes).
 	if want := []string{"docker", "volume", "rm", "--force", "cinderline-API-repo", "cinderline-API-state-claude"}; len(d.calls) != 4 || !reflect.DeepEqual(d.calls[3], want) {
 		t.Errorf("docker calls %q, want three lists and %q", d.calls, want)
+	}
+	// The runner's sign-in has no project label: remove never names it.
+	if strings.Contains(fmt.Sprint(d.calls), client.LoginVolume("", "")) {
+		t.Errorf("docker calls %q touch the runner's sign-in", d.calls)
 	}
 	if _, err := os.Stat(notes); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("paused notes: %v, want removed", err)

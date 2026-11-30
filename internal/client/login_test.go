@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -48,8 +49,36 @@ func TestLoginArgvCodex(t *testing.T) {
 	}
 	want := append(loginPrefix("WEB", "codex"),
 		"-e", "CODEX_HOME="+StatePath+"/codex",
-		"img:1", "sh", "-c", `mkdir -p "$CODEX_HOME" && export PATH="/opt/cinderline/rg:$PATH" && exec "$0" "$@"`,
+		"img:1", "sh", "-c", codexLoginWant,
 		tools.Path+"/bin/codex", "login", "--device-auth")
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("argv\n got %q\nwant %q", got, want)
+	}
+}
+
+// codexLoginWant removes a link to the runner's sign-in before codex login,
+// which would follow it out of the volume (decision
+// 2026-11-30-runner-wide-credentials).
+const codexLoginWant = `mkdir -p "$CODEX_HOME" && { [ ! -L "$CODEX_HOME/auth.json" ] || rm "$CODEX_HOME/auth.json"; } && export PATH="/opt/cinderline/rg:$PATH" && exec "$0" "$@"`
+
+// Decision 2026-11-30-runner-wide-credentials: codex login without a project
+// signs in on the runner's sign-in volume and mounts nothing else, so a
+// project's own login (TestLoginArgvCodex) never reaches the runner's.
+func TestLoginArgvCodexRunner(t *testing.T) {
+	got, err := LoginArgv("codex", "", "img:1", loginMount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"docker", "run", "--rm", "--interactive", "--tty",
+		"--user", workspace.AgentUser,
+		"-v", "cinderline-signin-codex:" + StatePath,
+		"-v", "tools:" + tools.Path + ":ro",
+		"-e", "DISABLE_AUTOUPDATER=1",
+		"-e", "CODEX_HOME=" + StatePath + "/codex",
+		"img:1", "sh", "-c", codexLoginWant,
+		tools.Path + "/bin/codex", "login", "--device-auth",
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("argv\n got %q\nwant %q", got, want)
 	}
@@ -115,6 +144,31 @@ func TestLoginArgvGemini(t *testing.T) {
 	}
 }
 
+// Decision 2026-11-30-runner-wide-credentials: login gemini without a
+// project runs the same sign-in on the runner's sign-in volume and mounts
+// nothing else, so a project's own login (TestLoginArgvGemini) never reaches
+// the runner's.
+func TestLoginArgvGeminiRunner(t *testing.T) {
+	got, err := LoginArgv("gemini", "", "img:1", loginMount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"docker", "run", "--rm", "--interactive", "--tty",
+		"--user", workspace.AgentUser,
+		"-v", "cinderline-signin-gemini:" + StatePath,
+		"-v", "tools:" + tools.Path + ":ro",
+		"-e", "DISABLE_AUTOUPDATER=1",
+		"-e", "GEMINI_CLI_HOME=" + StatePath + "/gemini",
+		"img:1", "sh", "-c",
+		`mkdir -p "$GEMINI_CLI_HOME/.gemini" && printf '%s' '{"security":{"auth":{"selectedType":"oauth-personal"}}}' > "$GEMINI_CLI_HOME/.gemini/settings.json" && exec "$0" "$@"`,
+		tools.Path + "/bin/node", tools.Path + "/gemini/bundle/gemini.js",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("argv\n got %q\nwant %q", got, want)
+	}
+}
+
 // Without a keychain key a Gemini run sets no key and selects the Google
 // login stored on the state volume; the rest of the settings stay as with a key.
 func TestGeminiEnvWithoutKeyUsesLogin(t *testing.T) {
@@ -132,6 +186,52 @@ func TestGeminiEnvWithoutKeyUsesLogin(t *testing.T) {
 		if s := decodeSettings(t, settings); !reflect.DeepEqual(s, want) {
 			t.Errorf("vertex %v: settings =\n%v\nwant\n%v", vertex, s, want)
 		}
+	}
+}
+
+// Decision 2026-11-30-runner-wide-credentials: without a project, the
+// sign-in runs, and is checked, on the runner's sign-in volume of the client,
+// which carries no project label.
+func TestLoginRunnerVolume(t *testing.T) {
+	got, err := LoginArgv("claude", "", "img:1", loginMount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"docker", "run", "--rm", "--interactive", "--tty",
+		"--user", workspace.AgentUser,
+		"-v", "cinderline-signin-claude:" + StatePath,
+		"-v", "tools:" + tools.Path + ":ro",
+		"-e", "DISABLE_AUTOUPDATER=1",
+		"-e", "CLAUDE_CONFIG_DIR=" + StatePath + "/claude",
+		"img:1", tools.Path + "/bin/claude", "auth", "login",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("argv\n got %q\nwant %q", got, want)
+	}
+
+	var argv []string
+	x := func(_ context.Context, _ []string, a ...string) (string, error) { argv = a; return "", nil }
+	if ok, err := LoginExists(context.Background(), x, "", "claude"); !ok || err != nil {
+		t.Errorf("exists: %v, %v", ok, err)
+	}
+	if want := []string{"docker", "run", "--rm", "--network", "none", "-v", "cinderline-signin-claude:/state", "--entrypoint", "test", workspace.GitImage, "-s", "/state/claude/.credentials.json"}; !reflect.DeepEqual(argv, want) {
+		t.Errorf("check argv\n got %q\nwant %q", argv, want)
+	}
+
+	var calls [][]string
+	x = func(_ context.Context, _ []string, a ...string) (string, error) {
+		calls = append(calls, a)
+		return "", nil
+	}
+	if err := PrepareState(context.Background(), x, "", "claude"); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"docker", "volume", "create", "cinderline-signin-claude"}; len(calls) != 2 || !reflect.DeepEqual(calls[0], want) {
+		t.Errorf("volume made with %q, want %q and no label", calls, want)
+	}
+	if !slices.Contains(calls[1], "cinderline-signin-claude:/s") || !slices.Contains(calls[1], "chown 1000:1000 /s && cd /s && mkdir -p claude && chown 1000:1000 claude") {
+		t.Errorf("volume prepared with %q", calls[1])
 	}
 }
 
@@ -153,7 +253,7 @@ func TestLoginExists(t *testing.T) {
 			if err != nil || got != tc.want {
 				t.Errorf("%s, exec err %v: %v, %v; want %v, nil", client, tc.err, got, err, tc.want)
 			}
-			want := []string{"docker", "run", "--rm", "--network", "none", "-v", "cinderline-acme-WEB-state-" + client + ":/state", "--entrypoint", "test", workspace.GitImage, "-f", file}
+			want := []string{"docker", "run", "--rm", "--network", "none", "-v", "cinderline-acme-WEB-state-" + client + ":/state", "--entrypoint", "test", workspace.GitImage, "-s", file}
 			if !reflect.DeepEqual(argv, want) {
 				t.Errorf("%s argv\n got %q\nwant %q", client, argv, want)
 			}

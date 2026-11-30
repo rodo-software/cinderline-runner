@@ -200,9 +200,11 @@ const describe = (n, id, on) => {
 // send sends body as JSON with method to url, for button, which is disabled
 // while it runs. A refusal shows the answer's error under button's form, or
 // beside button when it has none, tied to its fields with aria-describedby;
-// the next answer of 2xx takes it away. It resolves to the answer when it was
-// 2xx, else false: the page then loads its data again. The browser checks nothing
-// itself: what the daemon refuses, it says.
+// one whose answer names a field of the form, by its name, is shown under
+// that field's label instead, and the field, marked invalid, gets the focus,
+// which reads it out. The next answer of 2xx takes it away. It resolves to
+// the answer when it was 2xx, else false: the page then loads its data
+// again. The browser checks nothing itself: what the daemon refuses, it says.
 const sendErrors = new WeakMap(); // a form's or a lone button's error line
 let sendIds = 0;
 const send = async (button, method, url, body) => {
@@ -215,10 +217,15 @@ const send = async (button, method, url, body) => {
     line.setAttribute("aria-live", "polite");
     sendErrors.set(at, line);
   }
-  const show = (text) => {
+  const show = (text, field) => {
     line.textContent = text;
     if (!text) line.remove();
-    fields.forEach((f) => describe(f, line.id, !!text));
+    else if (field) (field.labels[0] || field).after(line);
+    fields.forEach((f) => {
+      describe(f, line.id, !!text && (!field || f === field));
+      if (f === field) f.setAttribute("aria-invalid", "true");
+      else f.removeAttribute("aria-invalid");
+    });
   };
   // The live region is in place, empty, before the answer comes, so a
   // refusal is announced: one inserted with its text is not everywhere.
@@ -234,7 +241,9 @@ const send = async (button, method, url, body) => {
       return r;
     }
     const answer = await r.json().catch(() => ({}));
-    show(answer.error || r.status + " " + r.statusText);
+    const field = answer.field && button.form ? fields.find((f) => f.name === answer.field) : undefined;
+    show(answer.error || r.status + " " + r.statusText, field);
+    field?.focus();
   } catch {
     show("The runner did not answer.");
   } finally {
@@ -243,6 +252,17 @@ const send = async (button, method, url, body) => {
     if (focused && document.activeElement === document.body) button.focus();
   }
   return false;
+};
+
+// addProject sends the add-project form of button, with the fields of
+// `add` (project-add.html's and the setup's), to POST /api/projects as one
+// request, and empties its tokens once answered, refused or not, so they
+// stay nowhere on the page. It resolves as send does.
+const addProject = (button) => {
+  const f = button.form.elements;
+  return send(button, "POST", "/api/projects", {
+    url: f.url.value, runner_token: f.runner_token.value, repository: f.repository.value, git_token: f.git_token.value,
+  }).finally(() => { f.runner_token.value = f.git_token.value = ""; });
 };
 
 // number is v, a field's value, as a number when it is a whole number;

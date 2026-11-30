@@ -14,8 +14,8 @@ import (
 var gemini = kind{
 	libs: true,
 	env:  func(c *CLI, t Turn) []string { return geminiEnv(c.Credential, c.Vertex, t, c.MCPURL) },
-	cmd: func(_ *CLI, t Turn, _ string) []string {
-		return append([]string{"sh", "-c", geminiShell(`"$` + geminiSettingsVar + `"`), tools.Path + "/bin/node", tools.Path + "/gemini/bundle/gemini.js"}, geminiArgs(t)...)
+	cmd: func(c *CLI, t Turn, _ string) []string {
+		return append([]string{"sh", "-c", geminiShell(`"$`+geminiSettingsVar+`"`, c.RunnerLogin), tools.Path + "/bin/node", tools.Path + "/gemini/bundle/gemini.js"}, geminiArgs(t)...)
 	},
 	parse:       parseGemini,
 	timeLine:    timeGemini,
@@ -80,9 +80,17 @@ func geminiSkillMounts(t Turn) []string {
 }
 
 // geminiShell writes settings, a shell word, as the user settings file and
-// runs the CLI.
-func geminiShell(settings string) string {
-	return `mkdir -p "$GEMINI_CLI_HOME/.gemini" && printf '%s' ` + settings + ` > "$GEMINI_CLI_HOME/.gemini/settings.json" && exec "$0" "$@"`
+// runs the CLI. On the runner's sign-in it first copies the runner's cached
+// Google account, if it has one: without one Gemini CLI asks
+// www.googleapis.com for the account's email, which the proxy refuses and
+// Cinderline would then ask about on every issue (Willem on CLR-335, answer
+// A; decision 2026-11-30-runner-wide-credentials).
+func geminiShell(settings string, runnerLogin bool) string {
+	copyAccount := ""
+	if runnerLogin {
+		copyAccount = `{ cp ` + runnerSignIn + `/gemini/.gemini/google_accounts.json "$GEMINI_CLI_HOME/.gemini/" 2>/dev/null || :; } && `
+	}
+	return `mkdir -p "$GEMINI_CLI_HOME/.gemini" && ` + copyAccount + `printf '%s' ` + settings + ` > "$GEMINI_CLI_HOME/.gemini/settings.json" && exec "$0" "$@"`
 }
 
 // geminiArgs is Gemini CLI's headless argv for one turn; the prompt goes in

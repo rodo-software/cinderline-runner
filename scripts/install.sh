@@ -62,6 +62,7 @@ echo "Installed cinderline to $DIR/cinderline"
 [ -n "${CINDERLINE_INSTALL_DIR:-}" ] && exit 0
 
 LINE='export PATH="$HOME/.local/bin:$PATH"'
+KNOWN=1 # a new terminal knows the cinderline command
 
 case ":${PATH:-}:" in
 *:"$HOME/.local/bin":*) ;;
@@ -87,9 +88,36 @@ case ":${PATH:-}:" in
 		echo "Add this line to your ~/.profile, ~/.bashrc or ~/.zshrc:"
 		echo
 		echo "  $LINE"
+		KNOWN=
 	fi
 	;;
 esac
+
+# On macOS the line also starts the runner and opens its page, by the binary's
+# full path, since this shell's PATH lacks it (decision 2026-11-30-mac-install-opens-page).
+if [ "$OS" = darwin ]; then
+	echo
+	if "$DIR/cinderline" service install; then
+		NEXT="cinderline web"
+		n=0
+		until "$DIR/cinderline" status >/dev/null 2>&1; do
+			n=$((n + 1))
+			if [ "$n" -gt 10 ]; then break; fi
+			sleep 1
+		done
+		if [ "$n" -le 10 ] && "$DIR/cinderline" web; then NEXT=; fi
+	else
+		NEXT="cinderline service install, then: cinderline web"
+	fi
+	echo
+	echo "Installed cinderline to $DIR/cinderline"
+	if [ -z "$NEXT" ]; then
+		echo "Its web page opened in your browser."
+	else
+		echo "Its web page did not open; in a new terminal, type: $NEXT"
+	fi
+	if [ -n "$KNOWN" ]; then echo "A new terminal knows the cinderline command."; fi
+fi
 echo
 echo "To check the build provenance: gh attestation verify $FILE --repo rodo-software/cinderline-runner"
 echo "(Download the archive first with: curl -fsSL -o \"$FILE\" \"$BASE/$FILE\")"

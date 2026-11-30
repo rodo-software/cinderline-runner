@@ -28,6 +28,8 @@ var claude = kind{
 		}
 		return []string{"api.anthropic.com:443"}
 	},
+	// The runner's sign-in is mounted into it: docker would make it for root.
+	stateDirs: []string{"claude"},
 }
 
 // claudeHome puts Claude Code's config dir on the state volume.

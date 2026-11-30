@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/rodo-software/cinderline-runner/internal/environment"
@@ -73,8 +74,12 @@ func (c *CLI) uninstall(args []string) int {
 			}
 		}
 	}
+	runnerKinds := slices.Clone(secrets.ModelCredentials)
 	for _, pr := range cfg.Providers {
-		if err := c.Secrets.Delete(secrets.Runner, secrets.ProviderKey(pr.Name)); err != nil {
+		runnerKinds = append(runnerKinds, secrets.ProviderKey(pr.Name))
+	}
+	for _, k := range runnerKinds {
+		if err := c.Secrets.Delete(secrets.Runner, k); err != nil {
 			return c.fail(err)
 		}
 	}
@@ -97,5 +102,6 @@ func (c *CLI) uninstall(args []string) int {
 
 // unlabelledVolume matches the runner's volumes that removeLabelled misses:
 // the tools volumes, the skill packages' volumes, which every project shares
-// (CLR-257), and the projects' state volumes, per client or not.
-var unlabelledVolume = regexp.MustCompile("^" + name.Name + `-(tools-.+|skill-.+|.+-state(-[a-z]+)?)$`)
+// (CLR-257), the runner's sign-in volumes (client.LoginVolume) and the
+// projects' state volumes, per client or not.
+var unlabelledVolume = regexp.MustCompile("^" + name.Name + `-(tools-.+|skill-.+|signin-[a-z]+|.+-state(-[a-z]+)?)$`)

@@ -197,8 +197,45 @@ func TestClaudeRunFresh(t *testing.T) {
 	if res.SessionID != "ignored" || res.Report != "Done." || res.Tail != environment.Tail(out) || res.Usage == nil {
 		t.Errorf("Result = %+v", res)
 	}
-	if len(docker) != 2 || !slices.Contains(docker[0], "volume") || !slices.Contains(docker[1], "chown 1000:1000 /s") {
+	if len(docker) != 2 || !slices.Contains(docker[0], "volume") || !slices.Contains(docker[1], "chown 1000:1000 /s && cd /s && mkdir -p claude && chown 1000:1000 claude") {
 		t.Errorf("state volume preparation = %q", docker)
+	}
+}
+
+// Decision 2026-11-30-runner-wide-credentials: a turn on the runner's
+// sign-in gets the runner's sign-in file over the one on its own state
+// volume, and no key; its model list too. A turn on anything else never
+// gets it.
+func TestClaudeRunnerLoginMount(t *testing.T) {
+	const signIn = "type=volume,src=cinderline-signin-claude,dst=/state/claude/.credentials.json,volume-subpath=claude/.credentials.json"
+	for _, runner := range []bool{true, false} {
+		env := &environment.Fake{Runs: make([]environment.RunReply, 1)}
+		c := &CLI{Name: "claude", Project: "CSR", Env: env, RunnerLogin: runner, Tools: listMount,
+			Exec: func(context.Context, []string, ...string) (string, error) { return "", nil }}
+		if _, err := c.Run(context.Background(), Turn{Dir: "/runs/CSR-7", MaxTurns: 1}); err != nil {
+			t.Fatal(err)
+		}
+		s := turnSpec(env.Calls()[0])
+		mounts := []string{"-v", "cinderline-CSR-repo:/repo:ro", "--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-7,volume-subpath=CSR-7", "-v", "cinderline-CSR-state-claude:/state"}
+		if runner {
+			mounts = append(mounts, "--mount", signIn)
+		}
+		if want := append(mounts, "-v", "tools:"+tools.Path+":ro"); !slices.Equal(s.Mounts, want) {
+			t.Errorf("runner's sign-in %v: mounts\n got %q\nwant %q", runner, s.Mounts, want)
+		}
+		if slices.ContainsFunc(s.Env, func(e string) bool {
+			return strings.HasPrefix(e, "ANTHROPIC_API_KEY") || strings.HasPrefix(e, "CLAUDE_CODE_OAUTH_TOKEN")
+		}) {
+			t.Errorf("runner's sign-in %v: a key in %q", runner, s.Env)
+		}
+		x := &listExec{out: claudeInit}
+		c.Exec = x.exec
+		if _, err := c.Models(context.Background(), "img:1"); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(strings.Join(x.argv, " "), "--mount "+signIn+" "); got != runner {
+			t.Errorf("runner's sign-in %v: model list argv %q", runner, x.argv)
+		}
 	}
 }
 

@@ -1,4 +1,4 @@
-// Package secrets holds the per-project secrets on this machine: the OS
+// Package secrets holds the projects' and the runner's secrets on this machine: the OS
 // keychain through go-keyring, with a 0600 file in the state folder where
 // the keychain fails (decision 2026-11-05-go-keyring). Nothing else reads secrets.
 package secrets
@@ -46,7 +46,8 @@ func ExtraGitToken(repoURL string) Kind { return Kind("git-token:" + repoURL) }
 func ProviderKey(provider string) Kind { return Kind("provider-key:" + provider) }
 
 // Runner is the owner of the runner's own secrets, which belong to no
-// project: the providers' keys. Its empty URL keeps its entries apart from
+// project: the providers' keys and the clients' model keys for every
+// project without its own (decision 2026-11-30-runner-wide-credentials). Its empty URL keeps its entries apart from
 // every project's, whose URL config requires.
 var Runner = config.Project{Key: name.Name, Workspace: config.DefaultWorkspace}
 
@@ -62,8 +63,10 @@ func Kinds(p config.Project) []Kind {
 // ClientKeys is the model credential each agent client runs with.
 var ClientKeys = map[string]Kind{"claude": AnthropicCredential, "codex": OpenAIKey, "opencode": OpenRouterKey, "gemini": GeminiKey}
 
-// modelCredentials are the kinds CopyModelCredentials copies.
-var modelCredentials = []Kind{AnthropicCredential, OpenRouterKey, OpenAIKey, GeminiKey}
+// ModelCredentials are the clients' model keys: those CopyModelCredentials
+// copies, and those the runner may hold for every project without its own
+// (decision 2026-11-30-runner-wide-credentials).
+var ModelCredentials = []Kind{AnthropicCredential, OpenRouterKey, OpenAIKey, GeminiKey}
 
 // Store says where a secret was found or written.
 type Store string
@@ -180,7 +183,7 @@ func (s *Secrets) Delete(p config.Project, k Kind) error {
 // and git tokens are never copied. It returns ErrNotFound when from has none.
 func (s *Secrets) CopyModelCredentials(from, to config.Project) error {
 	copied := false
-	for _, k := range modelCredentials {
+	for _, k := range ModelCredentials {
 		v, _, err := s.Get(from, k)
 		if errors.Is(err, ErrNotFound) {
 			continue

@@ -22,12 +22,24 @@ var modelKeys = []struct{ client, label string }{
 	{"gemini", "Gemini API key"},
 }
 
-const keyUsage = "list|set NAME|delete NAME " + projectUsage + " | set|delete provider:NAME"
+const keyUsage = "list|set NAME|delete NAME " + projectUsage + " | list | set|delete CLIENT | set|delete provider:NAME"
+
+// modelLabel is how output names client n's key, or n when n is no client.
+func modelLabel(n string) string {
+	for _, m := range modelKeys {
+		if m.client == n {
+			return m.label + " for " + n
+		}
+	}
+	return n
+}
 
 // key lists which secrets a project has, or sets or deletes one: its runner
-// token, its git token or a client's model key. A new value is read as one
-// line from stdin, without echo on a terminal, and never printed. Only a
-// runner token is checked, against the instance, as add does.
+// token, its git token or a client's model key. Without --project, it does
+// so for the runner's model keys (decision
+// 2026-11-30-runner-wide-credentials). A new value is read as one line from
+// stdin, without echo on a terminal, and never printed. Only a runner token
+// is checked, against the instance, as add does.
 func (c *CLI) key(args []string) int {
 	if len(args) > 0 && args[0] == "list" {
 		return c.keyList(args[1:])
@@ -39,6 +51,10 @@ func (c *CLI) key(args []string) int {
 	if pr, ok := strings.CutPrefix(args[1], "provider:"); ok {
 		return c.providerKey(args[0], pr, args[2:])
 	}
+	if _, ok := secrets.ClientKeys[args[1]]; ok && len(args) == 2 {
+		label := modelLabel(args[1]) + " of the runner"
+		return c.runnerKey(args[0], args[1], label, label+": ")
+	}
 	cfg, i, _, code := c.repoFlags("key", keyUsage, args[2:], 0)
 	if code != 0 {
 		return code
@@ -47,12 +63,7 @@ func (c *CLI) key(args []string) int {
 	if _, err := manage.KeyKind(n); err != nil {
 		return c.fail(err)
 	}
-	label := n
-	for _, m := range modelKeys {
-		if m.client == n {
-			label = m.label + " for " + n
-		}
-	}
+	label := modelLabel(n)
 	if args[0] == "delete" {
 		if err := manage.DeleteKey(c.Paths, c.Secrets, p, n); err != nil {
 			return c.fail(err)
@@ -84,20 +95,25 @@ func (c *CLI) providerKey(verb, pr string, args []string) int {
 	if _, err := providerIndex(cfg, pr); err != nil {
 		return c.fail(err)
 	}
-	label := "the key of " + pr
+	return c.runnerKey(verb, "provider:"+pr, "the key of "+pr, "API key for "+pr+": ")
+}
+
+// runnerKey sets or deletes the runner's key kind, as manage takes it with
+// the zero project: provider:NAME or a client's.
+func (c *CLI) runnerKey(verb, kind, label, prompt string) int {
 	if verb == "delete" {
-		if err := manage.DeleteKey(c.Paths, c.Secrets, config.Project{}, "provider:"+pr); err != nil {
+		if err := manage.DeleteKey(c.Paths, c.Secrets, config.Project{}, kind); err != nil {
 			return c.fail(err)
 		}
 		fmt.Fprintf(c.Stdout, "Deleted %s\n", label)
 		c.reload()
 		return 0
 	}
-	v, err := c.secretAsk("API key for " + pr + ": ")
+	v, err := c.secretAsk(prompt)
 	if err != nil {
 		return c.fail(err)
 	}
-	store, err := manage.SetKey(context.Background(), c.Paths, c.Secrets, c.Version, config.Project{}, "provider:"+pr, v)
+	store, err := manage.SetKey(context.Background(), c.Paths, c.Secrets, c.Version, config.Project{}, kind, v)
 	if err != nil {
 		return c.fail(err)
 	}
@@ -106,13 +122,18 @@ func (c *CLI) providerKey(verb, pr string, args []string) int {
 	return 0
 }
 
-// keyList prints which of a project's secrets are set and where, never a value.
+// keyList prints which of a project's secrets are set and where, or
+// without arguments which of the runner's model keys, never a value.
 func (c *CLI) keyList(args []string) int {
-	cfg, i, _, code := c.repoFlags("key", keyUsage, args, 0)
-	if code != 0 {
-		return code
+	var p config.Project // the zero one: the runner's
+	if len(args) > 0 {
+		cfg, i, _, code := c.repoFlags("key", keyUsage, args, 0)
+		if code != 0 {
+			return code
+		}
+		p = cfg.Projects[i]
 	}
-	ks, err := manage.ListKeys(c.Secrets, cfg.Projects[i])
+	ks, err := manage.ListKeys(c.Secrets, p)
 	if err != nil {
 		return c.fail(err)
 	}

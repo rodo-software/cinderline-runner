@@ -52,12 +52,15 @@ func FindProject(paths config.Paths, id string) (config.Project, error) {
 	return p, err
 }
 
-// keyOwner is who holds the secret kind: p, or the runner for
-// provider:NAME, which takes the zero project (decision
-// 2026-11-17-local-model-providers).
+// keyOwner is who holds the secret kind: p, or the runner with the zero
+// project for provider:NAME (decision 2026-11-17-local-model-providers) and
+// for a client's model key (decision 2026-11-30-runner-wide-credentials).
 func keyOwner(paths config.Paths, p config.Project, kind string) (config.Project, secrets.Kind, error) {
 	pr, ok := strings.CutPrefix(kind, "provider:")
 	if !ok {
+		if k, ok := secrets.ClientKeys[kind]; ok && p.Key == "" {
+			return secrets.Runner, k, nil
+		}
 		if p.Key == "" {
 			return config.Project{}, "", Refused{errors.New("the key " + kind + " needs a project")}
 		}
@@ -78,10 +81,15 @@ func keyOwner(paths config.Paths, p config.Project, kind string) (config.Project
 }
 
 // ListKeys says which of p's secrets are set: its runner and git token,
-// each client's model key and each extra repository's token.
+// each client's model key and each extra repository's token. With the zero
+// p, the runner's: each client's model key.
 func ListKeys(sec *secrets.Secrets, p config.Project) ([]KeyInfo, error) {
+	kinds := secrets.Kinds(p)
+	if p.Key == "" {
+		p, kinds = secrets.Runner, secrets.ModelCredentials
+	}
 	var out []KeyInfo
-	for _, k := range secrets.Kinds(p) {
+	for _, k := range kinds {
 		_, store, err := sec.Get(p, k)
 		if err != nil && !errors.Is(err, secrets.ErrNotFound) {
 			return nil, err
@@ -91,8 +99,8 @@ func ListKeys(sec *secrets.Secrets, p config.Project) ([]KeyInfo, error) {
 	return out, nil
 }
 
-// SetKey stores value as p's secret kind, or as provider:NAME's key with
-// the zero p, and returns where it went. A runner token is first checked
+// SetKey stores value as p's secret kind, or with the zero p as the
+// runner's key of provider:NAME or of a client, and returns where it went. A runner token is first checked
 // against p's instance, with this build's version; nothing else is
 // checked. A model key wins over a login made before; a later login
 // deletes it (decision 2026-11-19-login-replaces-key). No error holds the value.
@@ -116,8 +124,8 @@ func SetKey(ctx context.Context, paths config.Paths, sec *secrets.Secrets, versi
 	return sec.Set(p, k, value)
 }
 
-// DeleteKey deletes p's secret kind, or provider:NAME's key with the zero
-// p; one that is not stored is no error.
+// DeleteKey deletes p's secret kind, or with the zero p the runner's key
+// of provider:NAME or of a client; one that is not stored is no error.
 func DeleteKey(paths config.Paths, sec *secrets.Secrets, p config.Project, kind string) error {
 	p, k, err := keyOwner(paths, p, kind)
 	if err != nil {

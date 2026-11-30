@@ -63,7 +63,7 @@ func (c *CLI) provider(t Turn) (*namedProvider, error) {
 	n, model, ok := strings.Cut(t.Model, "/")
 	if !ok || n == "openrouter" {
 		if c.Credential == "" {
-			return nil, errors.New("the project has no OpenRouter key for OpenCode")
+			return nil, errors.New("neither the project nor the runner has an OpenRouter key for OpenCode")
 		}
 		return nil, nil
 	}

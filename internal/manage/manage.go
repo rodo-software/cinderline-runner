@@ -24,6 +24,16 @@ type Refused struct{ Err error }
 func (r Refused) Error() string { return r.Err.Error() }
 func (r Refused) Unwrap() error { return r.Err }
 
+// Field is err, a refusal of the value of one field of a request, named
+// Name as its JSON key, so the page can show it at that field.
+type Field struct {
+	Name string
+	Err  error
+}
+
+func (f Field) Error() string { return f.Err.Error() }
+func (f Field) Unwrap() error { return f.Err }
+
 // NotFound is a project the request names that the config does not have.
 type NotFound struct{ Err error }
 

@@ -1,6 +1,7 @@
-// Settings: the runner-wide values of /api/config, each panel with the
-// forms that change it with send. Every route here gets no project, or an
-// empty one: the runner-wide value.
+// Settings: the runner-wide values of /api/config, the runner's model keys
+// of /api/keys and its sign-ins of /api/signins, each panel with the forms
+// that change it with send.
+// Every route here gets no project, or an empty one: the runner-wide value.
 (() => {
   const $ = (id) => document.getElementById(id);
   const none = (text) => el("p", "muted", text);
@@ -30,10 +31,60 @@
   // The page's port, from web_addr, 127.0.0.1:port.
   const portOf = (addr) => addr.slice(addr.lastIndexOf(":") + 1);
 
-  let cfg, name, last = "";
+  // The runner's model key of each client, as /api/keys names them, with
+  // what each takes (decision 2026-11-30-runner-wide-credentials).
+  const clients = {
+    claude: ["Claude Code", "An Anthropic API key or a claude setup-token token."],
+    opencode: ["OpenCode", "An OpenRouter key."],
+    codex: ["Codex", "An OpenAI API key."],
+    gemini: ["Gemini CLI", "A Gemini API key."],
+  };
+  // keyForm is the form of the runner's key k: whether it is set, a field to
+  // set or replace it, and Delete when it is set.
+  const keyForm = (k) => {
+    const [label, what] = clients[k.kind] || [k.kind, ""];
+    const url = "/api/keys/" + encodeURIComponent(k.kind);
+    const input = el("input");
+    input.type = "password";
+    input.setAttribute("autocomplete", "off");
+    input.setAttribute("aria-describedby", "key-hint-" + k.kind);
+    const set = el("button", "", k.set ? "Replace" : "Set");
+    set.type = "submit";
+    set.setAttribute("aria-label", (k.set ? "Replace" : "Set") + " the key of " + label);
+    const hint = el("p", "hint", what);
+    hint.id = "key-hint-" + k.kind;
+    const form = el("form", "row", el("label", "", el("span", "", label + " ",
+      el("span", "status" + (k.set ? " ok" : ""), k.set ? "set" : "not set")), input), set);
+    form.method = "post"; // a submit before this script ran never puts the key in the URL
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      secret(input, (value) => act(set, "PUT", url, { value }));
+    });
+    if (k.set) {
+      const del = el("button", "danger", "Delete");
+      del.type = "button";
+      del.setAttribute("aria-label", "Delete the key of " + label);
+      del.addEventListener("click", () => confirmed("Delete the runner's key of " + label + "?", "Delete")
+        .then((yes) => yes && act(del, "DELETE", url)));
+      form.append(del);
+    }
+    return el("div", "", form, hint);
+  };
+
+  // signInLine is whether the runner is signed in to client s.client, from
+  // /api/signins: "Signed in", or the command that signs it in.
+  const signInLine = (s) => {
+    const label = (clients[s.client] || [s.client])[0];
+    if (s.signed_in === null) return el("p", "", label + ": not known, as Docker does not answer.");
+    if (s.signed_in) return el("p", "", label + " ", el("span", "status ok", "Signed in"));
+    return el("div", "", el("p", "", label + " ", el("span", "status", "not signed in"), " To sign in, type this in a terminal:"),
+      copyable(name + " login " + s.client));
+  };
+
+  let cfg, keys, signIns, name, last = "";
   const render = () => {
     // Drawn again only on a change, so a focused button and a form's error stay.
-    const json = JSON.stringify(cfg);
+    const json = JSON.stringify([cfg, keys, signIns]);
     if (json === last) return;
     last = json;
     const c = cfg.config;
@@ -60,6 +111,9 @@
     days.placeholder = d.transcript_days;
     size.placeholder = d.transcript_max_size;
 
+    $("runner-keys").replaceChildren(...keys.map(keyForm));
+    $("runner-signins").replaceChildren(...signIns.map(signInLine));
+
     const here = el("a", "", location.protocol + "//" + location.hostname + ":" + portOf(cfg.web_addr) + "/");
     here.href = here.textContent;
     $("web-now").replaceChildren("This page is at ", here, ".");
@@ -72,9 +126,11 @@
 
   // The config is read on opening and on coming back to the page, as reading
   // it reads the keychain; the status, cheap, every 5 s, for the top bar.
-  const load = () => Promise.all([getJSON("/api/config"), name ? null : getJSON("/api/name")]).then(([c, n]) => {
+  const load = () => Promise.all([getJSON("/api/config"), getJSON("/api/keys"), getJSON("/api/signins"), name ? null : getJSON("/api/name")]).then(([c, k, s, n]) => {
     reachable(true);
     cfg = c;
+    keys = k;
+    signIns = s;
     if (n) {
       name = n.name;
       terminal();
@@ -201,7 +257,7 @@
   const terminal = () => $("terminal").replaceChildren(...[
     [["service install", "service uninstall"], "Starts the runner at login, or no longer: the service runs the runner, so the runner does not install it."],
     [["uninstall"], "Removes everything: the service, containers, volumes, images, config and secrets."],
-    [["login CLIENT --project KEY"], "Signs a client CLI in with its own login, which needs a terminal to answer it."],
+    [["login claude", "login codex", "login gemini", "login CLIENT --project KEY"], "Signs a client CLI in with its own login, for the runner or for one project, which needs a terminal to answer it."],
     [["run"], "Starts the runner: this page is the runner's, so it cannot."],
   ].flatMap(([cmds, why]) => [...cmds.map((c) => copyable(name + " " + c)), el("p", "hint", why)]));
 

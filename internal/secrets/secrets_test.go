@@ -234,7 +234,7 @@ func TestCopyModelCredentials(t *testing.T) {
 // TestGetRegistersForRedaction: every kind has a marker label, and a value
 // Get returns is redacted from then on (CSR-157).
 func TestGetRegistersForRedaction(t *testing.T) {
-	for _, k := range append([]Kind{RunnerToken, GitToken}, modelCredentials...) {
+	for _, k := range append([]Kind{RunnerToken, GitToken}, ModelCredentials...) {
 		if labels[k] == "" {
 			t.Errorf("no redaction label for %s", k)
 		}

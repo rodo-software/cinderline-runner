@@ -133,9 +133,10 @@ func TestDetectNoKeyAndNoLogin(t *testing.T) {
 		s.add([]string{"docker", "run", "--rm", "-v", "cinderline-tools-test:/opt/cinderline:ro", "-e", "DISABLE_AUTOUPDATER=1", "--user", workspace.AgentUser, "test-image", tools.Path + "/bin/" + name, "--version"}, "2.1.316\n", nil)
 	}
 	s.add([]string{"docker", "run", "--rm", "-v", "cinderline-tools-test:/opt/cinderline:ro", "-e", "DISABLE_AUTOUPDATER=1", "--user", workspace.AgentUser, "test-image", tools.Path + "/bin/node", tools.Path + "/gemini/bundle/gemini.js", "--version"}, "0.67.0\n", nil)
-	// Login file checks all return "not found" (test -f exits 1)
+	// Login file checks all return "not found" (test -s exits 1), the runner's too
 	for name, file := range map[string]string{"claude": "/state/claude/.credentials.json", "codex": "/state/codex/auth.json", "gemini": "/state/gemini/.gemini/oauth_creds.json"} {
-		s.add([]string{"docker", "run", "--rm", "--network", "none", "-v", client.StateVolume("TEST", name) + ":/state", "--entrypoint", "test", workspace.GitImage, "-f", file}, "", exitCodeError(1))
+		s.add([]string{"docker", "run", "--rm", "--network", "none", "-v", client.StateVolume("TEST", name) + ":/state", "--entrypoint", "test", workspace.GitImage, "-s", file}, "", exitCodeError(1))
+		s.add([]string{"docker", "run", "--rm", "--network", "none", "-v", client.LoginVolume("", name) + ":/state", "--entrypoint", "test", workspace.GitImage, "-s", file}, "", exitCodeError(1))
 	}
 
 	got := testDetect(ctx, s.exec, sec, testCfg)
@@ -287,9 +288,9 @@ func TestDetectLoginFileNoKey(t *testing.T) {
 			}
 			s.add([]string{"docker", "run", "--rm", "-v", "cinderline-tools-test:/opt/cinderline:ro", "-e", "DISABLE_AUTOUPDATER=1", "--user", workspace.AgentUser, "test-image", tools.Path + "/bin/node", tools.Path + "/gemini/bundle/gemini.js", "--version"}, "0.1.0\n", nil)
 
-			// Login files exist (test -f exits 0)
+			// Login files exist (test -s exits 0)
 			for name, file := range map[string]string{"claude": "/state/claude/.credentials.json", "codex": "/state/codex/auth.json", "gemini": "/state/gemini/.gemini/oauth_creds.json"} {
-				s.add([]string{"docker", "run", "--rm", "--network", "none", "-v", client.StateVolume(tc.cfg.ID(), name) + ":/state", "--entrypoint", "test", workspace.GitImage, "-f", file}, "", nil)
+				s.add([]string{"docker", "run", "--rm", "--network", "none", "-v", client.StateVolume(tc.cfg.ID(), name) + ":/state", "--entrypoint", "test", workspace.GitImage, "-s", file}, "", nil)
 			}
 
 			got := testDetect(ctx, s.exec, sec, tc.cfg)

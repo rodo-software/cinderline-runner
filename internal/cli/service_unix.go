@@ -35,7 +35,7 @@ func uninstallService(exe string) error {
 	return s.Uninstall()
 }
 
-// startService starts the installed service; installed is false, and nothing is done, when there is none.
+// startService starts the installed service, unless it runs; installed is false, and nothing is done, when there is none.
 func startService(exe string) (installed bool, err error) {
 	if installed, err := manage.ServiceInstalled(); !installed || err != nil {
 		return installed, err
@@ -43,6 +43,9 @@ func startService(exe string) (installed bool, err error) {
 	s, err := service.New(nopService{}, serviceConfig(exe, os.Getenv("PATH")))
 	if err != nil {
 		return true, err
+	}
+	if st, _ := s.Status(); st == service.StatusRunning {
+		return true, nil // launchctl load fails on a job that runs
 	}
 	return true, s.Start()
 }

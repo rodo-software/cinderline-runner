@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rodo-software/cinderline-runner/internal/client"
 	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/localapi"
 	"github.com/rodo-software/cinderline-runner/internal/manage"
@@ -267,6 +269,62 @@ func configRoutes(mux *http.ServeMux, h *Handlers) {
 	writeRoute(mux, "DELETE /api/providers/{name}/key", h, func(r *http.Request, _ struct{}) error {
 		return manage.DeleteKey(h.Paths, h.Secrets, config.Project{}, "provider:"+r.PathValue("name"))
 	})
+	// The runner's model keys, a client's each, for every project without
+	// its own (decision 2026-11-30-runner-wide-credentials): the zero project.
+	mux.HandleFunc("GET /api/keys", func(w http.ResponseWriter, r *http.Request) {
+		ks, err := manage.ListKeys(h.Secrets, config.Project{})
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeJSON(w, ks)
+	})
+	writeRoute(mux, "PUT /api/keys/{client}", h, func(r *http.Request, b keyBody) error {
+		c, err := runnerClient(r)
+		if err != nil {
+			return err
+		}
+		_, err = manage.SetKey(r.Context(), h.Paths, h.Secrets, h.Version, config.Project{}, c, b.Value)
+		return err
+	})
+	writeRoute(mux, "DELETE /api/keys/{client}", h, func(r *http.Request, _ struct{}) error {
+		c, err := runnerClient(r)
+		if err != nil {
+			return err
+		}
+		return manage.DeleteKey(h.Paths, h.Secrets, config.Project{}, c)
+	})
+	// Whether the runner is signed in, per client that can be (decision
+	// 2026-11-30-runner-wide-credentials): that its sign-in file exists, never
+	// what it holds. The sign-in itself is `login` in a terminal. signed_in is
+	// null when Docker did not answer.
+	mux.HandleFunc("GET /api/signins", func(w http.ResponseWriter, r *http.Request) {
+		type signIn struct {
+			Client   string `json:"client"`
+			SignedIn *bool  `json:"signed_in"`
+		}
+		all := []signIn{}
+		for _, c := range client.RunnerLogins {
+			ok, err := client.LoginExists(r.Context(), h.Exec, "", c)
+			s := signIn{Client: c, SignedIn: &ok}
+			if err != nil {
+				h.Log.Warn("runner's sign-in not checked", "client", c, "err", err)
+				s.SignedIn = nil
+			}
+			all = append(all, s)
+		}
+		writeJSON(w, all)
+	})
+}
+
+// runnerClient is the client r's path names; the zero project would also
+// take provider:NAME, which has its own route.
+func runnerClient(r *http.Request) (string, error) {
+	c := r.PathValue("client")
+	if _, ok := secrets.ClientKeys[c]; !ok {
+		return "", manage.Refused{Err: fmt.Errorf("unknown client %q; use claude, opencode, codex or gemini", c)}
+	}
+	return c, nil
 }
 
 // errUnchanged is a write that changed nothing: answered 204 without a
@@ -409,7 +467,8 @@ func readBody(w http.ResponseWriter, r *http.Request, v any) error {
 	return nil
 }
 
-// writeError answers err as {"error": "..."}: 400 for a refused value, 404
+// writeError answers err as {"error": "..."}, with "field" for a
+// manage.Field: 400 for a refused value, 404
 // for a project the config does not have, 500 for anything else. A
 // refusal wins: a route that names its project in the body answers 400.
 func writeError(w http.ResponseWriter, err error) {
@@ -420,7 +479,11 @@ func writeError(w http.ResponseWriter, err error) {
 	case errors.As(err, new(manage.NotFound)):
 		code = http.StatusNotFound
 	}
+	body := map[string]string{"error": err.Error()}
+	if f := new(manage.Field); errors.As(err, f) {
+		body["field"] = f.Name // the page shows it at that field
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+	json.NewEncoder(w).Encode(body)
 }

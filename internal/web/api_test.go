@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/zalando/go-keyring"
 
+	"github.com/rodo-software/cinderline-runner/internal/client"
 	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/localapi"
 	"github.com/rodo-software/cinderline-runner/internal/manage"
@@ -728,6 +730,152 @@ func TestAPIKeysRefuse(t *testing.T) {
 	}
 }
 
+// CLR-331: the runner's model keys: PUT sets a client's, GET lists the
+// four, DELETE deletes one; each write reloads. No answer and no log line
+// holds a value, and the project's keys stay apart.
+func TestAPIRunnerKeys(t *testing.T) {
+	h, tok, paths, reloads := configHandler(t, nil)
+	logged.Reset()
+	var answers strings.Builder
+	do := func(method, path, body string, want int) {
+		t.Helper()
+		w := send(t, h, method, tok, path, body)
+		answers.WriteString(w.Body.String())
+		if w.Code != want {
+			t.Fatalf("%s %s = %d %s, want %d", method, path, w.Code, w.Body, want)
+		}
+	}
+	list := func() map[string]bool {
+		t.Helper()
+		var ks []struct {
+			Kind string `json:"kind"`
+			Set  *bool  `json:"set"`
+		}
+		getJSON(t, h, tok, "/api/keys", &ks)
+		m := map[string]bool{}
+		for _, k := range ks {
+			if k.Set == nil {
+				t.Fatalf("key %s has no set", k.Kind)
+			}
+			m[k.Kind] = *k.Set
+		}
+		return m
+	}
+	clients := slices.Sorted(maps.Keys(secrets.ClientKeys))
+	if got := slices.Sorted(maps.Keys(list())); !slices.Equal(got, clients) {
+		t.Fatalf("list %v, want the clients %v", got, clients)
+	}
+	for _, c := range clients {
+		do("PUT", "/api/keys/"+c, `{"value": "runner-secret-of-`+c+`"}`, http.StatusNoContent)
+	}
+	sec := secrets.New(paths.State)
+	p, err := manage.FindProject(paths, "WEB")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range clients {
+		if got, _, err := sec.Get(secrets.Runner, secrets.ClientKeys[c]); err != nil || got != "runner-secret-of-"+c {
+			t.Errorf("runner's %s = %q, %v; want it stored", c, got, err)
+		}
+		if _, _, err := sec.Get(p, secrets.ClientKeys[c]); !errors.Is(err, secrets.ErrNotFound) {
+			t.Errorf("project WEB got the runner's %s: %v", c, err)
+		}
+	}
+	for c, set := range list() {
+		if !set {
+			t.Errorf("%s not set after PUT", c)
+		}
+	}
+	for c, set := range keyList(t, h, tok) {
+		if set {
+			t.Errorf("project WEB's %s set by the runner's key", c)
+		}
+	}
+	answers.WriteString(configText(t, h, tok))
+
+	do("DELETE", "/api/keys/claude", "", http.StatusNoContent)
+	do("DELETE", "/api/keys/claude", "", http.StatusNoContent) // one not stored is no error
+	for c, set := range list() {
+		if set == (c == "claude") {
+			t.Errorf("after DELETE claude: %s set %v", c, set)
+		}
+	}
+	if want := len(clients) + 2; *reloads != want {
+		t.Errorf("%d reloads, want %d", *reloads, want)
+	}
+	for _, c := range clients {
+		if v := "runner-secret-of-" + c; strings.Contains(answers.String(), v) || strings.Contains(logged.String(), v) {
+			t.Errorf("an answer or the log holds %q:\n%s\n%s", v, &answers, &logged)
+		}
+	}
+}
+
+// A refused write of a runner key is a 400 that stores and reloads
+// nothing, and neither its answer nor the log holds the value; a request
+// without the page's cookie, or a write without its origin, is refused
+// before it.
+func TestAPIRunnerKeysRefuse(t *testing.T) {
+	h, tok, paths, reloads := configHandler(t, nil)
+	keysInstance(t, paths)
+	logged.Reset()
+	const v = "a-secret-value"
+	body := `{"value": "` + v + `"}`
+	for what, c := range map[string]struct{ method, path, body, want string }{
+		"empty value":    {"PUT", "/api/keys/claude", `{"value": ""}`, "empty value"},
+		"no body":        {"PUT", "/api/keys/claude", ``, "empty value"},
+		"unknown field":  {"PUT", "/api/keys/claude", `{"value": "` + v + `", "x": 1}`, "unknown field"},
+		"unknown client": {"PUT", "/api/keys/aider", body, "unknown client"},
+		"runner token":   {"PUT", "/api/keys/runner-token", body, "unknown client"},
+		"git token":      {"PUT", "/api/keys/git-token", body, "unknown client"},
+		"provider":       {"PUT", "/api/keys/provider:lan", body, "unknown client"},
+		"delete unknown": {"DELETE", "/api/keys/aider", ``, "unknown client"},
+		"delete prov":    {"DELETE", "/api/keys/provider:lan", ``, "unknown client"},
+	} {
+		w := send(t, h, c.method, tok, c.path, c.body)
+		var e struct{ Error string }
+		if json.Unmarshal(w.Body.Bytes(), &e); w.Code != http.StatusBadRequest || !strings.Contains(e.Error, c.want) {
+			t.Errorf("%s: %d %s, want 400 containing %q", what, w.Code, w.Body, c.want)
+		}
+		if strings.Contains(w.Body.String(), v) || strings.Contains(logged.String(), v) {
+			t.Errorf("%s: the answer or log holds the value: %s / %s", what, w.Body, &logged)
+		}
+	}
+
+	r := httptest.NewRequest("GET", "/api/keys", nil)
+	r.Host = "127.0.0.1:7420"
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("GET without the cookie: %d, want 401", w.Code)
+	}
+	for _, origin := range []string{"", "http://evil.example"} {
+		r := httptest.NewRequest("PUT", "/api/keys/claude", strings.NewReader(body))
+		r.Host = "127.0.0.1:7420"
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		r.AddCookie(&http.Cookie{Name: name.Name, Value: tok})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusForbidden {
+			t.Errorf("PUT with Origin %q: %d, want 403", origin, w.Code)
+		}
+	}
+
+	sec := secrets.New(paths.State)
+	for c, k := range secrets.ClientKeys {
+		if _, _, err := sec.Get(secrets.Runner, k); !errors.Is(err, secrets.ErrNotFound) {
+			t.Errorf("runner's %s stored by a refused write: %v", c, err)
+		}
+	}
+	if _, _, err := sec.Get(secrets.Runner, secrets.ProviderKey("lan")); !errors.Is(err, secrets.ErrNotFound) {
+		t.Errorf("lan's key stored through /api/keys: %v", err)
+	}
+	if *reloads != 0 {
+		t.Errorf("%d reloads, want 0", *reloads)
+	}
+}
+
 // addInstance is a Cinderline instance that takes only runnerToken, as
 // project NEW's; its refusal echoes the token it got, as a careless app could.
 func addInstance(t *testing.T) string {
@@ -758,18 +906,24 @@ func TestAPIAddProject(t *testing.T) {
 		b, _ := json.Marshal(map[string]string{"url": url, "runner_token": runner, "repository": repo, "git_token": git})
 		return string(b)
 	}
-	for what, c := range map[string]struct{ body, want string }{
-		"plain http":       {body("http://cinderline.example.com", runnerToken, "", gitToken), "must be an absolute https URL"},
-		"wrong token":      {body(u, "a-wrong-runner-token", "", gitToken), "the instance rejected this runner token"},
-		"other repository": {body(u, runnerToken, "https://git.example.com/o/web", gitToken), "is not the project's repository"},
-		"no git token":     {body(u, runnerToken, "", ""), "a git token is needed"},
-		"unknown field":    {`{"url": "` + u + `", "runner_token": "` + runnerToken + `", "key": "NEW"}`, "unknown field"},
+	notAnInstance := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(notAnInstance.Close)
+	// CLR-337: each refusal names the field it belongs to, for the page to
+	// show it there; "" is one of the whole form.
+	for what, c := range map[string]struct{ body, want, field string }{
+		"plain http":       {body("http://cinderline.example.com", runnerToken, "", gitToken), "must be an absolute https URL", "url"},
+		"not an instance":  {body(notAnInstance.URL, runnerToken, "", gitToken), "could not be reached as a", "url"},
+		"no runner token":  {body(u, "", "", gitToken), "a runner token is needed", "runner_token"},
+		"wrong token":      {body(u, "a-wrong-runner-token", "", gitToken), "the instance rejected this runner token", "runner_token"},
+		"other repository": {body(u, runnerToken, "https://git.example.com/o/web", gitToken), "is not the project's repository", "repository"},
+		"no git token":     {body(u, runnerToken, "", ""), "a git token is needed", "git_token"},
+		"unknown field":    {`{"url": "` + u + `", "runner_token": "` + runnerToken + `", "key": "NEW"}`, "unknown field", ""},
 	} {
 		w := send(t, h, "POST", tok, "/api/projects", c.body)
 		answers.WriteString(w.Body.String())
-		var e struct{ Error string }
-		if json.Unmarshal(w.Body.Bytes(), &e); w.Code != http.StatusBadRequest || !strings.Contains(e.Error, c.want) {
-			t.Errorf("%s: %d %s, want 400 containing %q", what, w.Code, w.Body, c.want)
+		var e struct{ Error, Field string }
+		if json.Unmarshal(w.Body.Bytes(), &e); w.Code != http.StatusBadRequest || !strings.Contains(e.Error, c.want) || e.Field != c.field {
+			t.Errorf("%s: %d %s, want 400 containing %q at field %q", what, w.Code, w.Body, c.want, c.field)
 		}
 	}
 	load := func() []config.Project {
@@ -1198,3 +1352,38 @@ func TestAPIRenameProject(t *testing.T) {
 		t.Errorf("rename again = %d %s, %d reloads; want 204 without a reload", w.Code, w.Body, *reloads)
 	}
 }
+
+// Decision 2026-11-30-runner-wide-credentials: GET /api/signins says per
+// client whether the runner is signed in, by the sign-in file on the
+// runner's sign-in volume, and null when Docker did not answer.
+func TestRunnerSignIns(t *testing.T) {
+	dir := t.TempDir()
+	var answer error
+	var argv []string
+	x := func(_ context.Context, _ []string, a ...string) (string, error) { argv = a; return "", answer }
+	h := Handler(dir, port, Handlers{Exec: x, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	tok := token(t, dir)
+	for _, tc := range []struct {
+		answer error
+		want   string
+	}{
+		{nil, `[{"client":"claude","signed_in":true},{"client":"codex","signed_in":true},{"client":"gemini","signed_in":true}]`},
+		{exitStatus(1), `[{"client":"claude","signed_in":false},{"client":"codex","signed_in":false},{"client":"gemini","signed_in":false}]`},
+		{errors.New("no docker"), `[{"client":"claude","signed_in":null},{"client":"codex","signed_in":null},{"client":"gemini","signed_in":null}]`},
+	} {
+		answer = tc.answer
+		var got json.RawMessage
+		getJSON(t, h, tok, "/api/signins", &got)
+		if string(got) != tc.want {
+			t.Errorf("answer %v: %s, want %s", tc.answer, got, tc.want)
+		}
+		if !slices.Contains(argv, client.LoginVolume("", "gemini")+":/state") {
+			t.Errorf("checked with %q, not on the runner's sign-in volume", argv)
+		}
+	}
+}
+
+type exitStatus int
+
+func (e exitStatus) Error() string { return "exit status " + strconv.Itoa(int(e)) }
+func (e exitStatus) ExitCode() int { return int(e) }
