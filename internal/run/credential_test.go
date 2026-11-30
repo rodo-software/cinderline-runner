@@ -274,6 +274,11 @@ func TestNewProjectCredentialOrder(t *testing.T) {
 				if name == "claude" && slices.Contains(s.Allow, "console.anthropic.com:443") != (want == "") {
 					t.Errorf("claude turn hosts %q with credential %q", s.Allow, want)
 				}
+				// Gemini CLI on a sign-in, the project's or the runner's: no key,
+				// the Google login selected, the sign-in's hosts.
+				if name == "gemini" && (strings.Contains(all, `"selectedType":"oauth-personal"`) != (want == "") || slices.Contains(s.Allow, "cloudcode-pa.googleapis.com:443") != (want == "")) {
+					t.Errorf("gemini turn env %q, hosts %q with credential %q", s.Env, s.Allow, want)
+				}
 				if got, want := runnerVolume(s.Mounts), c.wantFor(name) == "runner sign-in"; got != want {
 					t.Errorf("%s turn mounts %q: the runner's sign-in %v, want %v", name, s.Mounts, got, want)
 				}

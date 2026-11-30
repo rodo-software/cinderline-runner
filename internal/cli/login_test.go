@@ -297,10 +297,10 @@ func testLoginRunner(t *testing.T, cl string) {
 	}
 }
 
-// Only the clients of client.RunnerLogins sign in for the runner; the others
-// are refused before any docker call.
+// Every client with a sign-in signs in for the runner (client.RunnerLogins);
+// OpenCode, which has none, is refused before any docker call.
 func TestLoginRunnerRefused(t *testing.T) {
-	for client, want := range map[string]string{"gemini": "--project KEY", "opencode": "OpenRouter"} {
+	for client, want := range map[string]string{"opencode": "OpenRouter"} {
 		c, _, errb := newCLI(t, "")
 		c.exec = func(_ context.Context, _ []string, argv ...string) (string, error) {
 			t.Errorf("%s: docker %q", client, argv)

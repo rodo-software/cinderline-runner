@@ -144,6 +144,31 @@ func TestLoginArgvGemini(t *testing.T) {
 	}
 }
 
+// Decision 2026-11-30-runner-wide-credentials: login gemini without a
+// project runs the same sign-in on the runner's sign-in volume and mounts
+// nothing else, so a project's own login (TestLoginArgvGemini) never reaches
+// the runner's.
+func TestLoginArgvGeminiRunner(t *testing.T) {
+	got, err := LoginArgv("gemini", "", "img:1", loginMount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"docker", "run", "--rm", "--interactive", "--tty",
+		"--user", workspace.AgentUser,
+		"-v", "cinderline-signin-gemini:" + StatePath,
+		"-v", "tools:" + tools.Path + ":ro",
+		"-e", "DISABLE_AUTOUPDATER=1",
+		"-e", "GEMINI_CLI_HOME=" + StatePath + "/gemini",
+		"img:1", "sh", "-c",
+		`mkdir -p "$GEMINI_CLI_HOME/.gemini" && printf '%s' '{"security":{"auth":{"selectedType":"oauth-personal"}}}' > "$GEMINI_CLI_HOME/.gemini/settings.json" && exec "$0" "$@"`,
+		tools.Path + "/bin/node", tools.Path + "/gemini/bundle/gemini.js",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("argv\n got %q\nwant %q", got, want)
+	}
+}
+
 // Without a keychain key a Gemini run sets no key and selects the Google
 // login stored on the state volume; the rest of the settings stay as with a key.
 func TestGeminiEnvWithoutKeyUsesLogin(t *testing.T) {

@@ -44,9 +44,6 @@ const (
 	codexHome  = "CODEX_HOME=" + StatePath + "/codex"
 	codexMkdir = `mkdir -p "$CODEX_HOME" && `
 	codexAuth  = `"$CODEX_HOME/auth.json"`
-	// codexSignIn is where a container whose credential is the runner's
-	// sign-in has the runner's sign-in volume (runnerLoginMount).
-	codexSignIn = "/signin"
 	// codexLoginShell removes a link a turn on the runner's sign-in left
 	// (codexShell): codex login would follow it out of the volume, to a
 	// path its container does not mount, and the sign-in would be lost.
@@ -67,7 +64,7 @@ func codexShell(runnerLogin bool) string {
 		return codexMkdir + rgExec
 	}
 	return codexMkdir + `{ [ -s ` + codexAuth + ` ] && [ ! -L ` + codexAuth + ` ] || ln -sfn ` +
-		codexSignIn + "/codex/auth.json " + codexAuth + `; } && ` + rgExec
+		runnerSignIn + "/codex/auth.json " + codexAuth + `; } && ` + rgExec
 }
 
 // codexSkills is $CODEX_HOME/skills, the one skill root under CODEX_HOME.

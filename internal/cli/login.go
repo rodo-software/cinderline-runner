@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"slices"
 	"strings"
 	"syscall"
 
@@ -57,9 +56,6 @@ const loginUsage = "CLIENT [" + projectUsage + "]"
 // (decision 2026-11-30-runner-wide-credentials), for every project without a
 // key or sign-in of its own.
 func (c *CLI) runnerLogin(clientName string) int {
-	if !slices.Contains(client.RunnerLogins, clientName) {
-		return c.fail(fmt.Errorf("%s signs in per project for now: %s login %s --project KEY", clientName, name.Name, clientName))
-	}
 	if code := c.signIn(clientName, ""); code != 0 {
 		return code
 	}
