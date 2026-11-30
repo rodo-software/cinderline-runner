@@ -3,19 +3,52 @@ package client
 import (
 	"context"
 	"fmt"
+	"strings"
 
+	"github.com/rodo-software/cinderline-runner/internal/name"
 	"github.com/rodo-software/cinderline-runner/internal/tools"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
+// RunnerLogins are the clients that can sign in once for the whole runner
+// (decision 2026-11-30-runner-wide-credentials). Codex and Gemini CLI join
+// in their own tickets, once their token refresh is known to reach the
+// shared file.
+var RunnerLogins = []string{"claude"}
+
+// LoginVolume is the volume client's sign-in is on: the project's state
+// volume of that client, or for project "" the runner's sign-in volume. That
+// one holds only the sign-in and has no project label, so remove, recovery
+// and session tidying never touch it; uninstall removes it by name.
+func LoginVolume(project, client string) string {
+	if project == "" {
+		return name.Name + "-signin-" + client
+	}
+	return StateVolume(project, client)
+}
+
+// runnerLoginMount mounts the runner's sign-in file of client over the place
+// the client reads it on its state volume, as a volume-subpath file mount:
+// the rest of the state volume (sessions, config, history) stays the
+// project's own. A file mount, not a link: Claude Code writes a refreshed
+// token to a temporary file and renames it over the old, which would replace
+// a link with a private copy, while a rename onto a mount point fails and
+// Claude Code then writes the file in place (read in 2.1.326's bundle), so
+// the refresh reaches every project.
+func runnerLoginMount(client string) []string {
+	return []string{"--mount", "type=volume,src=" + LoginVolume("", client) + ",dst=" + loginFiles[client] +
+		",volume-subpath=" + strings.TrimPrefix(loginFiles[client], StatePath+"/")}
+}
+
 // LoginArgv returns the docker argv that runs the CLI's own sign-in in an
-// interactive container with the client's state volume of the project mounted. The credentials land on the volume; the runner never
-// reads or copies them.
+// interactive container with LoginVolume mounted: the project's, or for
+// project "" the runner's. The credentials land on the volume; the runner
+// never reads or copies them.
 func LoginArgv(client, project, image string, t tools.Mount) ([]string, error) {
 	prefix := []string{
 		"docker", "run", "--rm", "--interactive", "--tty",
 		"--user", workspace.AgentUser,
-		"-v", StateVolume(project, client) + ":" + StatePath,
+		"-v", LoginVolume(project, client) + ":" + StatePath,
 	}
 	prefix = append(prefix, t.Args...)
 	for _, kv := range t.Env {
@@ -64,15 +97,17 @@ var loginFiles = map[string]string{
 	"gemini": StatePath + "/gemini/.gemini/oauth_creds.json",
 }
 
-// LoginExists reports whether the client's sign-in file is on the project's
-// state volume of that client; false for a client without a sign-in.
+// LoginExists reports whether the client's sign-in file is on LoginVolume,
+// the project's or for project "" the runner's; false for a client without a
+// sign-in. An empty file is none: Docker leaves one on the project's volume
+// as the mount point of the runner's sign-in (runnerLoginMount).
 func LoginExists(ctx context.Context, x workspace.Exec, project, client string) (bool, error) {
 	file := loginFiles[client]
 	if file == "" {
 		return false, nil
 	}
 	_, err := x(ctx, nil, "docker", "run", "--rm", "--network", "none",
-		"-v", StateVolume(project, client)+":"+StatePath,
-		"--entrypoint", "test", workspace.GitImage, "-f", file)
+		"-v", LoginVolume(project, client)+":"+StatePath,
+		"--entrypoint", "test", workspace.GitImage, "-s", file)
 	return workspace.ExitedZero(err)
 }

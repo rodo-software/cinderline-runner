@@ -37,26 +37,32 @@ var keys = secrets.ClientKeys
 // modelCredential is the credential client name's turns on project p run
 // with: the first that exists of, in this order (decision
 // 2026-11-30-runner-wide-credentials), the project's key, the project's
-// sign-in, the runner's key. Empty: the project's sign-in on its state
-// volume, or none. The runner's sign-in, once it exists, comes last here.
-func modelCredential(ctx context.Context, exec workspace.Exec, sec *secrets.Secrets, p config.Project, name string) (string, error) {
+// sign-in, the runner's key, the runner's sign-in. An empty key is a
+// sign-in, the runner's when runnerLogin, or none.
+func modelCredential(ctx context.Context, exec workspace.Exec, sec *secrets.Secrets, p config.Project, name string) (key string, runnerLogin bool, err error) {
 	kind := keys[name]
 	v, _, err := sec.Get(p, kind)
 	if !errors.Is(err, secrets.ErrNotFound) {
-		return v, err
+		return v, false, err
 	}
 	v, _, err = sec.Get(secrets.Runner, kind)
-	if errors.Is(err, secrets.ErrNotFound) {
-		return "", nil
+	if err != nil && !errors.Is(err, secrets.ErrNotFound) {
+		return "", false, err
 	}
-	if err != nil {
-		return "", err
+	runnerKey := err == nil
+	// Docker is asked only when a sign-in decides, so a client with neither a
+	// runner's key nor a runner's sign-in needs none here.
+	if !runnerKey && !slices.Contains(client.RunnerLogins, name) {
+		return "", false, nil
 	}
-	// Checked only now, so a project without a runner's key needs no Docker here.
 	if signedIn, err := client.LoginExists(ctx, exec, p.ID(), name); signedIn || err != nil {
-		return "", err
+		return "", false, err
 	}
-	return v, nil
+	if runnerKey {
+		return v, false, nil
+	}
+	runnerLogin, err = client.LoginExists(ctx, exec, "", name)
+	return "", runnerLogin, err
 }
 
 // OpenRouterKeyed says whether a project of projects has an OpenRouter
@@ -197,7 +203,7 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	for name := range keys {
-		cred, err := modelCredential(ctx, exec, sec, cfg, name)
+		cred, runnerLogin, err := modelCredential(ctx, exec, sec, cfg, name)
 		if err != nil {
 			// shortcut: a failed sign-in check leaves the client unbuilt until the
 			// next reload, never on the runner's key; retry it per turn if logs show it.
@@ -205,12 +211,12 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 			continue
 		}
 		// Without a key, Claude Code, Codex and Gemini CLI use the login
-		// that `login` stored on the state volume, and OpenCode the runner's
-		// providers.
+		// that `login` stored on the state volume, or the runner's, and
+		// OpenCode the runner's providers.
 		if cred == "" && name == "opencode" && len(providers) == 0 {
 			continue
 		}
-		cl := &client.CLI{Name: name, Project: cfg.ID(), Env: env, Exec: exec, Credential: cred, BaseURL: cfg.OpenAIBaseURL, Vertex: cfg.GeminiVertex, MCPURL: mcpURL}
+		cl := &client.CLI{Name: name, Project: cfg.ID(), Env: env, Exec: exec, Credential: cred, RunnerLogin: runnerLogin, BaseURL: cfg.OpenAIBaseURL, Vertex: cfg.GeminiVertex, MCPURL: mcpURL}
 		if name == "opencode" {
 			cl.Providers = clientProviders
 		}
@@ -293,7 +299,7 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 				continue
 			}
 			// A new CLI with the mount, not a copy: a CLI holds locks.
-			c := client.CLI{Name: cl.Name, Project: cl.Project, Env: cl.Env, Exec: cl.Exec, Credential: cl.Credential, BaseURL: cl.BaseURL, Vertex: cl.Vertex, Tools: mount}
+			c := client.CLI{Name: cl.Name, Project: cl.Project, Env: cl.Env, Exec: cl.Exec, Credential: cl.Credential, RunnerLogin: cl.RunnerLogin, BaseURL: cl.BaseURL, Vertex: cl.Vertex, Tools: mount}
 			wg.Go(func() {
 				ids, err := c.Models(ctx, image)
 				if err != nil {

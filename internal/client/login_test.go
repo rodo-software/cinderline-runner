@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -135,6 +136,52 @@ func TestGeminiEnvWithoutKeyUsesLogin(t *testing.T) {
 	}
 }
 
+// Decision 2026-11-30-runner-wide-credentials: without a project, the
+// sign-in runs, and is checked, on the runner's sign-in volume of the client,
+// which carries no project label.
+func TestLoginRunnerVolume(t *testing.T) {
+	got, err := LoginArgv("claude", "", "img:1", loginMount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"docker", "run", "--rm", "--interactive", "--tty",
+		"--user", workspace.AgentUser,
+		"-v", "cinderline-signin-claude:" + StatePath,
+		"-v", "tools:" + tools.Path + ":ro",
+		"-e", "DISABLE_AUTOUPDATER=1",
+		"-e", "CLAUDE_CONFIG_DIR=" + StatePath + "/claude",
+		"img:1", tools.Path + "/bin/claude", "auth", "login",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("argv\n got %q\nwant %q", got, want)
+	}
+
+	var argv []string
+	x := func(_ context.Context, _ []string, a ...string) (string, error) { argv = a; return "", nil }
+	if ok, err := LoginExists(context.Background(), x, "", "claude"); !ok || err != nil {
+		t.Errorf("exists: %v, %v", ok, err)
+	}
+	if want := []string{"docker", "run", "--rm", "--network", "none", "-v", "cinderline-signin-claude:/state", "--entrypoint", "test", workspace.GitImage, "-s", "/state/claude/.credentials.json"}; !reflect.DeepEqual(argv, want) {
+		t.Errorf("check argv\n got %q\nwant %q", argv, want)
+	}
+
+	var calls [][]string
+	x = func(_ context.Context, _ []string, a ...string) (string, error) {
+		calls = append(calls, a)
+		return "", nil
+	}
+	if err := PrepareState(context.Background(), x, "", "claude"); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"docker", "volume", "create", "cinderline-signin-claude"}; len(calls) != 2 || !reflect.DeepEqual(calls[0], want) {
+		t.Errorf("volume made with %q, want %q and no label", calls, want)
+	}
+	if !slices.Contains(calls[1], "cinderline-signin-claude:/s") || !slices.Contains(calls[1], "chown 1000:1000 /s && cd /s && mkdir -p claude && chown 1000:1000 claude") {
+		t.Errorf("volume prepared with %q", calls[1])
+	}
+}
+
 // TestLoginExists checks each client's sign-in file on its state volume of
 // the project, and runs nothing for a client without a sign-in.
 func TestLoginExists(t *testing.T) {
@@ -153,7 +200,7 @@ func TestLoginExists(t *testing.T) {
 			if err != nil || got != tc.want {
 				t.Errorf("%s, exec err %v: %v, %v; want %v, nil", client, tc.err, got, err, tc.want)
 			}
-			want := []string{"docker", "run", "--rm", "--network", "none", "-v", "cinderline-acme-WEB-state-" + client + ":/state", "--entrypoint", "test", workspace.GitImage, "-f", file}
+			want := []string{"docker", "run", "--rm", "--network", "none", "-v", "cinderline-acme-WEB-state-" + client + ":/state", "--entrypoint", "test", workspace.GitImage, "-s", file}
 			if !reflect.DeepEqual(argv, want) {
 				t.Errorf("%s argv\n got %q\nwant %q", client, argv, want)
 			}

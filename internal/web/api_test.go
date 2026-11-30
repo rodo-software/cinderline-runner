@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/zalando/go-keyring"
 
+	"github.com/rodo-software/cinderline-runner/internal/client"
 	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/localapi"
 	"github.com/rodo-software/cinderline-runner/internal/manage"
@@ -1344,3 +1346,38 @@ func TestAPIRenameProject(t *testing.T) {
 		t.Errorf("rename again = %d %s, %d reloads; want 204 without a reload", w.Code, w.Body, *reloads)
 	}
 }
+
+// Decision 2026-11-30-runner-wide-credentials: GET /api/signins says per
+// client whether the runner is signed in, by the sign-in file on the
+// runner's sign-in volume, and null when Docker did not answer.
+func TestRunnerSignIns(t *testing.T) {
+	dir := t.TempDir()
+	var answer error
+	var argv []string
+	x := func(_ context.Context, _ []string, a ...string) (string, error) { argv = a; return "", answer }
+	h := Handler(dir, port, Handlers{Exec: x, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	tok := token(t, dir)
+	for _, tc := range []struct {
+		answer error
+		want   string
+	}{
+		{nil, `[{"client":"claude","signed_in":true}]`},
+		{exitStatus(1), `[{"client":"claude","signed_in":false}]`},
+		{errors.New("no docker"), `[{"client":"claude","signed_in":null}]`},
+	} {
+		answer = tc.answer
+		var got json.RawMessage
+		getJSON(t, h, tok, "/api/signins", &got)
+		if string(got) != tc.want {
+			t.Errorf("answer %v: %s, want %s", tc.answer, got, tc.want)
+		}
+		if !slices.Contains(argv, client.LoginVolume("", "claude")+":/state") {
+			t.Errorf("checked with %q, not on the runner's sign-in volume", argv)
+		}
+	}
+}
+
+type exitStatus int
+
+func (e exitStatus) Error() string { return "exit status " + strconv.Itoa(int(e)) }
+func (e exitStatus) ExitCode() int { return int(e) }

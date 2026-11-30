@@ -118,7 +118,7 @@ func (c *CLI) list(ctx context.Context, image string, argv []string, req string)
 	if req != "" {
 		env = append(env, "REQ="+req)
 	}
-	docker := []string{"docker", "run", "--rm", "--user", workspace.AgentUser, "-v", StateVolume(c.Project, c.Name) + ":" + StatePath}
+	docker := slices.Concat([]string{"docker", "run", "--rm", "--user", workspace.AgentUser}, stateMounts(c.Project, c.Name, c.RunnerLogin))
 	docker = append(docker, mount.Args...)
 	for _, kv := range env {
 		name, _, _ := strings.Cut(kv, "=")

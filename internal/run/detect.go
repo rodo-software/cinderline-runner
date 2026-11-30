@@ -46,7 +46,7 @@ func detectClients(ctx context.Context, exec workspace.Exec, cfg config.Project,
 		if _, ok := keys[name]; !ok {
 			continue
 		}
-		cred, err := modelCredential(ctx, exec, sec, cfg, name)
+		cred, runnerLogin, err := modelCredential(ctx, exec, sec, cfg, name)
 		if err != nil {
 			log.Warn("model credential not read", "client", name, "err", err)
 		}
@@ -63,7 +63,10 @@ func detectClients(ctx context.Context, exec workspace.Exec, cfg config.Project,
 		}
 		// By ID, as every run and login names the volume; by key, a project
 		// outside the default workspace never found its login (CLR-199).
-		login, _ := client.LoginExists(ctx, exec, cfg.ID(), name)
+		login := runnerLogin
+		if !login {
+			login, _ = client.LoginExists(ctx, exec, cfg.ID(), name)
+		}
 		if name == "opencode" && providers || login {
 			res = append(res, cinderline.ReportClient{Name: name, State: "ready", Version: v})
 			continue

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rodo-software/cinderline-runner/internal/client"
 	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/localapi"
 	"github.com/rodo-software/cinderline-runner/internal/manage"
@@ -292,6 +293,27 @@ func configRoutes(mux *http.ServeMux, h *Handlers) {
 			return err
 		}
 		return manage.DeleteKey(h.Paths, h.Secrets, config.Project{}, c)
+	})
+	// Whether the runner is signed in, per client that can be (decision
+	// 2026-11-30-runner-wide-credentials): that its sign-in file exists, never
+	// what it holds. The sign-in itself is `login` in a terminal. signed_in is
+	// null when Docker did not answer.
+	mux.HandleFunc("GET /api/signins", func(w http.ResponseWriter, r *http.Request) {
+		type signIn struct {
+			Client   string `json:"client"`
+			SignedIn *bool  `json:"signed_in"`
+		}
+		all := []signIn{}
+		for _, c := range client.RunnerLogins {
+			ok, err := client.LoginExists(r.Context(), h.Exec, "", c)
+			s := signIn{Client: c, SignedIn: &ok}
+			if err != nil {
+				h.Log.Warn("runner's sign-in not checked", "client", c, "err", err)
+				s.SignedIn = nil
+			}
+			all = append(all, s)
+		}
+		writeJSON(w, all)
 	})
 }
 

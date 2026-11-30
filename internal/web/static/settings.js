@@ -1,5 +1,6 @@
-// Settings: the runner-wide values of /api/config and the runner's model
-// keys of /api/keys, each panel with the forms that change it with send.
+// Settings: the runner-wide values of /api/config, the runner's model keys
+// of /api/keys and its sign-ins of /api/signins, each panel with the forms
+// that change it with send.
 // Every route here gets no project, or an empty one: the runner-wide value.
 (() => {
   const $ = (id) => document.getElementById(id);
@@ -70,10 +71,20 @@
     return el("div", "", form, hint);
   };
 
-  let cfg, keys, name, last = "";
+  // signInLine is whether the runner is signed in to client s.client, from
+  // /api/signins: "Signed in", or the command that signs it in.
+  const signInLine = (s) => {
+    const label = (clients[s.client] || [s.client])[0];
+    if (s.signed_in === null) return el("p", "", label + ": not known, as Docker does not answer.");
+    if (s.signed_in) return el("p", "", label + " ", el("span", "status ok", "Signed in"));
+    return el("div", "", el("p", "", label + " ", el("span", "status", "not signed in"), " To sign in, type this in a terminal:"),
+      copyable(name + " login " + s.client));
+  };
+
+  let cfg, keys, signIns, name, last = "";
   const render = () => {
     // Drawn again only on a change, so a focused button and a form's error stay.
-    const json = JSON.stringify([cfg, keys]);
+    const json = JSON.stringify([cfg, keys, signIns]);
     if (json === last) return;
     last = json;
     const c = cfg.config;
@@ -101,6 +112,7 @@
     size.placeholder = d.transcript_max_size;
 
     $("runner-keys").replaceChildren(...keys.map(keyForm));
+    $("runner-signins").replaceChildren(...signIns.map(signInLine));
 
     const here = el("a", "", location.protocol + "//" + location.hostname + ":" + portOf(cfg.web_addr) + "/");
     here.href = here.textContent;
@@ -114,10 +126,11 @@
 
   // The config is read on opening and on coming back to the page, as reading
   // it reads the keychain; the status, cheap, every 5 s, for the top bar.
-  const load = () => Promise.all([getJSON("/api/config"), getJSON("/api/keys"), name ? null : getJSON("/api/name")]).then(([c, k, n]) => {
+  const load = () => Promise.all([getJSON("/api/config"), getJSON("/api/keys"), getJSON("/api/signins"), name ? null : getJSON("/api/name")]).then(([c, k, s, n]) => {
     reachable(true);
     cfg = c;
     keys = k;
+    signIns = s;
     if (n) {
       name = n.name;
       terminal();
@@ -244,7 +257,7 @@
   const terminal = () => $("terminal").replaceChildren(...[
     [["service install", "service uninstall"], "Starts the runner at login, or no longer: the service runs the runner, so the runner does not install it."],
     [["uninstall"], "Removes everything: the service, containers, volumes, images, config and secrets."],
-    [["login CLIENT --project KEY"], "Signs a client CLI in with its own login, which needs a terminal to answer it."],
+    [["login claude", "login CLIENT --project KEY"], "Signs a client CLI in with its own login, for the runner or for one project, which needs a terminal to answer it."],
     [["run"], "Starts the runner: this page is the runner's, so it cannot."],
   ].flatMap(([cmds, why]) => [...cmds.map((c) => copyable(name + " " + c)), el("p", "hint", why)]));
 

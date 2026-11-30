@@ -1,8 +1,8 @@
 package run
 
 // Decision 2026-11-30-runner-wide-credentials: a turn's credential is the
-// first that exists of the project's key, the project's sign-in and the
-// runner's key, in detection, the clients NewProject builds, their turns
+// first that exists of the project's key, the project's sign-in, the
+// runner's key and the runner's sign-in, in detection, the clients NewProject builds, their turns
 // and redaction.
 
 import (
@@ -21,50 +21,84 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
 )
 
-// credCase is which of the places hold a credential for every client.
+// credCase is which of the four places hold a credential for every client,
+// and where claude's turns get theirs: "project key", "project sign-in",
+// "runner key", "runner sign-in" or "" for none.
 type credCase struct {
-	name                          string
-	projectKey, signIn, runnerKey bool
-	want                          string // "project", "runner" or "": the sign-in or none; OpenCode has no sign-in
+	name                                        string
+	projectKey, signIn, runnerKey, runnerSignIn bool
+	want                                        string
 }
 
 var credCases = []credCase{
-	{"none", false, false, false, ""},
-	{"project key", true, false, false, "project"},
-	{"project sign-in", false, true, false, ""},
-	{"runner key", false, false, true, "runner"},
-	{"project key over runner key", true, false, true, "project"},
-	{"project sign-in over runner key", false, true, true, "runner for opencode"},
-	{"project key over all", true, true, true, "project"},
+	{"none", false, false, false, false, ""},
+	{"project key", true, false, false, false, "project key"},
+	{"project sign-in", false, true, false, false, "project sign-in"},
+	{"runner key", false, false, true, false, "runner key"},
+	{"runner sign-in", false, false, false, true, "runner sign-in"},
+	{"project key over runner key", true, false, true, false, "project key"},
+	{"project sign-in over runner key", false, true, true, false, "project sign-in"},
+	{"project key over runner sign-in", true, false, false, true, "project key"},
+	{"project sign-in over runner sign-in", false, true, false, true, "project sign-in"},
+	{"runner key over runner sign-in", false, false, true, true, "runner key"},
+	{"project sign-in over the runner's", false, true, true, true, "project sign-in"},
+	{"project key over all", true, true, true, true, "project key"},
 }
 
-// wantCred is the value c gives client name, as credSetup stored it.
-func (c credCase) wantCred(name string) string {
+// wantFor is where client name's credential comes from: claude's place,
+// except that OpenCode has no sign-in and only client.RunnerLogins have the
+// runner's.
+func (c credCase) wantFor(name string) string {
+	w := c.want
 	switch {
-	case c.want == "project":
+	case name == "opencode" && w == "project sign-in" && c.runnerKey:
+		return "runner key"
+	case name == "opencode" && strings.HasSuffix(w, "sign-in"),
+		w == "runner sign-in" && !slices.Contains(client.RunnerLogins, name):
+		return ""
+	}
+	return w
+}
+
+// wantCred is the key c gives client name, as credSetup stored it; "" for a sign-in or none.
+func (c credCase) wantCred(name string) string {
+	switch c.wantFor(name) {
+	case "project key":
 		return "project-" + name + "-credential"
-	case c.want == "runner" || c.want == "runner for opencode" && name == "opencode":
+	case "runner key":
 		return "runner-" + name + "-credential"
 	}
 	return ""
 }
 
-// credExec answers each sign-in check (test -f) as signedIn, every other
-// command with success and a version, and records each call with its env.
+// credExec answers each sign-in check (test -s) on the project's volumes as
+// signedIn and on the runner's as runnerSignedIn, every other command with
+// success and a version, and records each call with its env.
 type credExec struct {
-	signedIn bool
-	mu       sync.Mutex
-	calls    [][]string // argv, then "|", then env
+	signedIn, runnerSignedIn bool
+	mu                       sync.Mutex
+	calls                    [][]string // argv, then "|", then env
 }
 
 func (x *credExec) exec(_ context.Context, env []string, argv ...string) (string, error) {
 	x.mu.Lock()
 	x.calls = append(x.calls, slices.Concat(argv, []string{"|"}, env))
 	x.mu.Unlock()
-	if slices.Contains(argv, "test") && slices.Contains(argv, "-f") && !x.signedIn {
-		return "", exitCodeError(1)
+	if isLoginCheck(argv) {
+		if runnerVolume(argv) && !x.runnerSignedIn || !runnerVolume(argv) && !x.signedIn {
+			return "", exitCodeError(1)
+		}
 	}
 	return "1.0.0\n", nil
+}
+
+func isLoginCheck(argv []string) bool {
+	return slices.Contains(argv, "test") && slices.Contains(argv, "-s")
+}
+
+// runnerVolume says whether argv mounts one of the runner's sign-in volumes.
+func runnerVolume(argv []string) bool {
+	return strings.Contains(strings.Join(argv, " "), client.LoginVolume("", ""))
 }
 
 // loginChecks counts the sign-in checks made.
@@ -73,7 +107,7 @@ func (x *credExec) loginChecks() int {
 	defer x.mu.Unlock()
 	n := 0
 	for _, c := range x.calls {
-		if slices.Contains(c, "test") && slices.Contains(c, "-f") {
+		if isLoginCheck(c) {
 			n++
 		}
 	}
@@ -102,7 +136,7 @@ func credSetup(t *testing.T, c credCase) (*secrets.Secrets, *credExec, string) {
 			}
 		}
 	}
-	return sec, &credExec{signedIn: c.signIn}, state
+	return sec, &credExec{signedIn: c.signIn, runnerSignedIn: c.runnerSignIn}, state
 }
 
 func TestModelCredentialOrder(t *testing.T) {
@@ -110,15 +144,20 @@ func TestModelCredentialOrder(t *testing.T) {
 		for name := range secrets.ClientKeys {
 			t.Run(c.name+"/"+name, func(t *testing.T) {
 				sec, x, _ := credSetup(t, c)
-				got, err := modelCredential(context.Background(), x.exec, sec, testCfg, name)
+				got, runnerLogin, err := modelCredential(context.Background(), x.exec, sec, testCfg, name)
 				if err != nil {
 					t.Fatal(err)
 				}
 				if want := c.wantCred(name); got != want {
 					t.Errorf("credential %q, want %q", got, want)
 				}
-				// The sign-in is checked only when it decides: no project key, a runner's key.
-				if n, want := x.loginChecks(), c.runnerKey && !c.projectKey && name != "opencode"; (n > 0) != want {
+				if want := c.wantFor(name) == "runner sign-in"; runnerLogin != want {
+					t.Errorf("runner's sign-in %v, want %v", runnerLogin, want)
+				}
+				// The sign-ins are checked only when they decide: no project key,
+				// and a runner's key or a client that can have the runner's sign-in.
+				canDecide := c.runnerKey && name != "opencode" || slices.Contains(client.RunnerLogins, name)
+				if n, want := x.loginChecks(), !c.projectKey && canDecide; (n > 0) != want {
 					t.Errorf("%d sign-in checks, want any: %v", n, want)
 				}
 			})
@@ -131,8 +170,13 @@ func TestModelCredentialOrder(t *testing.T) {
 func TestModelCredentialSignInCheckFails(t *testing.T) {
 	sec, _, _ := credSetup(t, credCase{runnerKey: true})
 	fail := func(context.Context, []string, ...string) (string, error) { return "", errNotScripted }
-	if got, err := modelCredential(context.Background(), fail, sec, testCfg, "claude"); err == nil || got != "" {
+	if got, _, err := modelCredential(context.Background(), fail, sec, testCfg, "claude"); err == nil || got != "" {
 		t.Errorf("credential %q, err %v; want none and an error", got, err)
+	}
+	// Nor, without a runner's key, the runner's sign-in.
+	sec, _, _ = credSetup(t, credCase{})
+	if got, runnerLogin, err := modelCredential(context.Background(), fail, sec, testCfg, "claude"); err == nil || got != "" || runnerLogin {
+		t.Errorf("credential %q, runner's sign-in %v, err %v; want none and an error", got, runnerLogin, err)
 	}
 }
 
@@ -145,7 +189,7 @@ func TestDetectCredentialOrder(t *testing.T) {
 			got, openRouter := detectClients(context.Background(), x.exec, testCfg, false, sec, "test-image", testMount, discard())
 			for _, rc := range got {
 				want := "ready"
-				if c.wantCred(rc.Name) == "" && (!c.signIn || rc.Name == "opencode") {
+				if c.wantFor(rc.Name) == "" {
 					want = "missing_credential"
 				}
 				if rc.State != want {
@@ -183,7 +227,8 @@ func TestDetectCredentialOrder(t *testing.T) {
 
 // NewProject gives each client the credential by the order, which its
 // model list and its turns use: a turn's container gets that one and no
-// other, and a turn on the sign-in its sign-in hosts.
+// other, a turn on a sign-in its sign-in hosts, and only a turn on the
+// runner's sign-in that sign-in's mount.
 func TestNewProjectCredentialOrder(t *testing.T) {
 	for _, c := range credCases {
 		t.Run(c.name, func(t *testing.T) {
@@ -207,6 +252,9 @@ func TestNewProjectCredentialOrder(t *testing.T) {
 				if cl.Credential != want {
 					t.Errorf("%s credential %q, want %q", name, cl.Credential, want)
 				}
+				if runner := c.wantFor(name) == "runner sign-in"; cl.RunnerLogin != runner {
+					t.Errorf("%s runner's sign-in %v, want %v", name, cl.RunnerLogin, runner)
+				}
 				env := &environment.Fake{Runs: make([]environment.RunReply, 1)}
 				cl.Env = env // before any turn: the CLI is not shared yet
 				_, _ = cl.Run(context.Background(), client.Turn{Dir: "/runs/TEST-1", MaxTurns: 1})
@@ -226,6 +274,9 @@ func TestNewProjectCredentialOrder(t *testing.T) {
 				if name == "claude" && slices.Contains(s.Allow, "console.anthropic.com:443") != (want == "") {
 					t.Errorf("claude turn hosts %q with credential %q", s.Allow, want)
 				}
+				if got, want := runnerVolume(s.Mounts), c.wantFor(name) == "runner sign-in"; got != want {
+					t.Errorf("%s turn mounts %q: the runner's sign-in %v, want %v", name, s.Mounts, got, want)
+				}
 			}
 		})
 	}
@@ -234,7 +285,7 @@ func TestNewProjectCredentialOrder(t *testing.T) {
 // The runner's key a turn uses is redacted wherever the runner writes.
 func TestRunnerKeyRedacted(t *testing.T) {
 	sec, x, _ := credSetup(t, credCase{runnerKey: true})
-	if _, err := modelCredential(context.Background(), x.exec, sec, testCfg, "codex"); err != nil {
+	if _, _, err := modelCredential(context.Background(), x.exec, sec, testCfg, "codex"); err != nil {
 		t.Fatal(err)
 	}
 	if got := redact.String("key runner-codex-credential leaked"); strings.Contains(got, "runner-codex-credential") {

@@ -102,5 +102,6 @@ func (c *CLI) uninstall(args []string) int {
 
 // unlabelledVolume matches the runner's volumes that removeLabelled misses:
 // the tools volumes, the skill packages' volumes, which every project shares
-// (CLR-257), and the projects' state volumes, per client or not.
-var unlabelledVolume = regexp.MustCompile("^" + name.Name + `-(tools-.+|skill-.+|.+-state(-[a-z]+)?)$`)
+// (CLR-257), the runner's sign-in volumes (client.LoginVolume) and the
+// projects' state volumes, per client or not.
+var unlabelledVolume = regexp.MustCompile("^" + name.Name + `-(tools-.+|skill-.+|signin-[a-z]+|.+-state(-[a-z]+)?)$`)

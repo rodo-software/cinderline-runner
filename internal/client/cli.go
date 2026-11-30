@@ -29,9 +29,12 @@ type CLI struct {
 	Env        environment.Environment // where the turn runs
 	Exec       workspace.Exec          // prepares the state volume
 	Credential string                  // the project's or the runner's key for the CLI's provider (or a `claude setup-token` token); empty: the stored sign-in
-	BaseURL    string                  // Codex: an OpenAI-compatible base URL; empty: OpenAI's API
-	Vertex     bool                    // Gemini: Credential is a Vertex AI express-mode key; false: the Gemini API
-	MCPURL     string                  // Cinderline's MCP endpoint, as the agent container reaches it
+	// RunnerLogin: the stored sign-in is the runner's, not the project's
+	// (decision 2026-11-30-runner-wide-credentials); Credential is empty.
+	RunnerLogin bool
+	BaseURL     string // Codex: an OpenAI-compatible base URL; empty: OpenAI's API
+	Vertex      bool   // Gemini: Credential is a Vertex AI express-mode key; false: the Gemini API
+	MCPURL      string // Cinderline's MCP endpoint, as the agent container reaches it
 	// Tools is from tools.Tools.Mount for the Environment's image, for a
 	// turn without its own; never changed once the CLI is shared.
 	Tools tools.Mount
@@ -104,7 +107,7 @@ func (c *CLI) Run(ctx context.Context, t Turn) (Result, error) {
 	if t.Tools != nil {
 		mount = *t.Tools
 	}
-	mounts, err := agentMounts(c.Project, c.Name, t.Dir, mount)
+	mounts, err := agentMounts(c.Project, c.Name, t.Dir, c.RunnerLogin, mount)
 	if err != nil {
 		return Result{}, err
 	}
@@ -199,12 +202,23 @@ func jsonLines(out string) []string {
 // agentMounts mounts the issue's clone dir, the repo volume that holds the
 // objects the clone's alternates point at, the client's state volume and the
 // tools.
-func agentMounts(project, client, dir string, t tools.Mount) ([]string, error) {
+func agentMounts(project, client, dir string, runnerLogin bool, t tools.Mount) ([]string, error) {
 	clone, err := workspace.CloneMounts(project, dir)
 	if err != nil {
 		return nil, err
 	}
-	return slices.Concat(clone, []string{"-v", StateVolume(project, client) + ":" + StatePath}, t.Args), nil
+	return slices.Concat(clone, stateMounts(project, client, runnerLogin), t.Args), nil
+}
+
+// stateMounts mounts the client's state volume of the project and, when
+// runnerLogin, the runner's sign-in over its own: only into a container
+// whose credential it is.
+func stateMounts(project, client string, runnerLogin bool) []string {
+	m := []string{"-v", StateVolume(project, client) + ":" + StatePath}
+	if runnerLogin {
+		m = append(m, runnerLoginMount(client)...)
+	}
+	return m
 }
 
 // StateVolume is the name of the volume with one client's sessions, config
@@ -237,13 +251,18 @@ func (c *CLI) forgetState() {
 	c.prepared = false
 }
 
-// PrepareState makes the client's state volume for the project and hands its
-// root and the client's stateDirs to the agent user: a new volume belongs to
-// root, and the CLI writes its config dir and sessions in it. Running it again
-// repairs the volume.
+// PrepareState makes the client's state volume for the project, or for
+// project "" the runner's sign-in volume without a label (LoginVolume), and
+// hands its root and the client's stateDirs to the agent user: a new volume
+// belongs to root, and the CLI writes its config dir and sessions in it.
+// Running it again repairs the volume.
 func PrepareState(ctx context.Context, x workspace.Exec, project, client string) error {
-	vol := StateVolume(project, client)
-	if _, err := x(ctx, nil, append(append([]string{"docker", "volume", "create"}, workspace.Labels(project, "")...), vol)...); err != nil {
+	vol := LoginVolume(project, client)
+	var labels []string
+	if project != "" {
+		labels = workspace.Labels(project, "")
+	}
+	if _, err := x(ctx, nil, slices.Concat([]string{"docker", "volume", "create"}, labels, []string{vol})...); err != nil {
 		return fmt.Errorf("state volume: %w", err)
 	}
 	script := "chown " + workspace.AgentUser + " /s"
