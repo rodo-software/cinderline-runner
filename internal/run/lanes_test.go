@@ -10,7 +10,7 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
-// CLR-222, decision 2026-11-24-lanes in the app repository: a project with
+// CLR-222, decision 2026-11-30-one-queue in the app repository: a project with
 // max_parallel_runs above 1 says so in its poll and runs each of the
 // answer's jobs in its own team slot, clone and branch.
 
@@ -181,7 +181,7 @@ func TestJobsPastTheFreeSlotsAreLeft(t *testing.T) {
 	}
 }
 
-// An app before lanes ignores max_parallel and answers with job, one run at
+// An app before parallel runs ignores max_parallel and answers with job, one run at
 // a time: its job starts only while no team run is in flight.
 func TestAnOldAppsJobRunsOneAtATime(t *testing.T) {
 	f, g := laneFixture(t, 2, "CSR-1")

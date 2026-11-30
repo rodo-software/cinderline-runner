@@ -345,7 +345,7 @@ components:
           maximum: 10
           description: >-
             The most team runs the runner does at once for this project, each
-            in its own slot, worktree and branch (decision 2026-11-24-lanes).
+            in its own slot, worktree and branch (decision 2026-11-30-one-queue).
             Only a runner with parallel slots sends it: the answer then has
             `jobs` instead of `job`. Its Project Manager slot, with
             `manager_idle`, is not one of them. Without it the runner does one
@@ -594,9 +594,9 @@ components:
             - type: 'null'
           description: |
             An offer, only to a poll with `idle`, and never while the project
-            is archived or its runners are paused: the first of the top 20 To
-            do issues of a lane (decision 2026-11-24-lanes) whose question
-            hold is over, in board order, that waits for nothing, has an active
+            is archived, its runners are paused or a just-asked question holds
+            its queue: the first of the top 20 To do issues, in board order,
+            that waits for nothing, has an active
             team, and whose team's agent clients are all `ready` in the
             report, with every OpenCode agent's model provider (its model
             before the first `/`) in `model_providers`, and every agent's model
@@ -628,13 +628,15 @@ components:
             $ref: '#/components/schemas/Job'
           description: |
             Only when the poll had `max_parallel`; `job` is then null. Empty
-            unless the poll had `idle`. A project's To do issues are in lanes,
-            each a queue of its own (decision 2026-11-24-lanes): one issue per
-            lane that none of the `running` issues is in, each chosen as `job`
-            is, at most `max_parallel` minus the `running` issues (the Project
-            Manager's left out when the poll had `manager_idle`). The lanes
-            whose first issue comes first in board order get the free slots.
-            Run each in its own slot as a `job`. A poll without
+            unless the poll had `idle`. A project's To do column is one queue
+            (decision 2026-11-30-one-queue): the first issues of it that are
+            not among the `running` ones, each chosen as `job` is, in board
+            order, at most `max_parallel` minus the `running` issues (the
+            Project Manager's left out when the poll had `manager_idle`), and
+            at most the project's own cap on parallel team runs minus the
+            `running` team issues (the Project Manager's never counted;
+            decision 2026-11-30-project-max-parallel). Run
+            each in its own slot as a `job`. A poll without
             `manager_idle` gets a Project Manager issue here first, in a slot
             of its own.
         stop:

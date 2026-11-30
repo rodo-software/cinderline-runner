@@ -43,7 +43,7 @@ type CLI struct {
 	Providers map[string]Provider
 	// prepared: PrepareState succeeded for this CLI's state volume and no
 	// turn failed since. Guarded by stateMu, which is held while preparing,
-	// so parallel lanes prepare once.
+	// so parallel runs prepare once.
 	prepared bool
 	stateMu  sync.Mutex
 }
