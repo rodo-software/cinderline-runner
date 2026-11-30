@@ -551,10 +551,11 @@ func TestRunStopsAtTheTimeout(t *testing.T) {
 	})
 	record := d.Exec
 	d.Exec = func(ctx context.Context, env []string, argv ...string) (string, error) {
+		out, err := record(ctx, env, argv...) // recorded before the stream ends, or the test may miss it
 		if argv[1] == "stop" {
 			close(stopped)
 		}
-		return record(ctx, env, argv...)
+		return out, err
 	}
 	s := turn
 	s.Timeout = 10 * time.Millisecond
@@ -798,10 +799,11 @@ func TestRunStopsWhenIdle(t *testing.T) {
 	})
 	record := d.Exec
 	d.Exec = func(ctx context.Context, env []string, argv ...string) (string, error) {
+		out, err := record(ctx, env, argv...) // recorded before the stream ends, or the test may miss it
 		if argv[1] == "stop" {
 			close(stopped)
 		}
-		return record(ctx, env, argv...)
+		return out, err
 	}
 	s := turn
 	s.Idle = 60 * time.Millisecond

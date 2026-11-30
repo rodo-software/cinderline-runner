@@ -469,6 +469,47 @@ func TestAPublishConflictIsResolvedAndVerified(t *testing.T) {
 	}
 }
 
+// CLR-346: only the runner's own check decides a resolve; the agent's final
+// message is never read. An aborted or half-done merge is undone whatever it
+// says, and a verified one is kept even under a "Blocked:" line.
+func TestAResolveIsJudgedByItsMergeNotItsMessage(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		clean     bool
+		ancestors []workspace.IsAncestorReply
+		markers   []workspace.BoolReply
+		want      string
+	}{
+		{"aborted", true, []workspace.IsAncestorReply{{Yes: false}}, nil, "not_verified"},
+		{"half done", false, nil, nil, "not_verified"},
+		{"markers", true, []workspace.IsAncestorReply{{Yes: true}, {Yes: true}}, []workspace.BoolReply{{Yes: true}}, "not_verified"},
+		{"complete", true, []workspace.IsAncestorReply{{Yes: true}, {Yes: true}}, []workspace.BoolReply{{}}, "finished"},
+	} {
+		f := newFixture(t)
+		f.ws.MergeBases = append([]workspace.MergeBaseReply{{}, {Conflicts: []string{"a.go"}}}, f.ws.MergeBases...)
+		f.ws.Logs = []workspace.LogReply{{Log: "abc fix"}}
+		f.ws.Cleans = []workspace.BoolReply{{Yes: tc.clean}}
+		f.ws.Ancestors, f.ws.Markers = tc.ancestors, tc.markers
+		f.ws.Resets = []error{nil}
+		msg := "Merged both sides."
+		if tc.want == "finished" {
+			msg = "**Blocked:** I could not resolve parse()."
+		}
+		f.cl.Runs = []client.RunReply{ok("r1", msg)}
+		app := &fakeApp{onNext: stepsOf(`{"kind":"publish","resolve_conflicts":true}`, `{"kind":"resolve","agent":"Coder","session":"new","token":null,"prompt":"Resolve."}`)}
+		if _, err := f.run(t, app); err != nil {
+			t.Fatal(err)
+		}
+		lasts := app.lasts()
+		if len(lasts) != 2 || lasts[1].Step != "resolve" || lasts[1].Outcome != tc.want || deref(lasts[1].Report) != msg {
+			t.Errorf("%s: lasts = %+v; want resolve %s with the report", tc.name, lasts, tc.want)
+		}
+		if undone := slices.Contains(methods(f.ws), "Reset"); undone != (tc.want == "not_verified") {
+			t.Errorf("%s: reset %v", tc.name, undone)
+		}
+	}
+}
+
 // A resolve does not take out_of_memory (app decision
 // 2026-11-24-out-of-memory-outcome): a resolve killed at the limit failed,
 // and its merge is undone.
@@ -586,14 +627,6 @@ func TestInTree(t *testing.T) {
 	for issue, want := range map[string]bool{"CSR-1": true, "CSR-1.2": true, "CSR-1.2.3": true, "CSR-10": false, "CSR-1.": false, "CSR-1.x": false, "CSR-2": false} {
 		if got := inTree("CSR-1", issue); got != want {
 			t.Errorf("inTree(CSR-1, %s) = %v", issue, got)
-		}
-	}
-}
-
-func TestReportsBlocked(t *testing.T) {
-	for msg, want := range map[string]bool{"Blocked: no access": true, "**Blocked** by x": true, "- blocked": true, "Not blocked": false, "Done.": false, "Merged.\n- Blocked-by links kept": false, "Merged.\n**Blocked:** no": false, "\n\n  Blocked: tests fail\nmore": true} {
-		if got := reportsBlocked(msg); got != want {
-			t.Errorf("reportsBlocked(%q) = %v", msg, got)
 		}
 	}
 }

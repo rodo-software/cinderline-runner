@@ -106,12 +106,8 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 	}
 	if len(conflicts) > 0 {
 		last.Merge = ptr("failed") // a conflicted pull request cannot merge
-		// The files, and the merge agent's "Blocked" line when it had one (CLR-245).
-		r := "Merging the base branch " + j.base + " into the branch conflicts in: " + strings.Join(conflicts, ", ")
-		if j.blocked != "" {
-			r += "\nThe merge agent: " + j.blocked
-		}
-		last.Reason = ptr(r)
+		// The files only (CLR-245): the merge agent's report went to the app as its resolve step's report.
+		last.Reason = ptr("Merging the base branch " + j.base + " into the branch conflicts in: " + strings.Join(conflicts, ", "))
 		return last, nil
 	}
 	if err := j.fg.RequestMerge(ctx, pr); err != nil {

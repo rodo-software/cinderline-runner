@@ -66,12 +66,14 @@ func TestConflictsWithoutAMergeHaveNoReason(t *testing.T) {
 }
 
 // CLR-245: when the merge agent could not resolve the conflict, the publish
-// that follows names the files and the agent's "Blocked:" line.
-func TestAnUnresolvedConflictHasTheMergeAgentsBlockedLine(t *testing.T) {
+// that follows names the files; the agent's own words went to the app as the
+// resolve step's report, and the reason does not repeat them (CLR-346).
+func TestAnUnresolvedConflictHasTheFiles(t *testing.T) {
 	f := newFixture(t)
 	f.ws.MergeBases = append([]workspace.MergeBaseReply{{}, {Conflicts: []string{"a.go", "b.go"}}, {Conflicts: []string{"a.go", "b.go"}}}, f.ws.MergeBases...)
 	f.ws.Logs = []workspace.LogReply{{Log: "abc fix"}}
-	f.ws.Ancestors = []workspace.IsAncestorReply{{Yes: false}}
+	f.ws.Cleans = []workspace.BoolReply{{Yes: true}}                         // aborted: clean, but without the base
+	f.ws.Ancestors = []workspace.IsAncestorReply{{Yes: false}, {Yes: false}} // the resolve's check, then the publish's
 	f.ws.Resets = []error{nil}
 	f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{URL: "u"}}}
 	f.cl.Runs = []client.RunReply{ok("r1", "\n**Blocked:** both sides rewrote parse()\n\nI ran git merge --abort.")}
@@ -90,7 +92,10 @@ func TestAnUnresolvedConflictHasTheMergeAgentsBlockedLine(t *testing.T) {
 	if lasts[0].Reason != nil || lasts[1].Reason != nil {
 		t.Errorf("the merge or resolve step has a reason: %q, %q", deref(lasts[0].Reason), deref(lasts[1].Reason))
 	}
-	want := "Merging the base branch main into the branch conflicts in: a.go, b.go\nThe merge agent: **Blocked:** both sides rewrote parse()"
+	if lasts[1].Outcome != "not_verified" || !strings.Contains(deref(lasts[1].Report), "Blocked:") {
+		t.Errorf("resolve = %s; want not_verified with the agent's report", show(lasts[1]))
+	}
+	want := "Merging the base branch main into the branch conflicts in: a.go, b.go"
 	if p := lasts[2]; deref(p.Merge) != "failed" || deref(p.Reason) != want {
 		t.Errorf("publish merge %q, reason %q; want failed, %q", deref(p.Merge), deref(p.Reason), want)
 	}

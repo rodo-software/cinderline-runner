@@ -52,9 +52,6 @@ type job struct {
 	// of the base, never commits or pushes, and refuses a check, publish or
 	// resolve step (CLR-194).
 	manager bool
-	// blocked is the merge agent's "Blocked" line when it could not resolve
-	// the base merge in this run, for the publish's reason (CLR-245).
-	blocked string
 	// transcript is the run's transcript and tstep its step in flight, for
 	// the code that does the step to write to; nil writes nothing.
 	transcript *transcript.Run
@@ -442,7 +439,7 @@ func (p *Project) runStep(ctx context.Context, c *cinderline.Client, j *job, h *
 		return nil, malformed(c, step.Kind, "its issue is not "+j.ref+" or one of its sub-issues")
 	}
 	issue := step.Issue.Ref
-	last, _, err := p.agentTurn(ctx, c, j, h, step, issue)
+	last, err := p.agentTurn(ctx, c, j, h, step, issue)
 	if err != nil || issue == j.ref || last.Outcome == "not_started" || j.manager {
 		return last, err
 	}
@@ -459,23 +456,16 @@ func (p *Project) runStep(ctx context.Context, c *cinderline.Client, j *job, h *
 // resolveStep has the named agent resolve the conflict the last request
 // reported. The runner checks the result itself: finished is a merge it
 // verified; any other outcome, and not_verified, is undone, so a
-// half-resolved merge is never pushed.
+// half-resolved merge is never pushed. Only verifyMerge decides: the
+// agent's final message is never read (decision 2026-11-30-runner-verifies-merge).
 func (p *Project) resolveStep(ctx context.Context, c *cinderline.Client, j *job, h *held, step cinderline.Step, cf *conflict) (*cinderline.LastStep, error) {
 	log := p.Log.With("project", p.Config.Key, "issue", j.ref)
-	j.blocked = ""
-	last, res, err := p.agentTurn(ctx, c, j, h, step, j.ref)
+	last, err := p.agentTurn(ctx, c, j, h, step, j.ref)
 	if err != nil || last.Outcome == "not_started" {
 		return last, err
 	}
 	if last.Outcome == "finished" {
-		ok, verr := !reportsBlocked(res.Report), error(nil)
-		if !ok {
-			j.blocked, _, _ = strings.Cut(strings.TrimSpace(res.Report), "\n")
-			j.blocked = strings.TrimSpace(j.blocked)
-		}
-		if ok {
-			ok, verr = verifyMerge(ctx, p.Workspace, j.dir, j.base, cf.head, cf.files)
-		}
+		ok, verr := verifyMerge(ctx, p.Workspace, j.dir, j.base, cf.head, cf.files)
 		if ok {
 			log.Info("merge resolved", "base", j.base)
 			return last, nil
@@ -497,12 +487,12 @@ func (p *Project) resolveStep(ctx context.Context, c *cinderline.Client, j *job,
 // with the step's prompt and token, in a new session or the one the run
 // holds. A turn it cannot start is the not_started outcome; an error is the
 // runner's own failure.
-func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h *held, step cinderline.Step, issue string) (*cinderline.LastStep, client.Result, error) {
+func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h *held, step cinderline.Step, issue string) (*cinderline.LastStep, error) {
 	last := &cinderline.LastStep{Step: step.Kind, Issue: issue, Agent: ptr(step.Agent)}
-	notStarted := func(err error) (*cinderline.LastStep, client.Result, error) {
+	notStarted := func(err error) (*cinderline.LastStep, error) {
 		p.Log.Warn("turn not started", "project", p.Config.Key, "issue", issue, "err", err)
 		last.Outcome, last.Error = "not_started", ptr(err.Error())
-		return last, client.Result{}, nil
+		return last, nil
 	}
 	turn := client.Turn{Dir: j.dir, Attachments: attachmentsDir(p.State, p.Config, j.ref), Prompt: step.Prompt, MaxTurns: j.team.MaxTurns, MaxMinutes: j.team.MaxMinutes, Skills: j.skills, Idle: j.idle, Allow: p.allowHosts(issue, step.AllowHosts), Tools: j.tools}
 	var prev *client.Usage // the resumed session's usage total before the turn
@@ -511,10 +501,10 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 	case "resume":
 		s := h.session(issue, step.Agent)
 		if turn.SessionID, prev = s.id, s.total; turn.SessionID == "" {
-			return nil, client.Result{}, malformed(c, step.Kind, "it resumes a session the runner does not hold")
+			return nil, malformed(c, step.Kind, "it resumes a session the runner does not hold")
 		}
 	default:
-		return nil, client.Result{}, malformed(c, step.Kind, "unknown session "+step.Session)
+		return nil, malformed(c, step.Kind, "unknown session "+step.Session)
 	}
 	i := slices.IndexFunc(j.team.Agents, func(a cinderline.TeamAgent) bool { return a.Name == step.Agent })
 	switch {
@@ -576,7 +566,7 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 		j.clock.commands = append(j.clock.commands, cinderline.StepCommand{Tool: cm.Tool, Text: cm.Text, Seconds: cm.Seconds, Background: cm.Background})
 	}
 	if ctx.Err() != nil {
-		return last, res, ctx.Err()
+		return last, ctx.Err()
 	}
 	if errors.Is(err, client.ErrNotStarted) {
 		return notStarted(err)
@@ -602,7 +592,7 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 	case err == nil:
 		last.Outcome = "finished"
 		p.Log.Info("turn finished", "project", p.Config.Key, "issue", issue, "session", res.SessionID)
-		return last, res, nil
+		return last, nil
 	case stopped:
 		last.Outcome = "stopped"
 	case errors.Is(err, environment.ErrIdle):
@@ -626,7 +616,7 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 	if res.Tail != "" {
 		last.Tail = ptr(res.Tail)
 	}
-	return last, res, nil
+	return last, nil
 }
 
 // turnProvider is the runner's provider agent's turns go to: an OpenCode
