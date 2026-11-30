@@ -41,7 +41,7 @@ func (c *CLI) add(args []string) int {
 		return 2
 	}
 	ask := c.lineAsk()
-	if err := c.checkDocker(context.Background(), false); err != nil {
+	if err := c.checkDocker(context.Background()); err != nil {
 		return c.fail(err)
 	}
 	cfg, err := c.loadConfig()

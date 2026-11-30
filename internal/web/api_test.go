@@ -34,14 +34,15 @@ import (
 func TestAPIStatusAnswersTheStatus(t *testing.T) {
 	dir := t.TempDir()
 	tok := token(t, dir)
-	st := localapi.Status{Version: "1.2.3", PID: 42, Projects: []localapi.ProjectStatus{{Project: "CLR", Connected: true}}, Memory: &localapi.Memory{Budget: 8, Reserved: 2}}
+	st := localapi.Status{Version: "1.2.3", PID: 42, Projects: []localapi.ProjectStatus{{Project: "CLR", Connected: true}}, Memory: &localapi.Memory{Budget: 8, Reserved: 2},
+		Docker: &localapi.Docker{State: "not_running", Sentence: "Docker Desktop is not running: start it and wait until it says it is running"}}
 	w := doTo(t, Handler(dir, port, Handlers{Status: func() localapi.Status { return st }}), "GET", "/api/status", tok, nil)
 	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "application/json" {
 		t.Fatalf("GET /api/status = %d, %q, want 200 application/json", w.Code, w.Header().Get("Content-Type"))
 	}
 	want, _ := json.Marshal(st)
-	if got := strings.TrimSpace(w.Body.String()); got != string(want) {
-		t.Errorf("body %s, want %s", got, want)
+	if got := strings.TrimSpace(w.Body.String()); got != string(want) || !strings.Contains(got, `"docker":{"state":"not_running","sentence":"Docker Desktop is not running`) {
+		t.Errorf("body %s, want %s with Docker's state and sentence", got, want)
 	}
 }
 

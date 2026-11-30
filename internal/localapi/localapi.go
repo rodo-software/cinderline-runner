@@ -74,12 +74,22 @@ type Memory struct {
 	Reserved int64 `json:"reserved"`
 }
 
+// Docker is Docker's state as the daemon last found it (environment.CheckDocker's
+// states, or "checking" before the first answer) and, unless it is fine, one
+// plain sentence that says what to do. No project runs until it is fine
+// (decision 2026-11-30-runner-starts-without-docker).
+type Docker struct {
+	State    string `json:"state"`
+	Sentence string `json:"sentence,omitempty"`
+}
+
 // Status is the answer of GET /status.
 type Status struct {
 	Version  string          `json:"version"`
 	PID      int             `json:"pid"` // the daemon's process id; stop --drain and update wait for it to exit
 	Projects []ProjectStatus `json:"projects"`
 	Memory   *Memory         `json:"memory,omitempty"`
+	Docker   *Docker         `json:"docker,omitempty"`
 }
 
 // Handlers are what the daemon does for each endpoint.
@@ -87,6 +97,7 @@ type Handlers struct {
 	Version string
 	Status  func() []ProjectStatus
 	Memory  func() Memory // nil: no budget
+	Docker  func() Docker // nil: not reported
 	Reload  func() error
 	Stop    func()
 	// Drain makes the daemon finish its runs in flight, take no new work, and exit.
@@ -102,6 +113,10 @@ func (h Handlers) Snapshot() Status {
 	if h.Memory != nil {
 		m := h.Memory()
 		st.Memory = &m
+	}
+	if h.Docker != nil {
+		dk := h.Docker()
+		st.Docker = &dk
 	}
 	return st
 }
