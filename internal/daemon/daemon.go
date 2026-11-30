@@ -310,10 +310,7 @@ func (d *daemon) apply(cfg *config.Config) {
 	d.stopModels()
 	d.models = &run.Models{}
 	sec := secrets.New(d.o.Paths.State)
-	openRouter := slices.ContainsFunc(cfg.Projects, func(p config.Project) bool {
-		_, _, err := sec.Get(p, secrets.OpenRouterKey)
-		return err == nil
-	})
+	openRouter := run.OpenRouterKeyed(sec, cfg.Projects)
 	if len(cfg.Projects) > 0 && (len(cfg.Providers) > 0 || openRouter) {
 		var ctx context.Context
 		ctx, d.stopModels = context.WithCancel(d.ctx)

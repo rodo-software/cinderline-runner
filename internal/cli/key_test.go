@@ -38,6 +38,27 @@ func TestAddStoresModelKeys(t *testing.T) {
 	}
 }
 
+// With a runner's key for a client, add's prompt for that client says an
+// empty answer uses it, and stores nothing for the project.
+func TestAddOffersRunnerKey(t *testing.T) {
+	u := instance(t, "WEB", repoURL)
+	c, out, errb := newCLI(t, lines(u, goodToken, "", "git-tok", "", "", "", ""))
+	if _, err := c.Secrets.Set(secrets.Runner, secrets.OpenAIKey, "sk-oai-runner"); err != nil {
+		t.Fatal(err)
+	}
+	if code := c.Run([]string{"add"}); code != 0 {
+		t.Fatalf("code %d, stderr %q", code, errb.String())
+	}
+	for _, s := range []string{"OpenAI API key for codex [empty to use the runner's key]: ", "OpenRouter key for opencode [empty to skip]: "} {
+		if !strings.Contains(out.String(), s) {
+			t.Errorf("stdout lacks %q:\n%s", s, out.String())
+		}
+	}
+	if v := secret(t, c, config.Project{Workspace: "default", URL: u, Key: "WEB"}, secrets.OpenAIKey); v != "" {
+		t.Errorf("the project got %q", v)
+	}
+}
+
 func TestKeySet(t *testing.T) {
 	web := config.Project{Workspace: "default", URL: "https://a.example.com", Key: "WEB", Repository: "https://git.example.com/o/web"}
 	api := config.Project{Workspace: "default", URL: "https://a.example.com", Key: "API", Repository: "https://git.example.com/o/api"}
@@ -83,7 +104,8 @@ func TestKeySet(t *testing.T) {
 		{"x\n", []string{"key"}, 2},
 		{"x\n", []string{"key", "set"}, 2},
 		{"x\n", []string{"key", "get", "claude", "--project", "WEB"}, 2},
-		{"x\n", []string{"key", "set", "claude"}, 2},
+		{"x\n", []string{"key", "set", "git-token"}, 2},
+		{"x\n", []string{"key", "set", "claude", "extra"}, 2},
 		{"x\n", []string{"key", "set", "claude", "--project", "WEB", "extra"}, 2},
 		{"x\n", []string{"key", "set", "aider", "--project", "WEB"}, 1},
 		{"x\n", []string{"key", "set", "claude", "--project", "NOPE"}, 1},
@@ -183,5 +205,42 @@ func TestKeyList(t *testing.T) {
 	}
 	if strings.Contains(out.String()+errb.String(), "git-secret") {
 		t.Error("output shows a secret's value")
+	}
+}
+
+// Decision 2026-11-30-runner-wide-credentials: without --project, key sets,
+// lists and deletes the runner's model key of a client, never printing it.
+func TestKeyRunner(t *testing.T) {
+	web := config.Project{Workspace: "default", URL: "https://a.example.com", Key: "WEB", Repository: "https://git.example.com/o/web"}
+	// No config yet: a runner's key comes before any project.
+	c, out, errb := newCLI(t, "sk-ant-runner\n")
+	if code := c.Run([]string{"key", "set", "claude"}); code != 0 {
+		t.Fatalf("set: code %d, stderr %q", code, errb.String())
+	}
+	if v := secret(t, c, secrets.Runner, secrets.AnthropicCredential); v != "sk-ant-runner" {
+		t.Errorf("the runner's anthropic key = %q", v)
+	}
+	if v := secret(t, c, web, secrets.AnthropicCredential); v != "" {
+		t.Errorf("the project got %q", v)
+	}
+	if code := c.Run([]string{"key", "list"}); code != 0 {
+		t.Fatalf("list: code %d, stderr %q", code, errb.String())
+	}
+	for _, s := range []string{"Stored Anthropic API key or `claude setup-token` token for claude of the runner in the keychain", "claude        set, in the keychain", "codex         not set"} {
+		if !strings.Contains(out.String(), s) {
+			t.Errorf("stdout lacks %q:\n%s", s, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "runner-token") {
+		t.Errorf("the runner's list shows a project's token:\n%s", out.String())
+	}
+	if code := c.Run([]string{"key", "delete", "claude"}); code != 0 {
+		t.Fatalf("delete: code %d, stderr %q", code, errb.String())
+	}
+	if v := secret(t, c, secrets.Runner, secrets.AnthropicCredential); v != "" {
+		t.Errorf("left after delete: %q", v)
+	}
+	if strings.Contains(out.String()+errb.String(), "sk-ant-runner") {
+		t.Error("output shows the key")
 	}
 }

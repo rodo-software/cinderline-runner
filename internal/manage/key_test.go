@@ -3,6 +3,7 @@ package manage
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -151,7 +152,7 @@ func TestSetKeyRefuses(t *testing.T) {
 		"provider with project":  {"default", "WEB", "provider:lan", v, "belongs to no project"},
 		"unknown provider":       {"default", "", "provider:nope", v, "no provider nope"},
 		"empty provider key":     {"default", "", "provider:lan", "", "empty value"},
-		"no project for a model": {"default", "", "claude", v, "needs a project"},
+		"no project for a token": {"default", "", "git-token", v, "needs a project"},
 	} {
 		p, sec, w := keySetup(t, instance(t, c.ws))
 		err := setKey(p, sec, c.project, c.kind, c.value)
@@ -170,13 +171,18 @@ func TestSetKeyRefuses(t *testing.T) {
 		if keyOf(t, sec, "lan") != "" {
 			t.Errorf("%s: stored a provider key", what)
 		}
+		for _, k := range secrets.ModelCredentials {
+			if got := stored(t, sec, secrets.Runner, k); got != "" {
+				t.Errorf("%s: stored the runner's %s %q", what, k, got)
+			}
+		}
 	}
 	for what, c := range map[string]struct {
 		p          config.Project
 		kind, want string
 	}{
 		"unknown kind":          {web, "aider", "unknown key"},
-		"no project":            {config.Project{}, "claude", "needs a project"},
+		"no project":            {config.Project{}, "runner-token", "needs a project"},
 		"unknown provider":      {config.Project{}, "provider:nope", "no provider nope"},
 		"provider with project": {web, "provider:lan", "belongs to no project"},
 	} {
@@ -204,5 +210,49 @@ func TestSetKeyUnreachableInstance(t *testing.T) {
 	}
 	if stored(t, sec, w, secrets.RunnerToken) != "" {
 		t.Error("stored a token the instance did not check")
+	}
+}
+
+// Decision 2026-11-30-runner-wide-credentials: without a project a client's
+// key is the runner's; ListKeys of the zero project lists the four, and
+// setting one leaves every project's keys alone.
+func TestRunnerModelKeys(t *testing.T) {
+	p, sec, w := keySetup(t, "https://a.example.com")
+	list := func() map[string]bool {
+		t.Helper()
+		ks, err := ListKeys(sec, config.Project{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]bool{}
+		for _, k := range ks {
+			m[k.Kind] = k.Set
+		}
+		return m
+	}
+	if got, want := list(), map[string]bool{"claude": false, "opencode": false, "codex": false, "gemini": false}; !maps.Equal(got, want) {
+		t.Fatalf("list %v, want %v", got, want)
+	}
+	for n, k := range secrets.ClientKeys {
+		if err := setKey(p, sec, "", n, "runner-"+n); err != nil {
+			t.Fatalf("set %s: %v", n, err)
+		}
+		if got := stored(t, sec, secrets.Runner, k); got != "runner-"+n {
+			t.Errorf("%s: the runner's %s = %q", n, k, got)
+		}
+		if got := stored(t, sec, w, k); got != "" {
+			t.Errorf("%s: the project got %q", n, got)
+		}
+		if !list()[n] {
+			t.Errorf("after set %s: list %v", n, list())
+		}
+	}
+	for n, k := range secrets.ClientKeys {
+		if err := DeleteKey(p, sec, config.Project{}, n); err != nil {
+			t.Fatalf("delete %s: %v", n, err)
+		}
+		if got := stored(t, sec, secrets.Runner, k); got != "" || list()[n] {
+			t.Errorf("%s left after delete: %q, list %v", n, got, list())
+		}
 	}
 }

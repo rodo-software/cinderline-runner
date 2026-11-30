@@ -124,7 +124,11 @@ func (c *CLI) add(args []string) int {
 	// Optional; EOF ends them like the copy offer, as the project is already added.
 	for i := 0; i < len(modelKeys); {
 		m := modelKeys[i]
-		v, err := ask(m.label + " for " + m.client + " [empty to skip]: ")
+		skip := "[empty to skip]"
+		if _, _, err := c.Secrets.Get(secrets.Runner, secrets.ClientKeys[m.client]); err == nil {
+			skip = "[empty to use the runner's key]"
+		}
+		v, err := ask(m.label + " for " + m.client + " " + skip + ": ")
 		if errors.Is(err, errEOF) {
 			break
 		}

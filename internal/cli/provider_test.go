@@ -169,7 +169,7 @@ func TestAddProviderWithoutKeyDropsAStaleOne(t *testing.T) {
 }
 
 // key set|delete provider:NAME changes a provider's key without --project;
-// an unknown provider is refused, and the other names still need --project.
+// an unknown provider is refused, and the tokens still need --project.
 func TestKeyProvider(t *testing.T) {
 	c, out, errb := newCLI(t, lines(""))
 	if code := c.Run([]string{"add-provider", "lan", "http://provider.example:8080/v1"}); code != 0 {
@@ -198,13 +198,14 @@ func TestKeyProvider(t *testing.T) {
 	if v := secret(t, c, secrets.Runner, secrets.ProviderKey("lan")); v != "" {
 		t.Errorf("key left after delete: %q", v)
 	}
-	if code := c.Run([]string{"key", "set", "claude"}); code != 2 {
-		t.Errorf("key set claude without --project: code %d", code)
+	if code := c.Run([]string{"key", "set", "git-token"}); code != 2 {
+		t.Errorf("key set git-token without --project: code %d", code)
 	}
 }
 
-// uninstall removes the providers' keys.
-func TestUninstallRemovesProviderKeys(t *testing.T) {
+// uninstall removes the providers' keys and the runner's model keys
+// (decision 2026-11-30-runner-wide-credentials).
+func TestUninstallRemovesRunnerKeys(t *testing.T) {
 	c, _, _, _, errb := uninstallCLI(t, "")
 	cfg, err := config.Load(c.Paths.File)
 	if err != nil {
@@ -214,14 +215,19 @@ func TestUninstallRemovesProviderKeys(t *testing.T) {
 	if err := cfg.Save(c.Paths.File); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Secrets.Set(secrets.Runner, secrets.ProviderKey("lan"), "sk"); err != nil {
-		t.Fatal(err)
+	kinds := append([]secrets.Kind{secrets.ProviderKey("lan")}, secrets.ModelCredentials...)
+	for _, k := range kinds {
+		if _, err := c.Secrets.Set(secrets.Runner, k, "sk"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if code := c.Run([]string{"uninstall", "--yes"}); code != 0 {
 		t.Fatalf("code %d, stderr %q", code, errb.String())
 	}
-	if v := secret(t, c, secrets.Runner, secrets.ProviderKey("lan")); v != "" {
-		t.Errorf("provider key left: %q", v)
+	for _, k := range kinds {
+		if v := secret(t, c, secrets.Runner, k); v != "" {
+			t.Errorf("the runner's %s left: %q", k, v)
+		}
 	}
 }
 

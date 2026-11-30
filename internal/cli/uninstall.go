@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/rodo-software/cinderline-runner/internal/environment"
@@ -73,8 +74,12 @@ func (c *CLI) uninstall(args []string) int {
 			}
 		}
 	}
+	runnerKinds := slices.Clone(secrets.ModelCredentials)
 	for _, pr := range cfg.Providers {
-		if err := c.Secrets.Delete(secrets.Runner, secrets.ProviderKey(pr.Name)); err != nil {
+		runnerKinds = append(runnerKinds, secrets.ProviderKey(pr.Name))
+	}
+	for _, k := range runnerKinds {
+		if err := c.Secrets.Delete(secrets.Runner, k); err != nil {
 			return c.fail(err)
 		}
 	}

@@ -28,7 +28,7 @@ type CLI struct {
 	Project    string                  // project key, for its volumes
 	Env        environment.Environment // where the turn runs
 	Exec       workspace.Exec          // prepares the state volume
-	Credential string                  // the project's key for the CLI's provider (or a `claude setup-token` token); empty: the stored sign-in
+	Credential string                  // the project's or the runner's key for the CLI's provider (or a `claude setup-token` token); empty: the stored sign-in
 	BaseURL    string                  // Codex: an OpenAI-compatible base URL; empty: OpenAI's API
 	Vertex     bool                    // Gemini: Credential is a Vertex AI express-mode key; false: the Gemini API
 	MCPURL     string                  // Cinderline's MCP endpoint, as the agent container reaches it
