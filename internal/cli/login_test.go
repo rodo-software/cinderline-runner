@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rodo-software/cinderline-runner/internal/client"
 	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
 )
@@ -227,18 +228,24 @@ func (e exitStatus) ExitCode() int { return int(e) }
 // in on the runner's sign-in volume and, only on success, replaces the
 // runner's key, never a project's; the next `key set` wins again.
 func TestLoginRunner(t *testing.T) {
-	const volume = "cinderline-signin-claude"
+	for _, cl := range client.RunnerLogins {
+		testLoginRunner(t, cl)
+	}
+}
+
+func testLoginRunner(t *testing.T, cl string) {
+	volume, kind := "cinderline-signin-"+cl, secrets.ClientKeys[cl]
 	for _, tc := range []struct {
 		name     string
 		checkErr error
 		code     int
 	}{{"saved", nil, 0}, {"not saved", exitStatus(1), 1}} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(cl+"/"+tc.name, func(t *testing.T) {
 			c, out, errb := newCLI(t, "")
 			p := config.Project{Workspace: "default", URL: "https://cinderline.test", Key: "WEB", Repository: "https://git.test/o/r.git"}
 			saveConfig(t, c, p)
 			for _, owner := range []config.Project{p, secrets.Runner} {
-				if _, err := c.Secrets.Set(owner, secrets.AnthropicCredential, "sk-ant-"+owner.Key); err != nil {
+				if _, err := c.Secrets.Set(owner, kind, "sk-"+owner.Key); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -262,7 +269,7 @@ func TestLoginRunner(t *testing.T) {
 			var signIn []string
 			c.tty = func(_ context.Context, argv []string) error { signIn = argv; return nil }
 
-			if code := c.Run([]string{"login", "claude"}); code != tc.code {
+			if code := c.Run([]string{"login", cl}); code != tc.code {
 				t.Fatalf("code %d, want %d; stderr %q", code, tc.code, errb.String())
 			}
 			if want := []string{"docker", "volume", "create", volume}; !slices.Equal(created, want) {
@@ -273,17 +280,17 @@ func TestLoginRunner(t *testing.T) {
 					t.Errorf("%s argv %q does not mount %s", what, argv, volume)
 				}
 			}
-			want := "sk-ant-cinderline"
+			want := "sk-cinderline"
 			if tc.code == 0 {
 				want = ""
-				if !strings.Contains(out.String(), "claude is signed in for the runner") || !strings.Contains(out.String(), "replace the claude key stored for the runner") {
+				if !strings.Contains(out.String(), cl+" is signed in for the runner") || !strings.Contains(out.String(), "replace the "+cl+" key stored for the runner") {
 					t.Errorf("stdout %q", out.String())
 				}
 			}
-			if got := secret(t, c, secrets.Runner, secrets.AnthropicCredential); got != want {
+			if got := secret(t, c, secrets.Runner, kind); got != want {
 				t.Errorf("runner's key %q, want %q", got, want)
 			}
-			if got := secret(t, c, p, secrets.AnthropicCredential); got != "sk-ant-WEB" {
+			if got := secret(t, c, p, kind); got != "sk-WEB" {
 				t.Errorf("project's key %q: a runner's login leaves it", got)
 			}
 		})
@@ -293,7 +300,7 @@ func TestLoginRunner(t *testing.T) {
 // Only the clients of client.RunnerLogins sign in for the runner; the others
 // are refused before any docker call.
 func TestLoginRunnerRefused(t *testing.T) {
-	for client, want := range map[string]string{"codex": "--project KEY", "gemini": "--project KEY", "opencode": "OpenRouter"} {
+	for client, want := range map[string]string{"gemini": "--project KEY", "opencode": "OpenRouter"} {
 		c, _, errb := newCLI(t, "")
 		c.exec = func(_ context.Context, _ []string, argv ...string) (string, error) {
 			t.Errorf("%s: docker %q", client, argv)

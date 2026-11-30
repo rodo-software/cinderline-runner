@@ -451,7 +451,7 @@ func TestRemove(t *testing.T) {
 		t.Errorf("docker calls %q, want three lists and %q", d.calls, want)
 	}
 	// The runner's sign-in has no project label: remove never names it.
-	if strings.Contains(fmt.Sprint(d.calls), client.LoginVolume("", "claude")) {
+	if strings.Contains(fmt.Sprint(d.calls), client.LoginVolume("", "")) {
 		t.Errorf("docker calls %q touch the runner's sign-in", d.calls)
 	}
 	if _, err := os.Stat(notes); !errors.Is(err, fs.ErrNotExist) {

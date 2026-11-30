@@ -73,7 +73,7 @@ func (c *CLI) Models(ctx context.Context, image string) ([]string, error) {
 			ids = defaultFirst(ids[:min(1, len(ids))], api)
 		}
 	case "codex":
-		argv := []string{tools.Path + "/bin/node", "-e", askScript, "sh", "-c", codexShell, tools.Path + "/bin/codex"}
+		argv := []string{tools.Path + "/bin/node", "-e", askScript, "sh", "-c", codexShell(c.RunnerLogin), tools.Path + "/bin/codex"}
 		if c.BaseURL != "" {
 			argv = append(argv, "-c", "openai_base_url="+strconv.Quote(c.BaseURL))
 		}

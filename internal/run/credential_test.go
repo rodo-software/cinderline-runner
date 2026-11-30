@@ -277,6 +277,10 @@ func TestNewProjectCredentialOrder(t *testing.T) {
 				if got, want := runnerVolume(s.Mounts), c.wantFor(name) == "runner sign-in"; got != want {
 					t.Errorf("%s turn mounts %q: the runner's sign-in %v, want %v", name, s.Mounts, got, want)
 				}
+				// Codex reaches the runner's sign-in by a link its turn makes.
+				if got, want := strings.Contains(strings.Join(s.Cmd, " "), "ln -sfn"), name == "codex" && c.wantFor(name) == "runner sign-in"; got != want {
+					t.Errorf("%s turn cmd %q: links the runner's sign-in %v, want %v", name, s.Cmd, got, want)
+				}
 			}
 		})
 	}

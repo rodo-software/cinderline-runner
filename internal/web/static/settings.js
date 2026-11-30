@@ -257,7 +257,7 @@
   const terminal = () => $("terminal").replaceChildren(...[
     [["service install", "service uninstall"], "Starts the runner at login, or no longer: the service runs the runner, so the runner does not install it."],
     [["uninstall"], "Removes everything: the service, containers, volumes, images, config and secrets."],
-    [["login claude", "login CLIENT --project KEY"], "Signs a client CLI in with its own login, for the runner or for one project, which needs a terminal to answer it."],
+    [["login claude", "login codex", "login CLIENT --project KEY"], "Signs a client CLI in with its own login, for the runner or for one project, which needs a terminal to answer it."],
     [["run"], "Starts the runner: this page is the runner's, so it cannot."],
   ].flatMap(([cmds, why]) => [...cmds.map((c) => copyable(name + " " + c)), el("p", "hint", why)]));
 

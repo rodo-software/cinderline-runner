@@ -237,3 +237,47 @@ func TestCodexRunStateVolumeFails(t *testing.T) {
 		t.Error("the turn ran without its state volume")
 	}
 }
+
+// Decision 2026-11-30-runner-wide-credentials: a turn on the runner's
+// sign-in gets the runner's sign-in volume at /signin, no key, the sign-in
+// hosts and a shell that links the project's auth.json to the runner's,
+// unless the project's is a file of its own; its model list too. A turn on
+// anything else gets neither the volume nor the link.
+func TestCodexRunnerLogin(t *testing.T) {
+	const link = `mkdir -p "$CODEX_HOME" && { [ -s "$CODEX_HOME/auth.json" ] && [ ! -L "$CODEX_HOME/auth.json" ] || ln -sfn /signin/codex/auth.json "$CODEX_HOME/auth.json"; } && export PATH="/opt/cinderline/rg:$PATH" && exec "$0" "$@"`
+	const plain = `mkdir -p "$CODEX_HOME" && export PATH="/opt/cinderline/rg:$PATH" && exec "$0" "$@"`
+	for _, runner := range []bool{true, false} {
+		env := &environment.Fake{Runs: make([]environment.RunReply, 1)}
+		c := &CLI{Name: "codex", Project: "CSR", Env: env, RunnerLogin: runner, Tools: listMount,
+			Exec: func(context.Context, []string, ...string) (string, error) { return "", nil }}
+		if _, err := c.Run(context.Background(), Turn{Dir: "/runs/CSR-7", MaxTurns: 1}); err != nil {
+			t.Fatal(err)
+		}
+		s := turnSpec(env.Calls()[0])
+		mounts, shell := []string{"-v", "cinderline-CSR-repo:/repo:ro", "--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-7,volume-subpath=CSR-7", "-v", "cinderline-CSR-state-codex:/state"}, plain
+		if runner {
+			mounts, shell = append(mounts, "-v", "cinderline-signin-codex:/signin"), link
+		}
+		if want := append(mounts, "-v", "tools:"+tools.Path+":ro"); !slices.Equal(s.Mounts, want) {
+			t.Errorf("runner's sign-in %v: mounts\n got %q\nwant %q", runner, s.Mounts, want)
+		}
+		if len(s.Cmd) < 3 || s.Cmd[2] != shell {
+			t.Errorf("runner's sign-in %v: cmd %q", runner, s.Cmd)
+		}
+		if slices.ContainsFunc(s.Env, func(e string) bool { return strings.HasPrefix(e, "CODEX_API_KEY") }) {
+			t.Errorf("runner's sign-in %v: a key in %q", runner, s.Env)
+		}
+		if !slices.Contains(s.Allow, "auth.openai.com:443") {
+			t.Errorf("runner's sign-in %v: hosts %q lack the sign-in's", runner, s.Allow)
+		}
+		x := &listExec{out: `{"id":1,"result":{"data":[]}}`}
+		c.Exec = x.exec
+		if _, err := c.Models(context.Background(), "img:1"); err != nil {
+			t.Fatal(err)
+		}
+		argv := strings.Join(x.argv, " ")
+		if got := strings.Contains(argv, "-v cinderline-signin-codex:/signin ") && strings.Contains(argv, "ln -sfn"); got != runner {
+			t.Errorf("runner's sign-in %v: model list argv %q", runner, x.argv)
+		}
+	}
+}

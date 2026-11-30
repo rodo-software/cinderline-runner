@@ -16,7 +16,7 @@ import (
 var codex = kind{
 	env: func(c *CLI, t Turn) []string { return codexEnv(c.Credential, t) },
 	cmd: func(c *CLI, t Turn, _ string) []string {
-		return append([]string{"sh", "-c", codexShell, tools.Path + "/bin/codex"}, codexArgs(t, c.MCPURL, c.BaseURL)...)
+		return append([]string{"sh", "-c", codexShell(c.RunnerLogin), tools.Path + "/bin/codex"}, codexArgs(t, c.MCPURL, c.BaseURL)...)
 	},
 	parse:       parseCodex,
 	timeLine:    timeCodex,
@@ -42,8 +42,33 @@ var codex = kind{
 // PATH, as Codex's npm package does from its codex-path dir (0.167.0).
 const (
 	codexHome  = "CODEX_HOME=" + StatePath + "/codex"
-	codexShell = `mkdir -p "$CODEX_HOME" && ` + rgExec
+	codexMkdir = `mkdir -p "$CODEX_HOME" && `
+	codexAuth  = `"$CODEX_HOME/auth.json"`
+	// codexSignIn is where a container whose credential is the runner's
+	// sign-in has the runner's sign-in volume (runnerLoginMount).
+	codexSignIn = "/signin"
+	// codexLoginShell removes a link a turn on the runner's sign-in left
+	// (codexShell): codex login would follow it out of the volume, to a
+	// path its container does not mount, and the sign-in would be lost.
+	codexLoginShell = codexMkdir + `{ [ ! -L ` + codexAuth + ` ] || rm ` + codexAuth + `; } && ` + rgExec
 )
+
+// codexShell starts Codex. On the runner's sign-in it first links the
+// project's auth.json to the runner's, unless the project has a sign-in of
+// its own (a file, not empty, not a link). A link, not a file mount as for
+// Claude Code: Codex writes a refreshed token to a temporary file next to
+// the link's target and renames it over the target (it resolves the link
+// first), so the refresh lands on the runner's volume, while a rename onto
+// a mount point fails and Codex has no fallback (read in 0.167.0 and
+// 0.172.0, login/src/auth/storage.rs; decision
+// 2026-11-30-runner-wide-credentials).
+func codexShell(runnerLogin bool) string {
+	if !runnerLogin {
+		return codexMkdir + rgExec
+	}
+	return codexMkdir + `{ [ -s ` + codexAuth + ` ] && [ ! -L ` + codexAuth + ` ] || ln -sfn ` +
+		codexSignIn + "/codex/auth.json " + codexAuth + `; } && ` + rgExec
+}
 
 // codexSkills is $CODEX_HOME/skills, the one skill root under CODEX_HOME.
 const codexSkills = StatePath + "/codex/skills"

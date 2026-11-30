@@ -57,7 +57,7 @@ func commands() []command {
 		{"update", "", "update to the latest release, then restart the running " + name.Name + " once its runs have finished", (*CLI).update},
 		{"service", "install|uninstall", "install or remove the user-level service that runs " + name.Name + " at login", (*CLI).service},
 		{"uninstall", "[-yes]", "remove the service, containers, volumes, images, config and secrets of " + name.Name, (*CLI).uninstall},
-		{"login", loginUsage, "sign a client CLI in with its own login, in a container; the credentials stay on the project's state volume, or without --project on the runner's sign-in volume, which every project without a key or sign-in of its own uses (claude only for now)", (*CLI).login},
+		{"login", loginUsage, "sign a client CLI in with its own login, in a container; the credentials stay on the project's state volume, or without --project on the runner's sign-in volume, which every project without a key or sign-in of its own uses (claude and codex for now)", (*CLI).login},
 		{"key", keyUsage, "list which secrets a project has, or set (read from stdin, hidden on a terminal) or delete its runner-token, git-token or the model key of a client (claude, opencode, codex, gemini), which wins over an earlier login and is deleted by a later one; without --project, a client's key is the runner's, which every project without its own key or sign-in uses; provider:NAME is the runner-wide API key of a model provider, without --project", (*CLI).key},
 		{"add-repo", projectUsage, "add a repository the project's runs can read, read-only, asking for its URL, ref and git token", (*CLI).addRepo},
 		{"list-repos", projectUsage, "list the project's extra repositories", (*CLI).listRepos},
