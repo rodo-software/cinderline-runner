@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/xml"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -137,5 +138,31 @@ func TestSchtasksArgs(t *testing.T) {
 		if got := schtasksArgs(action, `C:\tmp\task.xml`); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: %q, want %q", action, got, want)
 		}
+	}
+}
+
+// CLR-330: install on a machine where the service is already installed makes
+// sure it runs and says so, exit 0, so the install line can run twice.
+func TestServiceInstallWhenInstalledStartsIt(t *testing.T) {
+	c, out, errb := newCLI(t, "")
+	started := false
+	c.startService = func(string) (bool, error) { started = true; return true, nil }
+	if code := c.Run([]string{"service", "install"}); code != 0 {
+		t.Fatalf("exit %d; stderr %q", code, errb.String())
+	}
+	if !started {
+		t.Error("did not start the installed service")
+	}
+	if !strings.Contains(out.String(), "already installed") || !strings.Contains(out.String(), "running") {
+		t.Errorf("stdout %q, want that it was installed and runs", out.String())
+	}
+}
+
+// A start that fails on an installed service is an error.
+func TestServiceInstallWhenInstalledStartFails(t *testing.T) {
+	c, _, errb := newCLI(t, "")
+	c.startService = func(string) (bool, error) { return true, errors.New("launchctl said no") }
+	if code := c.Run([]string{"service", "install"}); code != 1 || !strings.Contains(errb.String(), "launchctl said no") {
+		t.Fatalf("exit %d, stderr %q; want 1 with the start error", code, errb.String())
 	}
 }

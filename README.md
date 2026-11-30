@@ -32,6 +32,8 @@ curl -fsSL https://raw.githubusercontent.com/rodo-software/cinderline-runner/mai
 
 Installs to `~/.local/bin/cinderline`. If that directory is not on your `PATH`, the script appends `export PATH="$HOME/.local/bin:$PATH"` to your shell's profile (`~/.zshrc` for zsh, `~/.bashrc` for bash or `~/.bash_profile` on macOS, `~/.profile` otherwise), once, and tells you to open a new terminal. For fish and other shells with a different syntax, or with `CINDERLINE_NO_MODIFY_PATH=1` set (`curl … | CINDERLINE_NO_MODIFY_PATH=1 sh`), it leaves the profile alone and prints the line to add yourself.
 
+On macOS the line then installs the user service (see below) and opens the local web page in your browser, signed in: it runs `~/.local/bin/cinderline service install`, waits up to 10 seconds for the runner to answer, and runs `cinderline web`. If the service does not install or the runner does not answer in time, it prints the command to type in a new terminal instead. Running the line again on the same Mac ends the same way. `cinderline update` does neither, and Linux and Windows install only the binary.
+
 **Windows (PowerShell 5.1+):**
 
 ```
@@ -155,7 +157,7 @@ Claude Code subscription limits are reported as `usage_limit` when its result ha
 
 ## Run as a service
 
-`cinderline service install` registers a user-level service (a launchd LaunchAgent on macOS, a systemd user unit on Linux, a logon scheduled task on Windows) that runs `cinderline run` at login and starts it now. Neither checks Docker: the runner serves its web page even when Docker is not installed or not running, checks Docker at start and every 10 seconds until it is fine, and starts no project until then; the Overview, under "Needs you", and `cinderline status` say what is wrong, and the projects start by themselves once Docker is fine. `cinderline status`, `cinderline logs` and `cinderline stop` talk to it; `cinderline service uninstall` stops and removes it. On Linux it needs systemd. `cinderline stop` stops it until the next login. Linux and Windows restart it after a crash; macOS does not, so check `cinderline status` there.
+`cinderline service install` registers a user-level service (a launchd LaunchAgent on macOS, a systemd user unit on Linux, a logon scheduled task on Windows) that runs `cinderline run` at login and starts it now; on a machine where it is already installed, it starts it unless it runs. Neither checks Docker: the runner serves its web page even when Docker is not installed or not running, checks Docker at start and every 10 seconds until it is fine, and starts no project until then; the Overview, under "Needs you", and `cinderline status` say what is wrong, and the projects start by themselves once Docker is fine. `cinderline status`, `cinderline logs` and `cinderline stop` talk to it; `cinderline service uninstall` stops and removes it. On Linux it needs systemd. `cinderline stop` stops it until the next login. Linux and Windows restart it after a crash; macOS does not, so check `cinderline status` there.
 
 `cinderline uninstall` asks for confirmation (`-yes` skips it), then removes the service, the runner's containers, networks, volumes and images (the default image, built or pulled, the proxy's and those built for a project's agent service), the config and state folders, every project's secrets and the runner's model and provider keys. It lists each project's Cinderline URL and key: revoke that runner token in Cinderline yourself. It leaves the binary and prints its path for you to delete.
 

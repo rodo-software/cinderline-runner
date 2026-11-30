@@ -21,6 +21,17 @@ func (c *CLI) service(args []string) int {
 	}
 	switch args[0] {
 	case "install":
+		start := c.startService
+		if start == nil {
+			start = startService
+		}
+		// A second install line on the same machine is no error (CLR-330).
+		if installed, err := start(exe); err != nil {
+			return c.fail(err)
+		} else if installed {
+			fmt.Fprintf(c.Stdout, "The %s user service was already installed; it is running now\n", name.Name)
+			return 0
+		}
 		if err := installService(exe); err != nil {
 			return c.fail(err)
 		}

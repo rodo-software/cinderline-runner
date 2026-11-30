@@ -22,24 +22,41 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/name"
 )
 
-var binary = []byte("#!/bin/sh\necho fake cinderline\n")
+// binary is a fake cinderline: it appends its arguments to $FAKE_CALLS, when
+// set, and exits with $FAKE_SERVICE_EXIT on service and $FAKE_STATUS_EXIT on
+// status, 0 by default.
+var binary = []byte(`#!/bin/sh
+[ -z "${FAKE_CALLS:-}" ] || echo "$*" >>"$FAKE_CALLS"
+case "$1" in
+service) exit "${FAKE_SERVICE_EXIT:-0}" ;;
+status) exit "${FAKE_STATUS_EXIT:-0}" ;;
+esac
+echo fake cinderline
+`)
 
-// release serves an archive for this machine's OS and arch plus checksums.txt.
-// With tamper, checksums.txt lists a hash that does not match the archive.
+// release serves an archive for this machine's arch plus checksums.txt: for
+// Windows on Windows, else for Linux and macOS, which the tests pretend to be
+// with system. With tamper, checksums.txt lists a hash that does not match.
 func release(t *testing.T, tamper bool) *httptest.Server {
 	t.Helper()
-	archive, file := tarGz(t), fmt.Sprintf("%s_%s_%s.tar.gz", name.Name, runtime.GOOS, runtime.GOARCH)
+	archive, files := tarGz(t), []string{}
+	for _, goos := range []string{"linux", "darwin"} {
+		files = append(files, fmt.Sprintf("%s_%s_%s.tar.gz", name.Name, goos, runtime.GOARCH))
+	}
 	if runtime.GOOS == "windows" {
-		archive, file = zipped(t), fmt.Sprintf("%s_%s_%s.zip", name.Name, runtime.GOOS, runtime.GOARCH)
+		archive, files = zipped(t), []string{fmt.Sprintf("%s_%s_%s.zip", name.Name, runtime.GOOS, runtime.GOARCH)}
 	}
 	sum := sha256.Sum256(archive)
 	if tamper {
 		sum[0] ^= 0xff
 	}
 	other := sha256.Sum256([]byte("other"))
-	checksums := fmt.Sprintf("%x  %s_plan9_amd64.tar.gz\n%x  %s\n", other, name.Name, sum, file)
+	checksums := fmt.Sprintf("%x  %s_plan9_amd64.tar.gz\n", other, name.Name)
 	mux := http.NewServeMux()
-	mux.HandleFunc("/"+file, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(archive) })
+	for _, file := range files {
+		checksums += fmt.Sprintf("%x  %s\n", sum, file)
+		mux.HandleFunc("/"+file, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(archive) })
+	}
 	mux.HandleFunc("/checksums.txt", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(checksums)) })
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -406,5 +423,116 @@ func TestGoReleaserNamesArchivesForTheInstallers(t *testing.T) {
 		if !strings.Contains(string(cfg), want) {
 			t.Errorf(".goreleaser.yaml lacks %q", want)
 		}
+	}
+}
+
+// system returns env for install.sh that makes `uname -s` print sys, here
+// Darwin or Linux, and has the fake binary record its calls in the returned
+// file; `uname -m` stays this machine's.
+func system(t *testing.T, sys string) ([]string, string) {
+	t.Helper()
+	real, err := exec.LookPath("uname")
+	if err != nil {
+		t.Skip("no uname")
+	}
+	dir := t.TempDir()
+	fake := fmt.Sprintf("#!/bin/sh\n[ \"$1\" = -s ] && echo %s && exit 0\nexec %q \"$@\"\n", sys, real)
+	if err := os.WriteFile(filepath.Join(dir, "uname"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	calls := filepath.Join(dir, "calls")
+	return []string{"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH"), "FAKE_CALLS=" + calls}, calls
+}
+
+func calls(t *testing.T, file string) string {
+	t.Helper()
+	b, err := os.ReadFile(file)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// CLR-330: on macOS the line installs the service and opens the page, by the
+// binary's full path, once the runner answers; a second run ends the same way.
+func TestInstallShOnMacInstallsTheServiceAndOpensThePage(t *testing.T) {
+	env, file := system(t, "Darwin")
+	srv := release(t, false)
+	home := t.TempDir()
+	for run := 1; run <= 2; run++ {
+		out, err := runShIn(t, home, srv, env...)
+		if err != nil {
+			t.Fatalf("run %d: install.sh failed: %v\n%s", run, err, out)
+		}
+		if want := strings.Repeat("service install\nstatus\nweb\n", run); calls(t, file) != want {
+			t.Fatalf("run %d: calls %q, want %q\n%s", run, calls(t, file), want, out)
+		}
+		for _, want := range []string{"Installed " + name.Name + " to " + installed(home), "opened in your browser", "new terminal", "gh attestation verify"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("run %d: output lacks %q:\n%s", run, want, out)
+			}
+		}
+	}
+}
+
+// Linux, and `update` on any system, leave the service and the browser alone.
+func TestInstallShLeavesTheServiceAloneOnLinuxAndUnderUpdate(t *testing.T) {
+	for _, tc := range []struct {
+		desc, sys string
+		env       []string
+	}{
+		{"linux", "Linux", nil},
+		{"update", "Darwin", []string{installDirEnv + "=" + t.TempDir()}},
+	} {
+		env, file := system(t, tc.sys)
+		_, out, err := runSh(t, release(t, false), append(env, tc.env...)...)
+		if err != nil {
+			t.Fatalf("%s: install.sh failed: %v\n%s", tc.desc, err, out)
+		}
+		if got := calls(t, file); got != "" {
+			t.Errorf("%s: called the binary with %q", tc.desc, got)
+		}
+	}
+}
+
+// A failed service install, or a runner that does not answer in time, leaves
+// the binary installed, says what to type and exits 0.
+func TestInstallShOnMacSaysWhatToTypeWhenThePageCannotOpen(t *testing.T) {
+	for _, tc := range []struct {
+		desc, env, calls, say string
+	}{
+		{"service fails", "FAKE_SERVICE_EXIT=1", "service install\n", name.Name + " service install"},
+		{"no answer", "FAKE_STATUS_EXIT=1", "service install\n" + strings.Repeat("status\n", 11), name.Name + " web"},
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			t.Parallel() // the runner that does not answer takes the script's 10 seconds
+			env, file := system(t, "Darwin")
+			home, out, err := runSh(t, release(t, false), append(env, tc.env)...)
+			if err != nil {
+				t.Fatalf("install.sh failed: %v\n%s", err, out)
+			}
+			if got := calls(t, file); got != tc.calls {
+				t.Errorf("calls %q, want %q", got, tc.calls)
+			}
+			if !strings.Contains(out, tc.say) || strings.Contains(out, "opened in your browser") {
+				t.Errorf("output does not say to type %q, or says the page opened:\n%s", tc.say, out)
+			}
+			if _, err := os.Stat(installed(home)); err != nil {
+				t.Errorf("binary not installed: %v", err)
+			}
+		})
+	}
+}
+
+// A shell whose profile the script does not edit leaves the PATH warning, and
+// the page still opens, with no claim that a new terminal knows the command.
+func TestInstallShOnMacWithoutPathLineSaysSo(t *testing.T) {
+	env, _ := system(t, "Darwin")
+	_, out, err := runSh(t, release(t, false), append(env, "SHELL=/usr/bin/fish")...)
+	if err != nil {
+		t.Fatalf("install.sh failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Warning") || !strings.Contains(out, "opened in your browser") || strings.Contains(out, "new terminal knows") {
+		t.Fatalf("want the PATH warning, the page opened, and no new-terminal line:\n%s", out)
 	}
 }
