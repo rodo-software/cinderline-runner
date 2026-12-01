@@ -368,9 +368,12 @@ const OutputMsg = "agent output"
 // lineBytes is the longest line that is logged.
 const (
 	headBytes = 1 << 20
-	tailBytes = 128 << 20
 	lineBytes = 1 << 20
 )
+
+// tailBytes is a var only so a test can lower it: at 128 MB the race
+// detector's test needs about 4 GB, more than CI's container has.
+var tailBytes = 128 << 20
 
 // lines keeps the output's head and tail, which the clients parse, and hands
 // it a line at a time to onLine or, without one, logs it at Debug: a turn
