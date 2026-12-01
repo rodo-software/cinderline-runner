@@ -22,6 +22,7 @@ import (
 	proxyimage "github.com/rodo-software/cinderline-runner/images/proxy"
 	"github.com/rodo-software/cinderline-runner/internal/ca"
 	"github.com/rodo-software/cinderline-runner/internal/redact"
+	"github.com/rodo-software/cinderline-runner/internal/text"
 )
 
 // execCall is one recorded call through the Exec seam.
@@ -563,6 +564,9 @@ func TestRunStopsAtTheTimeout(t *testing.T) {
 	if !errors.Is(err, ErrTimeout) || out != "working\n" {
 		t.Errorf("Run = %q, %v; want the output and ErrTimeout", out, err)
 	}
+	if c, want := text.Of(err), (text.Coded{Code: "time_limit", Values: text.Values{"limit": "10ms"}}); !reflect.DeepEqual(c, want) || err.Error() != "stopped at the time limit (10ms)" {
+		t.Errorf("Run's error %q has code %+v, want %+v", err, c, want)
+	}
 	var stop []string
 	for _, c := range calls() {
 		if c.Argv[1] == "stop" {
@@ -609,6 +613,9 @@ func TestRunOutOfMemory(t *testing.T) {
 	var oom *OutOfMemoryError
 	if !errors.As(err, &oom) || oom.Limit != 512<<20 {
 		t.Fatalf("Run = %v, want OutOfMemoryError with the limit 512 MiB", err)
+	}
+	if c, want := text.Of(err), (text.Coded{Code: "memory_limit", Values: text.Values{"bytes": int64(512 << 20)}}); !reflect.DeepEqual(c, want) || err.Error() != "killed at the memory limit of 536870912 bytes" {
+		t.Errorf("Run's error %q has code %+v, want %+v", err, c, want)
 	}
 	want := []string{"docker", "inspect", "--format", "{{.State.OOMKilled}}", "cinderline-CSR-CSR-31-agent"}
 	got := calls()
@@ -810,6 +817,9 @@ func TestRunStopsWhenIdle(t *testing.T) {
 	_, err := d.Run(context.Background(), s)
 	if !errors.Is(err, ErrIdle) || errors.Is(err, ErrTimeout) || !strings.Contains(err.Error(), `{"type":"assistant","text":"waiting"}`) {
 		t.Fatalf("Run = %v; want ErrIdle naming the last line", err)
+	}
+	if c, want := text.Of(err), (text.Coded{Code: "idle", Values: text.Values{"duration": "60ms", "line": `{"type":"assistant","text":"waiting"}`}}); !reflect.DeepEqual(c, want) {
+		t.Errorf("Run's error %q has code %+v, want %+v", err, c, want)
 	}
 	n := 0
 	for _, c := range calls() {

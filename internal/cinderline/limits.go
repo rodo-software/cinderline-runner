@@ -153,6 +153,8 @@ func checks(cs []FailedCheck) []FailedCheck {
 		c.Description = clip(redact.String(noURLs(c.Description)), maxText)
 		c.URL = clip(redact.String(c.URL), maxURL)
 		c.Log = clipTail(redact.String(noURLs(c.Log)), maxTail)
+		c.DescriptionCode, c.DescriptionValues = coded(c.Description != "", c.DescriptionCode, c.DescriptionValues, maxText)
+		c.LogCode, c.LogValues = coded(c.Log != "", c.LogCode, c.LogValues, maxTail)
 		out = append(out, c)
 	}
 	return out
@@ -170,6 +172,30 @@ func reason(s *string) *string {
 		return nil
 	}
 	return &v
+}
+
+// coded is the code and values to send beside a text: each string value
+// redacted and without URLs, as the text is. Neither goes without the text,
+// or when the strings together are over max, the text's cap the app checks
+// them against: the app then shows the text (TextValues).
+func coded(text bool, code string, values map[string]any, max int) (string, map[string]any) {
+	if !text || code == "" {
+		return "", nil
+	}
+	out := make(map[string]any, len(values)) // empty is left out, as nil is
+	n := 0
+	for k, v := range values {
+		if s, ok := v.(string); ok {
+			s = redact.String(noURLs(s))
+			n += utf8.RuneCountInString(s)
+			v = s
+		}
+		out[k] = v
+	}
+	if n > max {
+		return "", nil
+	}
+	return code, out
 }
 
 // refused is the first MaxRefused refused hosts that fit the app's limits,

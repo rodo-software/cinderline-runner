@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/environment"
+	"github.com/rodo-software/cinderline-runner/internal/text"
 	"github.com/rodo-software/cinderline-runner/internal/tools"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
@@ -250,7 +251,8 @@ func TestClaudeRunErrors(t *testing.T) {
 		check func(Result, error) bool
 	}{
 		{"turn limit", environment.RunReply{Output: limit}, func(r Result, err error) bool {
-			return err != nil && r.HitTurnLimit && r.SessionID == "s1"
+			want := text.Coded{Code: "turn_limit", Values: text.Values{"client": "claude"}}
+			return err != nil && r.HitTurnLimit && r.SessionID == "s1" && reflect.DeepEqual(text.Of(err), want) && err.Error() == "claude: stopped at the turn limit"
 		}},
 		{"turn limit with an exit code", environment.RunReply{Output: limit, Err: boom}, func(r Result, err error) bool {
 			return errors.Is(err, boom) && r.HitTurnLimit

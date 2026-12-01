@@ -16,6 +16,7 @@ import (
 
 	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/name"
+	"github.com/rodo-software/cinderline-runner/internal/text"
 	"github.com/rodo-software/cinderline-runner/internal/tools"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
@@ -168,10 +169,10 @@ func (c *CLI) Run(ctx context.Context, t Turn) (Result, error) {
 	res.Tail = environment.Tail(out)
 	res.CommandSeconds, res.Commands = cs.report(began, ended)
 	if err == nil && res.HitUsageLimit {
-		err = fmt.Errorf("%s: usage limit reached", c.Name)
+		err = text.Wrap(fmt.Errorf("%s: usage limit reached", c.Name), "usage_limit", text.Values{"client": c.Name})
 	}
 	if err == nil && res.HitTurnLimit {
-		err = fmt.Errorf("%s: stopped at the turn limit", c.Name)
+		err = text.Wrap(fmt.Errorf("%s: stopped at the turn limit", c.Name), "turn_limit", text.Values{"client": c.Name})
 	}
 	return res, err
 }

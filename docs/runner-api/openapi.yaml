@@ -435,6 +435,11 @@ components:
               message:
                 type: string
                 maxLength: 2000
+                description: The English fallback of `message_code` (`TextCode`).
+              message_code:
+                $ref: '#/components/schemas/TextCode'
+              message_values:
+                $ref: '#/components/schemas/TextValues'
         refused_connections:
           type: integer
           minimum: 0
@@ -511,7 +516,11 @@ components:
         reason:
           type: [string, 'null']
           maxLength: 2000
-          description: Why the pull request could not be merged, in the forge's own words (required approvals missing, branch protection, not mergeable, the merge API's error), or the files of a conflict the runner could not resolve. Never for a pull request a person closed. The runner clips it and removes every URL; the app removes URLs again. With a reason, the app sends the issue back to To do with it, counted with the CI fixes (decision 2026-11-25-merge-failures-go-back-to-the-agent). Left out or null, as before.
+          description: Why the pull request could not be merged, in the forge's own words (required approvals missing, branch protection, not mergeable, the merge API's error), or the files of a conflict the runner could not resolve. Never for a pull request a person closed. The runner clips it and removes every URL; the app removes URLs again. With a reason, the app sends the issue back to To do with it, counted with the CI fixes (decision 2026-11-25-merge-failures-go-back-to-the-agent). Left out or null, as before. The English fallback of `reason_code` (`TextCode`).
+        reason_code:
+          $ref: '#/components/schemas/TextCode'
+        reason_values:
+          $ref: '#/components/schemas/TextValues'
 
     FailedCheck:
       type: object
@@ -524,7 +533,11 @@ components:
         description:
           type: [string, 'null']
           maxLength: 1000
-          description: The forge's one-line summary of the check.
+          description: The forge's one-line summary of the check, or the runner's own words with `description_code` (`TextCode`), of which it is the English fallback.
+        description_code:
+          $ref: '#/components/schemas/TextCode'
+        description_values:
+          $ref: '#/components/schemas/TextValues'
         url:
           type: [string, 'null']
           maxLength: 2000
@@ -532,7 +545,11 @@ components:
         log:
           type: [string, 'null']
           maxLength: 4000
-          description: The last lines of the check's log, where the forge's API gives them.
+          description: The last lines of the check's log, where the forge's API gives them; otherwise the runner's words on why there is none, with `log_code` (`TextCode`), of which it is the English fallback.
+        log_code:
+          $ref: '#/components/schemas/TextCode'
+        log_values:
+          $ref: '#/components/schemas/TextValues'
 
     RefusedHost:
       type: object
@@ -594,10 +611,9 @@ components:
             - type: 'null'
           description: |
             An offer, only to a poll with `idle`, and never while the project
-            is archived, its runners are paused or a just-asked question holds
-            its queue: the first of the top 20 To do issues, in board order,
-            that waits for nothing, has an active
-            team, and whose team's agent clients are all `ready` in the
+            is archived or its runners are paused: the first of the top 20
+            To do issues, in board order, that waits for nothing, has an
+            active team, and whose team's agent clients are all `ready` in the
             report, with every OpenCode agent's model provider (its model
             before the first `/`) in `model_providers`, and every agent's model
             on its client's current list in the report (`clients[].models`, or
@@ -606,7 +622,11 @@ components:
             app's checks, by name. Nothing is claimed: the run's first `next`
             request does that. The first issue passed over because a client is
             not ready, a provider is missing or a model is not on a current
-            list gets a progress line saying which. Null: no
+            list gets a progress line saying which. An issue answered within
+            a few minutes of its question (the app's
+            `CINDERLINE_QUESTION_HOLD`, default 5) comes first. A question
+            holds only its own issue, which is Blocked; the other issues run
+            on (decision 2026-11-30-question-holds-its-issue). Null: no
             work. A poll without `manager_idle` gets a Project Manager issue
             here first, the same way.
         manager_job:
@@ -635,7 +655,8 @@ components:
             Project Manager's left out when the poll had `manager_idle`), and
             at most the project's own cap on parallel team runs minus the
             `running` team issues (the Project Manager's never counted;
-            decision 2026-11-30-project-max-parallel). Run
+            decision 2026-11-30-project-max-parallel). A question holds only
+            its own issue, never the other slots. Run
             each in its own slot as a `job`. A poll without
             `manager_idle` gets a Project Manager issue here first, in a slot
             of its own.
@@ -919,10 +940,21 @@ components:
             notes:
               type: array
               maxItems: 20
-              description: Lines for the person watching, about what the runner could not prepare. The app writes those of the first request as progress lines.
+              description: Lines for the person watching, about what the runner could not prepare. The app writes those of the first request as progress lines. Each is the English fallback of its entry in `note_codes`.
               items:
                 type: string
                 maxLength: 1000
+            note_codes:
+              type: [array, 'null']
+              maxItems: 20
+              description: One entry per note, in the order of `notes`, each the note's code and values (`TextCode`, `TextValues`), or null for a note without one. Left out, no note has a code.
+              items:
+                type: [object, 'null']
+                properties:
+                  code:
+                    $ref: '#/components/schemas/TextCode'
+                  values:
+                    $ref: '#/components/schemas/TextValues'
             skills:
               type: array
               maxItems: 10
@@ -1049,6 +1081,11 @@ components:
         error:
           type: [string, 'null']
           maxLength: 16000
+          description: The English fallback of `error_code` (`TextCode`).
+        error_code:
+          $ref: '#/components/schemas/TextCode'
+        error_values:
+          $ref: '#/components/schemas/TextValues'
         report:
           type: [string, 'null']
           maxLength: 65000
@@ -1100,7 +1137,11 @@ components:
         reason:
           type: [string, 'null']
           maxLength: 2000
-          description: With `published`, why the pull request could not be merged, as a Review fact's `reason`. The app sends the issue back to To do with it instead of moving it to Review (decision 2026-11-25-merge-failures-go-back-to-the-agent).
+          description: With `published`, why the pull request could not be merged, as a Review fact's `reason`. The app sends the issue back to To do with it instead of moving it to Review (decision 2026-11-25-merge-failures-go-back-to-the-agent). The English fallback of `reason_code` (`TextCode`).
+        reason_code:
+          $ref: '#/components/schemas/TextCode'
+        reason_values:
+          $ref: '#/components/schemas/TextValues'
         refused:
           type: [array, 'null']
           maxItems: 20
@@ -1413,6 +1454,108 @@ components:
         `--project` applies to all current and future projects. Left out, none.
       items:
         type: string
+
+    TextCode:
+      type: [string, 'null']
+      maxLength: 64
+      pattern: '^[a-z][a-z0-9_]*$'
+      description: |
+        What a text the runner composes is, sent beside the text as
+        `<field>_code`, with its values as `<field>_values` (decision
+        2026-11-30-app-texts-as-data, answer 3; CL-521). The app makes the
+        sentence from the code and its values in the reader's language, and
+        English through MCP. The text field stays and is the fallback: the app
+        shows it as it is when the code is left out or null (a runner before
+        codes), one it does not know (a newer runner), or a value the code
+        needs is missing. An unknown code is never an error. The app decides
+        nothing on a code or a text: it reads `outcome`, `merge`, `state` and
+        whether a `reason` is present. A later release raises the minimum
+        runner version and drops the text fields.
+
+        A value is put into the sentence as it is: a tool's output (git,
+        docker), the forge's words and a check's log stay their own. A
+        sentence below shows each value as `:name`; the log codes put the
+        part after their first sentence in a paragraph of its own. The codes
+        by field:
+
+        `last.error`:
+
+        | Code | Values | English sentence |
+        | --- | --- | --- |
+        | `usage_limit` | `client` | The :client client reached its usage limit. |
+        | `turn_limit` | `client` | The :client client stopped at the turn limit. |
+        | `time_limit` | `limit` | Stopped at the time limit (:limit). |
+        | `idle` | `duration`, `line` | Stopped as idle: no output for :duration; the last line was: :line |
+        | `memory_limit` | `bytes` | Killed at the memory limit of :bytes bytes. |
+        | `not_on_team` | `agent`, `team` | Agent :agent is not on team :team. |
+        | `client_not_run` | `agent`, `client` | Agent :agent runs on :client, which this runner does not run. |
+        | `no_prompt` | none | The step has no prompt. |
+        | `merge_not_verified` | `base` | The runner could not verify the merge with :base, so it undid it. |
+        | `merge_not_verified_error` | `base`, `error` | The runner could not verify the merge with :base, so it undid it (:error). |
+        | `no_check_command` | none | The project has no check command. |
+        | `check_not_run` | `error` | The check could not run: :error |
+        | `merge_request_failed` | `error` | Asking the forge to merge the pull request failed: :error |
+        | `push_failed` | `branch`, `error` | Pushing :branch failed: :error |
+        | `secret_in_branch` | `branch`, `found` | Branch :branch holds a secret the runner knows, so it is not pushed: :found |
+        | `ci_files_in_branch` | `branch`, `files` | Branch :branch changes CI files no person allowed, so it is not pushed: :files |
+
+        `last.reason` and `review[].reason`:
+
+        | Code | Values | English sentence |
+        | --- | --- | --- |
+        | `base_conflicts` | `base`, `files` | Merging the base branch :base into the branch conflicts in: :files |
+        | `merge_refused` | `forge`, `status`, `message` | The forge refused to merge the pull request: :forge answered :status: :message |
+        | `merge_dropped_github` | none | The forge dropped the scheduled merge without merging: GitHub has no auto-merge enabled on it. |
+        | `merge_dropped_gitlab` | none | The forge dropped the scheduled merge without merging: GitLab has no merge of it scheduled. |
+        | `merge_dropped_gitlab_status` | `status` | The forge dropped the scheduled merge without merging: GitLab has no merge of it scheduled; its merge status is :status. |
+
+        A failed check's `log`, when the forge's API gives no log; `text` is the forge's words on the check:
+
+        | Code | Values | English sentence |
+        | --- | --- | --- |
+        | `no_log` | `text` | No log of this check can be read through the forge's API; its full log, if any, is with the CI that reported it. :text |
+        | `no_log_failed_only` | none | No log of this check can be read through the forge's API; its full log, if any, is with the CI that reported it. The forge says only that this check failed. |
+        | `no_log_pipeline` | `status` | No log of this check can be read through the forge's API; its full log, if any, is with the CI that reported it. The head pipeline's status is :status without a failed job. |
+        | `no_log_pipeline_yaml` | `status`, `yaml` | No log of this check can be read through the forge's API; its full log, if any, is with the CI that reported it. The head pipeline's status is :status without a failed job. YAML errors: :yaml |
+        | `log_failed` | `error`, `text` | Reading this check's log failed: :error :text |
+        | `log_failed_failed_only` | `error` | Reading this check's log failed: :error The forge says only that this check failed. |
+
+        A failed check's `description` that the runner writes itself:
+
+        | Code | Values | English sentence |
+        | --- | --- | --- |
+        | `pipeline_status` | `status` | The pipeline is :status. |
+        | `combined_status` | `state` | The head's combined commit status is :state without a failed status. |
+
+        `workspace.note_codes`:
+
+        | Code | Values | English sentence |
+        | --- | --- | --- |
+        | `extra_repository_not_fetched` | `url` | Extra repository :url not fetched; the run goes on without it |
+        | `linked_project_not_added` | `project`, `command` | Linked project :project is not added on this runner, so the run goes on without its code; `:command add` it to give runs its code |
+        | `linked_repository_same_name` | `url`, `project` | Repository :url of linked project :project not fetched: another of its repositories has the same name |
+        | `linked_repository_not_fetched` | `url`, `project` | Repository :url of linked project :project not fetched; the run goes on without it |
+        | `session_pruned_unused` | `ref` | The agent's earlier session on :ref was deleted because it was not used for longer than keep_sessions_for, so this run starts a fresh session |
+        | `session_pruned_disk` | `ref` | The agent's earlier session on :ref was deleted because free disk space was below min_free_disk, so this run starts a fresh session |
+        | `session_not_continued` | `ref`, `branch` | The agent's earlier session on :ref could not be continued: its clone could not be brought up to date with the remote branch :branch; this run starts a fresh session |
+
+        `report.errors[].message`:
+
+        | Code | Values | English sentence |
+        | --- | --- | --- |
+        | `no_repository` | `project`, `url` | The project in Cinderline names no repository for :project; this runner is configured for :url |
+        | `repository_not_https` | `repository`, `url` | The project in Cinderline names the repository :repository, which is not an https URL; the runner signs in to git with its token over https only and is configured for :url |
+        | `repository_mismatch` | `repository`, `url` | The project in Cinderline names the repository :repository, but this runner is configured for :url |
+        | `not_started` | `error` | The run could not start: :error |
+
+    TextValues:
+      type: [object, 'null']
+      maxProperties: 10
+      propertyNames:
+        pattern: '^[a-z][a-z0-9_]{0,31}$'
+      additionalProperties:
+        type: [string, number]
+      description: The values of a `TextCode`, by name. Its strings together are at most the length of the text beside it; a value the code does not use is ignored.
 
     Reason:
       type: string

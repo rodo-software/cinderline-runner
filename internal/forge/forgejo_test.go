@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rodo-software/cinderline-runner/internal/text"
 )
 
 // The Forgejo forge against recorded answers instead of a network. Gitea has the same API.
@@ -493,7 +495,8 @@ func TestForgejoFailedWithoutStatusesAndExternalCI(t *testing.T) {
 	f, _, _ := recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git", reply{200, prs}, reply{200, `{"state":"error","statuses":[]}`})
 	s, err := f.MergeState(context.Background(), "cinderline/EMBER-1")
 	want := PullState{State: MergeFailed, Head: "abc", Failed: []Check{
-		{Name: "combined status", Description: "The head's combined commit status is error without a failed status.", head: "abc"},
+		{Name: "combined status", Description: "The head's combined commit status is error without a failed status.", head: "abc",
+			DescriptionCode: text.Coded{Code: "combined_status", Values: text.Values{"state": "error"}}},
 	}}
 	if err != nil || !reflect.DeepEqual(s, want) {
 		t.Errorf("MergeState = %+v, %v; want %+v", s, err, want)
@@ -501,7 +504,7 @@ func TestForgejoFailedWithoutStatusesAndExternalCI(t *testing.T) {
 
 	woodpecker := Check{Name: "ci/woodpecker/pr/test", Description: "Pipeline failed at step test", URL: "https://ci.example.com/repos/1/pipeline/5", head: "abc"}
 	f, _, _ = recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git", reply{200, `{"workflow_runs":[]}`})
-	log, err := Log(context.Background(), f, woodpecker)
+	log, _, err := Log(context.Background(), f, woodpecker)
 	if !strings.HasPrefix(noLog(err), "none of the 0 runs") || !strings.Contains(log, "with the CI that reported it") || !strings.HasSuffix(log, "Pipeline failed at step test") {
 		t.Errorf("Log = %q, %v", log, err)
 	}

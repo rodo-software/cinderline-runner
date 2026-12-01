@@ -312,7 +312,10 @@ func TestUpkeepSendsTheFailedChecks(t *testing.T) {
 		}
 		got = append(got, fmt.Sprintf("%+v", facts[0].Checks))
 	}
-	want := []string{"[]", "[{Name:test Description: URL:t Log:FAIL 1}]", "[{Name:test Description: URL:t Log:FAIL 1}]", "[{Name:test Description: URL:t Log:FAIL 2}]"}
+	logged := func(log string) string {
+		return fmt.Sprintf("%+v", []cinderline.FailedCheck{{Name: "test", URL: "t", Log: log}})
+	}
+	want := []string{"[]", logged("FAIL 1"), logged("FAIL 1"), logged("FAIL 2")}
 	if !slices.Equal(got, want) {
 		t.Errorf("checks by pass = %q\nwant %q", got, want)
 	}

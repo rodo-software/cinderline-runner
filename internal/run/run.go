@@ -20,6 +20,7 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/forge"
 	"github.com/rodo-software/cinderline-runner/internal/redact"
+	"github.com/rodo-software/cinderline-runner/internal/text"
 	"github.com/rodo-software/cinderline-runner/internal/tools"
 	"github.com/rodo-software/cinderline-runner/internal/transcript"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
@@ -238,7 +239,7 @@ func (p *Project) steps(ctx context.Context, c *cinderline.Client, j *job, cf *c
 		if err != nil {
 			log.Error("run stopped by the runner", "err", err)
 			stop := p.stop(ctx, j)
-			stop.Error = ptr(err.Error())
+			setError(&stop, err)
 			// The whole step the app asked for, the failed one included.
 			stop.Time = &cinderline.StepTime{Seconds: seconds(now().Sub(j.clock.start))}
 			last, failing = &stop, true
@@ -398,13 +399,23 @@ func (p *Project) stop(ctx context.Context, j *job) cinderline.LastStep {
 	var ci *workspace.CIFilesError
 	switch {
 	case errors.Is(err, workspace.ErrSecret):
-		last.Outcome, last.Error = "secret", ptr(err.Error())
+		last.Outcome = "secret"
+		setError(&last, err)
 	case errors.As(err, &ci):
-		last.Outcome, last.Error, last.Commit, last.CIFiles = "ci_files", ptr(err.Error()), &ci.Commit, ci.Paths
+		last.Outcome, last.Commit, last.CIFiles = "ci_files", &ci.Commit, ci.Paths
+		setError(&last, err)
 	case err != nil:
-		last.Outcome, last.Error = "not_pushed", ptr(err.Error())
+		last.Outcome = "not_pushed"
+		setError(&last, err)
 	}
 	return last
+}
+
+// setError sets last's error to err's text, with its code and values
+// (text.Of): the app makes the sentence from those, the text is its fallback.
+func setError(last *cinderline.LastStep, err error) {
+	c := text.Of(err)
+	last.Error, last.ErrorCode, last.ErrorValues = ptr(err.Error()), c.Code, c.Values
 }
 
 // stepSecrets is what the push scan found, for a step's report.
@@ -471,8 +482,10 @@ func (p *Project) resolveStep(ctx context.Context, c *cinderline.Client, j *job,
 			return last, nil
 		}
 		why := "the runner could not verify the merge with " + j.base + ", so it undid it"
+		last.ErrorCode, last.ErrorValues = "merge_not_verified", text.Values{"base": j.base}
 		if verr != nil {
 			why += " (" + verr.Error() + ")"
+			last.ErrorCode, last.ErrorValues = "merge_not_verified_error", text.Values{"base": j.base, "error": verr.Error()}
 		}
 		last.Outcome, last.Error = "not_verified", &why
 	}
@@ -491,7 +504,8 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 	last := &cinderline.LastStep{Step: step.Kind, Issue: issue, Agent: ptr(step.Agent)}
 	notStarted := func(err error) (*cinderline.LastStep, error) {
 		p.Log.Warn("turn not started", "project", p.Config.Key, "issue", issue, "err", err)
-		last.Outcome, last.Error = "not_started", ptr(err.Error())
+		last.Outcome = "not_started"
+		setError(last, err)
 		return last, nil
 	}
 	turn := client.Turn{Dir: j.dir, Attachments: attachmentsDir(p.State, p.Config, j.ref), Prompt: step.Prompt, MaxTurns: j.team.MaxTurns, MaxMinutes: j.team.MaxMinutes, Skills: j.skills, Idle: j.idle, Allow: p.allowHosts(issue, step.AllowHosts), Tools: j.tools}
@@ -509,11 +523,12 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 	i := slices.IndexFunc(j.team.Agents, func(a cinderline.TeamAgent) bool { return a.Name == step.Agent })
 	switch {
 	case i < 0:
-		return notStarted(fmt.Errorf("agent %s is not on team %s", step.Agent, j.team.Name))
+		return notStarted(text.Wrap(fmt.Errorf("agent %s is not on team %s", step.Agent, j.team.Name), "not_on_team", text.Values{"agent": step.Agent, "team": j.team.Name}))
 	case p.Clients[j.team.Agents[i].Client] == nil:
-		return notStarted(fmt.Errorf("agent %s runs on %s, which this runner does not run", step.Agent, j.team.Agents[i].Client))
+		cl := j.team.Agents[i].Client
+		return notStarted(text.Wrap(fmt.Errorf("agent %s runs on %s, which this runner does not run", step.Agent, cl), "client_not_run", text.Values{"agent": step.Agent, "client": cl}))
 	case strings.TrimSpace(step.Prompt) == "":
-		return notStarted(errors.New("the step has no prompt"))
+		return notStarted(text.Wrap(errors.New("the step has no prompt"), "no_prompt", nil))
 	}
 	agent := j.team.Agents[i]
 	turn.Model, turn.Effort, turn.Author = deref(agent.Model), deref(agent.Effort), gitAuthor(j.team, agent.Name)
@@ -612,7 +627,7 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 		last.Outcome = "failed"
 	}
 	p.Log.Warn("turn ended", "project", p.Config.Key, "issue", issue, "outcome", last.Outcome, "err", err)
-	last.Error = ptr(err.Error())
+	setError(last, err)
 	if res.Tail != "" {
 		last.Tail = ptr(res.Tail)
 	}
@@ -744,11 +759,12 @@ func (p *Project) checkStep(ctx context.Context, c *cinderline.Client, j *job, h
 		last.Report = ptr(r)
 	}
 	fail := func(err error) (*cinderline.LastStep, error) {
-		last.Outcome, last.Error = "not_started", ptr(err.Error())
+		last.Outcome = "not_started"
+		setError(last, err)
 		return last, nil
 	}
 	if j.check == "" {
-		return fail(errors.New("the project has no check command"))
+		return fail(text.Wrap(errors.New("the project has no check command"), "no_check_command", nil))
 	}
 	// The work is pushed before the check can stop anything.
 	if _, err := p.Workspace.Commit(ctx, j.dir, gitAuthor(j.team, agent), issue+": "+title); err != nil {

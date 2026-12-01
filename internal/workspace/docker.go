@@ -17,6 +17,7 @@ import (
 	"sync"
 
 	"github.com/rodo-software/cinderline-runner/internal/name"
+	"github.com/rodo-software/cinderline-runner/internal/text"
 )
 
 // GitImage is the helper's git image, pinned by digest (alpine/git 2.54.0,
@@ -183,7 +184,23 @@ const initRepoScript = `git init --quiet --bare "$1" && rm -f -- "$1/FETCH_HEAD"
 // It returns what the scan found; a secret the runner knows stops the push
 // with ErrSecret, and CI files changed against base that are not as at
 // allowed stop it with a *CIFilesError. Either way the clone stays as it is.
+// Its error has the code and values of its sentence (text.Of).
 func (d *Docker) Push(ctx context.Context, dir, branch, base, allowed string) ([]Secret, error) {
+	found, err := d.push(ctx, dir, branch, base, allowed)
+	var ci *CIFilesError
+	switch {
+	case err == nil:
+	case errors.Is(err, ErrSecret):
+		err = text.Wrap(err, "secret_in_branch", text.Values{"branch": branch, "found": describe(found)})
+	case errors.As(err, &ci):
+		err = text.Wrap(err, "ci_files_in_branch", text.Values{"branch": branch, "files": strings.Join(ci.Paths, ", ")})
+	default: // git's own words are the error
+		err = text.Wrap(err, "push_failed", text.Values{"branch": branch, "error": err.Error()})
+	}
+	return found, err
+}
+
+func (d *Docker) push(ctx context.Context, dir, branch, base, allowed string) ([]Secret, error) {
 	if err := checkDir(dir); err != nil {
 		return nil, fmt.Errorf("push %s: %w", branch, err)
 	}

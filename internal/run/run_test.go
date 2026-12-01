@@ -140,7 +140,7 @@ func TestStepFacts(t *testing.T) {
 			f.ws.Ancestors = []workspace.IsAncestorReply{{Yes: false}}
 			f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{URL: "u"}}}
 		}, cinderline.LastStep{Step: "publish", Issue: "CSR-1", Outcome: "published", PullRequest: ptr("u"), Merge: ptr("failed"), Commit: ptr("abc123"), Conflicts: []string{"a.go"},
-			Reason: ptr("Merging the base branch main into the branch conflicts in: a.go")}},
+			Reason: ptr("Merging the base branch main into the branch conflicts in: a.go"), ReasonCode: "base_conflicts", ReasonValues: map[string]any{"base": "main", "files": "a.go"}}},
 		// CLR-201: a failure on an earlier push's head does not end the wait;
 		// one on the pushed head ends it once no check runs, with every
 		// failed check; a log that cannot be read twice is the forge's text
@@ -158,14 +158,15 @@ func TestStepFacts(t *testing.T) {
 			f.fg.CheckLogs = []forge.CheckLogReply{{Log: "--- FAIL: TestX"}, {Err: errors.New("403")}, {Err: errors.New("403")}}
 		}, cinderline.LastStep{Step: "publish", Issue: "CSR-1", Outcome: "published", PullRequest: ptr("u"), Merge: ptr("failed"), Commit: ptr("abc123"),
 			Checks: []cinderline.FailedCheck{{Name: "test", Description: "exit 1", URL: "t", Log: "--- FAIL: TestX"},
-				{Name: "lint", Log: "Reading this check's log failed: 403\n\nThe forge says only that this check failed."}}}},
+				{Name: "lint", Log: "Reading this check's log failed: 403\n\nThe forge says only that this check failed.",
+					LogCode: "log_failed_failed_only", LogValues: map[string]any{"error": "403"}}}}},
 		// CLR-201: a merge the forge refused has no checks.
 		{"publish merge refused", `{"kind":"publish","merge":true}`, func(f *fixture) {
 			f.ws.Ancestors = []workspace.IsAncestorReply{{Yes: false}}
 			f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{URL: "u"}}}
 			f.fg.Merges = []error{errors.New("405 not allowed")}
 		}, cinderline.LastStep{Step: "publish", Issue: "CSR-1", Outcome: "published", PullRequest: ptr("u"), Merge: ptr("failed"), Commit: ptr("abc123"),
-			Error: ptr("asking the forge to merge u failed: 405 not allowed")}},
+			Error: ptr("asking the forge to merge u failed: 405 not allowed"), ErrorCode: "merge_request_failed", ErrorValues: map[string]any{"error": "405 not allowed"}}},
 		{"publish failed", `{"kind":"publish"}`, func(f *fixture) {
 			f.ws.Ancestors = fill(5, workspace.IsAncestorReply{})
 			f.ws.Pushes = fill(5, errors.New("denied"))
@@ -189,7 +190,8 @@ func TestStepFacts(t *testing.T) {
 			f.cl.Runs = []client.RunReply{{Err: fmt.Errorf("%w: model provider \"x\" is not configured", client.ErrNotStarted)}}
 		}, cinderline.LastStep{Step: "run", Issue: "CSR-1", Agent: ptr("Coder"), Outcome: "not_started", Error: ptr(`turn not started: model provider "x" is not configured`)}},
 		{"agent not on the team", strings.Replace(runNew, `"Coder"`, `"Ghost"`, 1), func(*fixture) {},
-			cinderline.LastStep{Step: "run", Issue: "CSR-1", Agent: ptr("Ghost"), Outcome: "not_started", Error: ptr("agent Ghost is not on team Dev")}},
+			cinderline.LastStep{Step: "run", Issue: "CSR-1", Agent: ptr("Ghost"), Outcome: "not_started", Error: ptr("agent Ghost is not on team Dev"),
+				ErrorCode: "not_on_team", ErrorValues: map[string]any{"agent": "Ghost", "team": "Dev"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -235,7 +237,8 @@ func show(l cinderline.LastStep) string {
 	if l.MemoryLimit != nil {
 		limit = fmt.Sprint(*l.MemoryLimit)
 	}
-	return strings.Join([]string{l.Step, l.Issue, s(l.Agent), l.Outcome, s(l.Error), s(l.Tail), s(l.PullRequest), s(l.Merge), s(l.Commit), strings.Join(l.Conflicts, ","), strings.Join(found, ","), fmt.Sprintf("%+v", l.Checks), limit, s(l.Reason), strings.Join(l.CIFiles, ",")}, "|")
+	return strings.Join([]string{l.Step, l.Issue, s(l.Agent), l.Outcome, s(l.Error), s(l.Tail), s(l.PullRequest), s(l.Merge), s(l.Commit), strings.Join(l.Conflicts, ","), strings.Join(found, ","), fmt.Sprintf("%+v", l.Checks), limit, s(l.Reason), strings.Join(l.CIFiles, ","),
+		l.ErrorCode, fmt.Sprint(l.ErrorValues), l.ReasonCode, fmt.Sprint(l.ReasonValues)}, "|")
 }
 
 // A step the runner cannot do, and a failure in its own code, end the run

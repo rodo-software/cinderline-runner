@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/rodo-software/cinderline-runner/internal/text"
 )
 
 // The GitLab forge against recorded answers instead of a network.
@@ -353,17 +355,17 @@ func TestGitLabExternalStatusesAndFailedWithoutJobs(t *testing.T) {
 		t.Errorf("MergeState = %+v, %v; want %+v", s, err, want)
 	}
 	g, reqs := recordedGitLab(t, "https://gitlab.com/group/sub/repo.git")
-	if log, err := Log(context.Background(), g, want.Failed[1]); err != nil || !strings.Contains(log, "with the CI that reported it") || !strings.HasSuffix(log, "Build #12 failed: 3 tests") || len(*reqs) != 0 {
+	if log, _, err := Log(context.Background(), g, want.Failed[1]); err != nil || !strings.Contains(log, "with the CI that reported it") || !strings.HasSuffix(log, "Build #12 failed: 3 tests") || len(*reqs) != 0 {
 		t.Errorf("Log of an external status = %q, %v after %d requests", log, err, len(*reqs))
 	}
 
 	// A job whose trace is empty, or cannot be read twice, gets its failure reason.
 	g, _ = recordedGitLab(t, "https://gitlab.com/group/sub/repo.git", reply{200, ""})
-	if log, err := Log(context.Background(), g, want.Failed[0]); err != nil || !strings.HasSuffix(log, "script_failure") {
+	if log, _, err := Log(context.Background(), g, want.Failed[0]); err != nil || !strings.HasSuffix(log, "script_failure") {
 		t.Errorf("Log of an empty trace = %q, %v", log, err)
 	}
 	g, _ = recordedGitLab(t, "https://gitlab.com/group/sub/repo.git", reply{403, `{"message":"403 Forbidden"}`}, reply{403, `{"message":"403 Forbidden"}`})
-	if log, err := Log(context.Background(), g, want.Failed[0]); status(err) != 403 || log != "Reading this check's log failed: GitLab answered 403: 403 Forbidden\n\nscript_failure" {
+	if log, _, err := Log(context.Background(), g, want.Failed[0]); status(err) != 403 || log != "Reading this check's log failed: GitLab answered 403: 403 Forbidden\n\nscript_failure" {
 		t.Errorf("Log of a trace read twice refused = %q, %v", log, err)
 	}
 
@@ -373,9 +375,13 @@ func TestGitLabExternalStatusesAndFailedWithoutJobs(t *testing.T) {
 	}{
 		{`{"id":9,"status":"failed","web_url":"https://gitlab.com/group/sub/repo/-/pipelines/9","yaml_errors":"jobs:test config contains unknown keys: scrpt"}`,
 			Check{Name: "pipeline", Description: "pipeline failed", URL: "https://gitlab.com/group/sub/repo/-/pipelines/9",
-				text: "The head pipeline's status is failed without a failed job.\n\nYAML errors: jobs:test config contains unknown keys: scrpt"}},
+				text:            "The head pipeline's status is failed without a failed job.\n\nYAML errors: jobs:test config contains unknown keys: scrpt",
+				DescriptionCode: text.Coded{Code: "pipeline_status", Values: text.Values{"status": "failed"}},
+				noLog:           text.Coded{Code: "no_log_pipeline_yaml", Values: text.Values{"status": "failed", "yaml": "jobs:test config contains unknown keys: scrpt"}}}},
 		{`{"id":9,"status":"canceled","web_url":"w"}`,
-			Check{Name: "pipeline", Description: "pipeline canceled", URL: "w", text: "The head pipeline's status is canceled without a failed job."}},
+			Check{Name: "pipeline", Description: "pipeline canceled", URL: "w", text: "The head pipeline's status is canceled without a failed job.",
+				DescriptionCode: text.Coded{Code: "pipeline_status", Values: text.Values{"status": "canceled"}},
+				noLog:           text.Coded{Code: "no_log_pipeline", Values: text.Values{"status": "canceled"}}}},
 	} {
 		g, reqs = recordedGitLab(t, "https://gitlab.com/group/sub/repo.git",
 			reply{200, `[{"iid":5,"state":"opened"}]`}, reply{200, `{"sha":"abc","head_pipeline":` + tc.pipeline + `}`},

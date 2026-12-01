@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/rodo-software/cinderline-runner/internal/text"
 )
 
 var _ Forge = (*Forgejo)(nil)
@@ -169,7 +171,8 @@ func (f *Forgejo) MergeState(ctx context.Context, branch string) (PullState, err
 		s.State = MergeFailed
 	}
 	if s.State == MergeFailed && len(s.Failed) == 0 { // never failed with nothing to say (CLR-244)
-		s.Failed = []Check{{Name: "combined status", Description: "The head's combined commit status is " + status.State + " without a failed status.", head: pr.Head.SHA}}
+		s.Failed = []Check{{Name: "combined status", Description: "The head's combined commit status is " + status.State + " without a failed status.", head: pr.Head.SHA,
+			DescriptionCode: text.Coded{Code: "combined_status", Values: text.Values{"state": status.State}}}}
 	}
 	return s, nil
 }

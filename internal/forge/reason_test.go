@@ -3,9 +3,13 @@ package forge
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/rodo-software/cinderline-runner/internal/text"
 )
 
 // CLR-245: a merge request the forge refused gives the forge's own words,
@@ -34,9 +38,13 @@ func TestRefusalPerForge(t *testing.T) {
 		{"none", nil, ""},
 		{"helper", RefusedError("Forgejo", 405, "not mergeable"), "Forgejo answered 405: not mergeable"},
 	} {
-		got := Refusal(tt.err)
+		got, v := Refusal(tt.err)
 		if got != tt.want {
 			t.Errorf("%s: Refusal(%v) = %q, want %q", tt.forge, tt.err, got, tt.want)
+		}
+		// The values are the words apart, for the merge_refused code (CLR-344).
+		if words := fmt.Sprintf("%v answered %v: %v", v["forge"], v["status"], v["message"]); got != "" && (words != got || len(v) != 3) {
+			t.Errorf("%s: Refusal values %v, want the parts of %q", tt.forge, v, got)
 		}
 		if strings.Contains(got, "http") {
 			t.Errorf("%s: Refusal = %q carries a URL", tt.forge, got)
@@ -60,15 +68,16 @@ func TestUnscheduledPerForge(t *testing.T) {
 		name    string
 		replies []reply
 		want    string
+		code    text.Coded
 	}{
-		{"dropped", []reply{ghPull(`null`), noRuns, none}, "GitHub has no auto-merge enabled on it"},
-		{"scheduled", []reply{ghPull(`{"merge_method":"squash"}`), noRuns, none}, ""},
-		{"running", []reply{ghPull(`null`), running, none}, ""},
+		{"dropped", []reply{ghPull(`null`), noRuns, none}, "GitHub has no auto-merge enabled on it", text.Coded{Code: "merge_dropped_github"}},
+		{"scheduled", []reply{ghPull(`{"merge_method":"squash"}`), noRuns, none}, "", text.Coded{}},
+		{"running", []reply{ghPull(`null`), running, none}, "", text.Coded{}},
 	} {
 		g, _ := recorded(t, "https://github.com/willem/cinderline.git", tt.replies...)
 		s, err := g.MergeState(ctx, "cinderline/EMBER-1")
-		if err != nil || s.Unscheduled != tt.want {
-			t.Errorf("GitHub %s: Unscheduled = %q, %v; want %q", tt.name, s.Unscheduled, err, tt.want)
+		if err != nil || s.Unscheduled != tt.want || !reflect.DeepEqual(s.UnscheduledCode, tt.code) {
+			t.Errorf("GitHub %s: Unscheduled = %q %+v, %v; want %q %+v", tt.name, s.Unscheduled, s.UnscheduledCode, err, tt.want, tt.code)
 		}
 	}
 
@@ -79,19 +88,20 @@ func TestUnscheduledPerForge(t *testing.T) {
 		name    string
 		replies []reply
 		want    string
+		code    text.Coded
 	}{
 		{"dropped", []reply{mr, one(`"head_pipeline":{"id":9,"status":"success"},"merge_when_pipeline_succeeds":false,"detailed_merge_status":"not_approved"`), noStatuses},
-			"GitLab has no merge of it scheduled; its merge status is not_approved"},
+			"GitLab has no merge of it scheduled; its merge status is not_approved", text.Coded{Code: "merge_dropped_gitlab_status", Values: text.Values{"status": "not_approved"}}},
 		{"dropped without a status", []reply{mr, one(`"head_pipeline":null,"merge_when_pipeline_succeeds":false`), noStatuses},
-			"GitLab has no merge of it scheduled"},
-		{"scheduled", []reply{mr, one(`"head_pipeline":{"id":9,"status":"success"},"merge_when_pipeline_succeeds":true,"detailed_merge_status":"not_approved"`), noStatuses}, ""},
-		{"running", []reply{mr, one(`"head_pipeline":{"id":9,"status":"running"},"merge_when_pipeline_succeeds":false`), noStatuses}, ""},
-		{"failed", []reply{mr, one(`"head_pipeline":null,"merge_when_pipeline_succeeds":false`), {200, `[{"name":"jenkins","status":"failed"}]`}}, ""},
+			"GitLab has no merge of it scheduled", text.Coded{Code: "merge_dropped_gitlab"}},
+		{"scheduled", []reply{mr, one(`"head_pipeline":{"id":9,"status":"success"},"merge_when_pipeline_succeeds":true,"detailed_merge_status":"not_approved"`), noStatuses}, "", text.Coded{}},
+		{"running", []reply{mr, one(`"head_pipeline":{"id":9,"status":"running"},"merge_when_pipeline_succeeds":false`), noStatuses}, "", text.Coded{}},
+		{"failed", []reply{mr, one(`"head_pipeline":null,"merge_when_pipeline_succeeds":false`), {200, `[{"name":"jenkins","status":"failed"}]`}}, "", text.Coded{}},
 	} {
 		g, _ := recordedGitLab(t, "https://gitlab.com/group/sub/repo.git", tt.replies...)
 		s, err := g.MergeState(ctx, "cinderline/EMBER-1")
-		if err != nil || s.Unscheduled != tt.want {
-			t.Errorf("GitLab %s: Unscheduled = %q, %v; want %q", tt.name, s.Unscheduled, err, tt.want)
+		if err != nil || s.Unscheduled != tt.want || !reflect.DeepEqual(s.UnscheduledCode, tt.code) {
+			t.Errorf("GitLab %s: Unscheduled = %q %+v, %v; want %q %+v", tt.name, s.Unscheduled, s.UnscheduledCode, err, tt.want, tt.code)
 		}
 	}
 

@@ -279,18 +279,18 @@ func TestBitbucketFailedChecks(t *testing.T) {
 	// nothing; both send their text.
 	b, reqs = recordedBitbucket(t, reply{200, `{"uuid":"{p-uuid}"}`},
 		reply{200, `{"values":[{"uuid":"{s1}","state":{"name":"COMPLETED","result":{"name":"STOPPED"}}}]}`})
-	if log, err := Log(context.Background(), b, want.Failed[2]); err != nil || !strings.HasSuffix(log, "The forge says only that this check failed.") || len(*reqs) != 2 {
+	if log, _, err := Log(context.Background(), b, want.Failed[2]); err != nil || !strings.HasSuffix(log, "The forge says only that this check failed.") || len(*reqs) != 2 {
 		t.Errorf("Log without a failed step = %q, %v after %d requests", log, err, len(*reqs))
 	}
 	b, reqs = recordedBitbucket(t)
 	jenkins := Check{Name: "jenkins", Description: "Build #7 failed", URL: "https://ci.example.com/1"}
-	if log, err := Log(context.Background(), b, jenkins); err != nil || !strings.Contains(log, "with the CI that reported it") || !strings.HasSuffix(log, "Build #7 failed") || len(*reqs) != 0 {
+	if log, _, err := Log(context.Background(), b, jenkins); err != nil || !strings.Contains(log, "with the CI that reported it") || !strings.HasSuffix(log, "Build #7 failed") || len(*reqs) != 0 {
 		t.Errorf("Log of another CI's build = %q, %v after %d requests", log, err, len(*reqs))
 	}
 
 	// A step log read refused twice sends the error and the description.
 	b, _ = recordedBitbucket(t, reply{404, `{"type":"error","error":{"message":"Pipeline not found"}}`}, reply{404, `{"type":"error","error":{"message":"Pipeline not found"}}`})
-	if log, err := Log(context.Background(), b, want.Failed[0]); status(err) != 404 || log != "Reading this check's log failed: Bitbucket answered 404: Pipeline not found\n\n1 of 2 steps failed" {
+	if log, _, err := Log(context.Background(), b, want.Failed[0]); status(err) != 404 || log != "Reading this check's log failed: Bitbucket answered 404: Pipeline not found\n\n1 of 2 steps failed" {
 		t.Errorf("Log of a refused read = %q, %v", log, err)
 	}
 }

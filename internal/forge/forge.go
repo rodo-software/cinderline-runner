@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/name"
+	"github.com/rodo-software/cinderline-runner/internal/text"
 )
 
 // Forge talks to the host of one repository.
@@ -76,18 +77,26 @@ type PullState struct {
 	Failed  []Check
 	// With MergePending and no check running: the forge's words when it has
 	// no merge of the open pull request scheduled; "" when one is scheduled
-	// or the forge cannot tell (Forgejo, Bitbucket).
-	Unscheduled string
+	// or the forge cannot tell (Forgejo, Bitbucket). UnscheduledCode is the
+	// code and values of the reason the runner makes of it.
+	Unscheduled     string
+	UnscheduledCode text.Coded
 }
 
 // Check is a CI check that failed on a pull request's head. Its texts are
 // the forge's, untrusted.
 type Check struct {
 	Name, Description, URL string
+	// DescriptionCode is the code and values of a Description the runner
+	// wrote itself; none for the forge's own.
+	DescriptionCode text.Coded
 
 	job  string // the forge's ID of the job whose log CheckLog reads; "": none
 	head string // the head commit, for Forgejo, which finds the job by it
 	text string // the forge's own words on the failure beyond Description, which Log sends without a log; "": none
+	// noLog is the code and values of Log's text without a log when text
+	// is the runner's own words; none: text is the forge's.
+	noLog text.Coded
 }
 
 // Log is what the runner sends as the log of the failed check c, never ""
@@ -97,22 +106,33 @@ type Check struct {
 // Description), after a line saying why there is no log. err is the read's
 // failure, or the *NoLog saying why the forge has none, for the runner's
 // own log. URLs are left in: the app client strips them from every text of
-// a check.
-func Log(ctx context.Context, f Forge, c Check) (string, error) {
+// a check. code is the code and values of the text without a log.
+func Log(ctx context.Context, f Forge, c Check) (log string, code text.Coded, err error) {
 	var none *NoLog
-	log, err := f.CheckLog(ctx, c)
+	log, err = f.CheckLog(ctx, c)
 	if err != nil && !errors.As(err, &none) && ctx.Err() == nil {
 		log, err = f.CheckLog(ctx, c)
 	}
 	if err == nil && strings.TrimSpace(log) != "" {
-		return log, nil
+		return log, text.Coded{}, nil
 	}
+	words := cmp.Or(strings.TrimSpace(c.text), strings.TrimSpace(c.Description))
 	why := "No log of this check can be read through the forge's API; its full log, if any, is with the CI that reported it."
-	if err != nil && !errors.As(err, &none) {
+	switch {
+	case err != nil && !errors.As(err, &none) && words == "":
 		why = "Reading this check's log failed: " + shortError(err)
+		code = text.Coded{Code: "log_failed_failed_only", Values: text.Values{"error": shortError(err)}}
+	case err != nil && !errors.As(err, &none):
+		why = "Reading this check's log failed: " + shortError(err)
+		code = text.Coded{Code: "log_failed", Values: text.Values{"error": shortError(err), "text": words}}
+	case c.noLog.Code != "":
+		code = c.noLog
+	case words == "":
+		code = text.Coded{Code: "no_log_failed_only"}
+	default:
+		code = text.Coded{Code: "no_log", Values: text.Values{"text": words}}
 	}
-	text := cmp.Or(strings.TrimSpace(c.text), strings.TrimSpace(c.Description), "The forge says only that this check failed.")
-	return why + "\n\n" + text, err
+	return why + "\n\n" + cmp.Or(words, "The forge says only that this check failed."), code, err
 }
 
 // NoLog is CheckLog's answer when the forge answered but has no log of the
@@ -132,14 +152,15 @@ func shortError(err error) string {
 }
 
 // Refusal is the forge's own words when it refused a request, for the reason
-// the runner sends the app (CLR-245); "" when the error is not a refusal the
-// agent could act on.
-func Refusal(err error) string {
+// the runner sends the app (CLR-245), with the forge, status and message as
+// the reason's values; "" when the error is not a refusal the agent could
+// act on.
+func Refusal(err error) (string, text.Values) {
 	var e *apiError
 	if errors.As(err, &e) && e.status < 500 {
-		return shortError(err)
+		return shortError(err), text.Values{"forge": e.forge, "status": e.status, "message": e.message}
 	}
-	return ""
+	return "", nil
 }
 
 // logBytes is how much of the end of a check's log CheckLog reads: enough

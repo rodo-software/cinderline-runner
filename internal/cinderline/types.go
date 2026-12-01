@@ -7,7 +7,7 @@ import "github.com/rodo-software/cinderline-runner/internal/config"
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "218143c81f1136e273e0daec5bbf13d507cc7b73059a38e956f7aaeb0e5fe4d0"
+const contractSHA256 = "c0f74aa177d9b0831237b04f57f98133b5fa480c861cbb6a8e9dd413da0474e4"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -120,6 +120,10 @@ type ReviewFact struct {
 	// words, or the files of a conflict the runner could not resolve; nil
 	// when there is none (CLR-245).
 	Reason *string `json:"reason,omitempty"`
+	// ReasonCode and ReasonValues are the code and values of a Reason the
+	// runner composed (TextCode, decision 2026-12-01-runner-text-codes).
+	ReasonCode   string         `json:"reason_code,omitempty"`
+	ReasonValues map[string]any `json:"reason_values,omitempty"`
 }
 
 // FailedCheck is a CI check that failed on a pull request's head. Its
@@ -130,6 +134,12 @@ type FailedCheck struct {
 	Description string `json:"description,omitempty"`
 	URL         string `json:"url,omitempty"`
 	Log         string `json:"log,omitempty"`
+	// The codes and values of a Description or Log the runner composed
+	// (TextCode, decision 2026-12-01-runner-text-codes).
+	DescriptionCode   string         `json:"description_code,omitempty"`
+	DescriptionValues map[string]any `json:"description_values,omitempty"`
+	LogCode           string         `json:"log_code,omitempty"`
+	LogValues         map[string]any `json:"log_values,omitempty"`
 }
 
 // PollAnswer is the app's answer to a poll.
@@ -353,6 +363,13 @@ type LastStep struct {
 	// words, or the files of a conflict the runner could not resolve; nil
 	// when there is none (CLR-245).
 	Reason *string `json:"reason,omitempty"`
+
+	// The codes and values of an Error and a Reason the runner composed
+	// (TextCode, decision 2026-12-01-runner-text-codes); "" and nil: none.
+	ErrorCode    string         `json:"error_code,omitempty"`
+	ErrorValues  map[string]any `json:"error_values,omitempty"`
+	ReasonCode   string         `json:"reason_code,omitempty"`
+	ReasonValues map[string]any `json:"reason_values,omitempty"`
 
 	// What the push scan found, at publish and stop: a known one comes with
 	// the outcome secret, nothing pushed; the others are warnings.

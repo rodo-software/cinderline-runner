@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/environment"
+	"github.com/rodo-software/cinderline-runner/internal/text"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
@@ -20,7 +21,7 @@ import (
 func (p *Project) runCheck(ctx context.Context, dir, check string, maxMinutes int, allow []string, onLine func(line string), onStart func()) (failed error, tail string, err error) {
 	mounts, err := workspace.CloneMounts(p.Config.ID(), dir)
 	if err != nil {
-		return nil, "", fmt.Errorf("the check could not run: %w", err)
+		return nil, "", notRun(err)
 	}
 	out, err := p.Env.Run(ctx, environment.Spec{
 		Issue:    path.Base(dir),
@@ -39,7 +40,12 @@ func (p *Project) runCheck(ctx context.Context, dir, check string, maxMinutes in
 	case ctx.Err() != nil:
 		return nil, "", ctx.Err()
 	case !errors.As(err, &exit) && !errors.Is(err, environment.ErrTimeout) && !errors.As(err, new(*environment.OutOfMemoryError)):
-		return nil, "", fmt.Errorf("the check could not run: %w", err)
+		return nil, "", notRun(err)
 	}
 	return err, environment.Tail(out), nil
+}
+
+// notRun is the error of a check that could not run because of err.
+func notRun(err error) error {
+	return text.Wrap(fmt.Errorf("the check could not run: %w", err), "check_not_run", text.Values{"error": err.Error()})
 }

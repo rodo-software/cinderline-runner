@@ -166,6 +166,7 @@ func (c *Client) Poll(ctx context.Context, r PollRequest) (PollAnswer, error) {
 				f.Conflicts = clipAll(f.Conflicts, maxConflicts, maxText)
 				f.Checks = checks(f.Checks)
 				f.Reason = reason(f.Reason)
+				f.ReasonCode, f.ReasonValues = coded(f.Reason != nil, f.ReasonCode, f.ReasonValues, maxReason)
 				review = append(review, f)
 			}
 		}
@@ -222,6 +223,8 @@ func redacted(r NextRequest) NextRequest {
 		l.Conflicts = clipAll(l.Conflicts, maxConflicts, maxText)
 		l.Checks = checks(l.Checks)
 		l.Reason = reason(l.Reason)
+		l.ErrorCode, l.ErrorValues = coded(l.Error != nil, l.ErrorCode, l.ErrorValues, maxStepError)
+		l.ReasonCode, l.ReasonValues = coded(l.Reason != nil, l.ReasonCode, l.ReasonValues, maxReason)
 		if l.Secrets != nil {
 			found := make([]StepSecret, 0, min(len(l.Secrets), maxSecrets))
 			for _, f := range first(l.Secrets, maxSecrets) {

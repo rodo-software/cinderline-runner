@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/loopback"
+	"github.com/rodo-software/cinderline-runner/internal/text"
 )
 
 // TestMain sends every read once, as the recorded cases expect;
@@ -82,30 +84,46 @@ func TestLogTail(t *testing.T) {
 
 // CLR-244: Log is the check's log, read a second time when the first read
 // fails; without one, a line saying why and the forge's text, else the
-// check's description, else a line that says so. Never "".
+// check's description, else a line that says so. Never "". Without a log,
+// the text has its code and values, the forge's words a value (CLR-344).
 func TestLog(t *testing.T) {
 	ctx := context.Background()
 	const external = "No log of this check can be read through the forge's API; its full log, if any, is with the CI that reported it.\n\n"
+	forbidden := &apiError{"GitLab", "GET", "https://gitlab.com/api/v4/x", 403, "403 Forbidden"}
+	pipeline := text.Coded{Code: "no_log_pipeline", Values: text.Values{"status": "failed"}}
 	for _, tc := range []struct {
 		name    string
 		check   Check
 		replies []CheckLogReply
 		want    string
 		err     bool
+		code    text.Coded
 	}{
-		{"log", Check{Name: "test"}, []CheckLogReply{{Log: "FAIL"}}, "FAIL", false},
-		{"second read", Check{Name: "test"}, []CheckLogReply{{Err: errors.New("timeout")}, {Log: "FAIL"}}, "FAIL", false},
-		{"text", Check{Name: "codecov", Description: "d", text: "Coverage fell 3%"}, []CheckLogReply{{}}, external + "Coverage fell 3%", false},
-		{"description", Check{Name: "jenkins", Description: "Build #4 failed"}, []CheckLogReply{{Log: " \n"}}, external + "Build #4 failed", false},
-		{"nothing", Check{Name: "x"}, []CheckLogReply{{}}, external + "The forge says only that this check failed.", false},
-		{"no log, read once", Check{Name: "test", Description: "exit 1"}, []CheckLogReply{{Err: &NoLog{"no run"}}}, external + "exit 1", true}, // CLR-343
-		{"read fails twice", Check{Name: "test", Description: "exit 1"}, []CheckLogReply{{Err: errors.New("one")}, {Err: &apiError{"GitLab", "GET", "https://gitlab.com/api/v4/x", 403, "403 Forbidden"}}},
-			"Reading this check's log failed: GitLab answered 403: 403 Forbidden\n\nexit 1", true},
+		{"log", Check{Name: "test"}, []CheckLogReply{{Log: "FAIL"}}, "FAIL", false, text.Coded{}},
+		{"second read", Check{Name: "test"}, []CheckLogReply{{Err: errors.New("timeout")}, {Log: "FAIL"}}, "FAIL", false, text.Coded{}},
+		{"text", Check{Name: "codecov", Description: "d", text: "Coverage fell 3%"}, []CheckLogReply{{}}, external + "Coverage fell 3%", false,
+			text.Coded{Code: "no_log", Values: text.Values{"text": "Coverage fell 3%"}}},
+		{"description", Check{Name: "jenkins", Description: "Build #4 failed"}, []CheckLogReply{{Log: " \n"}}, external + "Build #4 failed", false,
+			text.Coded{Code: "no_log", Values: text.Values{"text": "Build #4 failed"}}},
+		{"nothing", Check{Name: "x"}, []CheckLogReply{{}}, external + "The forge says only that this check failed.", false, text.Coded{Code: "no_log_failed_only"}},
+		{"no log, read once", Check{Name: "test", Description: "exit 1"}, []CheckLogReply{{Err: &NoLog{"no run"}}}, external + "exit 1", true, // CLR-343
+			text.Coded{Code: "no_log", Values: text.Values{"text": "exit 1"}}},
+		{"pipeline", Check{Name: "pipeline", Description: "pipeline failed", text: "The head pipeline's status is failed without a failed job.", noLog: pipeline}, []CheckLogReply{{}},
+			external + "The head pipeline's status is failed without a failed job.", false, pipeline},
+		{"read fails twice", Check{Name: "test", Description: "exit 1"}, []CheckLogReply{{Err: errors.New("one")}, {Err: forbidden}},
+			"Reading this check's log failed: GitLab answered 403: 403 Forbidden\n\nexit 1", true,
+			text.Coded{Code: "log_failed", Values: text.Values{"error": "GitLab answered 403: 403 Forbidden", "text": "exit 1"}}},
+		{"read fails, nothing", Check{Name: "x"}, []CheckLogReply{{Err: errors.New("one")}, {Err: forbidden}},
+			"Reading this check's log failed: GitLab answered 403: 403 Forbidden\n\nThe forge says only that this check failed.", true,
+			text.Coded{Code: "log_failed_failed_only", Values: text.Values{"error": "GitLab answered 403: 403 Forbidden"}}},
 	} {
 		f := &Fake{CheckLogs: tc.replies}
-		got, err := Log(ctx, f, tc.check)
+		got, code, err := Log(ctx, f, tc.check)
 		if got != tc.want || (err != nil) != tc.err || len(f.CheckLogs) != 0 {
 			t.Errorf("%s: Log = %q, %v with %d replies left; want %q", tc.name, got, err, len(f.CheckLogs), tc.want)
+		}
+		if !reflect.DeepEqual(code, tc.code) {
+			t.Errorf("%s: Log code = %+v, want %+v", tc.name, code, tc.code)
 		}
 	}
 }

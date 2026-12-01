@@ -144,7 +144,11 @@ func TestUpkeepReportsARefusedMerge(t *testing.T) {
 		f.fg.Merges = []error{tc.err}
 		facts := f.p.upkeep(context.Background(), proj, []cinderline.ReviewItem{{Ref: "CSR-7", Title: "Seven", Merge: true}})
 		if len(facts) != 1 || facts[0].PullRequest != "open" || deref(facts[0].Reason) != tc.want {
-			t.Errorf("%v: facts = %+v; want open with reason %q", tc.err, facts, tc.want)
+			t.Fatalf("%v: facts = %+v; want open with reason %q", tc.err, facts, tc.want)
+		}
+		// CLR-344: with its code and values.
+		if code := map[bool]string{true: "merge_refused"}[tc.want != ""]; facts[0].ReasonCode != code || (code != "") != (facts[0].ReasonValues != nil) {
+			t.Errorf("%v: reason code %q %v, want %q", tc.err, facts[0].ReasonCode, facts[0].ReasonValues, code)
 		}
 	}
 }

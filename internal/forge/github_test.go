@@ -435,10 +435,10 @@ func TestGitHubFailedChecks(t *testing.T) {
 	// A third-party app's check run and an external status have no log the
 	// runner reads: their text is sent, read without a request.
 	g, reqs := recorded(t, "https://github.com/willem/cinderline.git")
-	if log, err := Log(context.Background(), g, want.Failed[3]); err != nil || !strings.Contains(log, "with the CI that reported it") || !strings.HasSuffix(log, "bug in b.go:9") || len(*reqs) != 0 {
+	if log, _, err := Log(context.Background(), g, want.Failed[3]); err != nil || !strings.Contains(log, "with the CI that reported it") || !strings.HasSuffix(log, "bug in b.go:9") || len(*reqs) != 0 {
 		t.Errorf("Log of a third-party check run = %q, %v after %d requests", log, err, len(*reqs))
 	}
-	if log, err := Log(context.Background(), g, want.Failed[4]); err != nil || !strings.HasSuffix(log, "This commit cannot be built") || len(*reqs) != 0 {
+	if log, _, err := Log(context.Background(), g, want.Failed[4]); err != nil || !strings.HasSuffix(log, "This commit cannot be built") || len(*reqs) != 0 {
 		t.Errorf("Log of an external status = %q, %v after %d requests", log, err, len(*reqs))
 	}
 

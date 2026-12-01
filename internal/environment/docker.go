@@ -24,6 +24,7 @@ import (
 	proxyimage "github.com/rodo-software/cinderline-runner/images/proxy"
 	"github.com/rodo-software/cinderline-runner/internal/ca"
 	"github.com/rodo-software/cinderline-runner/internal/name"
+	"github.com/rodo-software/cinderline-runner/internal/text"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
@@ -270,13 +271,14 @@ func (d *Docker) Run(ctx context.Context, s Spec) (string, error) {
 	}
 	d.refused(context.WithoutCancel(ctx), s.Issue)
 	if timedOut.Load() {
-		err = fmt.Errorf("%w (%s)", ErrTimeout, s.Timeout)
+		err = text.Wrap(fmt.Errorf("%w (%s)", ErrTimeout, s.Timeout), "time_limit", text.Values{"limit": s.Timeout.String()})
 	} else if idled.Load() {
-		err = fmt.Errorf("%w: no output for %s; the last line was: %s", ErrIdle, s.Idle, lastLine(kept))
+		line := lastLine(kept)
+		err = text.Wrap(fmt.Errorf("%w: no output for %s; the last line was: %s", ErrIdle, s.Idle, line), "idle", text.Values{"duration": s.Idle.String(), "line": line})
 	} else if err != nil && ctx.Err() != nil {
 		err = ctx.Err()
 	} else if err != nil && d.oomKilled(ctx, s.Issue, agent) {
-		err = &OutOfMemoryError{Limit: memory}
+		err = text.Wrap(&OutOfMemoryError{Limit: memory}, "memory_limit", text.Values{"bytes": memory})
 	}
 	return kept, err
 }

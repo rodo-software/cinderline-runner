@@ -10,6 +10,7 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/forge"
 	"github.com/rodo-software/cinderline-runner/internal/redact"
+	"github.com/rodo-software/cinderline-runner/internal/text"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
@@ -69,7 +70,8 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 			// Not tried again: the scan would find the same commits. The
 			// clone stays as it is (decision 2026-11-17-open-questions-answered).
 			log.Warn("push stopped by the secret scan", "err", err)
-			last.Outcome, last.Error, last.Secrets = "secret", ptr(err.Error()), stepSecrets(found)
+			last.Outcome, last.Secrets = "secret", stepSecrets(found)
+			setError(last, err)
 			last.Commit = p.head(ctx, j)
 			return last, nil
 		}
@@ -77,12 +79,14 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 			// Not tried again either: the guard would find the same files
 			// (app decision 2026-11-29-ci-files-push-guard).
 			log.Warn("push stopped by the CI files guard", "err", err)
-			last.Outcome, last.Error, last.Secrets = "ci_files", ptr(err.Error()), stepSecrets(found)
+			last.Outcome, last.Secrets = "ci_files", stepSecrets(found)
+			setError(last, err)
 			last.Commit, last.CIFiles = &ci.Commit, ci.Paths
 			return last, nil
 		}
 		if attempt == publishAttempts {
-			last.Outcome, last.Error = "failed", ptr(err.Error())
+			last.Outcome = "failed"
+			setError(last, err)
 			last.Commit = p.head(ctx, j)
 			return last, nil
 		}
@@ -107,14 +111,15 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 	if len(conflicts) > 0 {
 		last.Merge = ptr("failed") // a conflicted pull request cannot merge
 		// The files only (CLR-245): the merge agent's report went to the app as its resolve step's report.
-		last.Reason = ptr("Merging the base branch " + j.base + " into the branch conflicts in: " + strings.Join(conflicts, ", "))
+		files := strings.Join(conflicts, ", ")
+		last.Reason = ptr("Merging the base branch " + j.base + " into the branch conflicts in: " + files)
+		last.ReasonCode, last.ReasonValues = "base_conflicts", text.Values{"base": j.base, "files": files}
 		return last, nil
 	}
 	if err := j.fg.RequestMerge(ctx, pr); err != nil {
 		last.Merge, last.Error = ptr("failed"), ptr("asking the forge to merge "+pr.URL+" failed: "+err.Error())
-		if r := forge.Refusal(err); r != "" { // the forge's own words, when it refused (CLR-245)
-			last.Reason = ptr("The forge refused to merge the pull request: " + r)
-		}
+		last.ErrorCode, last.ErrorValues = "merge_request_failed", text.Values{"error": err.Error()}
+		last.Reason, last.ReasonCode, last.ReasonValues = refusedMerge(err)
 		return last, nil
 	}
 	log.Info("waiting for the merge", "pull_request", pr.URL)
@@ -138,6 +143,7 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 		// At the limit, the forge gave up on the merge it was meant to do
 		// (CLR-245).
 		last.Reason = ptr("The forge dropped the scheduled merge without merging: " + state.Unscheduled)
+		last.ReasonCode, last.ReasonValues = state.UnscheduledCode.Code, state.UnscheduledCode.Values
 	}
 	return last, nil
 }
@@ -186,7 +192,7 @@ func (p *Project) awaitMerge(ctx context.Context, fg forge.Forge, branch, head s
 			}
 			// The forge's words on the merge it has dropped, when it has
 			// any (CLR-245).
-			return forge.PullState{State: forge.MergePending, Unscheduled: state.Unscheduled}, nil
+			return forge.PullState{State: forge.MergePending, Unscheduled: state.Unscheduled, UnscheduledCode: state.UnscheduledCode}, nil
 		}
 		if err := sleep(ctx, mergeEvery); err != nil {
 			return forge.PullState{}, err
@@ -207,13 +213,24 @@ func sameCommit(head, pushed string) bool {
 func failedChecks(ctx context.Context, fg forge.Forge, log *slog.Logger, failed []forge.Check) []cinderline.FailedCheck {
 	out := []cinderline.FailedCheck{}
 	for _, c := range failed[:min(len(failed), cinderline.MaxChecks)] {
-		text, err := forge.Log(ctx, fg, c)
+		l, code, err := forge.Log(ctx, fg, c)
 		if err != nil && ctx.Err() == nil {
 			log.Warn("CI log not read, the check is sent with the forge's text", "check", c.Name, "err", err)
 		}
-		out = append(out, cinderline.FailedCheck{Name: c.Name, Description: c.Description, URL: c.URL, Log: text})
+		out = append(out, cinderline.FailedCheck{Name: c.Name, Description: c.Description, URL: c.URL, Log: l,
+			DescriptionCode: c.DescriptionCode.Code, DescriptionValues: c.DescriptionCode.Values, LogCode: code.Code, LogValues: code.Values})
 	}
 	return out
+}
+
+// refusedMerge is the reason of a merge the forge refused, in its own
+// words, with its code and values; nil when err is no refusal (CLR-245).
+func refusedMerge(err error) (*string, string, text.Values) {
+	r, v := forge.Refusal(err)
+	if r == "" {
+		return nil, "", nil
+	}
+	return ptr("The forge refused to merge the pull request: " + r), "merge_refused", v
 }
 
 // head is the clone's commit; nil when unknown.

@@ -3,11 +3,13 @@ package client
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/environment"
+	"github.com/rodo-software/cinderline-runner/internal/text"
 )
 
 // CL-267's recorded fields, with unrelated fields omitted. The weekly case
@@ -66,6 +68,9 @@ func TestClaudeUsageLimitKeepsSession(t *testing.T) {
 			}
 			if exitErr != nil && !errors.Is(err, exitErr) {
 				t.Errorf("lost exit error: %v", err)
+			}
+			if want := (text.Coded{Code: "usage_limit", Values: text.Values{"client": "claude"}}); exitErr == nil && (!reflect.DeepEqual(text.Of(err), want) || err.Error() != "claude: usage limit reached") {
+				t.Errorf("Run's error %q has code %+v, want %+v", err, text.Of(err), want)
 			}
 		}
 	}

@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/rodo-software/cinderline-runner/internal/text"
 )
 
 var _ Forge = (*GitHub)(nil)
@@ -225,7 +227,7 @@ func (g *GitHub) MergeState(ctx context.Context, branch string) (PullState, erro
 		}
 	}
 	if s.State == MergePending && !s.Running && pr.AutoMerge == nil {
-		s.Unscheduled = "GitHub has no auto-merge enabled on it"
+		s.Unscheduled, s.UnscheduledCode = "GitHub has no auto-merge enabled on it", text.Coded{Code: "merge_dropped_github"}
 	}
 	return s, nil
 }

@@ -46,6 +46,7 @@ A new decision gets its own dated record next to this file, `YYYY-MM-DD-topic.md
 - A project's Cinderline URL must be `https`; plain `http` only when the host is `localhost` or a loopback address (`127.0.0.0/8`, `::1`), not `host.docker.internal` or a private address. `add` refuses another URL before it sends the runner token; a `config.json` that holds one fails to load (the daemon does not start, a reload keeps the old config, every command reports it). No warn-only path. (2026-11-19-https-instance)
 - A stop during publishing still pushes and opens the pull request but does not ask the forge to merge: `merge: null`. A stop while waiting for a merge already asked for reports `merge: pending`. (2026-11-17-second-audit-decisions)
 - There is no `X-Cinderline-Agent` header; an MCP request's agent name is its token's name. (2026-11-17-second-audit-decisions)
+- Beside each text of a step's report the runner composes (`last.error`, `last.reason`, `review[].reason`, a failed check's `description` and `log`) it sends `<field>_code` and `<field>_values`, so the app shows it in the reader's language; the text stays, unchanged, as the fallback. A tool's or the forge's own words are a value, never a code; values are redacted and lose URLs as the text does, and go only within the text's cap. No logic reads a code or a text. ([2026-12-01-runner-text-codes](2026-12-01-runner-text-codes.md); app decision 2026-11-30-app-texts-as-data)
 
 ## The loop, runs, sessions and tidying
 

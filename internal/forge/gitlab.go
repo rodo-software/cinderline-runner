@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/rodo-software/cinderline-runner/internal/text"
 )
 
 var _ Forge = (*GitLab)(nil)
@@ -205,16 +207,20 @@ func (g *GitLab) MergeState(ctx context.Context, branch string) (PullState, erro
 	}
 	if p != nil && (p.Status == "failed" || p.Status == "canceled") && len(s.Failed) == 0 {
 		// A failed pipeline without a failed job or status is one check with what GitLab says of it.
-		text := "The head pipeline's status is " + p.Status + " without a failed job."
+		words := "The head pipeline's status is " + p.Status + " without a failed job."
+		noLog := text.Coded{Code: "no_log_pipeline", Values: text.Values{"status": p.Status}}
 		if p.YAMLErrors != "" {
-			text += "\n\nYAML errors: " + p.YAMLErrors
+			words += "\n\nYAML errors: " + p.YAMLErrors
+			noLog = text.Coded{Code: "no_log_pipeline_yaml", Values: text.Values{"status": p.Status, "yaml": p.YAMLErrors}}
 		}
-		s.Failed = append(s.Failed, Check{Name: "pipeline", Description: "pipeline " + p.Status, URL: p.WebURL, text: text})
+		s.Failed = append(s.Failed, Check{Name: "pipeline", Description: "pipeline " + p.Status, URL: p.WebURL, text: words, noLog: noLog,
+			DescriptionCode: text.Coded{Code: "pipeline_status", Values: text.Values{"status": p.Status}}})
 	}
 	if s.State == MergePending && !s.Running && !one.MergeWhenPipelineSucceeds {
-		s.Unscheduled = "GitLab has no merge of it scheduled"
+		s.Unscheduled, s.UnscheduledCode = "GitLab has no merge of it scheduled", text.Coded{Code: "merge_dropped_gitlab"}
 		if one.DetailedMergeStatus != "" {
 			s.Unscheduled += "; its merge status is " + one.DetailedMergeStatus
+			s.UnscheduledCode = text.Coded{Code: "merge_dropped_gitlab_status", Values: text.Values{"status": one.DetailedMergeStatus}}
 		}
 	}
 	return s, nil
