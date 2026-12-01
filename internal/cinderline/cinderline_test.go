@@ -242,8 +242,9 @@ func TestNextRefusedFit(t *testing.T) {
 	}
 }
 
-// CLR-257: the skill packages' states are cut to the app's limits, the
-// first 10 with names of at most 64 characters; none leaves the key out.
+// CLR-257, CLR-347: the states of the skill packages and of the library
+// skills are cut to the app's limits, the first 10 with names of at most 64
+// characters; none leaves the key out.
 func TestNextSkillsFit(t *testing.T) {
 	s := &server{status: []int{200, 200}, body: `{"state":"x","step":{"kind":"done"}}`}
 	c := s.client(t)
@@ -251,7 +252,7 @@ func TestNextSkillsFit(t *testing.T) {
 	for i := range 12 {
 		skills = append(skills, SkillState{Name: fmt.Sprintf("p%d", i), State: SkillLoaded})
 	}
-	for _, ws := range []RunWorkspace{{Skills: skills}, {}} {
+	for _, ws := range []RunWorkspace{{Skills: skills, LibrarySkills: skills}, {}} {
 		if _, err := c.Next(context.Background(), "CSR-1", NextRequest{ID: "id", Workspace: ws}); err != nil {
 			t.Fatal(err)
 		}
@@ -261,7 +262,10 @@ func TestNextSkillsFit(t *testing.T) {
 	if got := next.Workspace.Skills; len(got) != maxSkills || got[0].Name != strings.Repeat("a", 64) || got[9] != (SkillState{Name: "p8", State: SkillLoaded}) {
 		t.Errorf("sent %v", got)
 	}
-	if strings.Contains(s.bodies[1], `"skills"`) {
+	if got := next.Workspace.LibrarySkills; len(got) != maxSkills || got[0].Name != strings.Repeat("a", 64) || got[9] != (SkillState{Name: "p8", State: SkillLoaded}) {
+		t.Errorf("sent library skills %v", got)
+	}
+	if strings.Contains(s.bodies[1], `skills"`) {
 		t.Errorf("sent %s, want no skills", s.bodies[1])
 	}
 }

@@ -32,6 +32,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -69,6 +70,16 @@ description: Gives the code word of the runner's smoke check. Use it whenever yo
 ---
 
 The code word is %s. Reply with it exactly.
+`
+
+// libraryProbe is the SKILL.md of the probe library skill (CLR-347), as
+// Cinderline's library writes one; %s is its own code word.
+const libraryProbe = `---
+name: smoke-library
+description: "Gives the second code word of the runner's smoke check. Use it whenever you are asked for the second code word."
+---
+
+The second code word is %s. Reply with it exactly.
 `
 
 func TestSmokeClients(t *testing.T) {
@@ -157,6 +168,15 @@ func TestSmokeClients(t *testing.T) {
 	}
 	word := "smoke-" + randomHex()
 	skill := probePackage(t, ctx, x, log, project, state, word)
+	// A library skill beside the package, written and mounted as a run does.
+	libWord := "smoke-" + randomHex()
+	library := filepath.Join(state, "library")
+	if err := os.MkdirAll(filepath.Join(library, "skills", "smoke-library"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(library, "skills", "smoke-library", "SKILL.md"), fmt.Appendf(nil, libraryProbe, libWord), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	for _, c := range smokeClients {
 		cred, model := creds[c.name], models[c.name]
@@ -177,16 +197,18 @@ func TestSmokeClients(t *testing.T) {
 			cl := &client.CLI{Name: c.name, Project: project, Env: env, Exec: x, Credential: cred, MCPURL: "http://" + gateway + "/mcp", Tools: mount}
 			s := &smoke{t: t, client: c.name}
 
-			// Turn 1: a fresh session with the MCP server and the probe package.
+			// Turn 1: a fresh session with the MCP server, the probe package and the library skill.
 			remember := "word-" + randomHex()
 			turn := client.Turn{Dir: dir, MaxTurns: 10, MaxMinutes: 10, Model: model, Token: token, Skills: []client.SkillMount{skill},
-				Prompt: "Remember the word " + remember + ". Then use your smoke-probe skill to find the code word, and reply with only the code word."}
+				Library: library, LibrarySkills: []string{"smoke-library"},
+				Prompt: "Remember the word " + remember + ". Then use your smoke-probe skill to find the code word and your smoke-library skill to find the second code word, and reply with only the two code words."}
 			r1, err := cl.Run(ctx, turn)
 			s.check("turn", err == nil, "%v\n%s", err, r1.Tail)
 			s.check("session", r1.SessionID != "", "no session ID parsed")
 			s.check("usage", r1.Usage != nil && r1.Usage.InputTokens+r1.Usage.CacheReadTokens+r1.Usage.OutputTokens > 0, "usage %+v", r1.Usage)
 			s.check("mcp", mcp.didList(c.name), "the CLI never listed the MCP server's tools with the turn's token")
 			s.check("skill", strings.Contains(r1.Report, word), "report %q lacks the skill's code word", r1.Report)
+			s.check("library", strings.Contains(r1.Report, libWord), "report %q lacks the library skill's code word", r1.Report)
 
 			// Turn 2 resumes it: only the session knows the word.
 			if r1.SessionID != "" {
@@ -247,7 +269,7 @@ func (s *smoke) print() { fmt.Print(strings.Join(s.lines, "\n") + "\n") }
 func probePackage(t *testing.T, ctx context.Context, x workspace.Exec, log *slog.Logger, project, state, word string) client.SkillMount {
 	t.Helper()
 	const url, commit = "https://smoke.invalid/probe", "smoke"
-	vol := tools.SkillVolume(url, commit)
+	vol := tools.SkillVolume(url, commit, "", nil)
 	if _, err := x(ctx, nil, slices.Concat([]string{"docker", "volume", "create"}, workspace.Labels(project, ""), []string{vol})...); err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +278,7 @@ func probePackage(t *testing.T, ctx context.Context, x workspace.Exec, log *slog
 		"-c", `mkdir -p "$1" && printf '%s' "$2" > "$1/SKILL.md" && touch /t/complete`, "sh", dir, fmt.Sprintf(probeSkill, word)); err != nil {
 		t.Fatal(err)
 	}
-	vol, contents, err := (&tools.Skills{State: state, Exec: x, Log: log, Project: project}).Fill(ctx, url, commit, "")
+	vol, contents, err := (&tools.Skills{State: state, Exec: x, Log: log, Project: project}).Fill(ctx, url, commit, "", nil)
 	if err != nil || !slices.Equal(contents.Skills, []string{"smoke-probe"}) {
 		t.Fatalf("probe package = %+v, %v", contents, err)
 	}

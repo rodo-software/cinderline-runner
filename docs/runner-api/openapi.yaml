@@ -795,6 +795,30 @@ components:
             because a step never carries a URL. Left out or empty: none.
           items:
             $ref: '#/components/schemas/SkillPackage'
+        library_skills:
+          type: array
+          maxItems: 10
+          description: |
+            The library skills set on the issue (decision
+            2026-12-01-library-skills): skills people wrote in Cinderline's
+            library, each one `SKILL.md`, for every turn of its run,
+            sub-issues and workers included. Counted apart from `skills`,
+            whose names they may share. The app reads each text when it
+            builds the job, so an edited skill applies from the next run;
+            nothing is pinned. The runner checks every entry against this
+            schema before its name becomes a path; one that fails is
+            `failed`. It writes each `text` unchanged as
+            `<name>/SKILL.md` in a folder of the run, outside the clone and
+            apart from the packages' mounts, mounts it read-only into the
+            agent containers for every turn (not the check), and loads it as
+            each client loads a package's plain skills. A runner with strict
+            host blocking on loads them too, without `cinderline
+            allow-skill`: the runner fetches nothing for them, and their text
+            comes from Cinderline as the prompt does. It reports each entry's
+            state in the next request's `workspace.library_skills`. Here, on
+            the job, not on a step. Left out or empty: none.
+          items:
+            $ref: '#/components/schemas/LibrarySkill'
         ci_files_allowed:
           type: string
           maxLength: 100
@@ -861,6 +885,28 @@ components:
           type: [string, 'null']
           maxLength: 200
           description: The package's root inside the repository, relative and without `..`, e.g. `plugin`; null, the repository's root.
+
+    LibrarySkill:
+      type: object
+      required: [name, text]
+      properties:
+        name:
+          type: string
+          maxLength: 64
+          pattern: '^[a-z0-9]+(-[a-z0-9]+)*$'
+          description: Unique in the workspace's library; the runner uses it as the skill's folder name.
+        text:
+          type: string
+          maxLength: 106241
+          description: |
+            The complete `SKILL.md`: YAML frontmatter with `name` and
+            `description` (a JSON string, which is valid double-quoted YAML),
+            then the markdown body ending in one newline. The runner never
+            reads or changes it. Its `maxLength` comes from the library's own
+            limits: the frame (30), the name (64), the description of at most
+            1,024 characters as a JSON string (at most 6,146, when every
+            character is escaped as `\u00XX`) and the body of at most
+            100,000 characters plus its newline (100,001).
 
     NextRequest:
       type: object
@@ -976,6 +1022,27 @@ components:
                     type: string
                     enum: [loaded, refused_strict, failed]
                     description: '`loaded`: fetched at its commit and mounted. `refused_strict`: the runner has strict host blocking on and no local `cinderline allow-skill` for it. `failed`: it failed the runner''s check of its fields, or its fetch, or its commit was not the one named.'
+            library_skills:
+              type: array
+              maxItems: 10
+              description: |
+                One entry per library skill the job named in
+                `library_skills` (decision 2026-12-01-library-skills): whether
+                the runner loaded it for the run's turns. Facts only; the app
+                writes what a person reads. The app reads this leniently: an
+                entry with an unknown `name` or `state` is ignored and never
+                refuses the request. Left out or empty: the job named none.
+              items:
+                type: object
+                required: [name, state]
+                properties:
+                  name:
+                    type: string
+                    maxLength: 64
+                  state:
+                    type: string
+                    enum: [loaded, failed]
+                    description: '`loaded`: written and mounted. `failed`: it failed the runner''s check of its fields, or could not be written or mounted. Never refused for strict host blocking.'
             setup_seconds:
               type: [integer, 'null']
               minimum: 0

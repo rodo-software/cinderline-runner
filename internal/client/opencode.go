@@ -11,6 +11,7 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/name"
 	"github.com/rodo-software/cinderline-runner/internal/tools"
+	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
 // opencode is OpenCode. It has no turn limit to hit (see opencodeConfig).
@@ -141,7 +142,12 @@ func opencodeConfig(t Turn, mcpURL string, p *namedProvider) string {
 	// Each skill package's skills/, and its plugin files, which OpenCode
 	// imports by path without an npm install (CLR-256). A plugin may also
 	// register the package's skills; OpenCode then has them twice by name.
+	// The library skills come first: of two skills of one name OpenCode
+	// keeps the later path's, so a package's wins, as in Gemini CLI.
 	var paths, plugins []string
+	if t.Library != "" {
+		paths = append(paths, workspace.LibrarySkillsPath+"/skills")
+	}
 	for _, s := range t.Skills {
 		if len(s.Skills) > 0 {
 			paths = append(paths, path.Join(s.root(), "skills"))

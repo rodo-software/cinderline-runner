@@ -34,6 +34,14 @@ It reaches nothing the agent cannot. No other secret enters the container: no fo
 - A package's hooks run on every turn without asking, and the agents run with every permission (`--dangerously-skip-permissions`, `--yolo`, `--auto`, Codex's bypass). Whether a package's code is safe to run is decided when an admin adds it to the catalog and a member attaches it to an issue. On a strict runner it is also decided when the runner's owner allows it.
 - The runner does not read or check a package's code. It checks only the fields that become paths and mounts.
 
+## Library skills
+
+A library skill (app decision 2026-12-01-library-skills) is one `SKILL.md` a person wrote in Cinderline's library, sent in the job as text. It is text from Cinderline, as the prompt is: the runner fetches nothing for it and runs nothing of it, so a runner with strict host blocking on loads it too, without `cinderline allow-skill`, which stays for packages only (decision 2026-12-01-library-skill-mounts). Treat it like the prompt: the model reads it and may act on it with everything the agent has (see "What a package can reach" above), but it brings no hooks, scripts or other files.
+
+- **Checked before use.** Its name becomes a folder only after it passes a package's name rules; a text over the contract's length is refused. The runner never reads, changes or logs the text.
+- **Per run, read-only, never in the clone.** It is written on the host in a folder of its run, mounted read-only into the turns (not the check) and removed when the run ends. It cannot change itself between turns, and it never ends up in the pull request.
+- **Cannot replace a package.** It is mounted at `/library_skills`, a name no package can have. Where a client keeps one skill per name (Gemini CLI, OpenCode), a package's skill of the same name wins.
+
 ## The local web page
 
 The runner serves a web page that shows its runs and changes its config and secrets (decision 2026-11-26-local-web-page; how to use it is in the README, "The web page"). Whoever gets into the page can do almost everything the `cinderline` commands can: add and remove projects, set and delete tokens and keys, open hosts to the agents, and stop or update the runner. These are the checks that keep everyone else out.

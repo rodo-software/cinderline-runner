@@ -2,6 +2,7 @@ package client
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -52,7 +53,8 @@ const (
 // extension, which brings its skills, context file and hooks; any other as
 // plain skills, one mount per skill folder, as Gemini CLI looks only one
 // level deep. Skill folders are not namespaced there, so a skill whose name
-// an earlier package's took is left out (the run logs it). Both folders are
+// an earlier package's took is left out (the run logs it), and so is a
+// library skill of a name a package's skill took. Both folders are
 // a tmpfs, so the mount points stay out of the project's state volume.
 func geminiSkillMounts(t Turn) []string {
 	var ext, skills []string
@@ -67,6 +69,13 @@ func geminiSkillMounts(t Turn) []string {
 				taken[k] = true
 				skills = append(skills, s.mount(s.in("skills/"+k), geminiSkills+"/"+k)...)
 			}
+		}
+	}
+	// A package's skill of the same name wins (the run logs it).
+	for _, k := range t.LibrarySkills {
+		if !taken[k] {
+			taken[k] = true
+			skills = append(skills, "-v", filepath.Join(t.Library, "skills", k)+":"+geminiSkills+"/"+k+":ro")
 		}
 	}
 	var m []string

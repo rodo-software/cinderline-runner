@@ -43,6 +43,12 @@ type Turn struct {
 	// Skills are the skill packages the run loaded, for every turn of it
 	// (app decision 2026-11-26-skill-packages).
 	Skills []SkillMount
+	// Library is the host folder of the run's library skills, each as
+	// skills/<name>/SKILL.md, mounted read-only at
+	// workspace.LibrarySkillsPath and loaded as plain skills; "": none.
+	// LibrarySkills are their names (app decision 2026-12-01-library-skills).
+	Library       string
+	LibrarySkills []string
 	// Allow is the host:port pairs a person allowed in Cinderline for the
 	// turn's issue, which the caller has checked, for the run's allowlist
 	// next to the provider's (decision 2026-11-17-hosts-from-cinderline).

@@ -10,6 +10,7 @@ import (
 
 	"github.com/rodo-software/cinderline-runner/internal/name"
 	"github.com/rodo-software/cinderline-runner/internal/tools"
+	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
 // claude is Claude Code. The runner picks the session ID.
@@ -79,6 +80,11 @@ func claudeArgs(t Turn, session, mcpURL string) []string {
 	// which plugins load nothing.
 	for _, s := range t.Skills {
 		a = append(a, "--plugin-dir", s.root())
+	}
+	// The library skills are one plugin without a manifest, named after
+	// the folder (library_skills:<name>), which no package's name can be.
+	if t.Library != "" {
+		a = append(a, "--plugin-dir", workspace.LibrarySkillsPath)
 	}
 	return a
 }

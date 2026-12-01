@@ -7,7 +7,7 @@ import "github.com/rodo-software/cinderline-runner/internal/config"
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "c0f74aa177d9b0831237b04f57f98133b5fa480c861cbb6a8e9dd413da0474e4"
+const contractSHA256 = "e19ce1508dafbf72e0608d40cc79ab1c71fbdc0e213dd4d0778967208ed3a088"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -220,6 +220,11 @@ type Job struct {
 	// the run (decision 2026-11-26-skill-packages in the app repository).
 	// Untrusted: each is checked before any of it is used (run.checkSkill).
 	Skills []Skill `json:"skills"`
+	// LibrarySkills are the library skills set on the issue, each one
+	// SKILL.md sent inline, for every turn of the run (app decision
+	// 2026-12-01-library-skills). Untrusted: each is checked before its name
+	// is used (run.checkLibrarySkill); its text is never read.
+	LibrarySkills []LibrarySkill `json:"library_skills"`
 	// CIFilesAllowed is the commit whose CI files a person allowed the
 	// runner to push for the issue's branch; "": none (app decision
 	// 2026-11-29-ci-files-push-guard). Untrusted: checked before git sees it.
@@ -236,6 +241,13 @@ type Skill struct {
 	// Downloads are files the package needs that are not in its
 	// repository, fetched into its volume once (decision 2026-11-28-skill-downloads).
 	Downloads []SkillDownload `json:"downloads"`
+}
+
+// LibrarySkill is a skill people wrote in Cinderline's library: its name
+// and its complete SKILL.md.
+type LibrarySkill struct {
+	Name string `json:"name"`
+	Text string `json:"text"`
 }
 
 // SkillDownload is a file of a skill package for one Docker engine arch:
@@ -320,6 +332,9 @@ type RunWorkspace struct {
 	// Skills are the state of each skill package the job named; left out
 	// when it named none.
 	Skills []SkillState `json:"skills,omitempty"`
+	// LibrarySkills are the state of each library skill the job named,
+	// SkillLoaded or SkillFailed; left out when it named none.
+	LibrarySkills []SkillState `json:"library_skills,omitempty"`
 	// SetupSeconds is, on the run's first request only, the whole seconds
 	// from taking the job to that request (app decision 2026-11-29-time-per-prompt).
 	SetupSeconds *int `json:"setup_seconds,omitempty"`

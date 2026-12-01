@@ -48,6 +48,8 @@ type job struct {
 	fg               forge.Forge
 	ws               cinderline.RunWorkspace
 	skills           []client.SkillMount // the skill packages loaded, for every turn
+	library          string              // the host folder of the library skills written, for every turn; "": none
+	librarySkills    []string            // the names of the library skills in library
 	tools            *tools.Mount        // the tools mount from the run's prepare, for every turn; nil: the CLI's
 	// manager is a run in the Project Manager slot: it reads a fresh clone
 	// of the base, never commits or pushes, and refuses a check, publish or
@@ -177,6 +179,8 @@ func (p *Project) run(ctx context.Context, c *cinderline.Client, proj cinderline
 	if j.manager {
 		defer p.removeClone(context.WithoutCancel(ctx), j) // also after a plain stop
 	}
+	j.library, j.librarySkills, j.ws.LibrarySkills = p.writeLibrarySkills(j.ref, jb.LibrarySkills, j.skills)
+	defer p.dropLibrarySkills(j.ref)
 	j.ws.SetupSeconds = ptr(seconds(now().Sub(began)))
 	return p.steps(ctx, c, j, cf, h)
 }
@@ -508,7 +512,7 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 		setError(last, err)
 		return last, nil
 	}
-	turn := client.Turn{Dir: j.dir, Attachments: attachmentsDir(p.State, p.Config, j.ref), Prompt: step.Prompt, MaxTurns: j.team.MaxTurns, MaxMinutes: j.team.MaxMinutes, Skills: j.skills, Idle: j.idle, Allow: p.allowHosts(issue, step.AllowHosts), Tools: j.tools}
+	turn := client.Turn{Dir: j.dir, Attachments: attachmentsDir(p.State, p.Config, j.ref), Prompt: step.Prompt, MaxTurns: j.team.MaxTurns, MaxMinutes: j.team.MaxMinutes, Skills: j.skills, Library: j.library, LibrarySkills: j.librarySkills, Idle: j.idle, Allow: p.allowHosts(issue, step.AllowHosts), Tools: j.tools}
 	var prev *client.Usage // the resumed session's usage total before the turn
 	switch step.Session {
 	case "new":

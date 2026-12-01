@@ -13,12 +13,16 @@ import (
 // a folder per repository in it (CSR-161). AttachmentsPath is where they see
 // the files attached to the run's issue (CSR-173). SkillsPath is where they
 // see the run's skill packages, read-only, one folder per package with its
-// repository in it (CLR-258).
+// repository in it (CLR-258). LibrarySkillsPath is where they see the run's
+// library skills, read-only, as skills/<name>/SKILL.md (CLR-347): its
+// underscore is in no package's name, so neither the folder nor the plugin
+// name Claude Code gives it can be a package's.
 const (
-	ExtraPath       = "/extra"
-	LinkedPath      = "/linked"
-	AttachmentsPath = "/attachments"
-	SkillsPath      = "/skills"
+	ExtraPath         = "/extra"
+	LinkedPath        = "/linked"
+	AttachmentsPath   = "/attachments"
+	SkillsPath        = "/skills"
+	LibrarySkillsPath = "/library_skills"
 )
 
 // Extra is one repository to fetch: its folder under the mount (KEY/name

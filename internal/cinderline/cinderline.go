@@ -293,6 +293,10 @@ func redacted(r NextRequest) NextRequest {
 	for _, s := range first(r.Workspace.Skills, maxSkills) {
 		w.Skills = append(w.Skills, SkillState{Name: clip(s.Name, maxSkillName), State: s.State})
 	}
+	w.LibrarySkills = nil
+	for _, s := range first(r.Workspace.LibrarySkills, maxSkills) {
+		w.LibrarySkills = append(w.LibrarySkills, SkillState{Name: clip(s.Name, maxSkillName), State: s.State})
+	}
 	r.Workspace = w
 	return r
 }

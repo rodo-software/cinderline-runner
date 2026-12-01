@@ -93,6 +93,15 @@ Claude Code's docs say `--bare` will become the default for `-p`. Under bare mod
 - **What will catch it.** `scripts/smoke-clients.sh` runs a Claude Code turn with a mounted probe package. Its `skill` check fails when plugins stop loading, and its `turn` check fails for a `setup-token` credential that bare mode no longer reads.
 - **What to look for at that bump.** Look for the opt-out in the new version's `--help`, and check whether it reads `CLAUDE_CODE_SIMPLE=0` as an explicit "off". 2.1.316 has a helper that tells an explicit false (`0`, `false`, `no`, `off`) from unset, but does not use it for bare mode. Add the opt-out to `claudeArgs` or `claudeEnv` in `internal/client/claude.go`, and run the smoke check again.
 
+## Library skills (CLR-347)
+
+A library skill is one `SKILL.md` that the run writes in a host folder and binds read-only at `/library_skills/skills/<name>` (decision 2026-12-01-library-skill-mounts). Each client loads it as it loads a package's plain skills. No client needs anything beyond that, with two points to know:
+
+- **The folder's name is the plugin's name in Claude Code.** A `--plugin-dir` without a manifest is named after its folder, so `/library_skills` gives `library_skills:<name>`. The underscore keeps it from ever being a package's name. Checked with 2.1.331: `library_skills:review` loaded beside a package's `review:review`, and both reached the model.
+- **OpenCode keeps one skill per name, the last path's.** Checked with 1.19.6 and `opencode debug skill`: two `skills.paths` that each hold a `review` gave one `review`, from the later path. The runner lists the library path first, so a package's skill wins, as in Gemini CLI, where the runner leaves the library skill's folder out.
+
+Codex 0.172.0 lists both skills by path. The check was `codex debug prompt-input` with `$CODEX_HOME/skills/library_skills/review` beside `$CODEX_HOME/skills/review/review`. `scripts/smoke-clients.sh` mounts a library skill beside its probe package in the first turn and checks that its code word comes back (`library`).
+
 ## Seen on the way, not about packages
 
 Not changed in this issue:

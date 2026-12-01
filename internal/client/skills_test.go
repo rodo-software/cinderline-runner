@@ -29,13 +29,21 @@ var (
 // returns what it asked the Environment for.
 func skillSpec(t *testing.T, client string, skills []SkillMount, token string) environment.Spec {
 	t.Helper()
+	return skillTurnSpec(t, client, Turn{Skills: skills, Token: token})
+}
+
+// skillTurnSpec runs one resumed turn of client as turn, with the fields
+// skillSpec sets as well, and returns what it asked the Environment for.
+func skillTurnSpec(t *testing.T, client string, turn Turn) environment.Spec {
+	t.Helper()
 	env := &environment.Fake{Runs: []environment.RunReply{{}}}
 	c := &CLI{
 		Name: client, Project: "CSR", Env: env, Credential: "key", MCPURL: "https://cs.example/mcp",
 		Tools: tools.Mount{Args: []string{"-v", "tools:/opt/cinderline:ro"}},
 		Exec:  func(context.Context, []string, ...string) (string, error) { return "", nil },
 	}
-	_, _ = c.Run(context.Background(), Turn{Dir: "/runs/CSR-7", SessionID: "s1", MaxTurns: 5, Model: "openrouter/m", Token: token, Skills: skills})
+	turn.Dir, turn.SessionID, turn.MaxTurns, turn.Model = "/runs/CSR-7", "s1", 5, "openrouter/m"
+	_, _ = c.Run(context.Background(), turn)
 	calls := env.Calls()
 	if len(calls) != 1 {
 		t.Fatalf("%s: %d turns", client, len(calls))
@@ -165,5 +173,86 @@ func TestSkillPackagesGeminiClashAndEmptyPackage(t *testing.T) {
 	}
 	if cfg := opencodeConfig(Turn{Skills: empty}, "u", nil); strings.Contains(cfg, `"skills"`) || strings.Contains(cfg, `"plugin"`) {
 		t.Errorf("opencode config %s", cfg)
+	}
+}
+
+// CLR-347: every client mounts the run's library skills read-only at
+// /library_skills and loads them as plain skills beside the packages, in a
+// place no package's name can take: Claude Code as the plugin
+// library_skills, Codex at $CODEX_HOME/skills/library_skills, Gemini CLI
+// one folder per skill, OpenCode by skills.paths, first. A library skill
+// named as a package (impeccable) loads with it; in Gemini CLI, where
+// skills are not namespaced, a package's skill of the name wins.
+func TestLibrarySkillsPerClient(t *testing.T) {
+	lib := Turn{Library: "/state/library-skills/p/CSR-7", LibrarySkills: []string{"impeccable", "review"}}
+	type want struct {
+		mounts []string // after the /library_skills mount
+		args   []string // after the argv without skills
+		paths  []string // OpenCode: skills.paths
+	}
+	cases := map[string][2]want{ // library skills alone, and with both packages
+		"claude": {
+			{args: []string{"--plugin-dir", "/library_skills"}},
+			{args: []string{"--plugin-dir", "/skills/ponytail", "--plugin-dir", "/skills/impeccable/plugin", "--plugin-dir", "/library_skills"}},
+		},
+		"codex": {
+			{mounts: []string{
+				"--mount", "type=tmpfs,dst=/state/codex/skills",
+				"-v", "/state/library-skills/p/CSR-7/skills:/state/codex/skills/library_skills:ro",
+			}},
+			{mounts: []string{
+				"--mount", "type=tmpfs,dst=/state/codex/skills",
+				"--mount", "type=volume,src=vol-p,dst=/state/codex/skills/ponytail,readonly,volume-subpath=repo/skills",
+				"--mount", "type=volume,src=vol-i,dst=/state/codex/skills/impeccable,readonly,volume-subpath=repo/plugin/skills",
+				"-v", "/state/library-skills/p/CSR-7/skills:/state/codex/skills/library_skills:ro",
+			}},
+		},
+		"gemini": {
+			{mounts: []string{
+				"--mount", "type=tmpfs,dst=/state/gemini/.agents/skills",
+				"-v", "/state/library-skills/p/CSR-7/skills/impeccable:/state/gemini/.agents/skills/impeccable:ro",
+				"-v", "/state/library-skills/p/CSR-7/skills/review:/state/gemini/.agents/skills/review:ro",
+			}},
+			{mounts: []string{
+				"--mount", "type=tmpfs,dst=/state/gemini/.gemini/extensions",
+				"--mount", "type=volume,src=vol-p,dst=/state/gemini/.gemini/extensions/ponytail,readonly,volume-subpath=repo",
+				"--mount", "type=tmpfs,dst=/state/gemini/.agents/skills",
+				"--mount", "type=volume,src=vol-i,dst=/state/gemini/.agents/skills/impeccable,readonly,volume-subpath=repo/plugin/skills/impeccable",
+				"-v", "/state/library-skills/p/CSR-7/skills/review:/state/gemini/.agents/skills/review:ro",
+			}},
+		},
+		"opencode": {
+			{paths: []string{"/library_skills/skills"}},
+			{paths: []string{"/library_skills/skills", "/skills/ponytail/skills", "/skills/impeccable/plugin/skills"}},
+		},
+	}
+	libMount := []string{"-v", lib.Library + ":/library_skills:ro"}
+	for _, client := range slices.Sorted(maps.Keys(cases)) {
+		bare := skillTurnSpec(t, client, Turn{Token: "tok"})
+		for n, w := range cases[client] {
+			turn := lib
+			turn.Skills, turn.Token = []SkillMount{ponytail, impeccable}[:2*n], "tok"
+			s := skillTurnSpec(t, client, turn)
+			var pkgMounts []string
+			for _, p := range turn.Skills {
+				pkgMounts = append(pkgMounts, p.mount("repo", "/skills/"+p.Name)...)
+			}
+			if got, want := s.Mounts, slices.Concat(bare.Mounts, pkgMounts, libMount, w.mounts); !slices.Equal(got, want) {
+				t.Errorf("%s, %d packages: mounts\n%q\nwant\n%q", client, 2*n, got, want)
+			}
+			if got, want := s.Cmd, slices.Concat(bare.Cmd, w.args); !slices.Equal(got, want) {
+				t.Errorf("%s, %d packages: argv\n%q\nwant\n%q", client, 2*n, got, want)
+			}
+			if client != "opencode" {
+				continue
+			}
+			i := slices.IndexFunc(s.Env, func(e string) bool { return strings.HasPrefix(e, "OPENCODE_CONFIG_CONTENT=") })
+			var cfg struct {
+				Skills struct{ Paths []string } `json:"skills"`
+			}
+			if i < 0 || json.Unmarshal([]byte(strings.TrimPrefix(s.Env[i], "OPENCODE_CONFIG_CONTENT=")), &cfg) != nil || !slices.Equal(cfg.Skills.Paths, w.paths) {
+				t.Errorf("opencode, %d packages: skills.paths %q, want %q", 2*n, cfg.Skills.Paths, w.paths)
+			}
+		}
 	}
 }

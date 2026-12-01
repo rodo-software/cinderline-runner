@@ -78,9 +78,10 @@ type kind struct {
 	check      func(c *CLI, t Turn) error // nil: every turn can start
 	ownSession bool                       // the runner picks a fresh turn's session ID
 	libs       bool                       // needs Tools.OpenCodeEnv: on musl, the libraries from the tools volume
-	// skillMounts are the turn's mounts for its skill packages in the
-	// CLI's own folders, next to each package at workspace.SkillsPath; nil:
-	// none, the CLI reads them there.
+	// skillMounts are the turn's mounts for its skill packages and library
+	// skills in the CLI's own folders, next to each package at
+	// workspace.SkillsPath and the library skills at
+	// workspace.LibrarySkillsPath; nil: none, the CLI reads them there.
 	skillMounts func(t Turn) []string
 	// stateDirs are folders of the state volume, parents first, that
 	// PrepareState makes for the agent user: skillMounts mounts into them,
@@ -128,6 +129,9 @@ func (c *CLI) Run(ctx context.Context, t Turn) (Result, error) {
 	}
 	for _, s := range t.Skills {
 		mounts = append(mounts, s.mount(workspace.SkillRepo, workspace.SkillsPath+"/"+s.Name)...)
+	}
+	if t.Library != "" {
+		mounts = append(mounts, "-v", t.Library+":"+workspace.LibrarySkillsPath+":ro")
 	}
 	if k.skillMounts != nil {
 		mounts = append(mounts, k.skillMounts(t)...)

@@ -2,6 +2,7 @@ package client
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/name"
 	"github.com/rodo-software/cinderline-runner/internal/tools"
+	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
 // codex is the Codex CLI (checked with 0.167.0). It has no turn or step
@@ -82,6 +84,10 @@ func codexSkillMounts(t Turn) []string {
 		if len(s.Skills) > 0 {
 			m = append(m, s.mount(s.in("skills"), codexSkills+"/"+s.Name)...)
 		}
+	}
+	// Beside the packages, in a folder no package's name can be.
+	if t.Library != "" {
+		m = append(m, "-v", filepath.Join(t.Library, "skills")+":"+codexSkills+workspace.LibrarySkillsPath+":ro")
 	}
 	if m == nil {
 		return nil
