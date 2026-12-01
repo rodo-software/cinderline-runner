@@ -38,6 +38,9 @@ const (
 	prunedDisk = "free disk space was below min_free_disk"
 )
 
+// prunedCodes are the workspace note codes of each Note.Pruned (CL-521).
+var prunedCodes = map[string]string{prunedAge: "session_pruned_unused", prunedDisk: "session_pruned_disk"}
+
 func (p *Project) noteFile(ref string) string {
 	return filepath.Join(PausedDir(p.State, p.Config), ref+".json")
 }

@@ -740,3 +740,48 @@ func TestFailedChecksLoseTheirURLs(t *testing.T) {
 		t.Errorf("checks = %+v\nwant %+v", got, want)
 	}
 }
+
+// A text's code goes with its values redacted; values over the text's cap,
+// or no code, send none, and the text alone stays (CL-521). note_codes
+// stays one per note, cut with them, and is left out without codes.
+func TestCodesAndValuesAreSentWithinTheirCaps(t *testing.T) {
+	redact.Add("test secret", "secret-value-1234567890")
+	s := &server{status: []int{200, 200, 200}, body: `{"poll_after":30,"project":{"key":"CSR"},"job":null,"held":[],"state":"x","step":{"kind":"run","token":null}}`}
+	c := s.client(t)
+	long := strings.Repeat("a", MaxErrorMessage+1)
+	_, err := c.Poll(context.Background(), PollRequest{Running: []string{}, Report: Report{Errors: []ReportError{
+		{Kind: KindNotStarted, Issue: "CSR-1", Message: "m", MessageCode: "not_started", MessageValues: map[string]any{"error": "token secret-value-1234567890"}},
+		{Kind: KindNotStarted, Issue: "CSR-2", Message: "m", MessageCode: "not_started", MessageValues: map[string]any{"error": long}},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var poll PollRequest
+	if err := json.Unmarshal([]byte(s.bodies[0]), &poll); err != nil {
+		t.Fatal(err)
+	}
+	if e := poll.Report.Errors; e[0].MessageCode != "not_started" || e[0].MessageValues["error"] != "token [redacted test secret]" ||
+		e[1].MessageCode != "" || e[1].MessageValues != nil || strings.Contains(s.bodies[0], long) {
+		t.Errorf("errors sent %+v", e)
+	}
+
+	notes := slices.Repeat([]string{"n"}, maxNotes+2)
+	codes := slices.Repeat([]*NoteCode{{Code: "session_pruned_disk", Values: map[string]any{"ref": "CSR-1"}}}, maxNotes+2)
+	codes[1], codes[2] = nil, &NoteCode{Code: "extra_repository_not_fetched", Values: map[string]any{"url": strings.Repeat("u", maxText+1)}}
+	if _, err := c.Next(context.Background(), "CSR-1", NextRequest{ID: "id", Workspace: RunWorkspace{Notes: notes, NoteCodes: codes}}); err != nil {
+		t.Fatal(err)
+	}
+	var next NextRequest
+	if err := json.Unmarshal([]byte(s.bodies[1]), &next); err != nil {
+		t.Fatal(err)
+	}
+	if nc := next.Workspace.NoteCodes; len(nc) != maxNotes || nc[0].Code != "session_pruned_disk" || nc[0].Values["ref"] != "CSR-1" || nc[1] != nil || nc[2] != nil {
+		t.Errorf("note codes sent %+v", nc)
+	}
+	if _, err := c.Next(context.Background(), "CSR-1", NextRequest{ID: "id", Workspace: RunWorkspace{Notes: []string{"n"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(s.bodies[2], "note_codes") || !strings.Contains(s.bodies[2], `"notes":["n"]`) {
+		t.Errorf("a note without a code sent %s", s.bodies[2])
+	}
+}

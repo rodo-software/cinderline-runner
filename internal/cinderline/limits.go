@@ -174,28 +174,21 @@ func reason(s *string) *string {
 	return &v
 }
 
-// coded is the code and values to send beside a text: each string value
-// redacted and without URLs, as the text is. Neither goes without the text,
-// or when the strings together are over max, the text's cap the app checks
-// them against: the app then shows the text (TextValues).
+// coded is the code and values to send beside a text that loses its URLs:
+// each string value loses them too, then goes as codedAsIs sends it.
+// Neither goes without the text.
 func coded(text bool, code string, values map[string]any, max int) (string, map[string]any) {
-	if !text || code == "" {
+	if !text {
 		return "", nil
 	}
-	out := make(map[string]any, len(values)) // empty is left out, as nil is
-	n := 0
+	out := make(map[string]any, len(values))
 	for k, v := range values {
 		if s, ok := v.(string); ok {
-			s = redact.String(noURLs(s))
-			n += utf8.RuneCountInString(s)
-			v = s
+			v = noURLs(s)
 		}
 		out[k] = v
 	}
-	if n > max {
-		return "", nil
-	}
-	return code, out
+	return codedAsIs(code, out, max)
 }
 
 // refused is the first MaxRefused refused hosts that fit the app's limits,
@@ -236,4 +229,25 @@ func cleanRequest(method, u string) bool {
 	return method != "" && len(method) <= maxMethod && redact.String(method) == method &&
 		utf8.RuneCountInString(u) <= maxRefusedURL && redact.String(u) == u &&
 		err == nil && (p.Scheme == "http" || p.Scheme == "https") && p.User == nil && p.RawQuery == "" && !p.ForceQuery && p.Fragment == ""
+}
+
+// codedAsIs is a text's code and values, each string redacted, as the app
+// takes them: their strings together are at most limit, the text's cap the
+// app checks them against. Over it, or without a code, neither goes and the
+// app shows the text (TextValues). As is, for a text that keeps its URLs, as
+// a workspace note and a report error do, so a value does too.
+func codedAsIs(code string, values map[string]any, limit int) (string, map[string]any) {
+	out, n := make(map[string]any, len(values)), 0 // empty is left out, as nil is
+	for k, v := range values {
+		if s, ok := v.(string); ok {
+			s = redact.String(s)
+			n += utf8.RuneCountInString(s)
+			v = s
+		}
+		out[k] = v
+	}
+	if code == "" || n > limit {
+		return "", nil
+	}
+	return code, out
 }

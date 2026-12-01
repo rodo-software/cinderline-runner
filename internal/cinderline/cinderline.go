@@ -120,6 +120,7 @@ func (c *Client) Poll(ctx context.Context, r PollRequest) (PollAnswer, error) {
 	errs := make([]ReportError, 0, len(r.Report.Errors)) // a copy: the caller's slice stays
 	for _, e := range first(r.Report.Errors, maxErrors) {
 		e.Message, e.Issue = clip(redact.String(e.Message), MaxErrorMessage), clip(e.Issue, maxRef)
+		e.MessageCode, e.MessageValues = codedAsIs(e.MessageCode, e.MessageValues, MaxErrorMessage)
 		errs = append(errs, e)
 	}
 	r.Report.Errors = errs
@@ -268,6 +269,16 @@ func redacted(r NextRequest) NextRequest {
 	w.Notes = make([]string, 0, len(w.Notes))
 	for _, n := range first(r.Workspace.Notes, maxNotes) {
 		w.Notes = append(w.Notes, clip(redact.String(n), maxText))
+	}
+	w.NoteCodes = nil
+	for _, n := range first(r.Workspace.NoteCodes, len(w.Notes)) {
+		var nc *NoteCode
+		if n != nil {
+			if code, vs := codedAsIs(n.Code, n.Values, maxText); code != "" {
+				nc = &NoteCode{code, vs}
+			}
+		}
+		w.NoteCodes = append(w.NoteCodes, nc)
 	}
 	w.Branch, w.Base = clip(w.Branch, maxPath), clip(w.Base, maxPath)
 	w.ExtraRepositories = make([]WorkspaceRepository, 0, len(r.Workspace.ExtraRepositories))

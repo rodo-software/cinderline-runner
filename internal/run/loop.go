@@ -74,9 +74,9 @@ type loop struct {
 
 	lastTidy time.Time // zero: due, as at start and after a run
 
-	backoff  time.Duration // after a failed poll
-	upgrade  string        // the 426 logged last
-	mismatch string        // why the repository pin refuses; "": it holds
+	backoff  time.Duration          // after a failed poll
+	upgrade  string                 // the 426 logged last
+	mismatch cinderline.ReportError // why the repository pin refuses; no message: it holds
 
 	// The team's slots share one hold, so a job that does not start is not
 	// tried again at once in the next free slot; the manager's is its own,
@@ -174,7 +174,7 @@ func (l *loop) poll() (wait time.Duration) {
 	// never overlaps a pass.
 	idle := l.idle()
 	managerIdle := l.managerIdle()
-	review := !l.upkeep && !l.draining && l.mismatch == "" && time.Since(l.lastUpkeep) >= l.review
+	review := !l.upkeep && !l.draining && l.mismatch.Message == "" && time.Since(l.lastUpkeep) >= l.review
 	// A slot is offered only with its run's memory reserved, so no other
 	// project's loop can offer the same memory; a slot that gets no job
 	// frees it again (decision 2026-11-24-agent-memory-limit).
@@ -234,7 +234,7 @@ func (l *loop) poll() (wait time.Duration) {
 	}()
 	var asked []string
 	var stranded []workspace.Clone
-	tidy := !l.upkeep && !l.draining && l.mismatch == "" && (l.lastTidy.IsZero() || time.Since(l.lastTidy) >= tidyEvery)
+	tidy := !l.upkeep && !l.draining && l.mismatch.Message == "" && (l.lastTidy.IsZero() || time.Since(l.lastTidy) >= tidyEvery)
 	if tidy {
 		var ok bool
 		if asked, stranded, ok = p.held(l.ctx); !ok {
@@ -274,9 +274,9 @@ func (l *loop) poll() (wait time.Duration) {
 		l.review = time.Duration(min(ans.ReviewAfter, int(maxPollAfter/time.Second))) * time.Second
 	}
 	proj := ans.Project
-	if m := p.pin(proj); m != l.mismatch {
-		if l.mismatch = m; m != "" {
-			p.Log.Error("repository mismatch, no work until it is fixed", "project", p.Config.Key, "err", m)
+	if m := p.pin(proj); m.Message != l.mismatch.Message {
+		if l.mismatch = m; m.Message != "" {
+			p.Log.Error("repository mismatch, no work until it is fixed", "project", p.Config.Key, "err", m.Message)
 		}
 	}
 
@@ -305,7 +305,7 @@ func (l *loop) poll() (wait time.Duration) {
 		// An app before parallel runs answers with one job and runs one at a time.
 		jobs = []cinderline.Job{*ans.Job}
 	}
-	if req.Idle && !l.draining && l.mismatch == "" {
+	if req.Idle && !l.draining && l.mismatch.Message == "" {
 		// The jobs past the reserved slots are offers left for a later poll.
 		free := offered
 		for _, jb := range jobs {
@@ -318,7 +318,7 @@ func (l *loop) poll() (wait time.Duration) {
 			}
 		}
 	}
-	if ans.ManagerJob != nil && req.ManagerIdle && !l.draining && l.mismatch == "" && !l.holds(ans.ManagerJob.Issue.Ref) {
+	if ans.ManagerJob != nil && req.ManagerIdle && !l.draining && l.mismatch.Message == "" && !l.holds(ans.ManagerJob.Issue.Ref) {
 		l.start(proj, *ans.ManagerJob, managerSlot, req.ProviderPlaces)
 	}
 
@@ -381,8 +381,8 @@ func (l *loop) report() cinderline.Report {
 		}
 	}
 	errs := []cinderline.ReportError{}
-	if l.mismatch != "" {
-		errs = append(errs, cinderline.ReportError{Kind: cinderline.KindRepositoryMismatch, Message: l.mismatch})
+	if l.mismatch.Message != "" {
+		errs = append(errs, l.mismatch)
 	}
 	for _, h := range []startHold{l.teamHold, l.managerHold} {
 		if h.notStarted != nil {
@@ -423,14 +423,14 @@ func (l *loop) holds(ref string) bool {
 // idle says the runner can start a team run now: a team slot is free and
 // client detection has a result, so the report names the clients.
 func (l *loop) idle() bool {
-	return slices.Contains(l.running, "") && !l.draining && l.mismatch == "" && l.p.hasClients() && !time.Now().Before(l.teamHold.at)
+	return slices.Contains(l.running, "") && !l.draining && l.mismatch.Message == "" && l.p.hasClients() && !time.Now().Before(l.teamHold.at)
 }
 
 // managerIdle says the Project Manager slot can start a run now: no manager
 // run is in flight. The team's runs and an upkeep pass work in their own
 // clones and do not block the manager's (CLR-194).
 func (l *loop) managerIdle() bool {
-	return l.manager == "" && !l.draining && l.mismatch == "" && l.p.hasClients() && !time.Now().Before(l.managerHold.at)
+	return l.manager == "" && !l.draining && l.mismatch.Message == "" && l.p.hasClients() && !time.Now().Before(l.managerHold.at)
 }
 
 // reserve holds the slot's run's memory in the budget and says whether it
@@ -545,7 +545,8 @@ func (l *loop) ended(e ended) {
 		h.wait = min(max(2*h.wait, minStartWait), maxStartWait)
 		h.since = time.Now()
 		h.at = h.since.Add(h.wait)
-		h.notStarted = &cinderline.ReportError{Kind: cinderline.KindNotStarted, Issue: e.ref, Message: notStartedMessage(e.err)}
+		msg := notStartedMessage(e.err)
+		h.notStarted = &cinderline.ReportError{Kind: cinderline.KindNotStarted, Issue: e.ref, Message: msg, MessageCode: "not_started", MessageValues: map[string]any{"error": msg}}
 		p.Log.Warn("run did not start", "project", p.Config.Key, "issue", e.ref, "err", e.err, "retry_in", h.wait)
 	case e.started:
 		if !e.began.Before(h.since) {
@@ -568,17 +569,25 @@ func (l *loop) startUpkeep(proj cinderline.Project, items []cinderline.ReviewIte
 }
 
 // pin refuses a repository other than the one configured on this machine,
-// so the git token never follows a changed URL. It returns why; "": it holds.
-func (p *Project) pin(proj cinderline.Project) string {
+// so the git token never follows a changed URL. It returns why, as the
+// report's error; no message: it holds.
+func (p *Project) pin(proj cinderline.Project) cinderline.ReportError {
+	repo, url := stripURL(proj.RepositoryURL), stripURL(p.Config.Repository)
+	e := func(code string, values map[string]any, msg string) cinderline.ReportError {
+		return cinderline.ReportError{Kind: cinderline.KindRepositoryMismatch, Message: msg, MessageCode: code, MessageValues: values}
+	}
 	switch {
 	case proj.RepositoryURL == "":
-		return "the project in Cinderline names no repository for " + p.Config.Key + "; this runner is configured for " + stripURL(p.Config.Repository)
+		return e("no_repository", map[string]any{"project": p.Config.Key, "url": url},
+			"the project in Cinderline names no repository for "+p.Config.Key+"; this runner is configured for "+url)
 	case config.CheckRepositoryURL(proj.RepositoryURL) != nil:
-		return "the project in Cinderline names the repository " + stripURL(proj.RepositoryURL) + ", which is not an https URL; the runner signs in to git with its token over https only and is configured for " + stripURL(p.Config.Repository)
+		return e("repository_not_https", map[string]any{"repository": repo, "url": url},
+			"the project in Cinderline names the repository "+repo+", which is not an https URL; the runner signs in to git with its token over https only and is configured for "+url)
 	case !config.SameRepository(proj.RepositoryURL, p.Config.Repository):
-		return "the project in Cinderline names the repository " + stripURL(proj.RepositoryURL) + ", but this runner is configured for " + stripURL(p.Config.Repository)
+		return e("repository_mismatch", map[string]any{"repository": repo, "url": url},
+			"the project in Cinderline names the repository "+repo+", but this runner is configured for "+url)
 	}
-	return ""
+	return cinderline.ReportError{}
 }
 
 // notStartedMessage is the report's message for a run that did not start:

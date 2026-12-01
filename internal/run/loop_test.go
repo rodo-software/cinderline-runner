@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -253,8 +254,9 @@ func TestANotStartedReportCarriesGitsReason(t *testing.T) {
 	polls := runLoop(t, f, &fakeApp{}, nil, nil, stopAt(2, answer(t, proj, jobJSON)))
 	errs := polls[2].Report.Errors
 	want := "the run's environment could not be prepared: git fetch: exit status 128\n" + fatal
-	if len(errs) != 1 || errs[0].Kind != cinderline.KindNotStarted || errs[0].Message != want {
-		t.Errorf("report errors %+v, want the message %q", errs, want)
+	if len(errs) != 1 || errs[0].Kind != cinderline.KindNotStarted || errs[0].Message != want ||
+		errs[0].MessageCode != "not_started" || !maps.Equal(errs[0].MessageValues, map[string]any{"error": want}) {
+		t.Errorf("report errors %+v, want the message %q, as not_started's error too", errs, want)
 	}
 }
 
@@ -294,6 +296,35 @@ func TestARepositoryMismatchTakesNoJob(t *testing.T) {
 	}
 	if len(app.requests()) != 0 {
 		t.Error("a mismatched project ran a job")
+	}
+}
+
+// Each way the repository pin refuses is a repository_mismatch error with
+// its code and values (CL-521), its message unchanged as their fallback.
+func TestARepositoryMismatchHasItsCode(t *testing.T) {
+	tests := []struct {
+		repository, code string
+		values           map[string]any
+		message          string
+	}{
+		{"", "no_repository", map[string]any{"project": "CSR", "url": cfg.Repository},
+			"the project in Cinderline names no repository for CSR; this runner is configured for " + cfg.Repository},
+		{"http://git.example/o/r", "repository_not_https", map[string]any{"repository": "http://git.example/o/r", "url": cfg.Repository},
+			"the project in Cinderline names the repository http://git.example/o/r, which is not an https URL; the runner signs in to git with its token over https only and is configured for " + cfg.Repository},
+		{"https://evil.example/o/r", "repository_mismatch", map[string]any{"repository": "https://evil.example/o/r", "url": cfg.Repository},
+			"the project in Cinderline names the repository https://evil.example/o/r, but this runner is configured for " + cfg.Repository},
+	}
+	f := newFixture(t)
+	for _, tt := range tests {
+		pr := proj
+		pr.RepositoryURL = tt.repository
+		e := f.p.pin(pr)
+		if e.Kind != cinderline.KindRepositoryMismatch || e.Message != tt.message || e.MessageCode != tt.code || !maps.Equal(e.MessageValues, tt.values) {
+			t.Errorf("pin(%q) = %+v; want %s with %v and the message %q", tt.repository, e, tt.code, tt.values, tt.message)
+		}
+	}
+	if e := f.p.pin(proj); e.Message != "" || e.MessageCode != "" {
+		t.Errorf("pin of the configured repository = %+v, want none", e)
 	}
 }
 

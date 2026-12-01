@@ -38,7 +38,7 @@ func baseBranch(ctx context.Context, proj cinderline.Project, fg forge.Forge) (s
 // extraRepositories fetches the project's extra repositories and returns
 // those the run can read, and a note for each one that failed: the run
 // goes on without it.
-func (p *Project) extraRepositories(ctx context.Context, ref string) (ok []config.ExtraRepository, notes []string) {
+func (p *Project) extraRepositories(ctx context.Context, ref string) (ok []config.ExtraRepository, notes []wsNote) {
 	if p.fetchExtras == nil || len(p.Config.ExtraRepositories) == 0 {
 		return nil, nil
 	}
@@ -56,7 +56,8 @@ func (p *Project) extraRepositories(ctx context.Context, ref string) (ok []confi
 	for _, r := range p.Config.ExtraRepositories {
 		if err := failed[r.Name()]; err != nil {
 			p.Log.Warn("extra repository not fetched", "project", p.Config.Key, "issue", ref, "repository", r.URL, "err", err)
-			notes = append(notes, "Extra repository "+stripURL(r.URL)+" not fetched; the run goes on without it")
+			notes = append(notes, noted("extra_repository_not_fetched", map[string]any{"url": stripURL(r.URL)},
+				"Extra repository "+stripURL(r.URL)+" not fetched; the run goes on without it"))
 			continue
 		}
 		ok = append(ok, r)
@@ -77,7 +78,7 @@ type Linked struct {
 // project not added here, or a repository that fails, gets a note and the
 // run goes on without it. The linked volume is filled even without links,
 // so a removed link's code is gone.
-func (p *Project) linkedProjects(ctx context.Context, ref string, linked []cinderline.LinkedProject) (links []Linked, notes []string) {
+func (p *Project) linkedProjects(ctx context.Context, ref string, linked []cinderline.LinkedProject) (links []Linked, notes []wsNote) {
 	if p.fetchExtras == nil {
 		return nil, nil
 	}
@@ -93,7 +94,8 @@ func (p *Project) linkedProjects(ctx context.Context, ref string, linked []cinde
 		})
 		if j < 0 {
 			p.Log.Info("linked project not added on this runner", "project", p.Config.Key, "issue", ref, "linked", l.Key)
-			notes = append(notes, "Linked project "+l.Key+" is not added on this runner, so the run goes on without its code; `"+name.Name+" add` it to give runs its code")
+			notes = append(notes, noted("linked_project_not_added", map[string]any{"project": l.Key, "command": name.Name},
+				"Linked project "+l.Key+" is not added on this runner, so the run goes on without its code; `"+name.Name+" add` it to give runs its code"))
 			continue
 		}
 		b := p.Others[j]
@@ -106,7 +108,8 @@ func (p *Project) linkedProjects(ctx context.Context, ref string, linked []cinde
 			}
 			if names[r.Name()] {
 				// The one already listed keeps the folder.
-				notes = append(notes, "Repository "+stripURL(r.URL)+" of linked project "+l.Key+" not fetched: another of its repositories has the same name")
+				notes = append(notes, noted("linked_repository_same_name", map[string]any{"url": stripURL(r.URL), "project": l.Key},
+					"Repository "+stripURL(r.URL)+" of linked project "+l.Key+" not fetched: another of its repositories has the same name"))
 				continue
 			}
 			names[r.Name()] = true
@@ -130,7 +133,8 @@ func (p *Project) linkedProjects(ctx context.Context, ref string, linked []cinde
 			err := failed[folder]
 			if err != nil {
 				p.Log.Warn("linked repository not fetched", "project", p.Config.Key, "issue", ref, "repository", urls[folder], "err", err)
-				notes = append(notes, "Repository "+stripURL(urls[folder])+" of linked project "+links[i].Key+" not fetched; the run goes on without it")
+				notes = append(notes, noted("linked_repository_not_fetched", map[string]any{"url": stripURL(urls[folder]), "project": links[i].Key},
+					"Repository "+stripURL(urls[folder])+" of linked project "+links[i].Key+" not fetched; the run goes on without it"))
 			}
 			return err != nil
 		})
@@ -138,9 +142,23 @@ func (p *Project) linkedProjects(ctx context.Context, ref string, linked []cinde
 	return links, notes
 }
 
+// wsNote is a workspace note: its English text, and its code and values
+// from which the app makes the sentence in the reader's language (CL-521).
+type wsNote struct {
+	text string
+	code cinderline.NoteCode
+}
+
+func noted(code string, values map[string]any, text string) wsNote {
+	return wsNote{text, cinderline.NoteCode{Code: code, Values: values}}
+}
+
 // runWorkspace is the facts of the run's clone and mounts for next.
-func runWorkspace(branch, base string, extras []config.ExtraRepository, links []Linked, notes []string, skills []cinderline.SkillState) cinderline.RunWorkspace {
-	w := cinderline.RunWorkspace{Branch: branch, Base: base, ExtraRepositories: []cinderline.WorkspaceRepository{}, LinkedProjects: []cinderline.WorkspaceLink{}, Notes: append([]string{}, notes...), Skills: skills}
+func runWorkspace(branch, base string, extras []config.ExtraRepository, links []Linked, notes []wsNote, skills []cinderline.SkillState) cinderline.RunWorkspace {
+	w := cinderline.RunWorkspace{Branch: branch, Base: base, ExtraRepositories: []cinderline.WorkspaceRepository{}, LinkedProjects: []cinderline.WorkspaceLink{}, Notes: []string{}, Skills: skills}
+	for _, n := range notes {
+		w.Notes, w.NoteCodes = append(w.Notes, n.text), append(w.NoteCodes, &n.code)
+	}
 	for _, r := range extras {
 		w.ExtraRepositories = append(w.ExtraRepositories, cinderline.WorkspaceRepository{Path: workspace.ExtraPath + "/" + r.Name(), URL: stripURL(r.URL)})
 	}
@@ -253,7 +271,7 @@ func (p *Project) managerResume(j *job, cl string) (Note, bool) {
 // the team has now. A kept session's clone is first fast-forwarded to the
 // remote branch. What it had to drop gets a note for the workspace. A solo
 // run's note is removed, so a crash during it starts fresh; a team's stays.
-func (p *Project) resume(ctx context.Context, j *job, cl string) (Note, bool, []string) {
+func (p *Project) resume(ctx context.Context, j *job, cl string) (Note, bool, []wsNote) {
 	ref := j.ref
 	if !j.isTeam() {
 		defer p.dropNote(ref)
@@ -264,7 +282,8 @@ func (p *Project) resume(ctx context.Context, j *job, cl string) (Note, bool, []
 		return Note{}, false, nil
 	case n.Pruned != "":
 		p.dropNote(ref)
-		return Note{}, false, []string{"The agent's earlier session on " + ref + " was deleted because " + n.Pruned + ", so this run starts a fresh session"}
+		return Note{}, false, []wsNote{noted(prunedCodes[n.Pruned], map[string]any{"ref": ref},
+			"The agent's earlier session on "+ref+" was deleted because "+n.Pruned+", so this run starts a fresh session")}
 	case n.Session == "":
 		return Note{}, false, nil
 	case n.Client != cl:
@@ -283,7 +302,8 @@ func (p *Project) resume(ctx context.Context, j *job, cl string) (Note, bool, []
 		p.Log.Warn("kept session dropped: its clone is not up to date", "project", p.Config.Key, "issue", ref, "err", err)
 		p.dropNote(ref)
 		p.forget(ctx, ref, n.Session)
-		return Note{}, false, []string{"The agent's earlier session on " + ref + " could not be continued: its clone could not be brought up to date with the remote branch " + j.branch + "; this run starts a fresh session"}
+		return Note{}, false, []wsNote{noted("session_not_continued", map[string]any{"ref": ref, "branch": j.branch},
+			"The agent's earlier session on "+ref+" could not be continued: its clone could not be brought up to date with the remote branch "+j.branch+"; this run starts a fresh session")}
 	}
 	return n, true, nil
 }

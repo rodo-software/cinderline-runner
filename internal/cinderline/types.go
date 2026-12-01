@@ -95,11 +95,22 @@ type ReportClient struct {
 	ModelsAge *int     `json:"models_age,omitempty"`
 }
 
-// ReportError is one error the runner holds.
+// ReportError is one error the runner holds. Message is the English
+// fallback of MessageCode with MessageValues, from which the app makes the
+// sentence in the reader's language (CL-521).
 type ReportError struct {
-	Kind    string `json:"kind"`
-	Issue   string `json:"issue,omitempty"`
-	Message string `json:"message"`
+	Kind          string         `json:"kind"`
+	Issue         string         `json:"issue,omitempty"`
+	Message       string         `json:"message"`
+	MessageCode   string         `json:"message_code,omitempty"`
+	MessageValues map[string]any `json:"message_values,omitempty"`
+}
+
+// NoteCode is a workspace note's code and values (TextCode, TextValues), of
+// which the note is the English fallback (CL-521).
+type NoteCode struct {
+	Code   string         `json:"code"`
+	Values map[string]any `json:"values,omitempty"`
 }
 
 // The kinds of ReportError.
@@ -303,6 +314,9 @@ type RunWorkspace struct {
 	ExtraRepositories []WorkspaceRepository `json:"extra_repositories"`
 	LinkedProjects    []WorkspaceLink       `json:"linked_projects"`
 	Notes             []string              `json:"notes"`
+	// NoteCodes has one entry per note, in the order of Notes: its code and
+	// values, or nil for a note without one; left out when there are none.
+	NoteCodes []*NoteCode `json:"note_codes,omitempty"`
 	// Skills are the state of each skill package the job named; left out
 	// when it named none.
 	Skills []SkillState `json:"skills,omitempty"`
