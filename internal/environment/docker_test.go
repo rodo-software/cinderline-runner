@@ -850,6 +850,8 @@ func TestAgentOutputIsLoggedAtDebug(t *testing.T) {
 // warning.
 func TestRunKeepsHeadAndTailOfLongOutput(t *testing.T) {
 	const start, end = `{"type":"thread.started","thread_id":"t-1"}` + "\n", `{"type":"turn.completed"}` + "\n"
+	defer func(n int) { tailBytes = n }(tailBytes)
+	tailBytes = 2 << 20
 	chunk := []byte(strings.Repeat("middle line of output\n", 3000))
 	n := (headBytes+2*tailBytes)/len(chunk) + 2 // past the tail's compaction
 	d, _, logs := runner(nil, func(_ context.Context, out io.Writer) error {
