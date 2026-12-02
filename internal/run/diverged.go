@@ -129,8 +129,12 @@ func (p *Project) choose(ctx context.Context, ref, author, base, allowed string,
 	}
 	if ch.Choice == "combine" {
 		cf, err := updateBranch(ctx, p.Workspace, ref, dir, branch, author)
-		if err != nil || cf != nil {
-			return cf, err
+		if err != nil {
+			return nil, err
+		}
+		if cf != nil {
+			cf.last.Merged = &branch // so the app's resolve prompt merges it, not the base
+			return cf, nil
 		}
 		_, err = p.Workspace.PushTo(ctx, dir, branch, base, allowed, branch, "")
 		p.keepDiverged(ref, err)

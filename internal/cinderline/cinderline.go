@@ -217,7 +217,7 @@ func redacted(r NextRequest) NextRequest {
 			l.Error = &e
 		}
 		l.Error, l.Report, l.Commits = text(l.Error, maxStepError), text(l.Report, maxLongText), text(l.Commits, maxLongText)
-		l.PullRequest, l.Commit = text(l.PullRequest, maxURL), text(l.Commit, maxCommit)
+		l.PullRequest, l.Commit, l.Merged = text(l.PullRequest, maxURL), text(l.Commit, maxCommit), text(l.Merged, maxPath)
 		if l.Tail != nil {
 			v := clipTail(redact.String(*l.Tail), maxTail)
 			l.Tail = &v

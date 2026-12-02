@@ -712,7 +712,7 @@ func TestRequestsFitTheAppsLimits(t *testing.T) {
 	errText := strings.Repeat("e", 20000)
 	if _, err := c.Next(context.Background(), "CSR-1", NextRequest{
 		ID:        "id",
-		Last:      &LastStep{Step: "run", Issue: strings.Repeat("I", 40), Tail: &tail, Report: &report, Error: &errText, Commits: &report, Conflicts: conflicts},
+		Last:      &LastStep{Step: "run", Issue: strings.Repeat("I", 40), Tail: &tail, Report: &report, Error: &errText, Commits: &report, Conflicts: conflicts, Merged: &report},
 		Workspace: RunWorkspace{Notes: slices.Repeat([]string{long}, 25)},
 	}); err != nil {
 		t.Fatal(err)
@@ -722,7 +722,7 @@ func TestRequestsFitTheAppsLimits(t *testing.T) {
 	l := next.Last
 	if len(*l.Tail) != maxTail || !strings.HasSuffix(*l.Tail, "END") || len(*l.Report) != maxLongText || len(*l.Commits) != maxLongText ||
 		len(*l.Error) != maxStepError || len(l.Conflicts) != maxConflicts || len(next.Workspace.Notes) != maxNotes ||
-		utf8.RuneCountInString(next.Workspace.Notes[0]) != maxText || len(l.Issue) != maxIssue {
+		utf8.RuneCountInString(next.Workspace.Notes[0]) != maxText || len(l.Issue) != maxIssue || len(*l.Merged) != maxPath {
 		t.Errorf("next sent tail %d, report %d, error %d, conflicts %d, notes %d", len(*l.Tail), len(*l.Report), len(*l.Error), len(l.Conflicts), len(next.Workspace.Notes))
 	}
 	if len(tail) != 5003 || len(conflicts[0]) != 6000 {

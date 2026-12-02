@@ -7,7 +7,7 @@ import "github.com/rodo-software/cinderline-runner/internal/config"
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "4f61f2ce3f95e50fbdf46f91b93bc6fe213f8b15bdc29932152fec3a966e745c"
+const contractSHA256 = "a13adbd210e0b3804a753d660f00f356ebaf651d95c23d598b97c5b662cab8d0"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -426,6 +426,9 @@ type LastStep struct {
 	PullRequest *string  `json:"pull_request"` // its URL
 	Merge       *string  `json:"merge"`        // merged, closed, pending or failed; nil when not asked
 	Commit      *string  `json:"commit"`
+	// Merged is, with merge, the branch merged in when it is not the base:
+	// the issue's own branch for a combine (CL-578); nil for the base.
+	Merged *string `json:"merged,omitempty"`
 	// Checks are, with merge failed because of CI, the checks that failed.
 	Checks []FailedCheck `json:"checks,omitempty"`
 	// Reason is why the pull request could not be merged, in the forge's own

@@ -200,8 +200,9 @@ func TestAJobCarriesOutTheChoice(t *testing.T) {
 }
 
 // combine whose merge conflicts: the conflict is the run's first report,
-// in the clone as it is, for the merge and resolve steps; the resolve is
-// verified against the forge's branch, not the base.
+// in the clone as it is, for the merge and resolve steps, and names the
+// merged branch; the resolve is verified against the forge's branch, not
+// the base.
 func TestACombineConflictGoesToTheResolveStep(t *testing.T) {
 	f := newFixture(t)
 	f.ws.Clones = []string{clone1.Dir}
@@ -222,6 +223,9 @@ func TestACombineConflictGoesToTheResolveStep(t *testing.T) {
 	lasts := app.lasts()
 	if len(lasts) < 2 || lasts[0].Step != "merge" || !slices.Equal(lasts[0].Conflicts, []string{"a.go"}) || lasts[1].Step != "resolve" || lasts[1].Outcome != "finished" {
 		t.Fatalf("lasts %+v", lasts)
+	}
+	if deref(lasts[0].Merged) != "cinderline/CSR-1" {
+		t.Errorf("merged %v, want the forge's branch, for the resolve prompt", lasts[0].Merged)
 	}
 	if slices.Contains(methods(f.ws), "Prepare") || slices.Contains(methods(f.ws), "PushTo") {
 		t.Errorf("calls %v; want the clone kept and nothing pushed before the resolve", methods(f.ws))
