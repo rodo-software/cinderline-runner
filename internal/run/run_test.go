@@ -455,7 +455,7 @@ func TestAPublishConflictIsResolvedAndVerified(t *testing.T) {
 			t.Fatal(err)
 		}
 		lasts := app.lasts()
-		if len(lasts) != 2 || lasts[0].Step != "merge" || lasts[0].Outcome != "conflict" || !slices.Equal(lasts[0].Conflicts, []string{"a.go"}) || deref(lasts[0].Commits) != "abc fix" {
+		if len(lasts) != 2 || lasts[0].Step != "merge" || lasts[0].Outcome != "conflict" || !slices.Equal(lasts[0].Conflicts, []string{"a.go"}) || deref(lasts[0].Commits) != "abc fix" || lasts[0].Merged != nil {
 			t.Fatalf("lasts = %+v", lasts)
 		}
 		want := map[bool]string{true: "finished", false: "not_verified"}[verified]

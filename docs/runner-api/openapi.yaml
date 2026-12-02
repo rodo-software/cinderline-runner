@@ -612,7 +612,7 @@ components:
         | --- | --- |
         | `keep_runner` | `git push --force-with-lease=refs/heads/<branch>:<forge> <local>:refs/heads/<branch>`. Never while its head holds conflict markers. |
         | `keep_forge` | Pushes its head to `refs/heads/cinderline/rescue/<KEY-N>-<first 7 characters of local>`, and only once that push succeeded resets the clone and the run's folder to the forge's head. |
-        | `combine` | Merges the forge's branch into its head; a conflict goes to the `merge` and `resolve` steps, then a normal push. |
+        | `combine` | Merges the forge's branch into its head; a conflict goes to the `merge` and `resolve` steps, then a normal push. Its `merge`, the run's first `last`, names the forge's branch in `merged`: the app answers `resolve` for it (the orchestrator, in the session the runner holds or a new one), whose prompt merges that branch, not the base (decision 2026-12-02-combine-conflicts-resolved-first). |
       properties:
         choice:
           type: string
@@ -1030,7 +1030,7 @@ components:
           oneOf:
             - $ref: '#/components/schemas/LastStep'
             - type: 'null'
-          description: The step the runner just did. Null on the first request, unless the merge of the base into continued work conflicted, which is then the first `last`.
+          description: The step the runner just did. Null on the first request, unless the merge of the base into continued work, or of the forge's branch for a `combine`, conflicted, which is then the first `last`.
         sessions:
           type: array
           maxItems: 2
@@ -1172,7 +1172,7 @@ components:
         | `run` | `finished`, `failed`, `turn_limit`, `time_limit`, `usage_limit` (the client's usage limit), `out_of_memory` (killed at the container's memory limit), `stopped` (the poll's `stop`), `idle` (the idle limit), `not_started` | `report`, `tail`, `error`, `usage`, `resets_at`, `memory_limit` |
         | `resolve` | as `run` except `usage_limit` and `out_of_memory`, and `not_verified` (the runner undid a merge it could not verify) | `report`, `tail`, `error`, `usage` |
         | `check` | `passed`, `failed`, `out_of_memory` (killed at the container's memory limit), `not_started`, `stopped` (the poll's `stop` cancelled the check) | `tail`, `error`, `report` (the checked turn's), `memory_limit` |
-        | `merge` | `conflict` | `conflicts`, `commits` |
+        | `merge` | `conflict` | `conflicts`, `commits`, `merged` |
         | `publish` | `published`, `unchanged` (nothing to push), `failed`, `ci_files` (nothing pushed) | `pull_request`, `conflicts`, `merge`, `commit`, `error`, `checks`, `reason`, `ci_files` |
         | `stop` | `pushed`, `not_pushed`, `ci_files` (nothing pushed) | `commit`, `error`, `ci_files` |
 
@@ -1279,7 +1279,11 @@ components:
         commits:
           type: [string, 'null']
           maxLength: 65000
-          description: The branch's commits that the base lacks, one per line, for the agent that resolves the conflict.
+          description: The branch's commits that the merged branch lacks, one per line, for the agent that resolves the conflict.
+        merged:
+          type: [string, 'null']
+          maxLength: 255
+          description: With `merge`, the branch the runner merged, without `origin/`; the resolve prompt has the agent merge `origin/<merged>`, and its progress line and note name it. The issue's own branch for a `combine` (`DivergedChoice`); on the first request it gets a `resolve` step, which a base conflict there does not. Left out, null or the base, the base (CL-578).
         pull_request:
           type: [string, 'null']
           maxLength: 2000

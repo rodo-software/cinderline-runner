@@ -38,7 +38,7 @@ const (
 	maxClientModel   = 100   // a client's model id: a team slot's model; a longer one is left out
 	maxProviderModel = 150   // a provider's model id; a longer one is left out
 	maxSessions      = 2     // sessions
-	maxPath          = 255   // workspace branch, base and paths
+	maxPath          = 255   // workspace branch, base and paths; last.merged
 	maxSecrets       = 50    // last.secrets
 	maxCIFiles       = 100   // last.ci_files
 	maxHostPort      = 260   // one refused host:port; a longer one is left out

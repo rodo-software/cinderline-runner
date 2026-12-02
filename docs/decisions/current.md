@@ -195,5 +195,4 @@ A new decision gets its own dated record next to this file, `YYYY-MM-DD-topic.md
 - `cinderline pin` (2026-11-27-agent-cli-updates, decided after the page) is not on the page, nor in its list of commands to type in a terminal. (2026-11-26-local-web-page)
 - Until the app has the push scan's contract change, it refuses a step reported with the outcome `secret` (`422`). (2026-11-17-push-scan)
 - Until the app deploy that accepts the outcome `ci_files` (CL-434), it refuses a step reported with it (`422`): release the runner with the CI files guard only after that deploy. (app decision 2026-11-29-ci-files-push-guard)
-- The app's resolve prompt (`MergePrompt`) always tells the agent to merge `origin/<base>`, also for a `combine` conflict, where the runner merged the forge's branch of the issue and verifies against that: until the app names the merged branch, such a resolve is undone as `not_verified`. (app decision 2026-12-02-diverged-branch-choices; CLR-349)
 - Until the default image is pinned again, every runner builds it locally from unpinned inputs, as the pin no longer matches the Dockerfile. (2026-11-24-default-image-amd64)
