@@ -83,9 +83,10 @@ type Fake struct {
 	Commits      []CommitReply
 	MergeBases   []MergeBaseReply
 	Ancestors    []IsAncestorReply
-	Pushes       []error    // replies to Push
+	Pushes       []error    // replies to Push and PushTo
 	Found        [][]Secret // what each Push found, in order; none when empty
 	Heads        []HeadReply
+	ForgeHeads   []HeadReply
 	Cleans       []BoolReply
 	Markers      []BoolReply // replies to ConflictMarkers
 	Resets       []error
@@ -155,6 +156,16 @@ func (f *Fake) Push(_ context.Context, dir, branch, base, allowed string) ([]Sec
 		found, f.Found = f.Found[0], f.Found[1:]
 	}
 	return found, cmp.Or(err, r)
+}
+
+func (f *Fake) PushTo(_ context.Context, dir, branch, base, allowed, to, lease string) ([]Secret, error) {
+	r, err := pop(f, &f.Pushes, "PushTo", dir, branch, base, allowed, to, lease)
+	return nil, cmp.Or(err, r)
+}
+
+func (f *Fake) ForgeHead(_ context.Context, branch string) (string, error) {
+	r, err := pop(f, &f.ForgeHeads, "ForgeHead", branch)
+	return r.Commit, cmp.Or(err, r.Err)
 }
 
 func (f *Fake) Head(_ context.Context, dir string) (string, error) {

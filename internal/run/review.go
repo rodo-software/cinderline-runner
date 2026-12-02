@@ -108,10 +108,27 @@ func (p *Project) keepCurrent(ctx context.Context, fg forge.Forge, base string, 
 	}
 	state, pushed := pull.State, false
 	open := state == forge.MergePending || state == forge.MergeFailed
+	if ch := it.DivergedChoice; ch != nil && p.divergedOf(it.Ref) != nil {
+		// A person's choice for the diverged branch (app decision
+		// 2026-12-02-diverged-branch-choices) replaces the stranded push.
+		cf, err := p.choose(ctx, it.Ref, "", base, it.CIFilesAllowed, *ch)
+		if err != nil || cf != nil {
+			if err != nil {
+				log.Warn("choice for the diverged branch not carried out", "choice", ch.Choice, "err", err)
+			} else {
+				// The app sends the issue back to To do, where a run resolves it.
+				log.Info("choice for the diverged branch conflicts", "choice", ch.Choice, "conflicts", cf.files)
+				fact.Conflicts = cf.files
+			}
+			fact.PullRequest = pullRequestState[state]
+			return fact, true
+		}
+		pushed, stranded = true, nil
+	}
 	if i := slices.IndexFunc(stranded, func(c workspace.Clone) bool {
 		return c.Branch == branch && ownClone(c)
 	}); i >= 0 && (open || state == "") {
-		if _, err := p.Workspace.Push(ctx, stranded[i].Dir, branch, base, it.CIFilesAllowed); err != nil {
+		if _, err := p.push(ctx, stranded[i].Dir, branch, base, it.CIFilesAllowed); err != nil {
 			// The unpushed work must not be replaced by a fresh clone.
 			log.Warn("stranded branch not pushed", "err", err)
 			fact.PullRequest = pullRequestState[state]
@@ -191,7 +208,7 @@ func (p *Project) updateReviewBranch(ctx context.Context, it cinderline.ReviewIt
 		return false, files, err
 	}
 	// Never the base branch: the target is always the issue's own.
-	if _, err := ws.Push(ctx, dir, branch, base, it.CIFilesAllowed); err != nil {
+	if _, err := p.push(ctx, dir, branch, base, it.CIFilesAllowed); err != nil {
 		return false, nil, err
 	}
 	p.Log.Info("base merged in", "project", p.Config.Key, "issue", ref, "base", base, "branch", branch)

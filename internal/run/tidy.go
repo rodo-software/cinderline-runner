@@ -91,7 +91,7 @@ func (p *Project) tidy(ctx context.Context, proj cinderline.Project, asked []str
 			p.Log.Warn("stranded branch not pushed: the clone is on another issue's branch", "project", p.Config.Key, "issue", ref, "branch", c.Branch)
 			continue
 		}
-		if _, err := p.Workspace.Push(ctx, c.Dir, c.Branch, base, ""); err != nil {
+		if _, err := p.push(ctx, c.Dir, c.Branch, base, ""); err != nil {
 			p.Log.Warn("stranded branch not pushed", "project", p.Config.Key, "issue", ref, "err", err)
 			continue
 		}

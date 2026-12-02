@@ -40,8 +40,18 @@ type Workspace interface {
 	// found; one the runner knows stops the push with ErrSecret. A branch
 	// that changes CI files against base, which are not as at allowed (the
 	// commit a person allowed them at; "": none), is not pushed either: a
-	// *CIFilesError (app decision 2026-11-29-ci-files-push-guard).
+	// *CIFilesError (app decision 2026-11-29-ci-files-push-guard). A push
+	// the forge refuses because its branch has commits the clone lacks is a
+	// *DivergedError (app decision 2026-12-02-diverged-branch-choices).
 	Push(ctx context.Context, dir, branch, base, allowed string) ([]Secret, error)
+	// PushTo is Push onto the branch to, forced with a lease on the full
+	// commit hash lease when that is set: a person's choice for a diverged
+	// branch. Onto the clone's own branch it pushes no head whose files
+	// hold conflict markers, a *DivergedError that lists them; a lease that
+	// no longer holds is a *DivergedError too.
+	PushTo(ctx context.Context, dir, branch, base, allowed, to, lease string) ([]Secret, error)
+	// ForgeHead asks the forge for the commit branch is on; "": no such branch.
+	ForgeHead(ctx context.Context, branch string) (string, error)
 	// Head returns the commit the clone's branch is on.
 	Head(ctx context.Context, dir string) (string, error)
 	// Stranded lists the clones whose branch has commits that no remote

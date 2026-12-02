@@ -162,6 +162,9 @@ type Project struct {
 	status   localapi.ProjectStatus
 	stopRuns map[string]context.CancelCauseFunc // by run's issue ref: ends its step in flight
 	waits    map[string]string                  // by run's issue ref: the provider its turn waits for a place on
+	// diverged are by issue ref the branch_diverged facts the project
+	// holds now (app decision 2026-12-02-diverged-branch-choices).
+	diverged map[string]*workspace.DivergedError
 	// memory is a run's share of the budget as the last run's prepare
 	// measured it; 0: none measured yet, so the project's memory setting.
 	memory int64

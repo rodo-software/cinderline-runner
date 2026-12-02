@@ -7,7 +7,7 @@ import "github.com/rodo-software/cinderline-runner/internal/config"
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "e19ce1508dafbf72e0608d40cc79ab1c71fbdc0e213dd4d0778967208ed3a088"
+const contractSHA256 = "4f61f2ce3f95e50fbdf46f91b93bc6fe213f8b15bdc29932152fec3a966e745c"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -35,6 +35,40 @@ type PollRequest struct {
 	// model provider; left out when none does (decision
 	// 2026-11-25-provider-places in the app repository).
 	Waiting []WaitingRun `json:"waiting,omitempty"`
+	// Diverged are the branch_diverged facts the runner holds now, whole
+	// on every poll, so the app clears those it no longer lists; never nil
+	// (app decision 2026-12-02-diverged-branch-choices).
+	Diverged []BranchDiverged `json:"diverged"`
+}
+
+// BranchDiverged is an issue whose branch the forge refused as
+// non-fast-forward: both heads, the commits each side lacks, and the files
+// of the runner's head with conflict markers. Untrusted: the subjects and
+// paths come from the agents' commits.
+type BranchDiverged struct {
+	Issue           string           `json:"issue"`
+	Branch          string           `json:"branch"`
+	Local           string           `json:"local"`
+	Forge           string           `json:"forge"`
+	LocalOnly       []DivergedCommit `json:"local_only"` // never nil
+	ForgeOnly       []DivergedCommit `json:"forge_only"` // never nil
+	ConflictMarkers []string         `json:"conflict_markers,omitempty"`
+}
+
+// DivergedCommit is one commit the other side lacks; Same says the other
+// side has the same change.
+type DivergedCommit struct {
+	SHA     string `json:"sha"`
+	Subject string `json:"subject"`
+	Same    bool   `json:"same"`
+}
+
+// DivergedChoice is what a person chose for an issue's diverged branch
+// (keep_runner, keep_forge or combine), for the forge commit they saw.
+// Untrusted: Forge is checked before git sees it.
+type DivergedChoice struct {
+	Choice string `json:"choice"`
+	Forge  string `json:"forge"`
 }
 
 // WaitingRun is a run, by its issue, whose turn waits for a place on Provider.
@@ -229,6 +263,10 @@ type Job struct {
 	// runner to push for the issue's branch; "": none (app decision
 	// 2026-11-29-ci-files-push-guard). Untrusted: checked before git sees it.
 	CIFilesAllowed string `json:"ci_files_allowed"`
+	// DivergedChoice is what a person chose for the issue's diverged
+	// branch; nil: no choice is open (app decision
+	// 2026-12-02-diverged-branch-choices).
+	DivergedChoice *DivergedChoice `json:"diverged_choice"`
 }
 
 // Skill is a skill package a job names: a public git repository, the commit
@@ -293,12 +331,14 @@ type HeldItem struct {
 
 // ReviewItem is a Review issue whose branch the runner keeps current. Merge
 // says it may ask the forge to merge the pull request once it is current.
-// CIFilesAllowed is as the job's, for the pushes that keep the branch current.
+// CIFilesAllowed and DivergedChoice are as the job's, for the pushes that
+// keep the branch current.
 type ReviewItem struct {
-	Ref            string `json:"ref"`
-	Title          string `json:"title"`
-	Merge          bool   `json:"merge"`
-	CIFilesAllowed string `json:"ci_files_allowed"`
+	Ref            string          `json:"ref"`
+	Title          string          `json:"title"`
+	Merge          bool            `json:"merge"`
+	CIFilesAllowed string          `json:"ci_files_allowed"`
+	DivergedChoice *DivergedChoice `json:"diverged_choice"`
 }
 
 // NextRequest is the body of POST /runs/{ref}/next.

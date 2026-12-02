@@ -173,6 +173,7 @@ func (c *Client) Poll(ctx context.Context, r PollRequest) (PollAnswer, error) {
 		}
 		r.Review = review
 	}
+	r.Diverged = diverged(r.Diverged)
 	var out PollAnswer
 	err := c.call(ctx, "poll", "POST", "/poll", r, &out)
 	return out, err

@@ -84,7 +84,9 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 			last.Commit, last.CIFiles = &ci.Commit, ci.Paths
 			return last, nil
 		}
-		if attempt == publishAttempts {
+		// Not tried again: the forge refuses the push until it moves or a
+		// person chooses (app decision 2026-12-02-diverged-branch-choices).
+		if d := (*workspace.DivergedError)(nil); attempt == publishAttempts || errors.As(err, &d) {
 			last.Outcome = "failed"
 			setError(last, err)
 			last.Commit = p.head(ctx, j)
@@ -159,7 +161,7 @@ func (p *Project) attempt(ctx context.Context, j *job, title string) (conflicts 
 		return conflicts, unchanged, pr, nil, err
 	}
 	// Built here from the ref, never passed in, so the push can never target the base.
-	if found, err = p.Workspace.Push(ctx, j.dir, j.branch, j.base, j.ciAllowed); err != nil {
+	if found, err = p.push(ctx, j.dir, j.branch, j.base, j.ciAllowed); err != nil {
 		return nil, false, pr, found, err
 	}
 	pr, err = j.fg.OpenPullRequest(ctx, forge.PullRequestInput{Branch: j.branch, Base: j.base, Title: title, Body: pullRequestBody(j.ref, j.body)})

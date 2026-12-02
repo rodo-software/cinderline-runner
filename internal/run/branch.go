@@ -10,6 +10,7 @@ import (
 // conflict is a base merge that conflicted and was aborted: the facts next
 // gets as its last step, and what verifyMerge checks a resolution against.
 type conflict struct {
+	with  string   // the branch merged in: the base, or the issue's own branch on the forge
 	head  string   // the branch's head before the merge
 	files []string // untrusted, from the repository
 	last  cinderline.LastStep
@@ -33,7 +34,7 @@ func updateBranch(ctx context.Context, ws workspace.Workspace, ref, dir, base, a
 	if err != nil {
 		return nil, err
 	}
-	return &conflict{head: head, files: files, last: cinderline.LastStep{
+	return &conflict{with: base, head: head, files: files, last: cinderline.LastStep{
 		Step: "merge", Issue: ref, Outcome: "conflict", Conflicts: files, Commits: &commits,
 	}}, nil
 }

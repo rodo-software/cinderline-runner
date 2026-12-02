@@ -363,6 +363,22 @@ components:
           description: What the runner found when it last kept the Review branches current. Sending the key, also with an empty list, asks for the list; the answer then has `review`.
           items:
             $ref: '#/components/schemas/ReviewFact'
+        diverged:
+          type: array
+          maxItems: 200
+          description: >-
+            The `branch_diverged` facts the runner holds now (decision
+            2026-12-02-diverged-branch-choices): one per issue whose branch
+            the forge refused as non-fast-forward, at any push of it
+            (stranded clone, publish, stop, before a check, after a
+            sub-issue, a Review branch). Whole on every poll: the app keeps
+            each fact on its issue and clears the fact, and a person's choice,
+            of an issue no longer listed. While a fact holds without a
+            `diverged_choice`, the runner does not retry on a timer and the
+            app offers the issue no job. Left out, nothing changes: a runner
+            that predates it.
+          items:
+            $ref: '#/components/schemas/BranchDiverged'
 
     Report:
       type: object
@@ -521,6 +537,90 @@ components:
           $ref: '#/components/schemas/TextCode'
         reason_values:
           $ref: '#/components/schemas/TextValues'
+
+    BranchDiverged:
+      type: object
+      description: >-
+        Codes and values only, never a sentence (decision
+        2026-11-30-app-texts-as-data). The subjects and paths come from the
+        agents' commits: untrusted text.
+      required: [issue, branch, local, forge, local_only, forge_only]
+      properties:
+        issue:
+          type: string
+          maxLength: 50
+          description: The issue whose branch it is. One the app does not know is ignored.
+        branch:
+          type: string
+          maxLength: 255
+        local:
+          type: string
+          pattern: '^[0-9a-f]{7,64}$'
+          description: The runner's head of the branch.
+        forge:
+          type: string
+          pattern: '^[0-9a-f]{7,64}$'
+          description: The forge's head of the branch, as fetched. A person's choice holds for this commit only.
+        local_only:
+          type: array
+          maxItems: 50
+          description: The runner's commits the forge lacks, newest first, as `git log --cherry-mark --left-right --no-merges local...forge` gives them, the first 50.
+          items:
+            $ref: '#/components/schemas/DivergedCommit'
+        forge_only:
+          type: array
+          maxItems: 50
+          description: The forge's commits the runner lacks, the same way.
+          items:
+            $ref: '#/components/schemas/DivergedCommit'
+        conflict_markers:
+          type: array
+          maxItems: 50
+          description: The files of the runner's head that still hold conflict markers (`git grep -n -e '^<<<<<<<' -e '^>>>>>>>' -e '^=======$'`), the first 50. Left out, none. While any is listed, the app does not offer `keep_runner`.
+          items:
+            type: string
+            maxLength: 1000
+
+    DivergedCommit:
+      type: object
+      required: [sha, subject, same]
+      properties:
+        sha:
+          type: string
+          pattern: '^[0-9a-f]{7,64}$'
+          description: Its abbreviated hash.
+        subject:
+          type: [string, 'null']
+          maxLength: 200
+          description: Its subject line, cut to 200 characters by the runner.
+        same:
+          type: boolean
+          description: The other side has the same change (`=` in `git log --cherry-mark`).
+
+    DivergedChoice:
+      type: object
+      required: [choice, forge]
+      description: |
+        What a person chose for the issue's diverged branch, and the forge
+        commit they saw (decision 2026-12-02-diverged-branch-choices). The
+        runner acts on it only while the forge's head of the branch is
+        still `forge`; otherwise it reports a new `branch_diverged` fact,
+        and the app clears the choice so the person chooses again. Every
+        push stays behind the CI files guard and the conflict-marker guard.
+
+        | `choice` | What the runner does |
+        | --- | --- |
+        | `keep_runner` | `git push --force-with-lease=refs/heads/<branch>:<forge> <local>:refs/heads/<branch>`. Never while its head holds conflict markers. |
+        | `keep_forge` | Pushes its head to `refs/heads/cinderline/rescue/<KEY-N>-<first 7 characters of local>`, and only once that push succeeded resets the clone and the run's folder to the forge's head. |
+        | `combine` | Merges the forge's branch into its head; a conflict goes to the `merge` and `resolve` steps, then a normal push. |
+      properties:
+        choice:
+          type: string
+          enum: [keep_runner, keep_forge, combine]
+        forge:
+          type: string
+          maxLength: 64
+          description: The fact's `forge` when the person chose.
 
     FailedCheck:
       type: object
@@ -697,6 +797,8 @@ components:
                 type: string
                 maxLength: 100
                 description: As the job's `ci_files_allowed`, for the pushes that keep this branch current. Left out, none.
+              diverged_choice:
+                $ref: '#/components/schemas/DivergedChoice'
 
     Project:
       type: object
@@ -836,6 +938,9 @@ components:
             is. Only `publish` and `stop` report that, with outcome `ci_files`;
             the other pushes log it, as a failed push. An allowed commit the
             clone does not have allows nothing. Left out, none.
+        diverged_choice:
+          $ref: '#/components/schemas/DivergedChoice'
+          description: What a person chose for the issue's diverged branch (see `DivergedChoice`). Left out, no choice is open.
         team:
           type: object
           required: [name, max_minutes, max_turns, agents]

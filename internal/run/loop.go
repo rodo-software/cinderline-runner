@@ -178,7 +178,7 @@ func (l *loop) poll() (wait time.Duration) {
 	// A slot is offered only with its run's memory reserved, so no other
 	// project's loop can offer the same memory; a slot that gets no job
 	// frees it again (decision 2026-11-24-agent-memory-limit).
-	req := cinderline.PollRequest{Report: l.report(), Running: l.runningRefs(), Waiting: p.waitingRuns()}
+	req := cinderline.PollRequest{Report: l.report(), Running: l.runningRefs(), Waiting: p.waitingRuns(), Diverged: p.divergedFacts()}
 	if len(l.running) > 1 {
 		req.MaxParallel = len(l.running) // decision 2026-11-30-one-queue in the app repository
 	}

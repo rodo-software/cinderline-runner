@@ -282,6 +282,60 @@ func TestJobSkillsDecode(t *testing.T) {
 	}
 }
 
+// App decision 2026-12-02-diverged-branch-choices: the diverged facts go on
+// every poll, [] when none, so the app clears those no longer listed. They
+// are cut to the app's limits: a fact whose issue or heads do not fit is
+// left out; each side's first 50 commits with a hash, subjects redacted and
+// cut to 200; the first 50 marker paths that fit, redacted.
+func TestPollDivergedFitAndAreRedacted(t *testing.T) {
+	redact.Add("test secret", "secret-value-1234567890")
+	s := &server{status: []int{200, 200}, body: `{"project":{"key":"CSR"}}`}
+	c := s.client(t)
+	if _, err := c.Poll(context.Background(), PollRequest{Running: []string{}}); err != nil || !strings.Contains(s.bodies[0], `"diverged":[]`) {
+		t.Fatalf("body = %s, %v", s.bodies[0], err)
+	}
+	sha := strings.Repeat("a", 40)
+	commits := append([]DivergedCommit{{SHA: "abc1234", Subject: "fix secret-value-1234567890 " + strings.Repeat("x", 300)}, {SHA: "-not-a-hash"}}, slices.Repeat([]DivergedCommit{{SHA: "def5678", Same: true}}, 60)...)
+	facts := []BranchDiverged{
+		{Issue: strings.Repeat("A", 51), Branch: "b", Local: sha, Forge: sha},
+		{Issue: "CSR-2", Branch: "cinderline/CSR-2", Local: "HEAD", Forge: sha},
+		{Issue: "CSR-1", Branch: "cinderline/CSR-1", Local: sha, Forge: sha, LocalOnly: commits,
+			ConflictMarkers: append([]string{"a/secret-value-1234567890.go", strings.Repeat("p", 1001)}, slices.Repeat([]string{"b.go"}, 60)...)},
+	}
+	if _, err := c.Poll(context.Background(), PollRequest{Running: []string{}, Diverged: facts}); err != nil {
+		t.Fatal(err)
+	}
+	var sent PollRequest
+	_ = json.Unmarshal([]byte(s.bodies[1]), &sent)
+	if len(sent.Diverged) != 1 {
+		t.Fatalf("sent %s", s.bodies[1])
+	}
+	d := sent.Diverged[0]
+	if d.Issue != "CSR-1" || len(d.LocalOnly) != maxDiverged || d.ForgeOnly == nil || len(d.ForgeOnly) != 0 || !d.LocalOnly[1].Same ||
+		!strings.HasPrefix(d.LocalOnly[0].Subject, "fix [redacted test secret] ") || utf8.RuneCountInString(d.LocalOnly[0].Subject) != maxSubject {
+		t.Errorf("fact %+v", d)
+	}
+	if len(d.ConflictMarkers) != maxDiverged || d.ConflictMarkers[0] != "a/[redacted test secret].go" || d.ConflictMarkers[1] != "b.go" {
+		t.Errorf("markers %q", d.ConflictMarkers)
+	}
+	if facts[2].ConflictMarkers[0] != "a/secret-value-1234567890.go" {
+		t.Error("the caller's text was changed")
+	}
+}
+
+// A person's choice for a diverged branch comes on the job and on a Review
+// entry; left out, none.
+func TestDivergedChoiceDecodes(t *testing.T) {
+	var a PollAnswer
+	body := `{"job":{"issue":{"ref":"CSR-1"},"diverged_choice":{"choice":"keep_forge","forge":"abc1234"}},"review":[{"ref":"CSR-2","title":"t","merge":false,"diverged_choice":{"choice":"combine","forge":"def5678"}},{"ref":"CSR-3","title":"t","merge":false}]}`
+	if err := json.Unmarshal([]byte(body), &a); err != nil {
+		t.Fatal(err)
+	}
+	if a.Job == nil || *a.Job.DivergedChoice != (DivergedChoice{"keep_forge", "abc1234"}) || *a.Review[0].DivergedChoice != (DivergedChoice{"combine", "def5678"}) || a.Review[1].DivergedChoice != nil {
+		t.Errorf("answer %+v", a)
+	}
+}
+
 // The commit a person allowed CI files at comes on the job and on a Review
 // entry; left out, none.
 func TestCIFilesAllowedDecodes(t *testing.T) {
