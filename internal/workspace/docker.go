@@ -184,25 +184,48 @@ const initRepoScript = `git init --quiet --bare "$1" && rm -f -- "$1/FETCH_HEAD"
 // It returns what the scan found; a secret the runner knows stops the push
 // with ErrSecret, and CI files changed against base that are not as at
 // allowed stop it with a *CIFilesError. Either way the clone stays as it is.
+// A push the forge refuses because its branch has commits the clone lacks
+// is a *DivergedError (app decision 2026-12-02-diverged-branch-choices).
 // Its error has the code and values of its sentence (text.Of).
 func (d *Docker) Push(ctx context.Context, dir, branch, base, allowed string) ([]Secret, error) {
-	found, err := d.push(ctx, dir, branch, base, allowed)
-	var ci *CIFilesError
-	switch {
-	case err == nil:
-	case errors.Is(err, ErrSecret):
-		err = text.Wrap(err, "secret_in_branch", text.Values{"branch": branch, "found": describe(found)})
-	case errors.As(err, &ci):
-		err = text.Wrap(err, "ci_files_in_branch", text.Values{"branch": branch, "files": strings.Join(ci.Paths, ", ")})
-	default: // git's own words are the error
-		err = text.Wrap(err, "push_failed", text.Values{"branch": branch, "error": err.Error()})
-	}
-	return found, err
+	return d.coded(branch)(d.push(ctx, dir, branch, base, allowed, branch, "", false))
 }
 
-func (d *Docker) push(ctx context.Context, dir, branch, base, allowed string) ([]Secret, error) {
+// PushTo is Push onto the branch to, forced with a lease on the commit lease
+// when that is set, to carry out a person's choice for a diverged branch
+// (app decision 2026-12-02-diverged-branch-choices). Onto the clone's own
+// branch it pushes no head whose files hold conflict markers: a
+// *DivergedError that lists them. A lease that no longer holds is a
+// *DivergedError of the forge's new head.
+func (d *Docker) PushTo(ctx context.Context, dir, branch, base, allowed, to, lease string) ([]Secret, error) {
+	return d.coded(branch)(d.push(ctx, dir, branch, base, allowed, to, lease, to == branch))
+}
+
+// coded gives a push's error the code and values of its sentence.
+func (d *Docker) coded(branch string) func([]Secret, error) ([]Secret, error) {
+	return func(found []Secret, err error) ([]Secret, error) {
+		var ci *CIFilesError
+		switch {
+		case err == nil:
+		case errors.Is(err, ErrSecret):
+			err = text.Wrap(err, "secret_in_branch", text.Values{"branch": branch, "found": describe(found)})
+		case errors.As(err, &ci):
+			err = text.Wrap(err, "ci_files_in_branch", text.Values{"branch": branch, "files": strings.Join(ci.Paths, ", ")})
+		default: // git's own words are the error
+			err = text.Wrap(err, "push_failed", text.Values{"branch": branch, "error": err.Error()})
+		}
+		return found, err
+	}
+}
+
+// push pushes the clone's branch onto to; markers refuses a head with
+// conflict markers.
+func (d *Docker) push(ctx context.Context, dir, branch, base, allowed, to, lease string, markers bool) ([]Secret, error) {
 	if err := checkDir(dir); err != nil {
 		return nil, fmt.Errorf("push %s: %w", branch, err)
+	}
+	if lease != "" && !hash.MatchString(lease) {
+		return nil, fmt.Errorf("push %s: the lease %q is not a commit", branch, lease)
 	}
 	if base == "" {
 		return nil, fmt.Errorf("push %s: no base branch to check its CI files against", branch)
@@ -237,10 +260,28 @@ func (d *Docker) push(ctx context.Context, dir, branch, base, allowed string) ([
 		}
 		return found, &CIFilesError{Branch: branch, Commit: strings.TrimSpace(head), Paths: files}
 	}
+	if markers {
+		if files, err := d.markers(ctx, labels, scratch); err != nil {
+			return found, err
+		} else if len(files) > 0 {
+			return found, d.refuseMarkers(ctx, labels, branch, scratch)
+		}
+	}
 	// No "+" and no --force: a retry after a push whose answer got lost is
-	// "up to date", never a force push (CLR-220).
-	if err := d.helper(ctx, labels, true, false, "-C", RepoPath, "push", "--quiet", d.Repository, scratch+":refs/heads/"+branch); err != nil {
+	// "up to date", never a force push (CLR-220). Only a person's choice
+	// forces, and only over the forge commit they saw.
+	args := []string{"-C", RepoPath, "push", "--quiet"}
+	if lease != "" {
+		args = append(args, "--force-with-lease=refs/heads/"+to+":"+lease)
+	}
+	if err := d.helper(ctx, labels, true, false, append(args, d.Repository, scratch+":refs/heads/"+to)...); err != nil {
+		if to == branch {
+			err = d.diverged(ctx, labels, branch, scratch, err)
+		}
 		return found, err
+	}
+	if to != branch {
+		return found, nil
 	}
 	// Record what was pushed in the clone so "ahead of the remote" is exact
 	// without a fetch (decision 2026-11-07-publish-resilience); after a hit,

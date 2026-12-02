@@ -50,7 +50,45 @@ const (
 	maxReason        = 2000  // last.reason and a review fact's reason
 	maxSkills        = 10    // workspace.skills and workspace.library_skills
 	maxSkillName     = 64    // a skill's name in workspace.skills and workspace.library_skills
+	maxDiverged      = 50    // a branch_diverged fact's commits of each side, and its conflict_markers
+	maxSubject       = 200   // a diverged commit's subject
 )
+
+// commitHash is a commit the app accepts in a branch_diverged fact.
+var commitHash = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+
+// diverged is the facts that fit the app's limits: the first maxListed
+// whose issue, branch and heads fit, each side's first maxDiverged commits
+// with a hash, subjects redacted and cut, and the first maxDiverged marker
+// paths that fit, redacted. A fact that does not fit is left out, as a cut
+// ref would name another issue; never nil.
+func diverged(facts []BranchDiverged) []BranchDiverged {
+	out := []BranchDiverged{}
+	for _, d := range facts {
+		if len(out) == maxListed || utf8.RuneCountInString(d.Issue) > maxRef || utf8.RuneCountInString(d.Branch) > maxPath || !commitHash.MatchString(d.Local) || !commitHash.MatchString(d.Forge) {
+			continue
+		}
+		d.LocalOnly, d.ForgeOnly = divergedCommits(d.LocalOnly), divergedCommits(d.ForgeOnly)
+		markers := make([]string, len(d.ConflictMarkers))
+		for i, m := range d.ConflictMarkers {
+			markers[i] = redact.String(m)
+		}
+		d.ConflictMarkers = fitting(markers, maxDiverged, maxText)
+		out = append(out, d)
+	}
+	return out
+}
+
+func divergedCommits(cs []DivergedCommit) []DivergedCommit {
+	out := []DivergedCommit{}
+	for _, c := range cs {
+		if len(out) < maxDiverged && commitHash.MatchString(c.SHA) {
+			c.Subject = clip(redact.String(c.Subject), maxSubject)
+			out = append(out, c)
+		}
+	}
+	return out
+}
 
 // MaxChecks is the most failed checks of a review fact or a step.
 const MaxChecks = 20

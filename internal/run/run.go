@@ -166,6 +166,14 @@ func (p *Project) run(ctx context.Context, c *cinderline.Client, proj cinderline
 		p.Log.Info("job dropped: the base's compose file makes the run larger than the memory left", "project", p.Config.Key, "issue", jb.Issue.Ref, "err", err)
 		return false, nil
 	}
+	if d := (*workspace.DivergedError)(nil); errors.As(err, &d) && (jb.DivergedChoice == nil || jb.DivergedChoice.Forge != d.Forge) {
+		// The next poll reports the fact; the app offers the issue no job
+		// until a person chose for this forge commit, so the queue goes on
+		// without a hold. A choice refused on the same forge commit is an
+		// error instead: the app keeps it, so the hold spaces the tries.
+		p.Log.Info("job dropped: its branch diverged from the forge's", "project", p.Config.Key, "issue", jb.Issue.Ref, "err", err)
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
@@ -394,7 +402,7 @@ func (p *Project) stop(ctx context.Context, j *job) cinderline.LastStep {
 	var found []workspace.Secret
 	_, err := p.Workspace.Commit(ctx, j.dir, leadAuthor(j.team), j.ref+": "+j.title)
 	if err == nil {
-		found, err = p.Workspace.Push(ctx, j.dir, j.branch, j.base, j.ciAllowed)
+		found, err = p.push(ctx, j.dir, j.branch, j.base, j.ciAllowed)
 	}
 	if head, herr := p.Workspace.Head(ctx, j.dir); herr == nil {
 		last.Commit = &head
@@ -462,7 +470,7 @@ func (p *Project) runStep(ctx context.Context, c *cinderline.Client, j *job, h *
 		return last, err
 	}
 	// A failed push only logs; the final push reports a lasting problem.
-	if _, err := p.Workspace.Push(ctx, j.dir, j.branch, j.base, j.ciAllowed); err != nil {
+	if _, err := p.push(ctx, j.dir, j.branch, j.base, j.ciAllowed); err != nil {
 		p.Log.Warn("push failed", "project", p.Config.Key, "issue", issue, "err", err)
 	}
 	return last, nil
@@ -480,23 +488,23 @@ func (p *Project) resolveStep(ctx context.Context, c *cinderline.Client, j *job,
 		return last, err
 	}
 	if last.Outcome == "finished" {
-		ok, verr := verifyMerge(ctx, p.Workspace, j.dir, j.base, cf.head, cf.files)
+		ok, verr := verifyMerge(ctx, p.Workspace, j.dir, cf.with, cf.head, cf.files)
 		if ok {
-			log.Info("merge resolved", "base", j.base)
+			log.Info("merge resolved", "base", cf.with)
 			return last, nil
 		}
-		why := "the runner could not verify the merge with " + j.base + ", so it undid it"
-		last.ErrorCode, last.ErrorValues = "merge_not_verified", text.Values{"base": j.base}
+		why := "the runner could not verify the merge with " + cf.with + ", so it undid it"
+		last.ErrorCode, last.ErrorValues = "merge_not_verified", text.Values{"base": cf.with}
 		if verr != nil {
 			why += " (" + verr.Error() + ")"
-			last.ErrorCode, last.ErrorValues = "merge_not_verified_error", text.Values{"base": j.base, "error": verr.Error()}
+			last.ErrorCode, last.ErrorValues = "merge_not_verified_error", text.Values{"base": cf.with, "error": verr.Error()}
 		}
 		last.Outcome, last.Error = "not_verified", &why
 	}
 	if err := p.Workspace.Reset(ctx, j.dir, cf.head); err != nil {
 		return last, err
 	}
-	log.Info("merge not resolved, undone", "base", j.base, "conflicts", cf.files)
+	log.Info("merge not resolved, undone", "base", cf.with, "conflicts", cf.files)
 	return last, nil
 }
 
@@ -774,7 +782,7 @@ func (p *Project) checkStep(ctx context.Context, c *cinderline.Client, j *job, h
 	if _, err := p.Workspace.Commit(ctx, j.dir, gitAuthor(j.team, agent), issue+": "+title); err != nil {
 		return fail(err)
 	}
-	if _, err := p.Workspace.Push(ctx, j.dir, j.branch, j.base, j.ciAllowed); err != nil {
+	if _, err := p.push(ctx, j.dir, j.branch, j.base, j.ciAllowed); err != nil {
 		p.Log.Warn("push failed", "project", p.Config.Key, "issue", issue, "err", err)
 	}
 	cctx, end := p.stoppable(ctx, j.ref)

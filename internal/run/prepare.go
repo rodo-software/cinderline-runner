@@ -236,20 +236,38 @@ func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb ci
 		j.ws = runWorkspace(j.branch, base, extras, links, notes, skills)
 		return j, nil, h, nil
 	}
+	var chosen *conflict // a combine's conflict, for the run's merge and resolve steps
+	if ch := jb.DivergedChoice; ch != nil {
+		if chosen, err = p.choose(ctx, ref, leadAuthor(team), base, j.ciAllowed, *ch); err != nil {
+			return nil, nil, nil, err
+		}
+		if chosen != nil {
+			p.keepDiverged(ref, nil) // the run resolves it, then pushes as any run does
+		}
+	}
 	n, resumed, more := p.resume(ctx, j, lead.Client)
 	notes = append(notes, more...)
 	// A run's attachments come from its steps; another run's files must not linger.
 	if err := p.resetAttachments(ref); err != nil {
 		return nil, nil, nil, err
 	}
-	if resumed {
+	switch {
+	case resumed:
 		j.dir, h.lead.id, h.lead.origin, h.lead.total = n.Dir, n.Session, n.Origin, n.Total
-	} else if err := p.keepWork(ctx, ref, leadAuthor(team), ref+": "+j.title, base, j.ciAllowed); err != nil {
-		return nil, nil, nil, err
-	} else if j.dir, err = p.Workspace.Prepare(ctx, j.branch, base); err != nil {
-		return nil, nil, nil, err
+	case chosen != nil:
+		j.dir = workspace.RunsPath + "/" + ref // its conflict is in this clone
+	default:
+		if err := p.keepWork(ctx, ref, leadAuthor(team), ref+": "+j.title, base, j.ciAllowed); err != nil {
+			return nil, nil, nil, err
+		}
+		if j.dir, err = p.Workspace.Prepare(ctx, j.branch, base); err != nil {
+			return nil, nil, nil, err
+		}
 	}
 	j.ws = runWorkspace(j.branch, base, extras, links, notes, skills)
+	if chosen != nil {
+		return j, chosen, h, nil
+	}
 	// Also on a fresh clone, where the merge changes nothing, as Prepare
 	// does not say whether it continued the remote branch.
 	return j, p.catchUp(ctx, j), h, nil
@@ -331,7 +349,7 @@ func (p *Project) keepWork(ctx context.Context, ref, author, message, base, allo
 		case c.Branch != branch:
 			return fmt.Errorf("the issue's clone has unpushed commits on %s, not %s, so it is kept", c.Branch, branch)
 		default:
-			if _, err := p.Workspace.Push(ctx, dir, branch, base, allowed); err != nil {
+			if _, err := p.push(ctx, dir, branch, base, allowed); err != nil {
 				return fmt.Errorf("the issue's clone has unpushed commits, kept: %w", err)
 			}
 			p.Log.Info("unpushed work pushed", "project", p.Config.Key, "issue", ref, "branch", branch)
