@@ -261,7 +261,8 @@ func TestAPublishOfADivergedBranchIsNotRetried(t *testing.T) {
 
 // A Review entry carries the choice too: upkeep carries it out instead of
 // pushing the stranded clone; a combine that conflicts is the fact's
-// conflicts, so the app sends the issue back to To do. A choice without a
+// conflicts with their reason, so the app sends the issue back to To do
+// (CLR-351). A choice without a
 // fact the project holds changes nothing.
 func TestUpkeepCarriesOutTheChoice(t *testing.T) {
 	for _, tc := range []struct {
@@ -295,6 +296,10 @@ func TestUpkeepCarriesOutTheChoice(t *testing.T) {
 			})
 			if len(facts) != 1 || facts[0].PullRequest != "open" || !slices.Equal(facts[0].Conflicts, tc.conflicts) {
 				t.Errorf("facts %+v", facts)
+			}
+			// The merged branch is the forge's own, so the reason names it.
+			if want := map[bool]any{true: "cinderline/CSR-1"}[len(tc.conflicts) > 0]; facts[0].ReasonValues["base"] != want || (facts[0].Reason != nil) != (want != nil) {
+				t.Errorf("reason %v %q %v; want base %v", facts[0].Reason, facts[0].ReasonCode, facts[0].ReasonValues, want)
 			}
 			var got []string
 			for _, c := range calls(f.ws, "Push", "PushTo", "ForgeHead", "MergeBase") {

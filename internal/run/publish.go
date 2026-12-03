@@ -113,9 +113,7 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 	if len(conflicts) > 0 {
 		last.Merge = ptr("failed") // a conflicted pull request cannot merge
 		// The files only (CLR-245): the merge agent's report went to the app as its resolve step's report.
-		files := strings.Join(conflicts, ", ")
-		last.Reason = ptr("Merging the base branch " + j.base + " into the branch conflicts in: " + files)
-		last.ReasonCode, last.ReasonValues = "base_conflicts", text.Values{"base": j.base, "files": files}
+		last.Reason, last.ReasonCode, last.ReasonValues = conflictReason(j.base, conflicts)
 		return last, nil
 	}
 	if err := j.fg.RequestMerge(ctx, pr); err != nil {
@@ -233,6 +231,13 @@ func refusedMerge(err error) (*string, string, text.Values) {
 		return nil, "", nil
 	}
 	return ptr("The forge refused to merge the pull request: " + r), "merge_refused", v
+}
+
+// conflictReason is the reason of a merge of with into the branch that
+// conflicted in files, with its code and values.
+func conflictReason(with string, files []string) (*string, string, text.Values) {
+	f := strings.Join(files, ", ")
+	return ptr("Merging the base branch " + with + " into the branch conflicts in: " + f), "base_conflicts", text.Values{"base": with, "files": f}
 }
 
 // head is the clone's commit; nil when unknown.

@@ -31,12 +31,13 @@ var pullRequestState = map[forge.MergeState]string{
 // returns what it found for the next poll. Per item it pushes a stranded
 // clone first, and opens the pull request when there is none; merges the
 // base into a branch that is behind and pushes it, or records the files
-// when that merge conflicts (aborted, nothing pushed); asks the forge to
-// merge again when the item allows it and the branch was updated, as a
-// forge drops a scheduled merge when the head gets new commits; and records
-// where the pull request stands, with the failed checks of a head whose CI
-// failed and finished, read once per head. An item that fails is logged
-// and left out; a failure of the whole pass only logs.
+// and their reason when that merge conflicts (aborted, nothing pushed);
+// asks the forge to merge again when the item allows it and the branch was
+// updated, as a forge drops a scheduled merge when the head gets new
+// commits; and records where the pull request stands, with the failed
+// checks of a head whose CI failed and finished, read once per head, else
+// as open. An item that fails is logged and left out; a failure of the
+// whole pass only logs.
 func (p *Project) upkeep(ctx context.Context, proj cinderline.Project, items []cinderline.ReviewItem) (facts []cinderline.ReviewFact) {
 	facts = []cinderline.ReviewFact{}
 	defer func() {
@@ -116,11 +117,12 @@ func (p *Project) keepCurrent(ctx context.Context, fg forge.Forge, base string, 
 			if err != nil {
 				log.Warn("choice for the diverged branch not carried out", "choice", ch.Choice, "err", err)
 			} else {
-				// The app sends the issue back to To do, where a run resolves it.
+				// With the reason, the app sends the issue back to To do, where a run resolves it.
 				log.Info("choice for the diverged branch conflicts", "choice", ch.Choice, "conflicts", cf.files)
 				fact.Conflicts = cf.files
+				fact.Reason, fact.ReasonCode, fact.ReasonValues = conflictReason(cf.with, cf.files)
 			}
-			fact.PullRequest = pullRequestState[state]
+			fact.PullRequest = unsettled(state)
 			return fact, true
 		}
 		pushed, stranded = true, nil
@@ -131,7 +133,7 @@ func (p *Project) keepCurrent(ctx context.Context, fg forge.Forge, base string, 
 		if _, err := p.push(ctx, stranded[i].Dir, branch, base, it.CIFilesAllowed); err != nil {
 			// The unpushed work must not be replaced by a fresh clone.
 			log.Warn("stranded branch not pushed", "err", err)
-			fact.PullRequest = pullRequestState[state]
+			fact.PullRequest = unsettled(state)
 			return fact, true
 		}
 		log.Info("stranded branch pushed", "branch", branch)
@@ -155,6 +157,7 @@ func (p *Project) keepCurrent(ctx context.Context, fg forge.Forge, base string, 
 		case len(conflicts) > 0:
 			log.Info("behind the base with conflicts", "base", base, "conflicts", conflicts)
 			fact.Conflicts = conflicts
+			fact.Reason, fact.ReasonCode, fact.ReasonValues = conflictReason(base, conflicts)
 		case updated && it.Merge:
 			if pr, found, err := fg.FindPullRequest(ctx, branch); err != nil {
 				log.Warn("merge not asked for", "err", err)
@@ -167,10 +170,13 @@ func (p *Project) keepCurrent(ctx context.Context, fg forge.Forge, base string, 
 		}
 	}
 	fact.PullRequest = pullRequestState[state]
-	// Not while a check still runs, so one fact holds every failure; not
-	// with conflicts; and not after this pass pushed, as the failure is
-	// then the old head's.
-	if state == forge.MergeFailed && !pull.Running && len(fact.Conflicts) == 0 && !pushed {
+	switch {
+	case state != forge.MergeFailed || len(fact.Conflicts) > 0: // conflicts have their reason
+	case pull.Running || pushed:
+		// Not while a check still runs, so one fact holds every failure;
+		// and not after this pass pushed, as the failure is then the old head's.
+		fact.PullRequest = unsettled(state)
+	default:
 		c, ok := p.reviewChecks[it.Ref]
 		if !ok || c.head != pull.Head {
 			c = headChecks{pull.Head, failedChecks(ctx, fg, log, pull.Failed)}
@@ -179,6 +185,16 @@ func (p *Project) keepCurrent(ctx context.Context, fg forge.Forge, base string, 
 		fact.Checks = c.checks
 	}
 	return fact, true
+}
+
+// unsettled is the fact's pull_request for state when it sends no checks:
+// open for failed, as failed without checks or a reason is a merge problem
+// without its cause (CLR-351).
+func unsettled(state forge.MergeState) string {
+	if state == forge.MergeFailed {
+		state = forge.MergePending
+	}
+	return pullRequestState[state]
 }
 
 // updateReviewBranch merges base into the branch in a fresh clone and pushes

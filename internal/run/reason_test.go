@@ -165,3 +165,71 @@ func TestFailedChecksHaveNoReason(t *testing.T) {
 		t.Errorf("last = %s; want failed with its check and no reason", show(last))
 	}
 }
+
+// CLR-351: a Review fact for a pull request that cannot merge says why, so
+// the app sends the issue back with it: conflicts carry their reason, and
+// failed carries checks or a reason, else it is open. PR #480 took the
+// first path: its branch was behind the base and the update conflicted.
+// A pull request a person closed has no reason.
+func TestAReviewMergeProblemSaysWhy(t *testing.T) {
+	test := forge.Check{Name: "test"}
+	behind := func(f *fixture, conflicts []string) {
+		f.ws.Behinds = []workspace.BehindReply{{Branches: []string{"cinderline/CSR-7"}}}
+		f.ws.Prepares = []workspace.PrepareReply{{Dir: "/runs/CSR-7"}}
+		f.ws.Ancestors = fill(2, workspace.IsAncestorReply{})
+		f.ws.MergeBases = []workspace.MergeBaseReply{{Conflicts: conflicts}}
+		f.ws.Logs = []workspace.LogReply{{}}
+	}
+	stranded := func(f *fixture) {
+		f.ws.Strandeds = []workspace.StrandedReply{{Clones: []workspace.Clone{{Dir: "/runs/CSR-7", Branch: "cinderline/CSR-7"}}}}
+		f.ws.Behinds = []workspace.BehindReply{{}}
+		f.ws.Pushes = []error{errors.New("denied")}
+	}
+	conflict := "Merging the base branch main into the branch conflicts in: app/Support/Push.php, b.go"
+	for _, tc := range []struct {
+		name   string
+		state  forge.PullState
+		setup  func(*fixture)
+		want   string // pull_request
+		reason string
+		checks int
+	}{
+		{"behind with conflicts (PR #480)", forge.PullState{State: forge.MergePending},
+			func(f *fixture) { behind(f, []string{"app/Support/Push.php", "b.go"}) }, "open", conflict, 0},
+		{"failed, behind with conflicts", forge.PullState{State: forge.MergeFailed, Failed: []forge.Check{test}},
+			func(f *fixture) { behind(f, []string{"app/Support/Push.php", "b.go"}) }, "failed", conflict, 0},
+		{"failed and finished", forge.PullState{State: forge.MergeFailed, Failed: []forge.Check{test}},
+			func(f *fixture) {
+				f.ws.Behinds = []workspace.BehindReply{{}}
+				f.fg.CheckLogs = []forge.CheckLogReply{{}, {}}
+			}, "failed", "", 1},
+		{"failed, a check still runs", forge.PullState{State: forge.MergeFailed, Running: true, Failed: []forge.Check{test}},
+			func(f *fixture) { f.ws.Behinds = []workspace.BehindReply{{}} }, "open", "", 0},
+		{"failed, base merged in and pushed", forge.PullState{State: forge.MergeFailed, Failed: []forge.Check{test}},
+			func(f *fixture) { behind(f, nil) }, "open", "", 0},
+		{"failed, stranded clone not pushed", forge.PullState{State: forge.MergeFailed, Failed: []forge.Check{test}},
+			stranded, "open", "", 0},
+		{"closed by a person", forge.PullState{State: forge.MergeClosed},
+			func(f *fixture) { behind(f, []string{"a.go"}) }, "closed", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			tc.setup(f)
+			f.fg.MergeStates = []forge.MergeStateReply{{State: tc.state.State, Running: tc.state.Running, Failed: tc.state.Failed}}
+			facts := f.p.upkeep(context.Background(), proj, []cinderline.ReviewItem{{Ref: "CSR-7", Title: "Seven"}})
+			if len(facts) != 1 {
+				t.Fatalf("facts = %+v", facts)
+			}
+			got := facts[0]
+			if got.PullRequest != tc.want || deref(got.Reason) != tc.reason || len(got.Checks) != tc.checks {
+				t.Errorf("fact %+v; want %s, reason %q, %d checks", got, tc.want, tc.reason, tc.checks)
+			}
+			if got.PullRequest == "failed" && len(got.Checks) == 0 && got.Reason == nil {
+				t.Error("failed without checks or a reason")
+			}
+			if tc.reason != "" && (got.ReasonCode != "base_conflicts" || got.ReasonValues["base"] != "main" || got.ReasonValues["files"] != "app/Support/Push.php, b.go") {
+				t.Errorf("reason code %q %v; want base_conflicts with main and the files", got.ReasonCode, got.ReasonValues)
+			}
+		})
+	}
+}
