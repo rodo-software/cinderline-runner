@@ -146,3 +146,42 @@ func TestWebNewToken(t *testing.T) {
 		t.Errorf("token file %v, %v; want mode 0600", fi, err)
 	}
 }
+
+// CLR-359: debug-mcp prints the command that adds the debug MCP server to
+// Claude Code, with the server's token, made when missing and kept after;
+// --new-token replaces it; with the page off it says how to turn it on.
+func TestDebugMCP(t *testing.T) {
+	c, out, errb, _ := webCLI(t, true)
+	if code := c.Run([]string{"debug-mcp"}); code != 0 {
+		t.Fatalf("code %d, stderr %q", code, errb)
+	}
+	tok, err := web.DebugToken(c.Paths.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `claude mcp add --transport http cinderline-debug http://127.0.0.1:8080/mcp --header "Authorization: Bearer ` + tok + "\"\n"
+	if out.String() != want {
+		t.Errorf("stdout %q, want %q", out, want)
+	}
+	if fi, err := os.Stat(filepath.Join(c.Paths.State, "debug-token")); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("token file %v, %v; want mode 0600", fi, err)
+	}
+	if page, _ := web.Token(c.Paths.State); page == tok {
+		t.Error("the debug token is the page's")
+	}
+	out.Reset()
+	if code := c.Run([]string{"debug-mcp", "--new-token"}); code != 0 || strings.Contains(out.String(), tok) || !strings.Contains(out.String(), "Bearer ") {
+		t.Errorf("--new-token: code %d, stdout %q; want a command with another token", code, out)
+	}
+	if code := c.Run([]string{"debug-mcp", "extra"}); code != 2 {
+		t.Errorf("an argument: code %d, want 2", code)
+	}
+
+	c, out, errb, _ = webCLI(t, false)
+	if code := c.Run([]string{"debug-mcp"}); code != 1 || !strings.Contains(errb.String(), "web on") || out.Len() != 0 {
+		t.Errorf("page off: code %d, stdout %q, stderr %q; want 1 and a hint with web on", code, out, errb)
+	}
+	if _, err := os.Stat(filepath.Join(c.Paths.State, "debug-token")); err == nil {
+		t.Error("page off: a token was made")
+	}
+}

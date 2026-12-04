@@ -178,7 +178,9 @@ func (p *Project) run(ctx context.Context, c *cinderline.Client, proj cinderline
 		return false, err
 	}
 	if p.Transcripts != nil {
-		j.transcript = p.Transcripts.Begin(p.Config.Key, j.ref, time.Now()) // its folder comes with the first step
+		// From the job taken, so the time before the first step is the run's
+		// prepare (CLR-359); its folder comes with the first step.
+		j.transcript = p.Transcripts.Begin(p.Config.Key, j.ref, began)
 		if p.DiscardTranscripts {
 			defer j.transcript.Discard() // after steps, whose last step has ended
 		}
@@ -272,10 +274,12 @@ func (p *Project) step(ctx context.Context, c *cinderline.Client, j *job, h *hel
 	j.clock = stepClock{start: now()}
 	j.tstep = j.transcript.Step(step.Kind, stepStart(j, step))
 	defer func() { // after the recovery below, which sets err
+		took := j.clock.time()
 		if last != nil {
-			last.Time = j.clock.time()
+			last.Time = took
 		}
-		j.tstep.End(stepEnd(ctx, last, err))
+		outcome, errText := stepEnd(ctx, last, err)
+		j.tstep.End(outcome, errText, "time", took) // the report's own numbers, for the debug MCP server (CLR-359)
 	}()
 	defer func() {
 		if r := recover(); r != nil {

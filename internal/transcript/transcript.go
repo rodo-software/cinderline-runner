@@ -87,7 +87,8 @@ type RunInfo struct {
 }
 
 // StepInfo is a step on disk: from its start line its agent, client, model
-// and start, and, once Ended, from its end line its end, outcome and error.
+// and start, and, once Ended, from its end line its end, outcome, error and
+// Time: the JSON its End got as "time", nil without one.
 type StepInfo struct {
 	N                    int
 	Kind                 string
@@ -96,6 +97,7 @@ type StepInfo struct {
 	Start, End           time.Time
 	Ended                bool
 	Outcome, Error       string
+	Time                 json.RawMessage
 }
 
 func (s *Store) log() *slog.Logger { return cmp.Or(s.Log, slog.Default()) }
@@ -165,9 +167,10 @@ func (s *Step) Refused(host, reason, method, url string) {
 }
 
 // End writes the step's last line, outcome a short word such as ok, failed
-// or stopped, and closes its file.
-func (s *Step) End(outcome, errText string) {
-	s.write(true, "end", "outcome", outcome, "error", errText)
+// or stopped, and closes its file. more are further key, value pairs of the
+// line: "time", the step's time as its report has it.
+func (s *Step) End(outcome, errText string, more ...any) {
+	s.write(true, "end", append([]any{"outcome", outcome, "error", errText}, more...)...)
 }
 
 func (s *Step) write(last bool, typ string, kv ...any) {
@@ -217,7 +220,10 @@ func line(t time.Time, typ string, kv []any, cut bool) []byte {
 			}
 			v = s
 		}
-		j, _ := json.Marshal(v) // a string or a bool: cannot fail
+		j, _ := json.Marshal(v) // a string, a bool or a struct of them and numbers: cannot fail
+		if _, ok := v.(string); !ok {
+			j = []byte(redact.String(string(j))) // the strings inside it; a marker needs no escaping
+		}
 		b = fmt.Appendf(b, `,%q:%s`, kv[i], j)
 	}
 	return append(b, "}\n"...)
@@ -312,9 +318,10 @@ func readEnds(name string, st *StepInfo) {
 	var e struct {
 		T                    time.Time
 		Type, Outcome, Error string
+		Time                 json.RawMessage
 	}
 	if json.Unmarshal(lastLine(f, fi.Size()), &e) == nil && e.Type == "end" {
-		st.Ended, st.End, st.Outcome, st.Error = true, e.T, e.Outcome, e.Error
+		st.Ended, st.End, st.Outcome, st.Error, st.Time = true, e.T, e.Outcome, e.Error, e.Time
 	}
 }
 

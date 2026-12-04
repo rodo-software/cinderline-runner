@@ -64,6 +64,15 @@ The runner serves a web page that shows its runs and changes its config and secr
 - **Host.** The `Host` header must be `127.0.0.1:<port>` or `localhost:<port>`, else the answer is `403`. This stops DNS rebinding: a web page on a domain the attacker points at `127.0.0.1` sends its own domain as the Host.
 - **Origin.** Every request that is not `GET` or `HEAD` must come from the page itself: an `Origin` header of `http://<that host>`, or `Sec-Fetch-Site: same-origin`, else `403`. Together with the `SameSite=Strict` cookie, this keeps another site open in the same browser from changing anything.
 
+### The debug MCP server
+
+`POST /mcp` on the same port is the debug MCP server (decision 2026-12-04-debug-mcp; how to use it is in the README, "The debug MCP server"). Its tools only read, and only what the page shows: the transcripts and the runner's log, redacted when they were written. They change nothing.
+
+- **Off until you ask.** Its token is the file `debug-token` in the state folder (`0600`), made only by `cinderline debug-mcp`. Until that file exists, every request is refused with `401`. `cinderline debug-mcp --new-token` replaces it, and the server reads the file on every request.
+- **A bearer token, not the page's.** A client sends it as `Authorization: Bearer …`; there is no cookie and no sign-in. It is a different token from the page's: with it nobody can open the page or change config or secrets, and the page's token and cookie do not open `/mcp`.
+- **The same port, so the same reach.** Only the machine itself, never the agents, and the `Host` check as for the page. A request whose `Origin` header names another site is refused with `403`; an MCP client sends none, and no other site's page knows the token.
+- **What it gives away.** Whoever holds the token and can reach the port can read the transcripts' texts, 200 characters of each event, and the log. The command that adds the server to Claude Code holds the token and is stored in Claude Code's config; replace the token if it leaked.
+
 ### Secrets are write-only
 
 The page can set and delete a project's runner token, git token and model keys, and a provider's key. It shows whether each one is set, never its value. No request returns a value, and no error message holds one. A value you type goes once, over loopback, to the runner, which stores it in the keychain or the fallback file, the same way `cinderline key set` does.

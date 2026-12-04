@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -72,7 +73,7 @@ func TestRunOfTwoStepsReadBack(t *testing.T) {
 	for i := range steps {
 		steps[i].Start, steps[i].End = time.Time{}, time.Time{}
 	}
-	if want := []StepInfo{{N: 1, Kind: "run", Agent: "coder", Client: "claude", Model: "opus", Manager: true, Ended: true, Outcome: "ok"}, {N: 2, Kind: "check"}}; steps[0] != want[0] || steps[1] != want[1] {
+	if want := []StepInfo{{N: 1, Kind: "run", Agent: "coder", Client: "claude", Model: "opus", Manager: true, Ended: true, Outcome: "ok"}, {N: 2, Kind: "check"}}; !reflect.DeepEqual(steps, want) {
 		t.Fatalf("Steps = %+v, want %+v", steps, want)
 	}
 
@@ -247,5 +248,30 @@ func TestTail(t *testing.T) {
 	}
 	if got := s.Tail("CLR", "CLR-291", run, 2, 1000); got != nil {
 		t.Errorf("a step that is not there: %q", got)
+	}
+}
+
+// CLR-359: what End gets as "time" is on the step's end line, its strings
+// redacted, and read back as the JSON it is; a step ended without one has none.
+func TestEndKeepsTheStepsTime(t *testing.T) {
+	const secret = "tr4nscript-s3cret-value-123456"
+	redact.Add("test secret", secret)
+	s := &Store{Dir: t.TempDir()}
+	r := s.Begin("CLR", "CLR-359", start)
+	type command struct {
+		Text    string `json:"text"`
+		Seconds int    `json:"seconds"`
+	}
+	r.Step("run", Start{}).End("ok", "", "time", struct {
+		Seconds  int       `json:"seconds"`
+		Commands []command `json:"commands"`
+	}{67, []command{{"curl -H " + secret, 40}}})
+	r.Step("stop", Start{}).End("ok", "")
+	steps := s.Steps("CLR", "CLR-359", start.UTC().Format(RunID))
+	if len(steps) != 2 || !steps[0].Ended || steps[1].Time != nil {
+		t.Fatalf("Steps = %+v, want two ended, the second without a time", steps)
+	}
+	if got, want := string(steps[0].Time), `{"seconds":67,"commands":[{"text":"curl -H [redacted test secret]","seconds":40}]}`; got != want {
+		t.Errorf("time = %s, want %s", got, want)
 	}
 }

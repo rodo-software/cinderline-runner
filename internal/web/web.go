@@ -167,5 +167,10 @@ func Handler(stateDir string, port int, h Handlers) http.Handler {
 	runRoutes(mux, &h)
 	configRoutes(mux, &h)
 	daemonRoutes(mux, &h)
-	return guard(stateDir, port, mux)
+	// The debug MCP server has its own token and no cookie (decision
+	// 2026-12-04-debug-mcp); everything else is the page's.
+	root := http.NewServeMux()
+	root.Handle("/mcp", debugGuard(stateDir, port, mcpHandler(&h)))
+	root.Handle("/", guard(stateDir, port, mux))
+	return root
 }

@@ -56,6 +56,7 @@ func transcriptSteps(t *testing.T, s *transcript.Store) ([]string, [][]map[strin
 				t.Fatalf("line %q: %v", l, err)
 			}
 			delete(m, "t")
+			delete(m, "time") // an end line's, of the real clock; TestStepsReportTheirTimes has it
 			ls = append(ls, m)
 		}
 		names, lines = append(names, fmt.Sprintf("%02d-%s.ndjson", st.N, st.Kind)), append(lines, ls)

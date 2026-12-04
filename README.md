@@ -191,7 +191,7 @@ The runner serves a web page on your own machine (decision 2026-11-26-local-web-
 - **Settings:** a menu of sections at the left, the most often changed first. **Hosts and skills:** the hosts and skill packages for all projects and strict host blocking. **Runs:** parallel runs and transcripts. **Runner:** the version, and buttons to update the runner, stop it, stop it once its runs have finished, and replace its CA. **Model keys:** the runner's own key for each client (Claude Code, OpenCode, Codex, Gemini CLI), which every project without a key or sign-in of its own uses and bills: whether each is set, a field to set or replace it, and Delete; a value is never shown. Under it, whether the runner is signed in to Claude Code, Codex and Gemini CLI ("Signed in"), and the command that signs it in, or in again, `cinderline login claude`, `cinderline login codex` or `cinderline login gemini`, to type in a terminal. A project's page says, where its key for a client is not set, that the runner's is used when there is one. **Web page:** its port, and turning it off. **Advanced:** what is set only in config.json, and the commands that need a terminal.
 - **Log:** the runner's log, followed as it grows.
 
-The page can do everything the `cinderline` commands can, except `login`, `uninstall`, `service` and `run`, which need a terminal, and `pin`. For the first four it shows the command to type. It never stops, retries or skips a single run: that is Cinderline's decision. Removing or renaming a project asks you to type its key. Update, stop and replacing the CA ask you to confirm.
+The page can do everything the `cinderline` commands can, except `login`, `uninstall`, `service` and `run`, which need a terminal, and `pin` and `debug-mcp`. For the first four it shows the command to type. It never stops, retries or skips a single run: that is Cinderline's decision. Removing or renaming a project asks you to type its key. Update, stop and replacing the CA ask you to confirm.
 
 The page is served by the running runner itself, so there is no page while it is stopped. It is on by default; `cinderline web off` turns it off:
 
@@ -221,6 +221,26 @@ The page shows a run after it has ended, and after a restart, from its transcrip
 - With 0 days a run is kept only while it runs: you can follow it live, but it is removed when it ends and cannot be opened afterwards.
 
 The agent's output, and the check command's, is in the page and no longer in the runner's log: `cinderline logs` and `cinderline run -v` show the runner's own events, not what the agent prints.
+
+
+## The debug MCP server
+
+To find out where the time of a ticket went, a model such as Claude Code can ask the runner itself (decision 2026-12-04-debug-mcp). The runner serves an MCP server with four tools that only read:
+
+- `list_issues`: the issues it ran last (10 unless you ask for more, at most 50), each with its runs and where each run's time went: the prepare before the first step, each kind of step, the time between steps, and the time between runs, when the issue waited for a person, the queue or a review.
+- `get_run`: one run's steps with their start, end and outcome, and the runner's own split of each step: setup, the wait for a model provider, the wait for CI and the merge, the time inside the agent's tool calls and the slowest of those calls.
+- `get_step`: what happened inside one step, each event with the time it took: a tool call until its result, a check's line until the next one. `min_seconds` leaves only the slow ones.
+- `get_log`: the runner's log lines in a window of time, for what happens outside a step.
+
+Turn it on by asking for its token:
+
+```
+cinderline debug-mcp
+```
+
+That prints one command, `claude mcp add --transport http cinderline-debug http://127.0.0.1:7420/mcp --header "Authorization: Bearer …"`. Run it, then ask Claude Code where the time of your last tickets went. Until `debug-mcp` has made the token, the server refuses every request. `cinderline debug-mcp --new-token` replaces the token, after which the server must be added again.
+
+The server is part of the web page's listener: `127.0.0.1` only, on the page's port, and off while the page is off. It reads the same transcripts and log the page shows, redacted, so it knows the runs the transcripts still hold (see `cinderline transcripts`). The token opens nothing else: not the page, its config or its secrets. Treat it like a password all the same, since the transcripts hold prompts and everything the agents printed. A step's split and a run's prepare time are kept from the release with this server on; older runs show their steps' times without them.
 
 ## Configuration
 

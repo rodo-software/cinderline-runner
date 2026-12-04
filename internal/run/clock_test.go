@@ -81,6 +81,7 @@ func (e *timedEnv) Run(_ context.Context, s environment.Spec) (string, error) {
 func TestStepsReportTheirTimes(t *testing.T) {
 	clk := useFakeClock(t)
 	f := newFixture(t)
+	kept := withTranscripts(t, f)
 	f.p.prepare = func(context.Context, cinderline.Project, string) (int64, tools.Mount, error) {
 		clk.add(40 * time.Second)
 		return 0, tools.Mount{}, nil
@@ -120,6 +121,18 @@ func TestStepsReportTheirTimes(t *testing.T) {
 		last := reqs[i+1].Last
 		if got := last.Time; got == nil || !sameTime(*got, want) {
 			t.Errorf("%s time = %s, want %s", last.Step, timeJSON(got), timeJSON(&want))
+		}
+	}
+	// CLR-359: the transcript keeps the run from the job taken, so the time
+	// before its first step is the prepare, and each step with the time it
+	// reported, for the debug MCP server.
+	runs := kept.List()
+	if len(runs) != 1 || runs[0].Run != "20261129T090000Z" {
+		t.Fatalf("runs kept = %+v, want one, named by when the job was taken", runs)
+	}
+	for i, st := range kept.Steps(runs[0].Project, runs[0].Issue, runs[0].Run) {
+		if got, want := string(st.Time), timeJSON(reqs[i+1].Last.Time); got != want {
+			t.Errorf("%s kept the time %s, want what it reported: %s", st.Kind, got, want)
 		}
 	}
 }
