@@ -151,6 +151,49 @@ func TestLongLine(t *testing.T) {
 	}
 }
 
+// CLR-360: a client's JSON line over maxLine keeps its shape, so a reader
+// still pairs a tool call with its result; only its long values are cut.
+func TestLongJSONLineKeepsItsShape(t *testing.T) {
+	s := &Store{Dir: t.TempDir()}
+	st := s.Begin("CLR", "CLR-1", start).Step("run", Start{})
+	big := strings.Repeat("<a&b>", maxLine/4)
+	names := make([]string, 5000) // short strings, too many together
+	for i := range names {
+		names[i] = fmt.Sprintf("dir/file%d.go", i)
+	}
+	j, _ := json.Marshal(map[string]any{
+		"type": "user", "n": json.Number("12345678901234567890"),
+		"message":         map[string]any{"content": []any{map[string]any{"type": "tool_result", "tool_use_id": "toolu_1", "content": big}}},
+		"tool_use_result": map[string]any{"filenames": names, "note": "<ok>"},
+	})
+	st.Out(string(j))
+	many := map[string]string{} // still too long with every value short
+	for i := range 5000 {
+		many[fmt.Sprint(i)] = "x"
+	}
+	j, _ = json.Marshal(many)
+	st.Out(string(j))
+	st.Out(`{"cut":"` + strings.Repeat("y", maxLine) + `"} and more`) // not one JSON object
+	st.End("ok", "")
+
+	lines := read(t, s, "CLR", "CLR-1", "20261128T080507Z", 1)
+	if len(lines) != 5 {
+		t.Fatalf("got %d lines: %v", len(lines), lines)
+	}
+	kept := lines[1]["line"].(string)
+	want := `{"message":{"content":[{"content":"[81920 bytes, too long to keep]","tool_use_id":"toolu_1","type":"tool_result"}]},` +
+		`"n":12345678901234567890,"tool_use_result":{"filenames":"[88891 bytes, too long to keep]","note":"<ok>"},"type":"user"}`
+	if kept != want {
+		t.Errorf("long JSON line = %s\nwant %s", kept, want)
+	}
+	if got := lines[2]["line"].(string); !strings.HasPrefix(got, "[") || !strings.HasSuffix(got, " bytes, too long to keep]") {
+		t.Errorf("object still too long = %.80s, want a marker", got)
+	}
+	if got, want := lines[3]["line"], fmt.Sprintf("[%d bytes, too long to keep]", maxLine+19); got != want {
+		t.Errorf("not JSON = %.80v, want %q", got, want)
+	}
+}
+
 func TestConcurrentOut(t *testing.T) {
 	s := &Store{Dir: t.TempDir()}
 	st := s.Begin("CLR", "CLR-1", start).Step("run", Start{})

@@ -466,6 +466,33 @@ func TestDebugGetStep(t *testing.T) {
 	}
 }
 
+// CLR-360: a tool result over the transcript's longest line is cut, but it
+// still ends its call, so the call does not count until the step's end.
+func TestDebugGetStepLongResult(t *testing.T) {
+	state := t.TempDir()
+	store := transcript.Store{Dir: t.TempDir()}
+	st := store.Begin("CLR", "CLR-1", day).Step("run", transcript.Start{Client: "claude"})
+	st.Out(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"mcp__x__list_folders","input":{}}]}}`)
+	big, _ := json.Marshal(strings.Repeat("folder ", 20_000)) // 140 KB, over 64 KiB
+	st.Out(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":` + string(big) + `}]}]}}`)
+	time.Sleep(200 * time.Millisecond) // the agent works on after the result
+	st.End("ok", "")
+	h := Handler(state, port, Handlers{Transcripts: store, Config: func() *config.Config { return &config.Config{} }})
+
+	var out debugStepOut
+	tool(t, h, debugToken(t, state), "get_step", `{"project":"CLR","issue":"CLR-1","run":"`+day.Format(transcript.RunID)+`","step":1}`, &out)
+	if len(out.Events) != 4 || out.Events[2].Kind != "tool_result" || out.Events[2].Text != "[140000 bytes, too long to keep]" {
+		t.Fatalf("events = %+v, want start, the call, its cut result and the end", out.Events)
+	}
+	call, end := out.Events[1], out.Events[3]
+	if call.Kind != "tool_call" || call.Seconds >= end.At-call.At {
+		t.Errorf("call = %+v, want it timed until its result, not until the end at %v", call, end.At)
+	}
+	if len(out.ByTool) != 1 || out.ByTool[0].Seconds != call.Seconds {
+		t.Errorf("by_tool = %+v, want the call's own time", out.ByTool)
+	}
+}
+
 func TestDebugGetLog(t *testing.T) {
 	tok, h := debugHandler(t)
 	var out struct {

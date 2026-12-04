@@ -36,9 +36,13 @@ const RunID = "20060102T150405Z"
 // reader can scan the files without setting one. A longer line has its
 // values over cutValue replaced by a marker that names their length; then
 // even five values the JSON escaping made six times longer stay under it.
+// A value that is a JSON object, such as a client's out line, first keeps
+// its shape: only its own long values are cut, and the IDs and types a
+// reader pairs a tool call with its result by stay (CLR-360).
 const (
 	maxLine  = bufio.MaxScanTokenSize
 	cutValue = 1 << 10
+	cutShape = 4 << 10 // the most an array or object inside a kept object takes
 )
 
 // Store is the transcripts folder, <state>/transcripts.
@@ -183,9 +187,9 @@ func (s *Step) write(last bool, typ string, kv ...any) {
 		return
 	}
 	t := time.Now()
-	b := line(t, typ, kv, false)
-	if len(b) > maxLine {
-		b = line(t, typ, kv, true)
+	b := line(t, typ, kv, 0)
+	for cut := 1; len(b) > maxLine && cut <= 2; cut++ {
+		b = line(t, typ, kv, cut)
 	}
 	if _, err := s.f.Write(b); err != nil {
 		s.fail(err)
@@ -207,16 +211,21 @@ func (s *Step) fail(err error) {
 	}
 }
 
-// line encodes one line from key, value pairs, every string value redacted
-// and, if cut, replaced by a marker when it is longer than cutValue.
-func line(t time.Time, typ string, kv []any, cut bool) []byte {
+// line encodes one line from key, value pairs, every string value redacted.
+// A string longer than cutValue is, if cut is 1, a JSON object with its long
+// values cut (keepShape) or else a marker, and if cut is 2 a marker.
+func line(t time.Time, typ string, kv []any, cut int) []byte {
 	b := fmt.Appendf(nil, `{"t":%q,"type":%q`, t.UTC().Format(time.RFC3339Nano), typ)
 	for i := 0; i < len(kv); i += 2 {
 		v := kv[i+1]
 		if s, ok := v.(string); ok {
 			s = redact.String(s)
-			if cut && len(s) > cutValue {
-				s = fmt.Sprintf("[%d bytes, too long to keep]", len(s))
+			if cut > 0 && len(s) > cutValue {
+				kept, ok := keepShape(s)
+				if cut > 1 || !ok {
+					kept = tooLong(len(s))
+				}
+				s = kept
 			}
 			v = s
 		}
@@ -227,6 +236,65 @@ func line(t time.Time, typ string, kv []any, cut bool) []byte {
 		b = fmt.Appendf(b, `,%q:%s`, kv[i], j)
 	}
 	return append(b, "}\n"...)
+}
+
+func tooLong(n int) string { return fmt.Sprintf("[%d bytes, too long to keep]", n) }
+
+// keepShape is s, when it is a JSON object, with every string in it over
+// cutValue, and every array or object in it still over cutShape once its own
+// values are cut, replaced by a marker; ok is false for anything else or
+// when the object itself is still over cutShape. Its keys come out sorted.
+func keepShape(s string) (kept string, ok bool) {
+	d := json.NewDecoder(strings.NewReader(s))
+	d.UseNumber() // a large ID keeps its digits
+	var v any
+	if d.Decode(&v) != nil || d.Decode(new(any)) != io.EOF {
+		return "", false
+	}
+	if _, ok := v.(map[string]any); !ok {
+		return "", false
+	}
+	j, ok := cutJSON(v).(map[string]any)
+	if !ok {
+		return "", false
+	}
+	// Decoding may join a secret its escapes kept apart: redact it again.
+	return redact.String(string(encode(j))), true
+}
+
+// cutJSON is v with its long values replaced by a marker, as keepShape says;
+// a marker of an array or object names its bytes once its values were cut.
+func cutJSON(v any) any {
+	switch x := v.(type) {
+	case string:
+		if len(x) > cutValue {
+			return tooLong(len(x))
+		}
+		return x
+	case []any:
+		for i := range x {
+			x[i] = cutJSON(x[i])
+		}
+	case map[string]any:
+		for k := range x {
+			x[k] = cutJSON(x[k])
+		}
+	default: // a number, a bool or null
+		return v
+	}
+	if j := encode(v); len(j) > cutShape {
+		return tooLong(len(j))
+	}
+	return v
+}
+
+// encode is v as JSON, with <, > and & as they are, as a client wrote them.
+func encode(v any) []byte {
+	var b bytes.Buffer
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	_ = e.Encode(v) // decoded JSON: cannot fail
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
 }
 
 // List returns the runs on disk, by project, issue and start.
