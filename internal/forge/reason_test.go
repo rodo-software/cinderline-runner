@@ -18,7 +18,7 @@ import (
 func TestRefusalPerForge(t *testing.T) {
 	ctx := context.Background()
 	gh, _ := recorded(t, "https://github.com/willem/cinderline.git", reply{200, `{"number":7,"node_id":"x"}`}, githubRepo,
-		reply{200, `{"errors":[{"message":"Pull request Protected branch rules not configured for this branch"}]}`})
+		reply{200, `{"errors":[{"message":"Pull request Pull request is in unstable status"}]}`})
 	gl, _ := recordedGitLab(t, "https://gitlab.com/group/sub/repo.git", reply{405, `{"message":"405 Method Not Allowed"}`})
 	fj, _, _ := recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git", reply{409, `{"message":"required approvals missing"}`})
 	bb, _ := recordedBitbucket(t)
@@ -27,7 +27,7 @@ func TestRefusalPerForge(t *testing.T) {
 		err   error
 		want  string // "": no reason
 	}{
-		{"GitHub", gh.RequestMerge(ctx, PullRequest{Number: 7}), "GitHub answered 200: Pull request Protected branch rules not configured for this branch"},
+		{"GitHub", gh.RequestMerge(ctx, PullRequest{Number: 7}), "GitHub answered 200: Pull request Pull request is in unstable status"},
 		{"GitLab", gl.RequestMerge(ctx, PullRequest{Number: 5}), "GitLab answered 405: 405 Method Not Allowed"},
 		{"Forgejo", fj.RequestMerge(ctx, PullRequest{Number: 7}), "Forgejo answered 409: required approvals missing"},
 		// The runner never asks Bitbucket; the agent cannot change that.

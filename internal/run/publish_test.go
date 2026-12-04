@@ -1,0 +1,175 @@
+package run
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/rodo-software/cinderline-runner/internal/forge"
+)
+
+// waits records each sleep of the package with the forge calls made
+// before it; the func it returns is the record, in order, as "sleep <d>"
+// between the method names, with the calls made since the last sleep.
+func waits(t *testing.T, f *fixture) func() []string {
+	t.Helper()
+	var log []string
+	seen := 0
+	flush := func() {
+		calls := f.fg.Calls()
+		for _, c := range calls[seen:] {
+			log = append(log, c.Method)
+		}
+		seen = len(calls)
+	}
+	old := sleep
+	sleep = func(ctx context.Context, d time.Duration) error {
+		flush()
+		log = append(log, "sleep "+d.String())
+		return ctx.Err()
+	}
+	t.Cleanup(func() { sleep = old })
+	return func() []string { flush(); return log }
+}
+
+// mergeCalls is the RequestMerge and MergeState calls of the fake forge, in order.
+func mergeCalls(fg *forge.Fake) []string {
+	var out []string
+	for _, c := range fg.Calls() {
+		if c.Method == "RequestMerge" || c.Method == "MergeState" {
+			out = append(out, c.Method)
+		}
+	}
+	return out
+}
+
+// sinceMerge is log from the first RequestMerge on, without the other calls.
+func sinceMerge(log []string) []string {
+	log = log[max(slices.Index(log, "RequestMerge"), 0):]
+	return slices.DeleteFunc(slices.Clone(log), func(s string) bool {
+		return s != "RequestMerge" && s != "MergeState" && !strings.HasPrefix(s, "sleep")
+	})
+}
+
+const noAutoMerge = "GitHub has no auto-merge enabled on it"
+
+// CLR-355: on a GitHub repository without branch protection the runner
+// waits unprotectedWait before its first look, then waits for the checks as
+// always and, once they passed on the pushed head, asks again, which merges
+// directly; the step reports merged.
+func TestAMergeWithoutProtectionWaitsThenMergesDirectly(t *testing.T) {
+	var log func() []string
+	last := publishOnce(t, `{"kind":"publish","merge":true}`, func(f *fixture) {
+		log = waits(t, f)
+		f.fg.Merges = []error{forge.ErrNoAutoMerge, nil}
+		f.fg.MergeStates = []forge.MergeStateReply{
+			{State: forge.MergePending, Head: "abc123", Running: true},
+			{State: forge.MergePending, Head: "abc123", Unscheduled: noAutoMerge},
+			{State: forge.MergeMerged, Head: "abc123"},
+		}
+	})
+	if deref(last.Merge) != "merged" || last.Reason != nil || last.Error != nil {
+		t.Errorf("last = %s; want merged without a reason or error", show(last))
+	}
+	want := []string{"RequestMerge", "sleep " + unprotectedWait.String(),
+		"MergeState", "sleep " + mergeEvery.String(),
+		"MergeState", "RequestMerge", "MergeState"}
+	if got := sinceMerge(log()); !slices.Equal(got, want) {
+		t.Errorf("waits and calls = %q, want %q", got, want)
+	}
+}
+
+// CLR-355: a check that starts inside the wait and fails is reported as
+// failed with its checks; nothing is merged.
+func TestAMergeWithoutProtectionReportsAFailedCheck(t *testing.T) {
+	var fg *forge.Fake
+	last := publishOnce(t, `{"kind":"publish","merge":true}`, func(f *fixture) {
+		fg = f.fg
+		f.fg.Merges = []error{forge.ErrNoAutoMerge}
+		f.fg.MergeStates = []forge.MergeStateReply{
+			{State: forge.MergePending, Head: "abc123", Running: true},
+			{State: forge.MergeFailed, Head: "abc123", Failed: []forge.Check{{Name: "test"}}},
+		}
+		f.fg.CheckLogs = []forge.CheckLogReply{{Log: "FAIL"}}
+	})
+	if deref(last.Merge) != "failed" || len(last.Checks) != 1 || last.Checks[0].Name != "test" || last.Reason != nil {
+		t.Errorf("last = %s; want failed with the check", show(last))
+	}
+	if got := mergeCalls(fg); !slices.Equal(got, []string{"RequestMerge", "MergeState", "MergeState"}) {
+		t.Errorf("merge calls = %q; want no second RequestMerge", got)
+	}
+}
+
+// CLR-355: a refused direct merge is reported once as a refusal, with no
+// further attempt.
+func TestAMergeWithoutProtectionReportsARefusalOnce(t *testing.T) {
+	var fg *forge.Fake
+	last := publishOnce(t, `{"kind":"publish","merge":true}`, func(f *fixture) {
+		fg = f.fg
+		f.fg.Merges = []error{forge.ErrNoAutoMerge, forge.RefusedError("GitHub", 409, "Head branch was modified. Review and try the merge again.")}
+		f.fg.MergeStates = fill(3, forge.MergeStateReply{State: forge.MergePending, Head: "abc123", Unscheduled: noAutoMerge})
+	})
+	if deref(last.Merge) != "failed" || last.ReasonCode != "merge_refused" || last.ErrorCode != "merge_request_failed" {
+		t.Errorf("last = %s; want failed with merge_refused", show(last))
+	}
+	if got := mergeCalls(fg); !slices.Equal(got, []string{"RequestMerge", "MergeState", "RequestMerge"}) {
+		t.Errorf("merge calls = %q; want one direct merge", got)
+	}
+}
+
+// CLR-355: while GitHub still answers that it cannot auto-merge (it has not
+// worked out yet that the pull request can merge), the runner asks again
+// at the next look; that is no refusal.
+func TestAMergeWithoutProtectionAsksAgainUntilItMerges(t *testing.T) {
+	last := publishOnce(t, `{"kind":"publish","merge":true}`, func(f *fixture) {
+		f.fg.Merges = []error{forge.ErrNoAutoMerge, forge.ErrNoAutoMerge, nil}
+		f.fg.MergeStates = []forge.MergeStateReply{
+			{State: forge.MergePending, Head: "abc123", Unscheduled: noAutoMerge},
+			{State: forge.MergePending, Head: "abc123", Unscheduled: noAutoMerge},
+			{State: forge.MergeMerged, Head: "abc123"},
+		}
+	})
+	if deref(last.Merge) != "merged" || last.Reason != nil {
+		t.Errorf("last = %s; want merged", show(last))
+	}
+}
+
+// CLR-355: on another head than the one pushed, a pull request without
+// auto-merge is not merged directly: its checks are not the pushed head's.
+func TestAMergeWithoutProtectionWaitsForThePushedHead(t *testing.T) {
+	var fg *forge.Fake
+	last := publishOnce(t, `{"kind":"publish","merge":true}`, func(f *fixture) {
+		fg = f.fg
+		f.fg.Merges = []error{forge.ErrNoAutoMerge}
+		f.fg.MergeStates = fill(int(mergeLimit/mergeEvery)+1, forge.MergeStateReply{State: forge.MergePending, Head: "old", Unscheduled: noAutoMerge})
+	})
+	if deref(last.Merge) != "pending" {
+		t.Errorf("last = %s; want pending", show(last))
+	}
+	if slices.Contains(mergeCalls(fg)[1:], "RequestMerge") {
+		t.Errorf("a second RequestMerge on another head")
+	}
+}
+
+// CLR-355: on a repository with protection nothing changes: auto-merge is
+// asked for once, with no extra wait, also when GitHub later drops it.
+func TestAMergeWithProtectionIsUnchanged(t *testing.T) {
+	var log func() []string
+	last := publishOnce(t, `{"kind":"publish","merge":true}`, func(f *fixture) {
+		log = waits(t, f)
+		f.fg.Merges = []error{nil}
+		f.fg.MergeStates = []forge.MergeStateReply{
+			{State: forge.MergePending, Head: "abc123", Unscheduled: noAutoMerge},
+			{State: forge.MergeMerged, Head: "abc123"},
+		}
+	})
+	if deref(last.Merge) != "merged" {
+		t.Errorf("last = %s; want merged", show(last))
+	}
+	want := []string{"RequestMerge", "MergeState", "sleep " + mergeEvery.String(), "MergeState"}
+	if got := sinceMerge(log()); !slices.Equal(got, want) {
+		t.Errorf("waits and calls = %q, want %q", got, want)
+	}
+}

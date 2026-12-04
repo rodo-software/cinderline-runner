@@ -32,6 +32,8 @@ type Forge interface {
 	// false when none is open, so a pull request a person closed is not
 	// opened again.
 	FindPullRequest(ctx context.Context, branch string) (pr PullRequest, found bool, err error)
+	// RequestMerge asks the forge to merge pr once its checks pass, or merges
+	// it now when it can. ErrNoAutoMerge: the forge merges nothing by itself.
 	RequestMerge(ctx context.Context, pr PullRequest) error
 	// MergeState is where the newest pull request of branch stands, in any
 	// state; State "" when the branch has none. By branch: the runner keeps
@@ -42,6 +44,12 @@ type Forge interface {
 	// no log of it the runner can read. The runner reads it through Log.
 	CheckLog(ctx context.Context, c Check) (string, error)
 }
+
+// ErrNoAutoMerge is RequestMerge's answer when the forge can never merge
+// the pull request by itself and it cannot merge yet: GitHub on a base
+// branch without protection. It is no refusal: the runner waits for the
+// checks and asks again (decision 2026-12-04-github-merge-without-protection).
+var ErrNoAutoMerge = errors.New("the forge cannot merge the pull request by itself: its base branch has no protection rules")
 
 // PullRequestInput is what a new pull request is opened with.
 type PullRequestInput struct {

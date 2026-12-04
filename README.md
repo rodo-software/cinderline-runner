@@ -82,7 +82,7 @@ Each project entry has an `id`, set at `add` as that same name, which names ever
 | Actions: read | the end of the log of a failed GitHub Actions job, sent to Cinderline with the failed check | the failed check is sent without its log |
 | Workflows: read and write (optional) | pushing commits that change `.github/workflows/` | GitHub refuses that push |
 
-A classic token needs `repo`, plus `workflow` if agents may change workflows. It reaches every repository you can, so prefer the fine-grained one. Auto-merge also needs "Allow auto-merge" turned on in the repository's settings.
+A classic token needs `repo`, plus `workflow` if agents may change workflows. It reaches every repository you can, so prefer the fine-grained one. Auto-merge also needs "Allow auto-merge" turned on in the repository's settings. GitHub auto-merges only into a base branch with protection; without it the runner waits 30 seconds after the push, then for the checks itself, and merges directly once none runs or failed. A Review branch the runner updated is then not merged by the runner.
 
 **GitLab (gitlab.com and self-managed):** a project access token, or a personal access token, with the scope `api`. No narrower scope works: `write_repository` covers git but not the API, so it cannot open merge requests. `api` covers both. The role matters too:
 
