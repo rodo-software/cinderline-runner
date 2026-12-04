@@ -109,10 +109,13 @@ func (g *GitHub) FindPullRequest(ctx context.Context, branch string) (PullReques
 	return PullRequest{}, false, nil
 }
 
-// RequestMerge enables auto-merge with squash over GraphQL, the only GitHub
-// way to merge once checks pass. It needs "Allow auto-merge" and a protected
-// base branch with required checks; deleting the branch is the repository's
-// own setting (0117). A 405 is not retried, unlike on Forgejo.
+// RequestMerge enables auto-merge with squash over GraphQL, so GitHub merges
+// once checks pass. It needs "Allow auto-merge" and a protected base branch
+// with required checks. GitHub refuses auto-merge with "clean status" on a
+// pull request that can merge right now; then it squash-merges directly,
+// pinned to the head it read, so a newer push is refused (409), not merged.
+// Deleting the branch is the repository's own setting (0117). A 405 is not
+// retried, unlike on Forgejo.
 func (g *GitHub) RequestMerge(ctx context.Context, pr PullRequest) error {
 	// The mutation takes the node ID, which PullRequest does not carry, so it is read first.
 	var p githubPull
@@ -139,7 +142,12 @@ func (g *GitHub) RequestMerge(ctx context.Context, pr PullRequest) error {
 		for i, e := range r.Errors {
 			msgs[i] = e.Message
 		}
-		return &apiError{"GitHub", http.MethodPost, g.graphql, http.StatusOK, strings.Join(msgs, "; ")}
+		msg := strings.Join(msgs, "; ")
+		if strings.Contains(msg, "clean status") {
+			return g.do(ctx, http.MethodPut, g.repo+"/pulls/"+strconv.Itoa(pr.Number)+"/merge",
+				map[string]string{"merge_method": "squash", "sha": p.Head.SHA}, nil)
+		}
+		return &apiError{"GitHub", http.MethodPost, g.graphql, http.StatusOK, msg}
 	}
 	return nil
 }

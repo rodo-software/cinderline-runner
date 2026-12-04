@@ -77,7 +77,7 @@ Each project entry has an `id`, set at `add` as that same name, which names ever
 |---|---|---|
 | Metadata: read (always granted) | finding the default branch when the project names no base branch | no run starts |
 | Contents: read and write | clone, fetch, push | no run starts, or its branch is not pushed |
-| Pull requests: read and write | opening and finding the pull request, auto-merge (squash, GraphQL `enablePullRequestAutoMerge`) for trusted teams *(not checked: the docs name no permission for the mutation)* | the branch is pushed but no pull request is opened or merged |
+| Pull requests: read and write | opening and finding the pull request, auto-merge (squash, GraphQL `enablePullRequestAutoMerge`) for trusted teams, or a direct squash merge (`PUT …/pulls/{number}/merge`) when GitHub refuses auto-merge because the pull request can merge now *(not checked: the docs name no permission for the mutation; the direct merge may need Contents: write, which the push already needs)* | the branch is pushed but no pull request is opened or merged |
 | Checks: read | merge status: failed check runs on the pull request's head, and their names, summaries and links for Cinderline *(not checked: GitHub's docs disagree on whether fine-grained tokens can call this endpoint on github.com)* | the issue's merge status is not updated, and failed CI is not sent back to the agent |
 | Actions: read | the end of the log of a failed GitHub Actions job, sent to Cinderline with the failed check | the failed check is sent without its log |
 | Workflows: read and write (optional) | pushing commits that change `.github/workflows/` | GitHub refuses that push |

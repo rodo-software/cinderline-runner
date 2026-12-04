@@ -242,6 +242,43 @@ func TestGitHubRequestMerge(t *testing.T) {
 	}
 }
 
+// RequestMerge merges directly, squashed and pinned to the head it read,
+// when GitHub refuses auto-merge because the pull request can merge now.
+func TestGitHubRequestMergeCleanStatus(t *testing.T) {
+	g, reqs := recorded(t, "https://github.com/willem/cinderline.git",
+		reply{200, `{"number":7,"node_id":"PR_1","head":{"sha":"abc123"}}`},
+		reply{200, `{"errors":[{"message":"Pull request Pull request is in clean status"}]}`},
+		reply{200, `{"merged":true}`})
+
+	if err := g.RequestMerge(context.Background(), PullRequest{Number: 7}); err != nil {
+		t.Fatal(err)
+	}
+	wantURLs(t, *reqs,
+		"GET https://api.github.com/repos/willem/cinderline/pulls/7",
+		"POST https://api.github.com/graphql",
+		"PUT https://api.github.com/repos/willem/cinderline/pulls/7/merge")
+	if want := map[string]any{"merge_method": "squash", "sha": "abc123"}; !reflect.DeepEqual((*reqs)[2].body, want) {
+		t.Errorf("merge body = %v, want %v", (*reqs)[2].body, want)
+	}
+}
+
+// A refusal of the direct merge stays a refusal.
+func TestGitHubRequestMergeCleanStatusRefused(t *testing.T) {
+	for _, answer := range []reply{
+		{405, `{"message":"Pull Request is not mergeable"}`},
+		{409, `{"message":"Head branch was modified. Review and try the merge again."}`},
+	} {
+		g, _ := recorded(t, "https://github.com/willem/cinderline.git",
+			reply{200, `{"number":7,"node_id":"PR_1","head":{"sha":"abc123"}}`},
+			reply{200, `{"errors":[{"message":"Pull request Pull request is in clean status"}]}`},
+			answer)
+		err := g.RequestMerge(context.Background(), PullRequest{Number: 7})
+		if want := strconv.Itoa(answer.status) + ": "; err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("RequestMerge = %v, want the %d", err, answer.status)
+		}
+	}
+}
+
 // GitHub Enterprise opens the pull request under /api/v3 and
 // auto-merges over /api/graphql.
 func TestGitHubEnterprise(t *testing.T) {
