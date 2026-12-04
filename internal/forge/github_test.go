@@ -95,6 +95,10 @@ func wantURLs(t *testing.T, reqs []request, want ...string) {
 	}
 }
 
+// githubRepo is GitHub's answer for the repository with the merge settings a
+// token without contents:write sees: none, so RequestMerge squashes.
+var githubRepo = reply{200, `{"default_branch":"main"}`}
+
 var input = PullRequestInput{Branch: "cinderline/EMB-3", Base: "main", Title: "T", Body: "B"}
 
 // parseRepository treats github.com as GitHub, in every https URL
@@ -221,6 +225,7 @@ func TestGitHubFindPullRequest(t *testing.T) {
 func TestGitHubRequestMerge(t *testing.T) {
 	g, reqs := recorded(t, "https://github.com/willem/cinderline.git",
 		reply{200, `{"number":7,"node_id":"PR_1"}`},
+		reply{200, `{"default_branch":"main","allow_squash_merge":true,"allow_merge_commit":true,"allow_rebase_merge":true}`},
 		reply{200, `{"data":{"enablePullRequestAutoMerge":{"clientMutationId":null}}}`})
 
 	if err := g.RequestMerge(context.Background(), PullRequest{Number: 7}); err != nil {
@@ -228,16 +233,17 @@ func TestGitHubRequestMerge(t *testing.T) {
 	}
 	wantURLs(t, *reqs,
 		"GET https://api.github.com/repos/willem/cinderline/pulls/7",
+		"GET https://api.github.com/repos/willem/cinderline",
 		"POST https://api.github.com/graphql")
-	r := (*reqs)[1]
+	r := (*reqs)[2]
 	if r.header.Get("Authorization") != "Bearer "+testToken {
 		t.Errorf("Authorization = %q", r.header.Get("Authorization"))
 	}
 	q, _ := r.body["query"].(string)
-	if !strings.Contains(q, "enablePullRequestAutoMerge") || !strings.Contains(q, "mergeMethod: SQUASH") {
+	if !strings.Contains(q, "enablePullRequestAutoMerge") || !strings.Contains(q, "mergeMethod: $method") {
 		t.Errorf("query = %q", q)
 	}
-	if want := map[string]any{"id": "PR_1"}; !reflect.DeepEqual(r.body["variables"], want) {
+	if want := map[string]any{"id": "PR_1", "method": "SQUASH"}; !reflect.DeepEqual(r.body["variables"], want) {
 		t.Errorf("variables = %v, want %v", r.body["variables"], want)
 	}
 }
@@ -247,6 +253,7 @@ func TestGitHubRequestMerge(t *testing.T) {
 func TestGitHubRequestMergeCleanStatus(t *testing.T) {
 	g, reqs := recorded(t, "https://github.com/willem/cinderline.git",
 		reply{200, `{"number":7,"node_id":"PR_1","head":{"sha":"abc123"}}`},
+		githubRepo,
 		reply{200, `{"errors":[{"message":"Pull request Pull request is in clean status"}]}`},
 		reply{200, `{"merged":true}`})
 
@@ -255,10 +262,45 @@ func TestGitHubRequestMergeCleanStatus(t *testing.T) {
 	}
 	wantURLs(t, *reqs,
 		"GET https://api.github.com/repos/willem/cinderline/pulls/7",
+		"GET https://api.github.com/repos/willem/cinderline",
 		"POST https://api.github.com/graphql",
 		"PUT https://api.github.com/repos/willem/cinderline/pulls/7/merge")
-	if want := map[string]any{"merge_method": "squash", "sha": "abc123"}; !reflect.DeepEqual((*reqs)[2].body, want) {
-		t.Errorf("merge body = %v, want %v", (*reqs)[2].body, want)
+	if want := map[string]any{"merge_method": "squash", "sha": "abc123"}; !reflect.DeepEqual((*reqs)[3].body, want) {
+		t.Errorf("merge body = %v, want %v", (*reqs)[3].body, want)
+	}
+}
+
+// RequestMerge uses the first merge method the repository allows, squash,
+// merge commit, rebase, for the auto-merge and the direct merge, and squash
+// when GitHub leaves the fields out (decision 2026-12-04-github-merge-method).
+func TestGitHubRequestMergeMethod(t *testing.T) {
+	for _, tt := range []struct {
+		name, repo, graphql, rest string
+	}{
+		{"squash allowed", `{"allow_squash_merge":true,"allow_merge_commit":true,"allow_rebase_merge":true}`, "SQUASH", "squash"},
+		{"squash off", `{"allow_squash_merge":false,"allow_merge_commit":true,"allow_rebase_merge":true}`, "MERGE", "merge"},
+		{"only rebase", `{"allow_squash_merge":false,"allow_merge_commit":false,"allow_rebase_merge":true}`, "REBASE", "rebase"},
+		{"fields absent", `{"default_branch":"main"}`, "SQUASH", "squash"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			g, reqs := recorded(t, "https://github.com/willem/cinderline.git",
+				reply{200, `{"number":7,"node_id":"PR_1","head":{"sha":"abc123"}}`},
+				reply{200, tt.repo},
+				reply{200, `{"errors":[{"message":"Pull request Pull request is in clean status"}]}`},
+				reply{200, `{"merged":true}`})
+			if err := g.RequestMerge(context.Background(), PullRequest{Number: 7}); err != nil {
+				t.Fatal(err)
+			}
+			if len(*reqs) != 4 {
+				t.Fatalf("requests = %q", urls(*reqs))
+			}
+			if want := map[string]any{"id": "PR_1", "method": tt.graphql}; !reflect.DeepEqual((*reqs)[2].body["variables"], want) {
+				t.Errorf("variables = %v, want %v", (*reqs)[2].body["variables"], want)
+			}
+			if want := map[string]any{"merge_method": tt.rest, "sha": "abc123"}; !reflect.DeepEqual((*reqs)[3].body, want) {
+				t.Errorf("merge body = %v, want %v", (*reqs)[3].body, want)
+			}
+		})
 	}
 }
 
@@ -270,6 +312,7 @@ func TestGitHubRequestMergeCleanStatusRefused(t *testing.T) {
 	} {
 		g, _ := recorded(t, "https://github.com/willem/cinderline.git",
 			reply{200, `{"number":7,"node_id":"PR_1","head":{"sha":"abc123"}}`},
+			githubRepo,
 			reply{200, `{"errors":[{"message":"Pull request Pull request is in clean status"}]}`},
 			answer)
 		err := g.RequestMerge(context.Background(), PullRequest{Number: 7})
@@ -285,6 +328,7 @@ func TestGitHubEnterprise(t *testing.T) {
 	g, reqs := recorded(t, "https://ghe.example.com/team/app.git",
 		reply{201, `{"number":7,"html_url":"u","node_id":"PR_1"}`},
 		reply{200, `{"number":7,"node_id":"PR_1"}`},
+		githubRepo,
 		reply{200, `{"data":{"enablePullRequestAutoMerge":null}}`})
 	ctx := context.Background()
 	in := input
@@ -300,12 +344,13 @@ func TestGitHubEnterprise(t *testing.T) {
 	wantURLs(t, *reqs,
 		"POST https://ghe.example.com/api/v3/repos/team/app/pulls",
 		"GET https://ghe.example.com/api/v3/repos/team/app/pulls/7",
+		"GET https://ghe.example.com/api/v3/repos/team/app",
 		"POST https://ghe.example.com/api/graphql")
 	if (*reqs)[0].body["base"] != "develop" {
 		t.Errorf("base = %v", (*reqs)[0].body["base"])
 	}
-	if (*reqs)[2].header.Get("Authorization") != "Bearer "+testToken {
-		t.Errorf("Authorization = %q", (*reqs)[2].header.Get("Authorization"))
+	if (*reqs)[3].header.Get("Authorization") != "Bearer "+testToken {
+		t.Errorf("Authorization = %q", (*reqs)[3].header.Get("Authorization"))
 	}
 }
 
@@ -320,13 +365,13 @@ func TestGitHubRequestMergeRefused(t *testing.T) {
 		{reply{200, `{"errors":[{"message":"Auto merge is not allowed for this repository"}]}`}, "200: Auto merge is not allowed"},
 		{reply{405, `{"message":"Please try again later"}`}, "405: Please try again later"},
 	} {
-		g, reqs := recorded(t, "https://github.com/willem/cinderline.git", pr, tt.answer)
+		g, reqs := recorded(t, "https://github.com/willem/cinderline.git", pr, githubRepo, tt.answer)
 		err := g.RequestMerge(context.Background(), PullRequest{Number: 7})
 		if err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("RequestMerge = %v, want %q", err, tt.want)
 		}
-		if len(*reqs) != 2 {
-			t.Errorf("%d requests, want 2: no retry", len(*reqs))
+		if len(*reqs) != 3 {
+			t.Errorf("%d requests, want 3: no retry", len(*reqs))
 		}
 	}
 

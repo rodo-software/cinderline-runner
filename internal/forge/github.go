@@ -109,11 +109,11 @@ func (g *GitHub) FindPullRequest(ctx context.Context, branch string) (PullReques
 	return PullRequest{}, false, nil
 }
 
-// RequestMerge enables auto-merge with squash over GraphQL, so GitHub merges
-// once checks pass. It needs "Allow auto-merge" and a protected base branch
-// with required checks. GitHub refuses auto-merge with "clean status" on a
-// pull request that can merge right now; then it squash-merges directly,
-// pinned to the head it read, so a newer push is refused (409), not merged.
+// RequestMerge enables auto-merge over GraphQL, so GitHub merges once checks
+// pass, with the method mergeMethod picks. It needs "Allow auto-merge" and a
+// protected base branch with required checks. GitHub refuses auto-merge with
+// "clean status" on a pull request that can merge right now; then it merges
+// directly, pinned to the head it read, so a newer push is refused (409), not merged.
 // Deleting the branch is the repository's own setting (0117). A 405 is not
 // retried, unlike on Forgejo.
 func (g *GitHub) RequestMerge(ctx context.Context, pr PullRequest) error {
@@ -125,14 +125,18 @@ func (g *GitHub) RequestMerge(ctx context.Context, pr PullRequest) error {
 	if p.NodeID == "" {
 		return fmt.Errorf("GitHub named no node ID for pull request %d", pr.Number)
 	}
+	method, err := g.mergeMethod(ctx)
+	if err != nil {
+		return err
+	}
 	var r struct {
 		Errors []struct {
 			Message string `json:"message"`
 		} `json:"errors"`
 	}
-	err := g.do(ctx, http.MethodPost, g.graphql, map[string]any{
-		"query":     "mutation($id: ID!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: SQUASH }) { clientMutationId } }",
-		"variables": map[string]string{"id": p.NodeID},
+	err = g.do(ctx, http.MethodPost, g.graphql, map[string]any{
+		"query":     "mutation($id: ID!, $method: PullRequestMergeMethod!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: $method }) { clientMutationId } }",
+		"variables": map[string]string{"id": p.NodeID, "method": strings.ToUpper(method)},
 	}, &r)
 	if err != nil {
 		return err
@@ -145,11 +149,35 @@ func (g *GitHub) RequestMerge(ctx context.Context, pr PullRequest) error {
 		msg := strings.Join(msgs, "; ")
 		if strings.Contains(msg, "clean status") {
 			return g.do(ctx, http.MethodPut, g.repo+"/pulls/"+strconv.Itoa(pr.Number)+"/merge",
-				map[string]string{"merge_method": "squash", "sha": p.Head.SHA}, nil)
+				map[string]string{"merge_method": method, "sha": p.Head.SHA}, nil)
 		}
 		return &apiError{"GitHub", http.MethodPost, g.graphql, http.StatusOK, msg}
 	}
 	return nil
+}
+
+// mergeMethod is the first merge method the repository allows, in the
+// order squash, merge commit, rebase, as the REST merge names it (decision
+// 2026-12-04-github-merge-method). GitHub leaves the allow_* fields out for
+// a token without contents:write; then, as when it allows none, squash.
+func (g *GitHub) mergeMethod(ctx context.Context) (string, error) {
+	var r struct {
+		Squash *bool `json:"allow_squash_merge"`
+		Merge  *bool `json:"allow_merge_commit"`
+		Rebase *bool `json:"allow_rebase_merge"`
+	}
+	if err := g.do(ctx, http.MethodGet, g.repo, nil, &r); err != nil {
+		return "", err
+	}
+	switch {
+	case r.Squash == nil || *r.Squash:
+		return "squash", nil
+	case r.Merge != nil && *r.Merge:
+		return "merge", nil
+	case r.Rebase != nil && *r.Rebase:
+		return "rebase", nil
+	}
+	return "squash", nil
 }
 
 func (g *GitHub) MergeState(ctx context.Context, branch string) (PullState, error) {

@@ -17,7 +17,7 @@ import (
 // 5xx, gives none, so the agent is not sent back for it.
 func TestRefusalPerForge(t *testing.T) {
 	ctx := context.Background()
-	gh, _ := recorded(t, "https://github.com/willem/cinderline.git", reply{200, `{"number":7,"node_id":"x"}`},
+	gh, _ := recorded(t, "https://github.com/willem/cinderline.git", reply{200, `{"number":7,"node_id":"x"}`}, githubRepo,
 		reply{200, `{"errors":[{"message":"Pull request Protected branch rules not configured for this branch"}]}`})
 	gl, _ := recordedGitLab(t, "https://gitlab.com/group/sub/repo.git", reply{405, `{"message":"405 Method Not Allowed"}`})
 	fj, _, _ := recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git", reply{409, `{"message":"required approvals missing"}`})
