@@ -3,6 +3,7 @@ package forge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -320,6 +321,27 @@ func TestGitHubRequestMergeCleanStatusRefused(t *testing.T) {
 			t.Errorf("RequestMerge = %v, want the %d", err, answer.status)
 		}
 	}
+}
+
+// CLR-355: on a base branch without protection GitHub cannot auto-merge;
+// RequestMerge says so with ErrNoAutoMerge, which is no refusal, and merges
+// nothing, as a check may still be to come.
+func TestGitHubRequestMergeWithoutProtection(t *testing.T) {
+	g, reqs := recorded(t, "https://github.com/willem/cinderline.git",
+		reply{200, `{"number":7,"node_id":"PR_1","head":{"sha":"abc123"}}`}, githubRepo,
+		reply{200, `{"errors":[{"message":"Pull request Protected branch rules not configured for this branch"}]}`})
+
+	err := g.RequestMerge(context.Background(), PullRequest{Number: 7})
+	if !errors.Is(err, ErrNoAutoMerge) {
+		t.Fatalf("RequestMerge = %v, want ErrNoAutoMerge", err)
+	}
+	if r, _ := Refusal(err); r != "" {
+		t.Errorf("Refusal = %q, want none", r)
+	}
+	wantURLs(t, *reqs,
+		"GET https://api.github.com/repos/willem/cinderline/pulls/7",
+		"GET https://api.github.com/repos/willem/cinderline",
+		"POST https://api.github.com/graphql")
 }
 
 // GitHub Enterprise opens the pull request under /api/v3 and

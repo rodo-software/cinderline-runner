@@ -133,6 +133,9 @@ func TestUpkeepReportsARefusedMerge(t *testing.T) {
 	}{
 		{forge.RefusedError("GitHub", 200, "Pull request is not mergeable"), "The forge refused to merge the pull request: GitHub answered 200: Pull request is not mergeable"},
 		{errors.New("timeout"), ""},
+		// CLR-355: the review pass does not wait for checks, so on a GitHub
+		// base branch without protection it merges nothing and reports no refusal.
+		{forge.ErrNoAutoMerge, ""},
 		{nil, ""},
 	} {
 		f := newFixture(t)

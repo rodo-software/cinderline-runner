@@ -24,6 +24,10 @@ const (
 const (
 	mergeEvery = 15 * time.Second
 	mergeLimit = 15 * time.Minute
+	// unprotectedWait is the wait after the push before the first look when
+	// the forge merges nothing by itself, so CI has started (decision
+	// 2026-12-04-github-merge-without-protection; the planner's number).
+	unprotectedWait = 30 * time.Second
 )
 
 // publishStep commits, merges the base in, pushes, opens or finds the pull
@@ -116,15 +120,17 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 		last.Reason, last.ReasonCode, last.ReasonValues = conflictReason(j.base, conflicts)
 		return last, nil
 	}
-	if err := j.fg.RequestMerge(ctx, pr); err != nil {
-		last.Merge, last.Error = ptr("failed"), ptr("asking the forge to merge "+pr.URL+" failed: "+err.Error())
-		last.ErrorCode, last.ErrorValues = "merge_request_failed", text.Values{"error": err.Error()}
-		last.Reason, last.ReasonCode, last.ReasonValues = refusedMerge(err)
+	var direct *forge.PullRequest // the pull request the runner merges itself once its checks passed
+	if err := j.fg.RequestMerge(ctx, pr); errors.Is(err, forge.ErrNoAutoMerge) {
+		log.Info("the forge cannot merge by itself, the runner merges once the checks passed", "pull_request", pr.URL)
+		direct = &pr
+	} else if err != nil {
+		mergeRefused(last, pr.URL, err)
 		return last, nil
 	}
 	log.Info("waiting for the merge", "pull_request", pr.URL)
 	merged := lap(&j.clock.mergeWait)
-	state, err := p.awaitMerge(sctx, j.fg, j.branch, deref(last.Commit))
+	state, refused, err := p.awaitMerge(sctx, j.fg, j.branch, deref(last.Commit), direct)
 	merged()
 	if stopped(sctx) {
 		log.Info("stopped during the publish, merge not waited for", "pull_request", pr.URL)
@@ -133,6 +139,10 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 	}
 	if err != nil {
 		return nil, err
+	}
+	if refused != nil {
+		mergeRefused(last, pr.URL, refused)
+		return last, nil
 	}
 	last.Merge = ptr(string(state.State))
 	switch {
@@ -172,30 +182,51 @@ func (p *Project) attempt(ctx context.Context, j *job, title string) (conflicts 
 // report holds every failure; a failure on another head is an earlier
 // push's (CLR-201). At mergeLimit it is failed when CI failed on head, else
 // pending. A failed poll is logged and tried again.
-func (p *Project) awaitMerge(ctx context.Context, fg forge.Forge, branch, head string) (forge.PullState, error) {
+//
+// With direct, the forge merges nothing by itself: awaitMerge first waits
+// unprotectedWait, so CI has started, and asks the forge to merge direct
+// once head is pending with no check running or failed and nothing
+// scheduled. refused is the forge's refusal of that merge, not tried again.
+func (p *Project) awaitMerge(ctx context.Context, fg forge.Forge, branch, head string, direct *forge.PullRequest) (state forge.PullState, refused, err error) {
+	if direct != nil {
+		if err := sleep(ctx, unprotectedWait); err != nil {
+			return forge.PullState{}, nil, err
+		}
+	}
 	for waited := time.Duration(0); ; waited += mergeEvery {
 		state, err := fg.MergeState(ctx, branch)
 		failed := err == nil && state.State == forge.MergeFailed && sameCommit(state.Head, head)
 		switch {
 		case ctx.Err() != nil:
-			return forge.PullState{}, ctx.Err()
+			return forge.PullState{}, nil, ctx.Err()
 		case err != nil:
 			p.Log.Warn("merge not checked, trying again", "project", p.Config.Key, "branch", branch, "err", err)
 		case state.State == forge.MergeMerged || state.State == forge.MergeClosed:
-			return state, nil
+			return state, nil, nil
 		case failed && !state.Running:
-			return state, nil
+			return state, nil, nil
+		case direct != nil && state.Unscheduled != "" && sameCommit(state.Head, head):
+			err := fg.RequestMerge(ctx, *direct)
+			switch {
+			case err == nil:
+				direct = nil
+				continue // merged: look again now
+			case ctx.Err() != nil:
+				return forge.PullState{}, nil, ctx.Err()
+			case !errors.Is(err, forge.ErrNoAutoMerge): // else the forge has not seen yet that it can merge
+				return state, err, nil
+			}
 		}
 		if waited >= mergeLimit {
 			if failed {
-				return state, nil
+				return state, nil, nil
 			}
 			// The forge's words on the merge it has dropped, when it has
 			// any (CLR-245).
-			return forge.PullState{State: forge.MergePending, Unscheduled: state.Unscheduled, UnscheduledCode: state.UnscheduledCode}, nil
+			return forge.PullState{State: forge.MergePending, Unscheduled: state.Unscheduled, UnscheduledCode: state.UnscheduledCode}, nil, nil
 		}
 		if err := sleep(ctx, mergeEvery); err != nil {
-			return forge.PullState{}, err
+			return forge.PullState{}, nil, err
 		}
 	}
 }
@@ -221,6 +252,14 @@ func failedChecks(ctx context.Context, fg forge.Forge, log *slog.Logger, failed 
 			DescriptionCode: c.DescriptionCode.Code, DescriptionValues: c.DescriptionCode.Values, LogCode: code.Code, LogValues: code.Values})
 	}
 	return out
+}
+
+// mergeRefused reports on last that asking the forge to merge the pull
+// request at url failed with err.
+func mergeRefused(last *cinderline.LastStep, url string, err error) {
+	last.Merge, last.Error = ptr("failed"), ptr("asking the forge to merge "+url+" failed: "+err.Error())
+	last.ErrorCode, last.ErrorValues = "merge_request_failed", text.Values{"error": err.Error()}
+	last.Reason, last.ReasonCode, last.ReasonValues = refusedMerge(err)
 }
 
 // refusedMerge is the reason of a merge the forge refused, in its own
