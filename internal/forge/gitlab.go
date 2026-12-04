@@ -109,7 +109,7 @@ func (g *GitLab) FindPullRequest(ctx context.Context, branch string) (PullReques
 // RequestMerge asks GitLab to squash-merge the merge request and delete its
 // branch once the pipeline succeeds. A refusal, such as a 405 when it
 // cannot be merged, is not retried.
-func (g *GitLab) RequestMerge(ctx context.Context, pr PullRequest) error {
+func (g *GitLab) RequestMerge(ctx context.Context, pr PullRequest, _ bool) error {
 	var r json.RawMessage
 	return g.do(ctx, http.MethodPut, g.project+"/merge_requests/"+strconv.Itoa(pr.Number)+"/merge", map[string]bool{
 		// auto_merge replaced merge_when_pipeline_succeeds in GitLab 17.11; both are sent so an older GitLab does not merge at once.

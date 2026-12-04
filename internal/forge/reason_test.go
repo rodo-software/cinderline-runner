@@ -27,11 +27,11 @@ func TestRefusalPerForge(t *testing.T) {
 		err   error
 		want  string // "": no reason
 	}{
-		{"GitHub", gh.RequestMerge(ctx, PullRequest{Number: 7}), "GitHub answered 200: Pull request Pull request is in unstable status"},
-		{"GitLab", gl.RequestMerge(ctx, PullRequest{Number: 5}), "GitLab answered 405: 405 Method Not Allowed"},
-		{"Forgejo", fj.RequestMerge(ctx, PullRequest{Number: 7}), "Forgejo answered 409: required approvals missing"},
+		{"GitHub", gh.RequestMerge(ctx, PullRequest{Number: 7}, false), "GitHub answered 200: Pull request Pull request is in unstable status"},
+		{"GitLab", gl.RequestMerge(ctx, PullRequest{Number: 5}, false), "GitLab answered 405: 405 Method Not Allowed"},
+		{"Forgejo", fj.RequestMerge(ctx, PullRequest{Number: 7}, false), "Forgejo answered 409: required approvals missing"},
 		// The runner never asks Bitbucket; the agent cannot change that.
-		{"Bitbucket", bb.RequestMerge(ctx, PullRequest{Number: 7}), ""},
+		{"Bitbucket", bb.RequestMerge(ctx, PullRequest{Number: 7}, false), ""},
 		{"server error", RefusedError("GitLab", http.StatusBadGateway, "bad gateway"), ""},
 		{"no answer", errors.New("dial tcp: connection refused"), ""},
 		{"cancelled", context.Canceled, ""},

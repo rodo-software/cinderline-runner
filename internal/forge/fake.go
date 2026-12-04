@@ -124,10 +124,10 @@ func (f *Fake) FindPullRequest(_ context.Context, branch string) (PullRequest, b
 	return r.PullRequest, r.Found, r.Err
 }
 
-func (f *Fake) RequestMerge(_ context.Context, pr PullRequest) error {
+func (f *Fake) RequestMerge(_ context.Context, pr PullRequest, now bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.record("RequestMerge", pr)
+	f.record("RequestMerge", pr, now)
 	if len(f.Merges) == 0 {
 		return fmt.Errorf("%w for RequestMerge", ErrNotScripted)
 	}

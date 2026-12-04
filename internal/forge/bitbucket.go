@@ -117,7 +117,7 @@ func (b *Bitbucket) FindPullRequest(ctx context.Context, branch string) (PullReq
 // RequestMerge always fails without calling the API: Bitbucket Cloud's API
 // has no merge-when-builds-pass and its /merge merges at once, before CI
 // (decisions 2026-11-04-bitbucket-cloud, 0110), so a person merges.
-func (b *Bitbucket) RequestMerge(context.Context, PullRequest) error {
+func (b *Bitbucket) RequestMerge(context.Context, PullRequest, bool) error {
 	return errors.New("Bitbucket cannot merge a pull request when its checks pass; merge it yourself")
 }
 

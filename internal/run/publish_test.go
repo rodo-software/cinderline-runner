@@ -45,6 +45,17 @@ func mergeCalls(fg *forge.Fake) []string {
 	return out
 }
 
+// mergeNows is the now argument of each RequestMerge of the fake forge, in order.
+func mergeNows(fg *forge.Fake) []bool {
+	var out []bool
+	for _, c := range fg.Calls() {
+		if c.Method == "RequestMerge" {
+			out = append(out, c.Args[1].(bool))
+		}
+	}
+	return out
+}
+
 // sinceMerge is log from the first RequestMerge on, without the other calls.
 func sinceMerge(log []string) []string {
 	log = log[max(slices.Index(log, "RequestMerge"), 0):]
@@ -58,11 +69,14 @@ const noAutoMerge = "GitHub has no auto-merge enabled on it"
 // CLR-355: on a GitHub repository without branch protection the runner
 // waits unprotectedWait before its first look, then waits for the checks as
 // always and, once they passed on the pushed head, asks again, which merges
-// directly; the step reports merged.
+// directly; the step reports merged. CLR-356: GitHub answers the first
+// ask, which is not now, with ErrNoAutoMerge on "clean status" too, so
+// this is also that path; only the runner's own ask is now.
 func TestAMergeWithoutProtectionWaitsThenMergesDirectly(t *testing.T) {
 	var log func() []string
+	var fg *forge.Fake
 	last := publishOnce(t, `{"kind":"publish","merge":true}`, func(f *fixture) {
-		log = waits(t, f)
+		log, fg = waits(t, f), f.fg
 		f.fg.Merges = []error{forge.ErrNoAutoMerge, nil}
 		f.fg.MergeStates = []forge.MergeStateReply{
 			{State: forge.MergePending, Head: "abc123", Running: true},
@@ -78,6 +92,9 @@ func TestAMergeWithoutProtectionWaitsThenMergesDirectly(t *testing.T) {
 		"MergeState", "RequestMerge", "MergeState"}
 	if got := sinceMerge(log()); !slices.Equal(got, want) {
 		t.Errorf("waits and calls = %q, want %q", got, want)
+	}
+	if got := mergeNows(fg); !slices.Equal(got, []bool{false, true}) {
+		t.Errorf("RequestMerge now = %v, want the first ask not now, the merge now", got)
 	}
 }
 
@@ -116,6 +133,9 @@ func TestAMergeWithoutProtectionReportsARefusalOnce(t *testing.T) {
 	}
 	if got := mergeCalls(fg); !slices.Equal(got, []string{"RequestMerge", "MergeState", "RequestMerge"}) {
 		t.Errorf("merge calls = %q; want one direct merge", got)
+	}
+	if got := mergeNows(fg); !slices.Equal(got, []bool{false, true}) {
+		t.Errorf("RequestMerge now = %v, want false, true", got)
 	}
 }
 
@@ -157,8 +177,9 @@ func TestAMergeWithoutProtectionWaitsForThePushedHead(t *testing.T) {
 // asked for once, with no extra wait, also when GitHub later drops it.
 func TestAMergeWithProtectionIsUnchanged(t *testing.T) {
 	var log func() []string
+	var fg *forge.Fake
 	last := publishOnce(t, `{"kind":"publish","merge":true}`, func(f *fixture) {
-		log = waits(t, f)
+		log, fg = waits(t, f), f.fg
 		f.fg.Merges = []error{nil}
 		f.fg.MergeStates = []forge.MergeStateReply{
 			{State: forge.MergePending, Head: "abc123", Unscheduled: noAutoMerge},
@@ -171,5 +192,8 @@ func TestAMergeWithProtectionIsUnchanged(t *testing.T) {
 	want := []string{"RequestMerge", "MergeState", "sleep " + mergeEvery.String(), "MergeState"}
 	if got := sinceMerge(log()); !slices.Equal(got, want) {
 		t.Errorf("waits and calls = %q, want %q", got, want)
+	}
+	if got := mergeNows(fg); !slices.Equal(got, []bool{false}) {
+		t.Errorf("RequestMerge now = %v, want one ask, not now", got)
 	}
 }

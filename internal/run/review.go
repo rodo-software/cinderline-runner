@@ -162,7 +162,8 @@ func (p *Project) keepCurrent(ctx context.Context, fg forge.Forge, base string, 
 			if pr, found, err := fg.FindPullRequest(ctx, branch); err != nil {
 				log.Warn("merge not asked for", "err", err)
 			} else if found {
-				if err := fg.RequestMerge(ctx, pr); err != nil {
+				// Not now: right after the push CI may not have started (decision 2026-12-04-github-merge-right-after-push).
+				if err := fg.RequestMerge(ctx, pr, false); err != nil {
 					log.Warn("merge not asked for", "pull_request", pr.URL, "err", err)
 					fact.Reason, fact.ReasonCode, fact.ReasonValues = refusedMerge(err)
 				}

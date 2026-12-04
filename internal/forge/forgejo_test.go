@@ -161,7 +161,7 @@ func TestForgejoFindPullRequest(t *testing.T) {
 func TestForgejoRequestMerge(t *testing.T) {
 	f, reqs, _ := recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git", reply{200, ``})
 
-	if err := f.RequestMerge(context.Background(), PullRequest{Number: 7}); err != nil {
+	if err := f.RequestMerge(context.Background(), PullRequest{Number: 7}, false); err != nil {
 		t.Fatal(err)
 	}
 	wantURLs(t, *reqs, "POST "+pulls+"/7/merge")
@@ -178,7 +178,7 @@ func TestForgejoRequestMergeRetries405(t *testing.T) {
 	f, reqs, waits := recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git",
 		reply{405, tryAgain}, reply{405, tryAgain}, reply{200, `null`})
 
-	if err := f.RequestMerge(context.Background(), PullRequest{Number: 7}); err != nil {
+	if err := f.RequestMerge(context.Background(), PullRequest{Number: 7}, false); err != nil {
 		t.Fatal(err)
 	}
 	wantURLs(t, *reqs, "POST "+pulls+"/7/merge", "POST "+pulls+"/7/merge", "POST "+pulls+"/7/merge")
@@ -195,7 +195,7 @@ func TestForgejoRequestMergeGivesUp(t *testing.T) {
 	}
 	f, reqs, waits := recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git", replies...)
 
-	err := f.RequestMerge(context.Background(), PullRequest{Number: 7})
+	err := f.RequestMerge(context.Background(), PullRequest{Number: 7}, false)
 	if err == nil || !strings.Contains(err.Error(), "Forgejo answered POST") || !strings.Contains(err.Error(), "405: Please try again later") {
 		t.Errorf("RequestMerge = %v, want Forgejo's 405", err)
 	}
@@ -209,7 +209,7 @@ func TestForgejoRequestMergeGivesUp(t *testing.T) {
 func TestForgejoRequestMergeAlreadyScheduled(t *testing.T) {
 	f, reqs, _ := recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git",
 		reply{409, `{"message":"pull request is already scheduled to auto merge when checks succeed [pull_id: 865]"}`})
-	if err := f.RequestMerge(context.Background(), PullRequest{Number: 7}); err != nil {
+	if err := f.RequestMerge(context.Background(), PullRequest{Number: 7}, false); err != nil {
 		t.Errorf("RequestMerge = %v, want nil", err)
 	}
 	if len(*reqs) != 1 {
@@ -221,7 +221,7 @@ func TestForgejoRequestMergeAlreadyScheduled(t *testing.T) {
 // the retries with the context's error.
 func TestForgejoRequestMergeStops(t *testing.T) {
 	f, reqs, _ := recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git", reply{409, `{"message":"not mergeable"}`})
-	if err := f.RequestMerge(context.Background(), PullRequest{Number: 7}); err == nil || !strings.Contains(err.Error(), "409: not mergeable") {
+	if err := f.RequestMerge(context.Background(), PullRequest{Number: 7}, false); err == nil || !strings.Contains(err.Error(), "409: not mergeable") {
 		t.Errorf("RequestMerge = %v, want the 409", err)
 	}
 	if len(*reqs) != 1 {
@@ -230,7 +230,7 @@ func TestForgejoRequestMergeStops(t *testing.T) {
 
 	f, reqs, _ = recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git", reply{405, tryAgain})
 	f.sleep = func(context.Context, time.Duration) error { return context.Canceled }
-	if err := f.RequestMerge(context.Background(), PullRequest{Number: 7}); !errors.Is(err, context.Canceled) {
+	if err := f.RequestMerge(context.Background(), PullRequest{Number: 7}, false); !errors.Is(err, context.Canceled) {
 		t.Errorf("RequestMerge = %v, want context.Canceled", err)
 	}
 	if len(*reqs) != 1 {

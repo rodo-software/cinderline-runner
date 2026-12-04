@@ -229,7 +229,7 @@ func TestGitHubRequestMerge(t *testing.T) {
 		reply{200, `{"default_branch":"main","allow_squash_merge":true,"allow_merge_commit":true,"allow_rebase_merge":true}`},
 		reply{200, `{"data":{"enablePullRequestAutoMerge":{"clientMutationId":null}}}`})
 
-	if err := g.RequestMerge(context.Background(), PullRequest{Number: 7}); err != nil {
+	if err := g.RequestMerge(context.Background(), PullRequest{Number: 7}, false); err != nil {
 		t.Fatal(err)
 	}
 	wantURLs(t, *reqs,
@@ -249,8 +249,9 @@ func TestGitHubRequestMerge(t *testing.T) {
 	}
 }
 
-// RequestMerge merges directly, squashed and pinned to the head it read,
-// when GitHub refuses auto-merge because the pull request can merge now.
+// With now, RequestMerge merges directly, squashed and pinned to the head
+// it read, when GitHub refuses auto-merge because the pull request can
+// merge now.
 func TestGitHubRequestMergeCleanStatus(t *testing.T) {
 	g, reqs := recorded(t, "https://github.com/willem/cinderline.git",
 		reply{200, `{"number":7,"node_id":"PR_1","head":{"sha":"abc123"}}`},
@@ -258,7 +259,7 @@ func TestGitHubRequestMergeCleanStatus(t *testing.T) {
 		reply{200, `{"errors":[{"message":"Pull request Pull request is in clean status"}]}`},
 		reply{200, `{"merged":true}`})
 
-	if err := g.RequestMerge(context.Background(), PullRequest{Number: 7}); err != nil {
+	if err := g.RequestMerge(context.Background(), PullRequest{Number: 7}, true); err != nil {
 		t.Fatal(err)
 	}
 	wantURLs(t, *reqs,
@@ -289,7 +290,7 @@ func TestGitHubRequestMergeMethod(t *testing.T) {
 				reply{200, tt.repo},
 				reply{200, `{"errors":[{"message":"Pull request Pull request is in clean status"}]}`},
 				reply{200, `{"merged":true}`})
-			if err := g.RequestMerge(context.Background(), PullRequest{Number: 7}); err != nil {
+			if err := g.RequestMerge(context.Background(), PullRequest{Number: 7}, true); err != nil {
 				t.Fatal(err)
 			}
 			if len(*reqs) != 4 {
@@ -316,7 +317,7 @@ func TestGitHubRequestMergeCleanStatusRefused(t *testing.T) {
 			githubRepo,
 			reply{200, `{"errors":[{"message":"Pull request Pull request is in clean status"}]}`},
 			answer)
-		err := g.RequestMerge(context.Background(), PullRequest{Number: 7})
+		err := g.RequestMerge(context.Background(), PullRequest{Number: 7}, true)
 		if want := strconv.Itoa(answer.status) + ": "; err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("RequestMerge = %v, want the %d", err, answer.status)
 		}
@@ -325,23 +326,34 @@ func TestGitHubRequestMergeCleanStatusRefused(t *testing.T) {
 
 // CLR-355: on a base branch without protection GitHub cannot auto-merge;
 // RequestMerge says so with ErrNoAutoMerge, which is no refusal, and merges
-// nothing, as a check may still be to come.
+// nothing, as a check may still be to come. CLR-356: so does the first ask
+// (not now) that GitHub answers with "clean status", which just after the
+// push may come before CI started.
 func TestGitHubRequestMergeWithoutProtection(t *testing.T) {
-	g, reqs := recorded(t, "https://github.com/willem/cinderline.git",
-		reply{200, `{"number":7,"node_id":"PR_1","head":{"sha":"abc123"}}`}, githubRepo,
-		reply{200, `{"errors":[{"message":"Pull request Protected branch rules not configured for this branch"}]}`})
+	for _, tt := range []struct {
+		message string
+		now     bool
+	}{
+		{"Pull request Protected branch rules not configured for this branch", false},
+		{"Pull request Protected branch rules not configured for this branch", true},
+		{"Pull request Pull request is in clean status", false},
+	} {
+		g, reqs := recorded(t, "https://github.com/willem/cinderline.git",
+			reply{200, `{"number":7,"node_id":"PR_1","head":{"sha":"abc123"}}`}, githubRepo,
+			reply{200, `{"errors":[{"message":"` + tt.message + `"}]}`})
 
-	err := g.RequestMerge(context.Background(), PullRequest{Number: 7})
-	if !errors.Is(err, ErrNoAutoMerge) {
-		t.Fatalf("RequestMerge = %v, want ErrNoAutoMerge", err)
+		err := g.RequestMerge(context.Background(), PullRequest{Number: 7}, tt.now)
+		if !errors.Is(err, ErrNoAutoMerge) {
+			t.Fatalf("%q, now %v: RequestMerge = %v, want ErrNoAutoMerge", tt.message, tt.now, err)
+		}
+		if r, _ := Refusal(err); r != "" {
+			t.Errorf("Refusal = %q, want none", r)
+		}
+		wantURLs(t, *reqs,
+			"GET https://api.github.com/repos/willem/cinderline/pulls/7",
+			"GET https://api.github.com/repos/willem/cinderline",
+			"POST https://api.github.com/graphql")
 	}
-	if r, _ := Refusal(err); r != "" {
-		t.Errorf("Refusal = %q, want none", r)
-	}
-	wantURLs(t, *reqs,
-		"GET https://api.github.com/repos/willem/cinderline/pulls/7",
-		"GET https://api.github.com/repos/willem/cinderline",
-		"POST https://api.github.com/graphql")
 }
 
 // GitHub Enterprise opens the pull request under /api/v3 and
@@ -360,7 +372,7 @@ func TestGitHubEnterprise(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := g.RequestMerge(ctx, pr); err != nil {
+	if err := g.RequestMerge(ctx, pr, false); err != nil {
 		t.Fatal(err)
 	}
 	wantURLs(t, *reqs,
@@ -388,7 +400,7 @@ func TestGitHubRequestMergeRefused(t *testing.T) {
 		{reply{405, `{"message":"Please try again later"}`}, "405: Please try again later"},
 	} {
 		g, reqs := recorded(t, "https://github.com/willem/cinderline.git", pr, githubRepo, tt.answer)
-		err := g.RequestMerge(context.Background(), PullRequest{Number: 7})
+		err := g.RequestMerge(context.Background(), PullRequest{Number: 7}, false)
 		if err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("RequestMerge = %v, want %q", err, tt.want)
 		}
@@ -398,7 +410,7 @@ func TestGitHubRequestMergeRefused(t *testing.T) {
 	}
 
 	g, reqs := recorded(t, "https://github.com/willem/cinderline.git", reply{404, `{"message":"Not Found"}`})
-	if err := g.RequestMerge(context.Background(), PullRequest{Number: 7}); err == nil || !strings.Contains(err.Error(), "404") {
+	if err := g.RequestMerge(context.Background(), PullRequest{Number: 7}, false); err == nil || !strings.Contains(err.Error(), "404") {
 		t.Errorf("RequestMerge of a missing pull request = %v", err)
 	}
 	if len(*reqs) != 1 {

@@ -171,7 +171,7 @@ func TestBitbucketFindPullRequest(t *testing.T) {
 // calls the API (decision 2026-11-04-bitbucket-cloud).
 func TestBitbucketRequestMerge(t *testing.T) {
 	b, reqs := recordedBitbucket(t)
-	err := b.RequestMerge(context.Background(), PullRequest{Number: 8})
+	err := b.RequestMerge(context.Background(), PullRequest{Number: 8}, false)
 	if err == nil || !strings.Contains(err.Error(), "Bitbucket cannot merge") || !strings.Contains(err.Error(), "; merge it yourself") {
 		t.Errorf("RequestMerge = %v", err)
 	}
