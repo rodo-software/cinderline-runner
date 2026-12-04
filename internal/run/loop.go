@@ -16,6 +16,7 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/localapi"
 	"github.com/rodo-software/cinderline-runner/internal/name"
 	"github.com/rodo-software/cinderline-runner/internal/redact"
+	"github.com/rodo-software/cinderline-runner/internal/text"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
@@ -73,6 +74,12 @@ type loop struct {
 	review     time.Duration // the app's review_after
 
 	lastTidy time.Time // zero: due, as at start and after a run
+	cleaned  bool      // what an earlier process left is removed
+
+	// Docker's state at this poll: while it is not fine the loop offers no
+	// slot, does no Docker work and reports why (decision 2026-12-04-docker-watched).
+	dockerOK  bool
+	dockerWhy error // nil before the daemon's first check
 
 	backoff  time.Duration          // after a failed poll
 	upgrade  string                 // the 426 logged last
@@ -103,10 +110,6 @@ type startHold struct {
 func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan struct{}) {
 	n := p.Config.Parallel(p.MaxParallelRuns)
 	l := &loop{p: p, c: c, ctx: ctx, drain: drain, running: make([]string, n), runDone: make(chan ended, n+1), upkeepDone: make(chan []cinderline.ReviewFact, 1), review: defaultReviewAfter}
-	// What an earlier process left: no run is in flight yet. Only hygiene, so a failure only logs.
-	if err := p.Env.Cleanup(ctx); err != nil && ctx.Err() == nil {
-		p.Log.Warn("stale containers and networks not removed", "project", p.Config.Key, "err", err)
-	}
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	detected := p.detected
@@ -166,6 +169,22 @@ func (l *loop) poll() (wait time.Duration) {
 		}
 	}()
 	l.c.Replay(l.ctx)
+	l.dockerOK, l.dockerWhy = true, nil
+	if p.Docker != nil {
+		l.dockerOK, l.dockerWhy = p.Docker()
+	}
+	if !l.dockerOK {
+		// A run that did not start while Docker was down failed for Docker,
+		// which the report says instead, and its hold must not keep the
+		// slots back once Docker is fine again.
+		l.teamHold, l.managerHold = startHold{}, startHold{}
+	} else if !l.cleaned {
+		// What an earlier process left, before the first run starts. Only hygiene, so a failure only logs.
+		if err := p.Env.Cleanup(l.ctx); err != nil && l.ctx.Err() == nil {
+			p.Log.Warn("stale containers and networks not removed", "project", p.Config.Key, "err", err)
+		}
+		l.cleaned = true
+	}
 	// The runs, an upkeep pass and tidying share the bare repository, which
 	// the workspace locks, and work side by side, never on the same issue's
 	// clone or session (decision 2026-11-24-housekeeping-next-to-runs): the
@@ -174,7 +193,7 @@ func (l *loop) poll() (wait time.Duration) {
 	// never overlaps a pass.
 	idle := l.idle()
 	managerIdle := l.managerIdle()
-	review := !l.upkeep && !l.draining && l.mismatch.Message == "" && time.Since(l.lastUpkeep) >= l.review
+	review := !l.upkeep && !l.draining && l.dockerOK && l.mismatch.Message == "" && time.Since(l.lastUpkeep) >= l.review
 	// A slot is offered only with its run's memory reserved, so no other
 	// project's loop can offer the same memory; a slot that gets no job
 	// frees it again (decision 2026-11-24-agent-memory-limit).
@@ -234,7 +253,7 @@ func (l *loop) poll() (wait time.Duration) {
 	}()
 	var asked []string
 	var stranded []workspace.Clone
-	tidy := !l.upkeep && !l.draining && l.mismatch.Message == "" && (l.lastTidy.IsZero() || time.Since(l.lastTidy) >= tidyEvery)
+	tidy := !l.upkeep && !l.draining && l.dockerOK && l.mismatch.Message == "" && (l.lastTidy.IsZero() || time.Since(l.lastTidy) >= tidyEvery)
 	if tidy {
 		var ok bool
 		if asked, stranded, ok = p.held(l.ctx); !ok {
@@ -384,6 +403,10 @@ func (l *loop) report() cinderline.Report {
 	if l.mismatch.Message != "" {
 		errs = append(errs, l.mismatch)
 	}
+	if !l.dockerOK && l.dockerWhy != nil {
+		c := text.Of(l.dockerWhy)
+		errs = append(errs, cinderline.ReportError{Kind: cinderline.KindDocker, Message: l.dockerWhy.Error(), MessageCode: c.Code, MessageValues: c.Values})
+	}
 	for _, h := range []startHold{l.teamHold, l.managerHold} {
 		if h.notStarted != nil {
 			errs = append(errs, *h.notStarted)
@@ -423,14 +446,14 @@ func (l *loop) holds(ref string) bool {
 // idle says the runner can start a team run now: a team slot is free and
 // client detection has a result, so the report names the clients.
 func (l *loop) idle() bool {
-	return slices.Contains(l.running, "") && !l.draining && l.mismatch.Message == "" && l.p.hasClients() && !time.Now().Before(l.teamHold.at)
+	return slices.Contains(l.running, "") && !l.draining && l.dockerOK && l.mismatch.Message == "" && l.p.hasClients() && !time.Now().Before(l.teamHold.at)
 }
 
 // managerIdle says the Project Manager slot can start a run now: no manager
 // run is in flight. The team's runs and an upkeep pass work in their own
 // clones and do not block the manager's (CLR-194).
 func (l *loop) managerIdle() bool {
-	return l.manager == "" && !l.draining && l.mismatch.Message == "" && l.p.hasClients() && !time.Now().Before(l.managerHold.at)
+	return l.manager == "" && !l.draining && l.dockerOK && l.mismatch.Message == "" && l.p.hasClients() && !time.Now().Before(l.managerHold.at)
 }
 
 // reserve holds the slot's run's memory in the budget and says whether it

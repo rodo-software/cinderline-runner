@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/rodo-software/cinderline-runner/internal/text"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
@@ -49,7 +51,14 @@ func (s *prereqDocker) exec(_ context.Context, _ []string, argv ...string) (stri
 	return "", fmt.Errorf("unexpected docker call: %s", a)
 }
 
-func check(d *prereqDocker) (string, string) { return CheckDocker(context.Background(), d.exec) }
+// check is CheckDocker's state and sentence.
+func check(d *prereqDocker) (string, string) {
+	state, why := CheckDocker(context.Background(), d.exec)
+	if why == nil {
+		return state, ""
+	}
+	return state, why.Error()
+}
 
 func TestCheckDockerFine(t *testing.T) {
 	d := &prereqDocker{df: dfOut(6 << 20)}
@@ -92,7 +101,7 @@ func TestCheckDockerNotOnPath(t *testing.T) {
 func TestCheckDockerNotRunning(t *testing.T) {
 	d := &prereqDocker{versionErr: errors.New("docker version: exit status 1\nCannot connect to the Docker daemon at unix:///var/run/docker.sock")}
 	state, sentence := check(d)
-	if state != DockerNotRunning || sentence != dockerDown(runtime.GOOS) {
+	if state != DockerNotRunning || sentence != dockerDown(runtime.GOOS).Error() {
 		t.Fatalf("= %s, %q; want not running with %q", state, sentence, dockerDown(runtime.GOOS))
 	}
 	if len(d.calls) != 1 {
@@ -106,7 +115,7 @@ func TestDockerDownPerOS(t *testing.T) {
 		"windows": "Docker Desktop is not running",
 		"linux":   "systemctl",
 	} {
-		if h := dockerDown(goos); !strings.Contains(h, want) {
+		if h := dockerDown(goos).Error(); !strings.Contains(h, want) {
 			t.Errorf("dockerDown(%q) = %q, want it to hold %q", goos, h, want)
 		}
 	}
@@ -127,5 +136,100 @@ func TestCheckDockerLowDisk(t *testing.T) {
 func TestCheckDockerUnreadableDf(t *testing.T) {
 	if state, sentence := check(&prereqDocker{df: "garbage\n"}); state != DockerUnchecked || sentence == "" {
 		t.Fatalf("= %s, %q; want unchecked with a sentence", state, sentence)
+	}
+}
+
+// Each sentence goes with its code and values, as the contract lists them
+// (decision 2026-12-01-runner-text-codes, CL-590).
+func TestCheckDockerCodes(t *testing.T) {
+	down := "docker_daemon_not_running"
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		down = "docker_desktop_not_running"
+	}
+	for _, tc := range []struct {
+		d      *prereqDocker
+		code   string
+		values text.Values
+	}{
+		{&prereqDocker{versionErr: &exec.Error{Name: "docker", Err: exec.ErrNotFound}}, "docker_not_installed", nil},
+		{&prereqDocker{versionErr: errors.New("exit status 1")}, down, nil},
+		{&prereqDocker{version: "25.0.5"}, "docker_too_old", text.Values{"engine": "25.0.5"}},
+		{&prereqDocker{df: dfOut(3355443)}, "docker_low_disk", text.Values{"free": "3.2"}},
+		{&prereqDocker{df: "garbage\n"}, "docker_unchecked", nil},
+	} {
+		_, why := CheckDocker(context.Background(), tc.d.exec)
+		c := text.Of(why)
+		if c.Code != tc.code || tc.values != nil && !reflect.DeepEqual(c.Values, tc.values) {
+			t.Errorf("%q: code %q %v, want %q %v", why, c.Code, c.Values, tc.code, tc.values)
+		}
+	}
+	if c := text.Of(StartFailed(errors.New("exit status 1\n"))); c.Code != "docker_start_failed" || c.Values["error"] != "exit status 1" {
+		t.Errorf("StartFailed: %+v", c)
+	}
+}
+
+// starter answers StartDocker's commands: ok are those that succeed, context is what docker context show prints.
+type starter struct {
+	ok      map[string]bool
+	context string
+	calls   []string
+}
+
+func (s *starter) exec(_ context.Context, _ []string, argv ...string) (string, error) {
+	a := strings.Join(argv, " ")
+	s.calls = append(s.calls, a)
+	if a == "docker context show" {
+		return s.context + "\n", nil
+	}
+	if s.ok[a] {
+		return "", nil
+	}
+	return "", errors.New(a + ": exit status 1")
+}
+
+// Decision 2026-12-04-docker-watched: Docker Desktop and Linux rootless
+// Docker are started; system Docker, which needs sudo, Colima, OrbStack and
+// the rest are not.
+func TestStartDocker(t *testing.T) {
+	const (
+		desktop    = "docker desktop start --detach"
+		hasDesktop = "systemctl --user cat docker-desktop.service"
+		rootless   = "systemctl --user cat docker.service"
+		open       = "open -g -a Docker"
+	)
+	for _, tc := range []struct {
+		name, goos, context string
+		ok                  []string
+		tried               bool
+		err                 string // "" none
+		last                string // the start command run last
+	}{
+		{"linux system Docker", "linux", "", nil, false, "", rootless},
+		{"linux rootless", "linux", "", []string{rootless, "systemctl --user start docker"}, true, "", "systemctl --user start docker"},
+		{"linux rootless that fails", "linux", "", []string{rootless}, true, "systemctl --user start docker", "systemctl --user start docker"},
+		{"linux Docker Desktop", "linux", "", []string{hasDesktop, desktop}, true, "", desktop},
+		{"mac Docker Desktop", "darwin", "desktop-linux", []string{desktop}, true, "", desktop},
+		{"mac Docker Desktop before 4.37", "darwin", "default", []string{open}, true, "", open},
+		{"mac without Docker Desktop", "darwin", "default", nil, true, open, open},
+		{"mac Colima", "darwin", "colima", []string{desktop, open}, false, "", "docker context show"},
+		{"mac OrbStack", "darwin", "orbstack", []string{desktop, open}, false, "", "docker context show"},
+		{"windows Docker Desktop", "windows", "desktop-linux", []string{desktop}, true, "", desktop},
+		{"windows without docker desktop start", "windows", "desktop-linux", nil, true, desktop, desktop},
+		{"freebsd", "freebsd", "", []string{desktop}, false, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &starter{ok: map[string]bool{}, context: tc.context}
+			for _, a := range tc.ok {
+				s.ok[a] = true
+			}
+			tried, err := StartDocker(context.Background(), s.exec, tc.goos)
+			last := ""
+			if len(s.calls) > 0 {
+				last = s.calls[len(s.calls)-1]
+			}
+			if tried != tc.tried || (err == nil) != (tc.err == "") || err != nil && !strings.Contains(err.Error(), tc.err) || last != tc.last {
+				t.Errorf("= %v, %v after %q; want %v, %q, last %q", tried, err, s.calls, tc.tried, tc.err, tc.last)
+			}
+		})
 	}
 }

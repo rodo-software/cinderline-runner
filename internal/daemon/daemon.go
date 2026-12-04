@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -56,6 +57,10 @@ var ErrRestart = errors.New("restart with the new binary")
 // webExec is what the page's handlers run commands with; a variable so tests fake an update.
 var webExec = workspace.RunCommand
 
+// projectExec runs the projects' docker and git commands; a variable so
+// tests fake the sign-in checks of their clients.
+var projectExec = workspace.RunCommand
+
 // detectInterval is how often client detection reruns (CSR-59).
 const detectInterval = time.Hour
 
@@ -72,9 +77,16 @@ var dockerMemory = func(ctx context.Context) (int64, error) {
 	return environment.DockerMemory(ctx, workspace.RunCommand)
 }
 
-// dockerEvery is how often the daemon checks Docker again until it is fine
-// (decision 2026-11-30-runner-starts-without-docker); a variable so tests are quick.
+// dockerEvery is how often the daemon checks Docker (decision
+// 2026-12-04-docker-watched); a variable so tests are quick.
 var dockerEvery = 10 * time.Second
+
+// dockerStartWait is how long a Docker the daemon started has to answer
+// before its sentence says the start did not help; a variable so tests are quick.
+var dockerStartWait = 2 * time.Minute
+
+// dockerOS is the OS whose way to start Docker the daemon takes; a variable so tests pick one.
+var dockerOS = runtime.GOOS
 
 // slot is one project's loop. It holds the project ID's Docker names until it ends.
 type slot struct {
@@ -83,6 +95,7 @@ type slot struct {
 	env   *environment.Docker // proj's
 	drain chan struct{}       // closed: take no new work, end once nothing is in flight
 	stale bool                // drain is closed
+	blind bool                // proj has unbuilt clients, whose sign-ins could not be checked
 }
 
 // daemon is the state Run shares with the local API handlers. Only Run's
@@ -94,6 +107,7 @@ type daemon struct {
 	live     []*run.Project           // per entry of projects, its loop under this config; nil while it does not run
 	slots    map[string]*slot         // by ID: the loop that runs now, under this config or an older one
 	docker   localapi.Docker          // Docker's state as last checked
+	whyNot   error                    // why Docker is not fine, with its code; nil while it is or before the first check
 
 	// Only Run's goroutine uses these.
 	ctx        context.Context
@@ -109,7 +123,7 @@ type daemon struct {
 	web        *http.Server       // serves the local web page; nil while it does not
 	webAddr    string             // the address the config asks the page on, "" for off
 	transcript *transcript.Store  // every project's transcripts
-	dockerOK   bool               // Docker was fine once: projects and agent CLI updates may start
+	dockerOK   bool               // Docker is fine: agent CLI updates may run
 
 	// snapshot is the status GET /status answers, which the page shows too.
 	snapshot func() localapi.Status
@@ -216,9 +230,9 @@ func Run(ctx context.Context, o Options) error {
 	}
 	log.Info("runner CA", "certificate", authority.CertFile, "expires", authority.Cert.NotAfter)
 	log.Info("started", "version", o.Version, "socket", o.Paths.Socket)
-	// The page comes up whatever Docker's state is; the projects wait for it
-	// (decision 2026-11-30-runner-starts-without-docker).
-	dockerFine := make(chan struct{})
+	// The page and the projects' loops come up whatever Docker's state is;
+	// the loops take no work while it is not fine (decision 2026-12-04-docker-watched).
+	dockerFine := make(chan bool)
 	x := o.Exec
 	if x == nil {
 		x = workspace.RunCommand
@@ -248,12 +262,15 @@ func Run(ctx context.Context, o Options) error {
 			done = nil // every loop sees ctx and ends
 		case <-sweep.C:
 			d.sweep()
-		case <-dockerFine:
-			dockerFine = nil
+		case ok := <-dockerFine:
+			d.dockerOK = ok
 			if done != nil && drained != nil {
-				d.dockerOK = true
 				d.startTools()
-				d.fill()
+				if ok {
+					d.rebuild()
+					// What the clients' detection found while Docker was not fine is stale.
+					go d.toolsSwitched(ctx)
+				}
 			}
 		case s := <-d.ended:
 			d.end(s)
@@ -360,30 +377,68 @@ func (d *daemon) startTools() {
 	go u.Run(ctx)
 }
 
-// watchDocker checks Docker with x now and every interval until it is fine,
-// keeping what it found for the status, and then closes fine.
-func (d *daemon) watchDocker(ctx context.Context, x workspace.Exec, every time.Duration, fine chan<- struct{}) {
-	logged := ""
+// watchDocker checks Docker with x now and every interval for as long as
+// the daemon runs, keeping what it found for the status and the loops, and
+// sends on fine each time Docker turns fine or stops being so. While Docker
+// is fine it only asks whether it answers; else it checks all of it, and
+// tries once per outage to start a Docker that does not run (decision
+// 2026-12-04-docker-watched).
+func (d *daemon) watchDocker(ctx context.Context, x workspace.Exec, every time.Duration, fine chan<- bool) {
+	ok, logged := false, ""
+	var tried time.Time // when the start of this outage was tried; zero: not yet
+	var startErr error
 	for {
 		// A Docker Desktop that hangs must not hold the check for good; the
 		// free disk check may pull the git image first.
 		cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		state, sentence := environment.CheckDocker(cctx, x)
+		state, why := environment.DockerFine, error(nil)
+		if !ok || environment.DockerAnswers(cctx, x) != nil {
+			state, why = environment.CheckDocker(cctx, x)
+		}
+		switch {
+		case state == environment.DockerFine:
+			tried = time.Time{} // a next outage is tried again
+		case state != environment.DockerNotRunning:
+		case tried.IsZero():
+			var started bool
+			if started, startErr = environment.StartDocker(cctx, x, dockerOS); started {
+				tried = time.Now()
+				d.log.Info("tried to start Docker", "err", startErr)
+			}
+		case time.Since(tried) >= dockerStartWait:
+			err := startErr
+			if err == nil {
+				err = environment.DockerAnswers(cctx, x) // what the check after the start says
+			}
+			if err != nil {
+				why = environment.StartFailed(err)
+			}
+		}
 		cancel()
 		if ctx.Err() != nil {
 			return
 		}
-		d.mu.Lock()
-		d.docker = localapi.Docker{State: state, Sentence: sentence}
-		d.mu.Unlock()
-		if state == environment.DockerFine {
-			d.log.Info("Docker is fine")
-			close(fine)
-			return
+		sentence := ""
+		if why != nil {
+			sentence = why.Error()
 		}
-		if sentence != logged { // once per sentence, not every 10 s
-			logged = sentence
-			d.log.Warn("no project runs until Docker is fine", "docker", state, "err", sentence)
+		d.mu.Lock()
+		d.docker, d.whyNot = localapi.Docker{State: state, Sentence: sentence}, why
+		d.mu.Unlock()
+		if state == environment.DockerFine && !ok {
+			d.log.Info("Docker is fine")
+		}
+		if sentence != logged && sentence != "" { // once per sentence, not every 10 s
+			d.log.Warn("no project takes work until Docker is fine", "docker", state, "err", sentence)
+		}
+		logged = sentence
+		if now := state == environment.DockerFine; now != ok {
+			ok = now
+			select {
+			case fine <- ok:
+			case <-ctx.Done():
+				return
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -391,6 +446,14 @@ func (d *daemon) watchDocker(ctx context.Context, x workspace.Exec, every time.D
 		case <-time.After(every):
 		}
 	}
+}
+
+// dockerState is Docker's state for the loops: whether it is fine and, if
+// not, why, nil before the first check.
+func (d *daemon) dockerState() (fine bool, why error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.docker.State == environment.DockerFine, d.whyNot
 }
 
 // serveWeb serves the local web page where cfg asks, moving it when that
@@ -445,13 +508,10 @@ func (d *daemon) stats(ctx context.Context, project, issue string) ([]environmen
 	return env.Stats(ctx, issue)
 }
 
-// fill starts, once Docker is fine, every project of the config that does
-// not run yet, has no error, and whose ID no loop holds: an older loop must
-// end first, as both would use the same Docker names.
+// fill starts every project of the config that does not run yet, has no
+// error, and whose ID no loop holds: an older loop must end first, as both
+// would use the same Docker names.
 func (d *daemon) fill() {
-	if !d.dockerOK {
-		return
-	}
 	// Run's goroutine is the only writer, so it reads without mu; building a
 	// project reads the keychain, which may ask the person, so mu is not
 	// held meanwhile and status still answers.
@@ -485,7 +545,7 @@ func (d *daemon) start(p config.Project) (*run.Project, error) {
 	c.Outbox = run.OutboxFile(d.o.Paths.State, p)
 	var proj *run.Project
 	env := &environment.Docker{
-		Project: p.ID(), Log: log, Exec: workspace.RunCommand, Memory: p.MemoryLimit(),
+		Project: p.ID(), Log: log, Exec: projectExec, Memory: p.MemoryLimit(),
 		Allow:     environment.ProjectHosts(p.URL, slices.Concat(cfg.AllowHosts, p.AllowHosts)),
 		OnRefused: func(issue string, r environment.Refusal) { proj.AddRefused(issue, r) },
 		CA:        ca.Dir(d.o.Paths.State),
@@ -497,9 +557,10 @@ func (d *daemon) start(p config.Project) (*run.Project, error) {
 	}
 	proj.KeepFor, proj.MinFree, proj.Others, proj.Models, proj.StrictHosts, proj.Budget, proj.Turns = cfg.KeepSessions(), cfg.MinFree(), cfg.Projects, d.models, cfg.StrictHosts, d.budget, d.turns
 	proj.MaxParallelRuns = cfg.MaxParallelRuns
+	proj.Docker = d.dockerState
 	proj.Transcripts, proj.DiscardTranscripts = d.transcript, cfg.TranscriptDaysFor(p) == 0
 	proj.AllowSkills = slices.Concat(cfg.AllowSkills, p.AllowSkills)
-	s := &slot{id: p.ID(), proj: proj, env: env, drain: make(chan struct{})}
+	s := &slot{id: p.ID(), proj: proj, env: env, drain: make(chan struct{}), blind: len(proj.Unbuilt) > 0}
 	d.mu.Lock()
 	d.slots[s.id] = s
 	d.mu.Unlock()
@@ -540,6 +601,20 @@ func (d *daemon) drainAll() {
 	for _, s := range d.slots {
 		if !s.stale {
 			s.stale = true
+			close(s.drain)
+		}
+	}
+}
+
+// rebuild drains the loops of the config with unbuilt clients, as one built
+// while Docker was not fine has; fill starts them again once they have
+// ended. With Docker down they ran nothing, so they end at once.
+func (d *daemon) rebuild() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for i, p := range d.live {
+		if s := d.slots[d.ids[i]]; p != nil && s != nil && s.proj == p && s.blind && !s.stale {
+			s.stale, d.live[i] = true, nil
 			close(s.drain)
 		}
 	}

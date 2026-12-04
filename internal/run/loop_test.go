@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -16,8 +18,10 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/client"
 	"github.com/rodo-software/cinderline-runner/internal/config"
+	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/forge"
 	"github.com/rodo-software/cinderline-runner/internal/redact"
+	"github.com/rodo-software/cinderline-runner/internal/text"
 	"github.com/rodo-software/cinderline-runner/internal/tools"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
@@ -525,5 +529,92 @@ func TestPollReportsConfiguredFreeProviders(t *testing.T) {
 	if !slices.Equal(got.ModelProviders, []string{"openrouter", "local", "paid", "lan"}) ||
 		!slices.Equal(got.FreeProviders, []string{"local", "lan"}) {
 		t.Errorf("model_providers = %q, free_providers = %q", got.ModelProviders, got.FreeProviders)
+	}
+}
+
+// Decision 2026-12-04-docker-watched: while Docker is not fine the loop
+// polls, offers no slot, does no Docker work (no cleanup, tidy or upkeep)
+// and reports one docker error in place of the not_started its runs got;
+// the next poll once Docker is fine offers the slots again, without the
+// hold of a run that did not start.
+func TestDockerDownTakesNoWork(t *testing.T) {
+	f := newFixture(t)
+	f.p.clients = []cinderline.ReportClient{{Name: "claude", State: "ready"}}
+	delete(f.p.Clients, "claude") // so the job of the poll it is fine at does not start
+	why := text.Wrap(errors.New("Docker Desktop is not running: start it"), "docker_desktop_not_running", nil)
+	var fine atomic.Bool
+	f.p.Docker = func() (bool, error) {
+		if fine.Load() {
+			return true, nil
+		}
+		return false, why
+	}
+	skillTidies := 0
+	f.p.tidySkills = func(context.Context) { skillTidies++ }
+	cleaned := func() bool {
+		return slices.ContainsFunc(f.env.Calls(), func(c environment.Call) bool { return c.Method == "Cleanup" })
+	}
+	work := `"held":[],"review":[{"ref":"CSR-7","title":"T","merge":false}],` + jobJSON
+	dockerErr := []cinderline.ReportError{{Kind: cinderline.KindDocker, Message: why.Error(), MessageCode: "docker_desktop_not_running"}}
+	polls := runLoop(t, f, &fakeApp{}, nil, nil, func(n int, req cinderline.PollRequest, stop func()) reply {
+		switch n {
+		case 0: // down
+			if cleaned() {
+				t.Error("cleaned up while Docker was down")
+			}
+			fine.Store(true)
+			return answer(t, proj, work)
+		case 1: // fine: the job does not start
+			if !cleaned() {
+				t.Error("not cleaned up once Docker was fine")
+			}
+			return answer(t, proj, jobJSON)
+		case 2: // its not_started
+			fine.Store(false)
+		case 3: // down
+			fine.Store(true)
+		case 4:
+			stop()
+		}
+		return answer(t, proj, "")
+	})
+	for _, n := range []int{0, 3} {
+		p := polls[n]
+		if p.Idle || p.ManagerIdle || p.ProviderPlaces != nil || p.Held != nil || p.Review != nil || !reflect.DeepEqual(p.Report.Errors, dockerErr) {
+			t.Errorf("poll %d while down: idle %v, manager %v, places %v, held %v, review %v, errors %+v; want no slot and no tidy or review, the one docker error",
+				n, p.Idle, p.ManagerIdle, p.ProviderPlaces, p.Held, p.Review, p.Report.Errors)
+		}
+	}
+	if p := polls[1]; !p.Idle || !p.ManagerIdle || p.Review == nil || len(p.Report.Errors) != 0 {
+		t.Errorf("poll 1, fine: idle %v, manager %v, review %v, errors %+v", p.Idle, p.ManagerIdle, p.Review, p.Report.Errors)
+	}
+	if errs := polls[2].Report.Errors; len(errs) != 1 || errs[0].Kind != cinderline.KindNotStarted {
+		t.Errorf("poll 2: errors %+v, want the not_started", errs)
+	}
+	if p := polls[4]; !p.Idle || !p.ManagerIdle || len(p.Report.Errors) != 0 {
+		t.Errorf("poll 4, fine again: idle %v, manager %v, errors %+v; want the slots offered at once", p.Idle, p.ManagerIdle, p.Report.Errors)
+	}
+	if slices.Contains(methods(f.ws), "Behind") {
+		t.Error("an upkeep pass ran on the review list answered while Docker was down")
+	}
+	if skillTidies != 2 {
+		t.Errorf("%d skill tidies, want 2: at poll 1 and, after the run, 2", skillTidies)
+	}
+}
+
+// While Docker is not fine detection keeps its last result: every client would seem missing.
+func TestNoDetectionWhileDockerIsDown(t *testing.T) {
+	f := newFixture(t)
+	n := 0
+	f.p.detect = func(context.Context) ([]cinderline.ReportClient, bool) {
+		n++
+		return []cinderline.ReportClient{{Name: "claude", State: "ready"}}, false
+	}
+	f.p.listModels = func(context.Context, []string) map[string][]string { n++; return nil }
+	f.p.Docker = func() (bool, error) { return false, nil }
+	f.p.Detect(t.Context())
+	f.p.ListModels(t.Context())
+	if n != 0 {
+		t.Errorf("%d detections and model lists while Docker was down, want none", n)
 	}
 }

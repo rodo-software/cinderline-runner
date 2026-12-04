@@ -106,6 +106,9 @@ type Project struct {
 	Clients   map[string]client.Client // by agent client name
 	Workspace workspace.Workspace
 	Forge     func(kind string) (forge.Forge, error)
+	// Unbuilt are the clients NewProject left out of Clients, as their
+	// sign-in could not be checked, such as while Docker was not fine.
+	Unbuilt []string
 
 	// Others are all the projects added on this runner, for the code of linked projects.
 	Others []config.Project
@@ -137,6 +140,11 @@ type Project struct {
 	// DiscardTranscripts removes each run's transcript once the run ended:
 	// the project's transcript_days is 0.
 	DiscardTranscripts bool
+	// Docker says whether the runner's Docker is fine and, when it is not,
+	// why, with its code; why is nil before the first check. While it is not
+	// fine the project takes no work and does no Docker work (decision
+	// 2026-12-04-docker-watched). Nil: fine.
+	Docker func() (fine bool, why error)
 
 	// Set only by NewProject; nil in tests.
 	deleteSession func(ctx context.Context, ref, session string) error                                                         // a session's files on the state volume
@@ -209,8 +217,10 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 		cred, runnerLogin, err := modelCredential(ctx, exec, sec, cfg, name)
 		if err != nil {
 			// shortcut: a failed sign-in check leaves the client unbuilt until the
-			// next reload, never on the runner's key; retry it per turn if logs show it.
+			// next reload, or until Docker turns fine (daemon's rebuild), never on
+			// the runner's key; retry it per turn if logs show it.
 			log.Warn("model credential not read, client not built", "project", cfg.Key, "client", name, "err", err)
+			p.Unbuilt = append(p.Unbuilt, name)
 			continue
 		}
 		// Without a key, Claude Code, Codex and Gemini CLI use the login
@@ -358,7 +368,7 @@ func modelProviders(providers []config.Provider, sec *secrets.Secrets) (map[stri
 // (decision 2026-11-24-model-lists). OpenCode is not asked: its models are
 // its providers'.
 func (p *Project) ListModels(ctx context.Context) {
-	if p.listModels == nil {
+	if p.listModels == nil || !p.dockerFine() {
 		return
 	}
 	p.mu.Lock()
@@ -387,8 +397,10 @@ func (p *Project) ListModels(ctx context.Context) {
 }
 
 // Detect reruns client detection and keeps the result for the report.
+// While Docker is not fine it keeps the last result, as every client would
+// seem missing.
 func (p *Project) Detect(ctx context.Context) {
-	if p.detect == nil {
+	if p.detect == nil || !p.dockerFine() {
 		return
 	}
 	p.detectMu.Lock()
@@ -401,6 +413,15 @@ func (p *Project) Detect(ctx context.Context) {
 	}
 	p.clients = append([]cinderline.ReportClient{}, got...) // never nil: detection has a result
 	p.openRouter = openRouter
+}
+
+// dockerFine says whether the runner's Docker is fine.
+func (p *Project) dockerFine() bool {
+	if p.Docker == nil {
+		return true
+	}
+	fine, _ := p.Docker()
+	return fine
 }
 
 // hasClients reports whether client detection has had a result.

@@ -2,16 +2,13 @@ package cli
 
 import (
 	"context"
-	"errors"
 
 	"github.com/rodo-software/cinderline-runner/internal/environment"
 )
 
 // checkDocker fails add and add-repo at once unless Docker is fine; the
-// daemon waits for it instead (decision 2026-11-30-runner-starts-without-docker).
+// daemon watches it instead (decision 2026-12-04-docker-watched).
 func (c *CLI) checkDocker(ctx context.Context) error {
-	if state, sentence := environment.CheckDocker(ctx, c.exec); state != environment.DockerFine {
-		return errors.New(sentence)
-	}
-	return nil
+	_, why := environment.CheckDocker(ctx, c.exec)
+	return why
 }

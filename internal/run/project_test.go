@@ -4,7 +4,9 @@ package run
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -68,6 +70,31 @@ func TestNewProjectBuildsClientsForKeys(t *testing.T) {
 				t.Errorf("Workspace %v, Forge set %v; want both", p.Workspace, p.Forge != nil)
 			}
 		})
+	}
+}
+
+// A sign-in that cannot be checked, as while Docker is down, leaves its
+// client out of Clients and names it in Unbuilt, so the daemon builds the
+// project again once Docker is fine (decision 2026-12-04-docker-watched).
+func TestNewProjectNamesUnbuiltClients(t *testing.T) {
+	keyring.MockInit()
+	state := t.TempDir()
+	sec := secrets.New(state)
+	for _, k := range []secrets.Kind{secrets.GitToken, secrets.OpenAIKey} {
+		if _, err := sec.Set(cfg, k, "secret-"+string(k)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	down := func(context.Context, []string, ...string) (string, error) {
+		return "", errors.New("Cannot connect to the Docker daemon")
+	}
+	p, err := NewProject(cfg, nil, sec, state, &environment.Docker{Project: cfg.Key, Exec: down, Log: discard()}, discard())
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(p.Unbuilt)
+	if !slices.Equal(p.Unbuilt, []string{"claude", "gemini"}) || p.Clients["codex"] == nil {
+		t.Errorf("unbuilt %v, clients %v; want claude and gemini unbuilt, codex on its key", p.Unbuilt, slices.Sorted(maps.Keys(p.Clients)))
 	}
 }
 

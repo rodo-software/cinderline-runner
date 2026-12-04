@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,7 +26,9 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/localapi"
+	"github.com/rodo-software/cinderline-runner/internal/run"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
+	"github.com/rodo-software/cinderline-runner/internal/text"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
@@ -34,9 +37,28 @@ import (
 // each loop logs one line about it. polls are the polls' tokens and
 // reports, in order.
 type app struct {
-	url   string
-	mu    sync.Mutex
-	polls []string
+	url       string
+	pollAfter atomic.Int32 // the answers' poll_after; 0: 30
+	mu        sync.Mutex
+	polls     []string
+	idle      []bool // per poll, whether it offered a team slot
+}
+
+// last is the last poll and whether it offered a slot.
+func (a *app) last() (string, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.polls) == 0 {
+		return "", false
+	}
+	return a.polls[len(a.polls)-1], a.idle[len(a.idle)-1]
+}
+
+// idleSince says whether a poll after the first n offered a slot.
+func (a *app) idleSince(n int) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Contains(a.idle[min(n, len(a.idle)):], true)
 }
 
 func (a *app) count() int {
@@ -73,12 +95,13 @@ func newApp(t *testing.T) *app {
 		key := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer tok-")
 		a.mu.Lock()
 		a.polls = append(a.polls, r.Header.Get("Authorization")+" "+string(req.Report))
+		a.idle = append(a.idle, req.Idle)
 		a.mu.Unlock()
 		job := "null"
 		if req.Idle {
 			job = `{"issue":{"ref":"` + key + `-1","title":"T","body":""},"team":{"name":"Dev","max_minutes":10,"max_turns":50,"agents":[{"name":"X","client":"nope"}]}}`
 		}
-		io.WriteString(w, `{"poll_after":30,"review_after":300,"project":{"key":"`+key+`","repository_url":"https://git.example.com/`+key+`","forge":"forgejo","base_branch":"main","environment":"default","idle_minutes":20,"linked_projects":[]},"job":`+job+`,"stop":[]}`)
+		io.WriteString(w, `{"poll_after":`+fmt.Sprint(cmp.Or(a.pollAfter.Load(), 30))+`,"review_after":300,"project":{"key":"`+key+`","repository_url":"https://git.example.com/`+key+`","forge":"forgejo","base_branch":"main","environment":"default","idle_minutes":20,"linked_projects":[]},"job":`+job+`,"stop":[]}`)
 	}))
 	t.Cleanup(srv.Close)
 	a.url = srv.URL
@@ -619,11 +642,15 @@ func TestSweepsTranscriptsAtStart(t *testing.T) {
 }
 
 // dockerAs answers environment.CheckDocker's docker calls as a Docker in
-// state does, the state of the moment.
+// state does, the state of the moment; any other command fails, so nothing
+// tries to start it.
 func dockerAs(state *atomic.Value) workspace.Exec {
 	return func(_ context.Context, _ []string, argv ...string) (string, error) {
 		s := state.Load().(string)
-		if argv[1] == "version" {
+		switch {
+		case argv[0] != "docker" || len(argv) < 2:
+			return "", errors.New(argv[0] + ": exit status 1")
+		case argv[1] == "version":
 			switch s {
 			case environment.DockerNotInstalled:
 				return "", &exec.Error{Name: "docker", Err: exec.ErrNotFound}
@@ -633,6 +660,8 @@ func dockerAs(state *atomic.Value) workspace.Exec {
 				return "25.0.5\n", nil
 			}
 			return "27.3.1\n", nil
+		case argv[1] != "run":
+			return "", errors.New(strings.Join(argv, " ") + ": exit status 1")
 		}
 		free := 40 << 20
 		if s == environment.DockerLowDisk {
@@ -642,45 +671,166 @@ func dockerAs(state *atomic.Value) workspace.Exec {
 	}
 }
 
-// Decision 2026-11-30-runner-starts-without-docker: while Docker is not fine
-// the daemon answers, says why in its status and starts no project; once it
-// turns fine the projects start, without a restart.
-func TestProjectsWaitForDocker(t *testing.T) {
-	old := dockerEvery
-	t.Cleanup(func() { dockerEvery = old })
-	dockerEvery = 10 * time.Millisecond
-	for _, want := range []string{environment.DockerNotInstalled, environment.DockerNotRunning, environment.DockerTooOld, environment.DockerLowDisk} {
-		t.Run(want, func(t *testing.T) {
+// quickDocker makes the daemon check Docker every 10 ms and give a start 50 ms.
+func quickDocker(t *testing.T) {
+	every, wait, goos := dockerEvery, dockerStartWait, dockerOS
+	t.Cleanup(func() { dockerEvery, dockerStartWait, dockerOS = every, wait, goos })
+	dockerEvery, dockerStartWait, dockerOS = 10*time.Millisecond, 50*time.Millisecond, "linux"
+}
+
+// dockerOf is the Docker state the daemon's status says.
+func dockerOf(t *testing.T, c localapi.Client) localapi.Docker {
+	s, err := c.Status(ctxT(t))
+	if err != nil || s.Docker == nil {
+		t.Fatalf("status = %+v, %v; want Docker's state", s, err)
+	}
+	return *s.Docker
+}
+
+// Decision 2026-12-04-docker-watched: Docker is watched for as long as the
+// daemon runs, and its status follows it both ways. The project's loop
+// polls whatever Docker's state is: while Docker is not fine it offers no
+// slot and reports why with its code; once Docker is fine it offers its
+// slot again, without a restart.
+func TestDockerIsWatched(t *testing.T) {
+	quickDocker(t)
+	for _, down := range []string{environment.DockerNotInstalled, environment.DockerNotRunning, environment.DockerTooOld, environment.DockerLowDisk} {
+		t.Run(down, func(t *testing.T) {
 			var state atomic.Value
-			state.Store(want)
+			state.Store(down)
 			keyring.MockInit()
 			a := newApp(t)
+			a.pollAfter.Store(1)
 			p := paths(t)
 			pa := project(a.url, "A")
 			writeConfig(t, p, pa)
 			setToken(t, p, pa)
 			c, _ := startWith(t, Options{Paths: p, Version: "1.2.3", Exec: dockerAs(&state)})
-			docker := func() localapi.Docker {
-				s, err := c.Status(ctxT(t))
-				if err != nil || s.Docker == nil {
-					t.Fatalf("status = %+v, %v; want Docker's state", s, err)
-				}
-				return *s.Docker
+			_, why := environment.CheckDocker(t.Context(), dockerAs(&state))
+			code := `"message_code":"` + text.Of(why).Code + `"`
+			waitFor(t, "Docker's state", func() bool { return dockerOf(t, c).State == down })
+			if got := dockerOf(t, c); got.Sentence != why.Error() {
+				t.Errorf("docker = %+v, want sentence %q", got, why)
 			}
-			waitFor(t, "Docker's state", func() bool { return docker().State == want })
-			_, sentence := environment.CheckDocker(t.Context(), dockerAs(&state))
-			if got := docker(); got.Sentence != sentence || sentence == "" {
-				t.Errorf("docker = %+v, want sentence %q", got, sentence)
+			waitFor(t, "a poll that reports Docker", func() bool { r, _ := a.last(); return strings.Contains(r, code) })
+			if r, idle := a.last(); idle || strings.Count(r, `"kind":"docker"`) != 1 {
+				t.Errorf("poll while Docker is %s: idle %v, report %s; want no slot and one docker error", down, idle, r)
 			}
-			time.Sleep(50 * time.Millisecond) // several checks
-			if n := a.count(); n != 0 {
-				t.Fatalf("%d polls while Docker is %s, want none", n, want)
-			}
+
+			n := a.count()
 			state.Store(environment.DockerFine)
-			waitFor(t, "a poll once Docker is fine", func() bool { return a.count() > 0 })
-			if got := docker(); got != (localapi.Docker{State: environment.DockerFine}) {
-				t.Errorf("docker = %+v once fine, want fine without a sentence", got)
+			waitFor(t, "Docker fine", func() bool { return dockerOf(t, c) == localapi.Docker{State: environment.DockerFine} })
+			waitFor(t, "a poll with a slot once Docker is fine", func() bool { return a.idleSince(n) })
+
+			// Fine is not the end of it, though while Docker is fine only
+			// whether it answers is checked, not its engine or disk.
+			state.Store(down)
+			if down == environment.DockerTooOld || down == environment.DockerLowDisk {
+				time.Sleep(50 * time.Millisecond) // several checks
+				if got := dockerOf(t, c).State; got != environment.DockerFine {
+					t.Errorf("Docker %s while it answers, want fine until it stops", got)
+				}
+				return
 			}
+			waitFor(t, "Docker's state after it was fine", func() bool { return dockerOf(t, c).State == down })
+			waitFor(t, "a poll that reports Docker again", func() bool { r, idle := a.last(); return !idle && strings.Contains(r, code) })
 		})
+	}
+}
+
+// starts counts the starts of Docker the daemon runs through x, on a Linux
+// with rootless Docker when rootless, else with system Docker; each start
+// fails, unless started.
+func starts(x workspace.Exec, rootless bool, started ...bool) (workspace.Exec, *atomic.Int32) {
+	n := &atomic.Int32{}
+	return func(ctx context.Context, env []string, argv ...string) (string, error) {
+		switch strings.Join(argv, " ") {
+		case "systemctl --user cat docker.service":
+			if rootless {
+				return "", nil
+			}
+		case "systemctl --user start docker":
+			n.Add(1)
+			if len(started) > 0 && started[0] {
+				return "", nil
+			}
+			return "", errors.New("Job for docker.service failed")
+		}
+		return x(ctx, env, argv...)
+	}, n
+}
+
+// Decision 2026-12-04-docker-watched: a Docker that does not run is started
+// once per outage, and only one the runner can start without sudo; after
+// dockerStartWait the sentence says the start did not help, with what it
+// said. Docker in another state is not started.
+func TestDockerIsStartedOncePerOutage(t *testing.T) {
+	quickDocker(t)
+	keyring.MockInit()
+	var state atomic.Value
+	state.Store(environment.DockerFine)
+	x, n := starts(dockerAs(&state), true)
+	c, _ := startWith(t, Options{Paths: paths(t), Version: "1.2.3", Exec: x})
+	waitFor(t, "Docker fine", func() bool { return dockerOf(t, c).State == environment.DockerFine })
+	for outage := int32(1); outage <= 2; outage++ {
+		state.Store(environment.DockerNotRunning)
+		waitFor(t, "the start's failure", func() bool {
+			return dockerOf(t, c).Sentence == "The runner tried to start Docker, and it is still not running: Job for docker.service failed"
+		})
+		time.Sleep(50 * time.Millisecond) // several checks
+		if got := n.Load(); got != outage {
+			t.Fatalf("%d starts in outage %d, want one per outage", got, outage)
+		}
+		state.Store(environment.DockerFine)
+		waitFor(t, "Docker fine", func() bool { return dockerOf(t, c).State == environment.DockerFine })
+	}
+
+	// A start that went well but did not help: the sentence has what the check says.
+	state.Store(environment.DockerNotRunning)
+	x, _ = starts(dockerAs(&state), true, true)
+	c, _ = startWith(t, Options{Paths: paths(t), Version: "1.2.3", Exec: x})
+	waitFor(t, "the start's failure", func() bool {
+		return dockerOf(t, c).Sentence == "The runner tried to start Docker, and it is still not running: exit status 1"
+	})
+
+	for _, tc := range []struct {
+		state    string
+		rootless bool
+	}{
+		{environment.DockerNotRunning, false}, // system Docker needs sudo
+		{environment.DockerNotInstalled, true},
+		{environment.DockerTooOld, true},
+		{environment.DockerLowDisk, true},
+	} {
+		var state atomic.Value
+		state.Store(tc.state)
+		x, n := starts(dockerAs(&state), tc.rootless)
+		c, _ := startWith(t, Options{Paths: paths(t), Version: "1.2.3", Exec: x})
+		waitFor(t, "Docker's state", func() bool { return dockerOf(t, c).State == tc.state })
+		time.Sleep(100 * time.Millisecond) // past dockerStartWait
+		_, why := environment.CheckDocker(t.Context(), dockerAs(&state))
+		if got := dockerOf(t, c); n.Load() != 0 || got.Sentence != why.Error() {
+			t.Errorf("%s, rootless %v: %d starts, sentence %q; want none and %q", tc.state, tc.rootless, n.Load(), got.Sentence, why)
+		}
+	}
+}
+
+// Once Docker is fine, a loop whose project has unbuilt clients, as one
+// built while Docker was down has, drains so fill builds it again; the
+// others go on.
+func TestRebuildDrainsOnlyLoopsWithUnbuiltClients(t *testing.T) {
+	blind, ok := &run.Project{Unbuilt: []string{"claude"}}, &run.Project{}
+	sb := &slot{id: "A", proj: blind, drain: make(chan struct{}), blind: true}
+	so := &slot{id: "B", proj: ok, drain: make(chan struct{})}
+	d := &daemon{ids: []string{"A", "B"}, live: []*run.Project{blind, ok}, slots: map[string]*slot{"A": sb, "B": so}}
+	d.rebuild()
+	d.rebuild() // a second turn to fine closes nothing twice
+	select {
+	case <-sb.drain:
+	default:
+		t.Error("the loop with unbuilt clients does not drain")
+	}
+	if !sb.stale || d.live[0] != nil || so.stale || d.live[1] != ok {
+		t.Errorf("A stale %v, live %v; B stale %v, live %v; want A drained and no longer live, B as it was", sb.stale, d.live[0], so.stale, d.live[1])
 	}
 }

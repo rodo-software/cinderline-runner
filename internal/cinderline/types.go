@@ -7,7 +7,7 @@ import "github.com/rodo-software/cinderline-runner/internal/config"
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "a13adbd210e0b3804a753d660f00f356ebaf651d95c23d598b97c5b662cab8d0"
+const contractSHA256 = "e7bfab72fb9a95edd70e5a63bc690fcd0bea32b12f3d54588d2871af2570a471"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -151,6 +151,7 @@ type NoteCode struct {
 const (
 	KindRepositoryMismatch = "repository_mismatch" // no issue
 	KindNotStarted         = "not_started"         // with the issue
+	KindDocker             = "docker"              // no issue: the runner's Docker is not fine, so it takes no work
 )
 
 // ReviewFact is what the last upkeep pass found of one Review issue.

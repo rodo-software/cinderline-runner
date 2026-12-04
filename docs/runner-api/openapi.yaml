@@ -443,8 +443,8 @@ components:
             properties:
               kind:
                 type: string
-                enum: [repository_mismatch, not_started]
-                description: '`repository_mismatch`: the project''s `repository_url` is not the runner''s repository, so it does no work. `not_started`: a run could not start, with its `issue`.'
+                enum: [repository_mismatch, not_started, docker]
+                description: '`repository_mismatch`: the project''s `repository_url` is not the runner''s repository, so it does no work. `not_started`: a run could not start, with its `issue`. `docker`: the runner''s Docker is not fine, so it offers no slot and takes no work; without `issue`, on every project''s poll of the machine. The app pushes to the workspace''s admins when a report starts holding it. A runner sends it only to an app that knows it (CL-590): an older app answers 422.'
               issue:
                 type: string
                 maxLength: 50
@@ -1723,6 +1723,15 @@ components:
         | `repository_not_https` | `repository`, `url` | The project in Cinderline names the repository :repository, which is not an https URL; the runner signs in to git with its token over https only and is configured for :url |
         | `repository_mismatch` | `repository`, `url` | The project in Cinderline names the repository :repository, but this runner is configured for :url |
         | `not_started` | `error` | The run could not start: :error |
+        | `docker_not_installed` | none | Docker is not installed, or not on PATH: install it from https://docs.docker.com/get-docker/ |
+        | `docker_desktop_not_running` | none | Docker Desktop is not running: start it and wait until it says it is running |
+        | `docker_daemon_not_running` | none | The Docker daemon is not running: start it with "sudo systemctl start docker" (or "systemctl --user start docker" for rootless Docker) |
+        | `docker_too_old` | `engine` | The Docker Engine, :engine, is too old: the runner needs 26.0 or later, to mount only an issue's own clone in its agent's container and to keep the agents' DNS lookups inside their network (CVE-2024-29018); update Docker Engine, or Docker Desktop to 4.29 or later |
+        | `docker_low_disk` | `free` | Only :free GB free for Docker's data, the runner needs at least 5 GB: free space with "docker system prune" or give Docker more disk |
+        | `docker_unchecked` | `error` | Docker's free disk could not be measured: :error |
+        | `docker_start_failed` | `error` | The runner tried to start Docker, and it is still not running: :error |
+
+        `free` is the free disk in GB with one decimal, as text (`"3.2"`). `docker_start_failed` is the runner's start of Docker that did not help; `error` is what the start or the check after it said.
 
     TextValues:
       type: [object, 'null']

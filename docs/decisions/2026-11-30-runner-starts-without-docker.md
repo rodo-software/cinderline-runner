@@ -1,6 +1,6 @@
 # Decision 2026-11-30-runner-starts-without-docker
 
-- **Status:** Accepted
+- **Status:** Accepted; point 3, and point 1 where the project loops wait for Docker, superseded by decision 2026-12-04-docker-watched
 - **Date:** 2026-11-30
 - **Source:** Willem on CLR-327, question 3, answer A (feature "First-run setup on macOS"); built in CLR-328.
 

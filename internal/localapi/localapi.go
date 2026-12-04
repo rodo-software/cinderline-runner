@@ -76,8 +76,8 @@ type Memory struct {
 
 // Docker is Docker's state as the daemon last found it (environment.CheckDocker's
 // states, or "checking" before the first answer) and, unless it is fine, one
-// plain sentence that says what to do. No project runs until it is fine
-// (decision 2026-11-30-runner-starts-without-docker).
+// plain sentence that says what to do. No project takes work until it is
+// fine (decision 2026-12-04-docker-watched).
 type Docker struct {
 	State    string `json:"state"`
 	Sentence string `json:"sentence,omitempty"`
