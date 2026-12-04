@@ -72,13 +72,16 @@
   };
 
   // signInLine is whether the runner is signed in to client s.client, from
-  // /api/signins: "Signed in", or the command that signs it in.
+  // /api/signins, with the command that signs it in: also when signed in, as
+  // a sign-in is never tested and an expired one still shows "Signed in"
+  // (CLR-357, decision 2026-12-04-sign-in-again).
   const signInLine = (s) => {
     const label = (clients[s.client] || [s.client])[0];
     if (s.signed_in === null) return el("p", "", label + ": not known, as Docker does not answer.");
-    if (s.signed_in) return el("p", "", label + " ", el("span", "status ok", "Signed in"));
-    return el("div", "", el("p", "", label + " ", el("span", "status", "not signed in"), " To sign in, type this in a terminal:"),
-      copyable(name + " login " + s.client));
+    const [state, todo] = s.signed_in
+      ? [el("span", "status ok", "Signed in"), " To sign in again, or to another account, type this in a terminal:"]
+      : [el("span", "status", "not signed in"), " To sign in, type this in a terminal:"];
+    return el("div", "", el("p", "", label + " ", state, todo), copyable(name + " login " + s.client));
   };
 
   let cfg, keys, signIns, name, last = "";

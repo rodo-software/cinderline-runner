@@ -292,6 +292,20 @@ func hasItsElements(t *testing.T, page, script string) {
 	}
 }
 
+// CLR-357: Settings shows the command that signs the runner in also while it
+// is signed in, since an expired sign-in still shows "Signed in".
+func TestSettingsShowsSignInAgain(t *testing.T) {
+	js, err := fs.ReadFile(static, "settings.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{`"Signed in"), " To sign in again`, `copyable(name + " login " + s.client)`} {
+		if !strings.Contains(string(js), s) {
+			t.Errorf("settings.js has no %s", s)
+		}
+	}
+}
+
 // CLR-331: every element settings.js looks up by id is on the page, among
 // them the runner's model keys in their own section, which the project
 // page links to.
