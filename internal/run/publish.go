@@ -121,8 +121,8 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 		return last, nil
 	}
 	var direct *forge.PullRequest // the pull request the runner merges itself once its checks passed
-	if err := j.fg.RequestMerge(ctx, pr); errors.Is(err, forge.ErrNoAutoMerge) {
-		log.Info("the forge cannot merge by itself, the runner merges once the checks passed", "pull_request", pr.URL)
+	if err := j.fg.RequestMerge(ctx, pr, false); errors.Is(err, forge.ErrNoAutoMerge) {
+		log.Info("the forge does not merge by itself, the runner merges once the checks passed", "pull_request", pr.URL)
 		direct = &pr
 	} else if err != nil {
 		mergeRefused(last, pr.URL, err)
@@ -206,7 +206,7 @@ func (p *Project) awaitMerge(ctx context.Context, fg forge.Forge, branch, head s
 		case failed && !state.Running:
 			return state, nil, nil
 		case direct != nil && state.Unscheduled != "" && sameCommit(state.Head, head):
-			err := fg.RequestMerge(ctx, *direct)
+			err := fg.RequestMerge(ctx, *direct, true)
 			switch {
 			case err == nil:
 				direct = nil

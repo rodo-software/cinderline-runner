@@ -112,15 +112,17 @@ func (g *GitHub) FindPullRequest(ctx context.Context, branch string) (PullReques
 // RequestMerge enables auto-merge over GraphQL, so GitHub merges once checks
 // pass, with the method mergeMethod picks. It needs "Allow auto-merge".
 // GitHub refuses auto-merge with "clean status" on a pull request that can
-// merge right now; then it merges directly, pinned to the head it read, so a
-// newer push is refused (409), not merged. On a base branch without
-// protection GitHub never auto-merges and, while the pull request cannot
-// merge yet, answers "Protected branch rules not configured": that is
-// ErrNoAutoMerge, and the caller waits for the checks itself (decision
-// 2026-12-04-github-merge-without-protection).
+// merge right now, which just after the push may be before CI started; then
+// it merges directly only when now, pinned to the head it read, so a newer
+// push is refused (409), not merged. On a base branch without protection
+// GitHub never auto-merges and, while the pull request cannot merge yet,
+// answers "Protected branch rules not configured". Both answers, "clean
+// status" when not now, are ErrNoAutoMerge, and the caller waits for the
+// checks itself (decisions 2026-12-04-github-merge-without-protection,
+// 2026-12-04-github-merge-right-after-push).
 // Deleting the branch is the repository's own setting (0117). A 405 is not
 // retried, unlike on Forgejo.
-func (g *GitHub) RequestMerge(ctx context.Context, pr PullRequest) error {
+func (g *GitHub) RequestMerge(ctx context.Context, pr PullRequest, now bool) error {
 	// The mutation takes the node ID, which PullRequest does not carry, so it is read first.
 	var p githubPull
 	if err := g.do(ctx, http.MethodGet, g.repo+"/pulls/"+strconv.Itoa(pr.Number), nil, &p); err != nil {
@@ -151,11 +153,12 @@ func (g *GitHub) RequestMerge(ctx context.Context, pr PullRequest) error {
 			msgs[i] = e.Message
 		}
 		msg := strings.Join(msgs, "; ")
-		if strings.Contains(msg, "clean status") {
+		clean := strings.Contains(msg, "clean status")
+		if clean && now {
 			return g.do(ctx, http.MethodPut, g.repo+"/pulls/"+strconv.Itoa(pr.Number)+"/merge",
 				map[string]string{"merge_method": method, "sha": p.Head.SHA}, nil)
 		}
-		if strings.Contains(msg, "Protected branch rules not configured") {
+		if clean || strings.Contains(msg, "Protected branch rules not configured") {
 			return ErrNoAutoMerge
 		}
 		return &apiError{"GitHub", http.MethodPost, g.graphql, http.StatusOK, msg}

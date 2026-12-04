@@ -153,7 +153,7 @@ func TestGitLabFindPullRequest(t *testing.T) {
 func TestGitLabRequestMerge(t *testing.T) {
 	g, reqs := recordedGitLab(t, "https://gitlab.com/group/sub/repo.git", reply{200, `{"iid":5}`})
 
-	if err := g.RequestMerge(context.Background(), PullRequest{Number: 5}); err != nil {
+	if err := g.RequestMerge(context.Background(), PullRequest{Number: 5}, false); err != nil {
 		t.Fatal(err)
 	}
 	wantURLs(t, *reqs, "PUT "+mrs+"/5/merge")
@@ -171,7 +171,7 @@ func TestGitLabRequestMerge(t *testing.T) {
 // RequestMerge reports GitLab refusing: no retry.
 func TestGitLabRequestMergeRefused(t *testing.T) {
 	g, reqs := recordedGitLab(t, "https://gitlab.com/group/sub/repo.git", reply{405, `{"message":"405 Method Not Allowed"}`})
-	err := g.RequestMerge(context.Background(), PullRequest{Number: 5})
+	err := g.RequestMerge(context.Background(), PullRequest{Number: 5}, false)
 	if err == nil || !strings.Contains(err.Error(), "GitLab answered PUT") || !strings.Contains(err.Error(), "405: 405 Method Not Allowed") {
 		t.Errorf("RequestMerge = %v, want GitLab's 405", err)
 	}
@@ -308,7 +308,7 @@ func TestGitLabSkipsForkMergeRequest(t *testing.T) {
 	if pr != (PullRequest{5, "own"}) || !found || err != nil {
 		t.Fatalf("FindPullRequest = %+v, %v, %v; want the project's own !5", pr, found, err)
 	}
-	if err := g.RequestMerge(ctx, pr); err != nil {
+	if err := g.RequestMerge(ctx, pr, false); err != nil {
 		t.Fatal(err)
 	}
 	wantURLs(t, *reqs, "GET "+mrs+"?state=opened&source_branch=cinderline%2FEMB-3", "PUT "+mrs+"/5/merge")

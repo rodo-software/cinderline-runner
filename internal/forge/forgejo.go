@@ -97,7 +97,7 @@ func (f *Forgejo) FindPullRequest(ctx context.Context, branch string) (PullReque
 // request is already scheduled to auto merge is the merge already asked for:
 // the schedule outlives a failed CI run and merges the new head once its
 // checks pass (CLR-342). Gitea answers with the same words.
-func (f *Forgejo) RequestMerge(ctx context.Context, pr PullRequest) error {
+func (f *Forgejo) RequestMerge(ctx context.Context, pr PullRequest, _ bool) error {
 	for attempt := 1; ; attempt++ {
 		err := f.do(ctx, http.MethodPost, f.repo+"/pulls/"+strconv.Itoa(pr.Number)+"/merge", map[string]any{
 			"Do":                        "squash",

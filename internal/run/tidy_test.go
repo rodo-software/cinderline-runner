@@ -140,6 +140,10 @@ func TestUpkeep(t *testing.T) {
 				t.Errorf("pull request = %+v", in)
 			}
 		}
+		// Decision 2026-12-04-github-merge-right-after-push: right after its push, never now.
+		if c.Method == "RequestMerge" && c.Args[1].(bool) {
+			t.Error("the upkeep asked for the merge now")
+		}
 	}
 	if !slices.Equal(forgeCalls, []string{"MergeState", "OpenPullRequest", "FindPullRequest", "RequestMerge", "MergeState", "MergeState"}) {
 		t.Errorf("forge calls %v", forgeCalls)
