@@ -407,10 +407,11 @@ td.num, th.num { text-align: right; white-space: nowrap; }
 .timeline .result.error pre { border-left: 3px solid var(--err); }
 .timeline .badge.pending { display: none; }
 .live .timeline .badge.pending { display: inline-block; }
-/* Above a step's output: its filter, and for an agent turn the Raw lines switch at the right. */
+/* Above a step's output: its filter, and for an agent turn its switches at the right. */
 form.out-bar { align-items: center; margin: var(--s2) 0; }
 form.out-bar label:not(.switch) { grid-template-columns: auto minmax(0, 16rem); align-items: center; gap: var(--s2); }
 form.out-bar .switch { margin-left: auto; }
+form.out-bar .switch:not([hidden]) ~ .switch { margin-left: 0; } /* Raw lines stays where it is when the switch before it goes */
 
 /* Collapsed blocks inside a row: the prompt, a tool call's input and result. */
 details.fold { margin-top: var(--s2); }

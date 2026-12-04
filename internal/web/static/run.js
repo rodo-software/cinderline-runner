@@ -34,6 +34,13 @@
   // The Raw lines switch's last choice, the start of each agent turn opened after it.
   let rawLines = false;
   try { rawLines = localStorage.getItem("raw-lines") === "1"; } catch { /* storage off: the timeline */ }
+  // The Hide system messages switch's last choice, on until turned off
+  // (decision 2026-12-04-hide-system-messages).
+  let hideSystem = true;
+  try { hideSystem = localStorage.getItem("hide-system") !== "0"; } catch { /* storage off: hidden */ }
+  // The clients parseOut (internal/web/events.go) has a parser for. Every line
+  // of another client is a raw line, so hiding those would hide its whole turn.
+  const parsed = ["claude", "codex"];
 
   // scroller is a box that scrolls n, followed while live, with its jump button.
   const scroller = (n, label) => {
@@ -47,7 +54,7 @@
 
   // view is what an open step shows of its events stream, filled as they
   // come: its out lines in the plain box and, for an agent turn, in a timeline.
-  const view = (turn) => {
+  const view = (turn, system) => {
     const text = el("pre", "box");
     const prompt = el("details", "fold", el("summary", "", "Prompt"), text);
     const hosts = el("tbody");
@@ -76,15 +83,20 @@
     bar.setAttribute("role", "search");
     bar.addEventListener("submit", (e) => e.preventDefault()); // Enter must not reload the page
     const v = { text, prompt, hosts, refused, bar, count, earlier, out, lines, pending: [], dropped: 0, frame: 0, has: false, q: "" };
-    v.match = (n) => !v.q || n.textContent.toLowerCase().includes(v.q);
-    find.addEventListener("input", () => {
-      v.q = find.value.trim().toLowerCase();
+    // A system message is a timeline entry that is the raw line: hidden while the switch is on.
+    v.system = (n) => !!v.sys?.checked && n.classList.contains("unknown");
+    v.match = (n) => !v.system(n) && (!v.q || n.textContent.toLowerCase().includes(v.q));
+    const filter = () => {
       for (const box of [v.out, v.tl]) {
         if (!box) continue;
         for (const n of box.children) n.hidden = !v.match(n);
         box.scrollTop = box.scrollHeight;
       }
       counted(v);
+    };
+    find.addEventListener("input", () => {
+      v.q = find.value.trim().toLowerCase();
+      filter();
     });
     const kids = [prompt, refused, bar, earlier, lines.root];
     if (turn) {
@@ -103,6 +115,18 @@
         const box = rawLines ? v.out : v.tl;
         box.scrollTop = box.scrollHeight;
       });
+      if (system) {
+        v.sys = el("input");
+        v.sys.type = "checkbox";
+        v.sys.setAttribute("role", "switch");
+        v.sys.checked = hideSystem;
+        v.sys.addEventListener("change", () => {
+          hideSystem = v.sys.checked;
+          try { localStorage.setItem("hide-system", hideSystem ? "1" : "0"); } catch { /* kept for this page only */ }
+          filter();
+        });
+        bar.append(el("label", "switch", v.sys, " Hide system messages"));
+      }
       v.toggle = el("label", "switch", v.raw, " Raw lines");
       bar.append(v.toggle);
       kids.push(v.timeline.root);
@@ -118,13 +142,14 @@
     v.bar.hidden = !v.has;
     v.lines.root.hidden = !v.has || !raw;
     if (v.tl) v.timeline.root.hidden = !v.has || raw;
+    if (v.sys) v.sys.parentNode.hidden = raw; // the raw lines are all of them
   };
 
   // counted says, while the filter has text, how many of the shown box's lines or entries match.
   const counted = (v) => {
     const tl = v.tl && !v.raw.checked;
-    const all = (tl ? v.tl : v.out).children;
-    const shown = v.q ? [...all].filter((n) => !n.hidden).length : 0;
+    const all = [...(tl ? v.tl : v.out).children].filter((n) => !v.system(n));
+    const shown = v.q ? all.filter((n) => !n.hidden).length : 0;
     v.count.textContent = v.q ? shown + " of " + all.length + (tl ? " entries" : " lines") : "";
   };
 
@@ -321,7 +346,8 @@
     if (p.d.open && !p.stop) {
       p.stop = listen(base + "/steps/" + p.st.n + "/events", (ev) => add(p, ev), () => {
         if (p.v) cancelAnimationFrame(p.v.frame);
-        const v = view(turns.includes(p.st.kind));
+        const turn = turns.includes(p.st.kind);
+        const v = view(turn, turn && parsed.includes(p.st.client));
         v.root.classList.toggle("live", p.running);
         p.v ? p.v.root.replaceWith(v.root) : p.body.append(v.root);
         p.v = v;

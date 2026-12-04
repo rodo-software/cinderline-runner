@@ -31,14 +31,15 @@ type Event struct {
 
 var raw = []Event{{Kind: "raw"}}
 
+// parsers is each client's parser of an out line. The run page names these
+// clients too (parsed in run.js): only their turns have system messages to hide.
+var parsers = map[string]func(string) []Event{"claude": parseClaude, "codex": parseCodex}
+
 // parseOut is the events of an out line of a step of client. A client
 // without a parser gets raw for every line.
 func parseOut(client, line string) []Event {
-	switch client {
-	case "claude":
-		return parseClaude(line)
-	case "codex":
-		return parseCodex(line)
+	if p := parsers[client]; p != nil {
+		return p(line)
 	}
 	return raw
 }

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -302,6 +303,22 @@ func TestSettingsShowsSignInAgain(t *testing.T) {
 	for _, s := range []string{`"Signed in"), " To sign in again`, `copyable(name + " login " + s.client)`} {
 		if !strings.Contains(string(js), s) {
 			t.Errorf("settings.js has no %s", s)
+		}
+	}
+}
+
+// CLR-358: the timeline of an agent turn hides its system messages, the raw
+// lines in it, until the switch is turned off, and only for the clients with
+// a parser: every line of another client is a raw line.
+func TestRunPageHidesSystemMessages(t *testing.T) {
+	js, err := fs.ReadFile(static, "run.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clients := `const parsed = ["` + strings.Join(slices.Sorted(maps.Keys(parsers)), `", "`) + `"];`
+	for _, s := range []string{clients, `" Hide system messages"`, `localStorage.getItem("hide-system") !== "0"`} {
+		if !strings.Contains(string(js), s) {
+			t.Errorf("run.js has no %s", s)
 		}
 	}
 }
