@@ -38,6 +38,9 @@
   // (decision 2026-12-04-hide-system-messages).
   let hideSystem = true;
   try { hideSystem = localStorage.getItem("hide-system") !== "0"; } catch { /* storage off: hidden */ }
+  // The Hide tool calls switch's, likewise (decision 2026-12-04-hide-tool-calls).
+  let hideTools = true;
+  try { hideTools = localStorage.getItem("hide-tools") !== "0"; } catch { /* storage off: hidden */ }
   // The clients parseOut (internal/web/events.go) has a parser for. Every line
   // of another client is a raw line, so hiding those would hide its whole turn.
   const parsed = ["claude", "codex"];
@@ -54,7 +57,7 @@
 
   // view is what an open step shows of its events stream, filled as they
   // come: its out lines in the plain box and, for an agent turn, in a timeline.
-  const view = (turn, system) => {
+  const view = (turn, parsedClient) => {
     const text = el("pre", "box");
     const prompt = el("details", "fold", el("summary", "", "Prompt"), text);
     const hosts = el("tbody");
@@ -83,9 +86,10 @@
     bar.setAttribute("role", "search");
     bar.addEventListener("submit", (e) => e.preventDefault()); // Enter must not reload the page
     const v = { text, prompt, hosts, refused, bar, count, earlier, out, lines, pending: [], dropped: 0, frame: 0, has: false, q: "" };
-    // A system message is a timeline entry that is the raw line: hidden while the switch is on.
-    v.system = (n) => !!v.sys?.checked && n.classList.contains("unknown");
-    v.match = (n) => !v.system(n) && (!v.q || n.textContent.toLowerCase().includes(v.q));
+    // off is whether a switch hides timeline entry n: a system message is the
+    // raw line, a tool call is its row with its result, or a result alone.
+    v.off = (n) => !!v.sys?.checked && n.classList.contains("unknown") || !!v.tools?.checked && n.classList.contains("tool");
+    v.match = (n) => !v.off(n) && (!v.q || n.textContent.toLowerCase().includes(v.q));
     const filter = () => {
       for (const box of [v.out, v.tl]) {
         if (!box) continue;
@@ -115,17 +119,23 @@
         const box = rawLines ? v.out : v.tl;
         box.scrollTop = box.scrollHeight;
       });
-      if (system) {
-        v.sys = el("input");
-        v.sys.type = "checkbox";
-        v.sys.setAttribute("role", "switch");
-        v.sys.checked = hideSystem;
-        v.sys.addEventListener("change", () => {
-          hideSystem = v.sys.checked;
-          try { localStorage.setItem("hide-system", hideSystem ? "1" : "0"); } catch { /* kept for this page only */ }
-          filter();
-        });
-        bar.append(el("label", "switch", v.sys, " Hide system messages"));
+      if (parsedClient) {
+        // hider is a Hide switch, on as last chosen, its choice kept under key.
+        const hider = (on, key, label, keep) => {
+          const n = el("input");
+          n.type = "checkbox";
+          n.setAttribute("role", "switch");
+          n.checked = on;
+          n.addEventListener("change", () => {
+            keep(n.checked);
+            try { localStorage.setItem(key, n.checked ? "1" : "0"); } catch { /* kept for this page only */ }
+            filter();
+          });
+          bar.append(el("label", "switch", n, label));
+          return n;
+        };
+        v.tools = hider(hideTools, "hide-tools", " Hide tool calls", (on) => { hideTools = on; });
+        v.sys = hider(hideSystem, "hide-system", " Hide system messages", (on) => { hideSystem = on; });
       }
       v.toggle = el("label", "switch", v.raw, " Raw lines");
       bar.append(v.toggle);
@@ -142,13 +152,13 @@
     v.bar.hidden = !v.has;
     v.lines.root.hidden = !v.has || !raw;
     if (v.tl) v.timeline.root.hidden = !v.has || raw;
-    if (v.sys) v.sys.parentNode.hidden = raw; // the raw lines are all of them
+    for (const n of [v.tools, v.sys]) if (n) n.parentNode.hidden = raw; // the raw lines are all of them
   };
 
   // counted says, while the filter has text, how many of the shown box's lines or entries match.
   const counted = (v) => {
     const tl = v.tl && !v.raw.checked;
-    const all = [...(tl ? v.tl : v.out).children].filter((n) => !v.system(n));
+    const all = [...(tl ? v.tl : v.out).children].filter((n) => !v.off(n));
     const shown = v.q ? all.filter((n) => !n.hidden).length : 0;
     v.count.textContent = v.q ? shown + " of " + all.length + (tl ? " entries" : " lines") : "";
   };
@@ -235,6 +245,15 @@
 
   const peekLines = 3; // of a tool result, shown while it is closed
 
+  // fields is a tool call's JSON input as its [name, value, is a string]
+  // fields, a string as written; null when it is not an object, as a cut input is not.
+  const fields = (input) => {
+    let o;
+    try { o = JSON.parse(input); } catch { return null; }
+    if (!o || typeof o !== "object" || Array.isArray(o)) return null;
+    return Object.entries(o).map(([k, x]) => typeof x === "string" ? [k, x, true] : [k, JSON.stringify(x, null, 2), false]);
+  };
+
   // entries adds to f the timeline entries of out line ev, from the events
   // parsed from it (Web 20); a line without them, or a kind the page does not
   // know, is the raw line, once.
@@ -250,11 +269,16 @@
           if (e.text) f.append(el("li", "thinking", el("details", "fold", el("summary", "", "Thinking"), el("p", "said", e.text))));
           break;
         case "tool_call": {
+          // Closed, a call shows its tool and its first text field (Bash's
+          // command, Read's file); open, each field as written, without JSON's escapes.
           const input = e.input ?? "";
+          const fs = fields(input);
+          const first = fs?.find(([, , str]) => str)?.[1] ?? input;
+          const body = fs ? fs.flatMap(([k, x]) => [el("span", "muted", k + ": "), x, "\n"]) : [input];
           const mark = el("span", "badge running pending", "running");
           const li = el("li", "tool", el("details", "fold call",
-            el("summary", "", el("span", "who", e.name ?? ""), el("code", "", input.split("\n", 1)[0]), mark, time(ev.t)),
-            el("pre", "", input)));
+            el("summary", "", el("span", "who", e.name ?? ""), el("code", "", first.trim().split("\n", 1)[0]), mark, time(ev.t)),
+            el("pre", "", ...body)));
           f.append(li);
           if (e.id) v.calls.set(e.id, { li, mark });
           break;
