@@ -200,6 +200,16 @@ func (c *Client) Project(ctx context.Context) (Project, error) {
 	return out.Project, err
 }
 
+// Leave tells the app this instance stops cleanly, with a poll that carries
+// no report and `leaving`, so the app frees the runner token at once
+// (decision 2026-12-05-one-active-runner). One try, as every call.
+func (c *Client) Leave(ctx context.Context) error {
+	var out PollAnswer
+	return c.call(ctx, "leaving poll", "POST", "/poll", struct {
+		Leaving bool `json:"leaving"`
+	}{true}, &out)
+}
+
 // Next reports the step the runner just did in the run of the top-level
 // issue ref and returns the next one. One try: the caller decides on
 // retries. The texts it sends are redacted.

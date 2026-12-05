@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -71,6 +72,9 @@ const sweepInterval = time.Hour
 // runLoop runs a project's loop; a variable so tests can hold a run in flight.
 var runLoop = (*run.Project).Loop
 
+// leavePoll sends a project's leaving poll; a variable so tests of fake loops reach no network.
+var leavePoll = (*cinderline.Client).Leave
+
 // dockerMemory reads Docker's total memory; a variable so tests need no Docker.
 var dockerMemory = func(ctx context.Context) (int64, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -89,11 +93,16 @@ var dockerStartWait = 2 * time.Minute
 // dockerOS is the OS whose way to start Docker the daemon takes; a variable so tests pick one.
 var dockerOS = runtime.GOOS
 
+// leaveTimeout bounds the leaving poll, so a stop never hangs on it; a variable so tests are quick.
+var leaveTimeout = 5 * time.Second
+
 // slot is one project's loop. It holds the project ID's Docker names until it ends.
 type slot struct {
 	id    string
 	proj  *run.Project
 	env   *environment.Docker // proj's
+	c     *cinderline.Client  // proj's
+	token string              // c's runner token
 	drain chan struct{}       // closed: take no new work, end once nothing is in flight
 	stale bool                // drain is closed
 	blind bool                // proj has unbuilt clients, whose sign-ins could not be checked
@@ -237,6 +246,8 @@ func Run(ctx context.Context, o Options) error {
 	srv := &http.Server{Handler: localapi.Handler(api)}
 	go srv.Serve(ln)
 	defer srv.Close() // closes the listener, which removes the socket file
+	var leaving sync.WaitGroup
+	defer leaving.Wait() // before the socket closes, so a stopped runner has said it left
 
 	// A missing config.json is an empty config: a new install serves its page
 	// before any project exists (CLR-340).
@@ -300,6 +311,11 @@ func Run(ctx context.Context, o Options) error {
 			d.end(s)
 			if done != nil && drained != nil {
 				d.fill()
+			}
+			// Not after a reload's restart, nor a rename's loop under the
+			// new ID: this process still holds the token.
+			if !slices.ContainsFunc(slices.Collect(maps.Values(d.slots)), func(o *slot) bool { return o.token == s.token }) {
+				leaving.Go(func() { d.leave(s) })
 			}
 		case reply := <-reloads:
 			if done == nil || drained == nil {
@@ -590,7 +606,7 @@ func (d *daemon) start(p config.Project) (*run.Project, error) {
 	proj.Update = d.reportUpdate
 	proj.Transcripts, proj.DiscardTranscripts = d.transcript, cfg.TranscriptDaysFor(p) == 0
 	proj.AllowSkills = slices.Concat(cfg.AllowSkills, p.AllowSkills)
-	s := &slot{id: p.ID(), proj: proj, env: env, drain: make(chan struct{}), blind: len(proj.Unbuilt) > 0}
+	s := &slot{id: p.ID(), proj: proj, env: env, c: c, token: token, drain: make(chan struct{}), blind: len(proj.Unbuilt) > 0}
 	d.mu.Lock()
 	d.slots[s.id] = s
 	d.mu.Unlock()
@@ -622,6 +638,26 @@ func (d *daemon) start(p config.Project) (*run.Project, error) {
 	}()
 	log.Info("project started", "project", p.Key)
 	return proj, nil
+}
+
+// leave sends the leaving poll of s, whose loop has ended and whose runner
+// token no loop of this process uses any more: the process stops cleanly or
+// the project was removed. The app then frees the token at once, so the next
+// start need not stand by (decision 2026-12-05-one-active-runner). None
+// while standing by: this process is not the active one. Tried once, and
+// only logged: a stop never hangs or fails on it.
+func (d *daemon) leave(s *slot) {
+	key := s.proj.Config.Key
+	if s.proj.Status().StandingBy != "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(d.ctx), leaveTimeout)
+	defer cancel()
+	if err := leavePoll(s.c, ctx); err != nil {
+		d.log.Warn("leaving poll failed: the next start may stand by for up to two minutes", "project", key, "err", err)
+		return
+	}
+	d.log.Info("leaving poll sent: the runner token is free for the next start", "project", key)
 }
 
 // drainAll makes every loop take no new work and end once nothing is in flight.

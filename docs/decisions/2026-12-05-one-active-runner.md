@@ -1,6 +1,6 @@
 # Decision 2026-12-05-one-active-runner
 
-- **Status:** Accepted; built in CLR-374 and CLR-375 (point 7). The `leaving` poll on a clean stop follows in the next CLR issue.
+- **Status:** Accepted; built in CLR-374, CLR-375 (point 7) and CLR-376 (point 8).
 - **Date:** 2026-12-05
 - **Source:** Willem on CL-614 (the feature *One active runner per runner token*). The runner's side of app decision 2026-12-05-one-active-runner (CL-615), whose contract is copied to [`docs/runner-api/openapi.yaml`](../runner-api/openapi.yaml).
 
@@ -13,6 +13,7 @@
 5. **Told by the status only**, never by the message (app decision 2026-11-30-app-texts-as-data).
 6. **Docker cleanup after an answered poll.** The removal of the containers and networks an earlier process left waits for the first answered poll, not the first poll sent, so an instance standing by never removes the active one's containers when the two share a Docker (a second OS user on Linux). Assumption made in CLR-374, not decided by Willem; veto it there.
 7. **A token check answered `423`** (`add`, `key set runner-token` and the same forms on the page, told by the status as in 5) says that a runner that is online uses the token, that only one runner runs a project, and to create a new runner token in Cinderline to move the project here or to stop the other runner and try again after two minutes; `add` asks the token again, not the URL, and nothing is stored. As the CLI sends no instance id (1), this machine's own running runner is refused too, so the text names no other machine.
+8. **The `leaving` poll.** Once a project's loop has ended (its last poll, `next` and report sent) and no loop of the process uses its runner token any more, the daemon sends `POST /poll` with only `{"leaving": true}` and the instance id, so the app frees the token at once and the next start need not stand by. So on a clean stop (`stop`, `stop --drain`, `update`, auto-update, the service manager's SIGTERM) for every project, and on `remove` for that project; not on a reload, nor for a loop restarted for a config change, Docker or a `rename` (the loop under the new ID keeps the token). None from a project standing by. Tried once, for every project at the same time, with a 5 second timeout, before the socket closes; its answer and failure are only logged. A lost one, or a crash, leaves the next start standing by for up to two minutes.
 
 ## Reason
 
@@ -20,3 +21,4 @@
 2. A refused runner cannot do anything useful but wait, and the app frees the token after two minutes without a poll; a back-off would only delay the takeover. Both causes look alike to the app, so the runner names both.
 3. A first `next` refused claims nothing, as a `409`; a later one leaves the run's work in the clone, which must be pushed and resumable as after an outage. The report queued is delivered once this instance is the active one again, and dropped there if the app refuses it.
 6. Until CLR-374 the loop removed what an earlier process left before its first poll; a standing-by instance would then end the active one's runs, the harm the feature prevents.
+8. A leaving poll while this process keeps the token (a reload, a rename) would let a second runner take the project in between. A stop must never hang or fail on the app: a lost leaving poll costs only the two-minute wait a crash costs too.

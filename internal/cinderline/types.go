@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "4de2c991507e1cce01b124f7b66de16e49a92fbcfd3a615e8bc6d7d286e771ef"
+const contractSHA256 = "4b1e98cd01c64f9f93a329a78da88129003d188260a32487d4bffb0694527c70"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.

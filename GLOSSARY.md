@@ -21,3 +21,5 @@ The runner's domain terms, as code, issues and decisions use them.
 **Active instance**: the runner instance Cinderline serves for a runner token; every other one gets `423` while it is online (decision 2026-12-05-one-active-runner).
 
 **Standing by**: a runner instance refused with `423`, which starts nothing and polls until it takes over (decision 2026-12-05-one-active-runner).
+
+**Leaving poll**: the last request of a project on a clean stop or `remove`, a poll with only `leaving: true`, which frees the runner token at once (decision 2026-12-05-one-active-runner).

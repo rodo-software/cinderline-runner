@@ -14,6 +14,7 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/run"
+	"github.com/rodo-software/cinderline-runner/internal/secrets"
 )
 
 // fakeLoops replaces the project loop: a loop held with hold has a run in
@@ -26,15 +27,24 @@ type fakeLoops struct {
 	held   map[string]chan struct{}         // by project key: the next loop's run ends when it is closed
 	drop   map[string]bool                  // by project key: the last loop's DiscardTranscripts
 	cut    []string                         // the projects whose run a stop cut
+	keyOf  map[*cinderline.Client]string    // each loop's client, by its project key
+	left   []string                         // the projects that sent a leaving poll, in order
 }
 
 func useFakeLoops(t *testing.T) *fakeLoops {
 	t.Helper()
-	f := &fakeLoops{starts: map[string][][]string{}, skills: map[string][]config.AllowedSkill{}, drop: map[string]bool{}, held: map[string]chan struct{}{}}
-	old := runLoop
-	runLoop = func(p *run.Project, ctx context.Context, _ *cinderline.Client, drain <-chan struct{}) {
+	f := &fakeLoops{starts: map[string][][]string{}, skills: map[string][]config.AllowedSkill{}, drop: map[string]bool{}, held: map[string]chan struct{}{}, keyOf: map[*cinderline.Client]string{}}
+	old, oldLeave := runLoop, leavePoll
+	leavePoll = func(c *cinderline.Client, _ context.Context) error {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.left = append(f.left, f.keyOf[c])
+		return nil
+	}
+	runLoop = func(p *run.Project, ctx context.Context, c *cinderline.Client, drain <-chan struct{}) {
 		key := p.Config.Key
 		f.mu.Lock()
+		f.keyOf[c] = key
 		f.starts[key] = append(f.starts[key], p.Env.(*environment.Docker).Allow)
 		f.skills[key] = p.AllowSkills
 		f.drop[key] = p.DiscardTranscripts
@@ -56,7 +66,7 @@ func useFakeLoops(t *testing.T) *fakeLoops {
 		case <-drain:
 		}
 	}
-	t.Cleanup(func() { runLoop = old }) // after the daemon's own cleanup, which stops it
+	t.Cleanup(func() { runLoop, leavePoll = old, oldLeave }) // after the daemon's own cleanup, which stops it
 	return f
 }
 
@@ -80,6 +90,13 @@ func (f *fakeLoops) cuts() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.cut)
+}
+
+// leaves is the projects that sent a leaving poll so far, sorted.
+func (f *fakeLoops) leaves() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Sorted(slices.Values(f.left))
 }
 
 func saveConfig(t *testing.T, p config.Paths, allow []string, projects ...config.Project) {
@@ -148,6 +165,10 @@ func TestRollingReload(t *testing.T) {
 		t.Fatalf("Run returned %v after a reload", err)
 	default:
 	}
+	// CLR-376: the process and its id stay, so no project leaves.
+	if l := f.leaves(); len(l) != 0 {
+		t.Errorf("leaving polls of %v after a reload", l)
+	}
 }
 
 // CLR-213: two reloads during one run restart the project once, with the newer config.
@@ -212,6 +233,42 @@ func TestRollingReloadRemovedProject(t *testing.T) {
 	if n := len(f.of("A")); n != 1 || len(f.cuts()) != 0 {
 		t.Errorf("A started %d times, cut %v; want once and not cut", n, f.cuts())
 	}
+	// CLR-376: A, removed, leaves once its loop has ended; B stays.
+	waitFor(t, "A to leave", func() bool { return len(f.leaves()) > 0 })
+	if l := f.leaves(); !slices.Equal(l, []string{"A"}) {
+		t.Errorf("leaving polls of %v, want A only", l)
+	}
+}
+
+// CLR-376: a renamed project's loop under its new ID keeps the runner
+// token, so the old loop's end sends no leaving poll; a stop then does.
+func TestRenamedProjectDoesNotLeave(t *testing.T) {
+	f, p, pr, release := rolling(t, "A")
+	close(release)
+	saveConfig(t, p, nil, pr...)
+	c, done := start(t, p)
+	waitFor(t, "A to start", func() bool { return len(f.of("A")) == 1 })
+	renamed := project(pr[0].URL, "A2")
+	for _, k := range []secrets.Kind{secrets.RunnerToken, secrets.GitToken} {
+		if _, err := secrets.New(p.State).Set(renamed, k, "tok-A"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saveConfig(t, p, nil, renamed)
+	if err := c.Reload(ctxT(t)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "A to end and A2 to start", func() bool { _, ok := status(t, c)["A"]; return !ok && len(f.of("A2")) == 1 })
+	if l := f.leaves(); len(l) != 0 {
+		t.Errorf("leaving polls of %v after a rename", l)
+	}
+	if err := c.Stop(ctxT(t)); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if l := f.leaves(); !slices.Equal(l, []string{"A2"}) {
+		t.Errorf("leaving polls of %v after the stop, want A2", l)
+	}
 }
 
 // CLR-213: a drain during a rolling reload waits for the run and ends the
@@ -256,6 +313,10 @@ func TestDrainOrStopDuringRollingReload(t *testing.T) {
 		}
 		if !drain {
 			close(release)
+		}
+		// CLR-376: a clean stop, drained or not, leaves for every project, once.
+		if l := f.leaves(); !slices.Equal(l, []string{"A", "B"}) {
+			t.Errorf("drain %v: leaving polls of %v, want A and B", drain, l)
 		}
 	}
 }

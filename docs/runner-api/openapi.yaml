@@ -39,7 +39,9 @@ info:
     minutes). While the active instance is online, every other instance, and
     a request without the header, gets `423` and nothing is done: it stands
     by and polls again until it takes over. With no active instance, a
-    request without the header is served and makes nothing active.
+    request without the header is served and makes nothing active. A
+    runner that stops cleanly frees the token with a poll without `report`
+    and with `leaving: true`, so the next instance need not wait.
 
     **Unavailable.** Any request may get `429` or `503` with `Retry-After`. A
     `next` request that gets no answer is tried again after 2 and 8 seconds
@@ -316,8 +318,21 @@ components:
         With `report`, `running` and `idle` are required too. Without
         `report` the request only asks which project the token belongs to, as
         the runner's `add` does: the answer has `poll_after`, `review_after`
-        and `project`, and nothing is stored, blocked or offered.
+        and `project`, and nothing is stored, blocked or offered; with
+        `leaving` it also frees the token.
       properties:
+        leaving:
+          type: boolean
+          description: >-
+            Read only without `report`; next to one it is ignored. `true`
+            from the token's active instance (its `Cinderline-Runner-Instance`)
+            frees the token, so another instance takes it on its next poll
+            without the two-minute wait (decision
+            2026-12-05-one-active-runner). The runner sends it once as it
+            stops cleanly. Nothing else is stored, blocked or offered, and the
+            heartbeat stays as it was. From another instance, or without the
+            header, it changes nothing; another instance gets `423` while the
+            active one is online, as on every request.
         report:
           $ref: '#/components/schemas/Report'
         running:

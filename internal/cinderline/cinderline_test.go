@@ -418,6 +418,19 @@ func TestErrorsAreTyped(t *testing.T) {
 	}
 }
 
+// The leaving poll is a poll with no report, only leaving (decision
+// 2026-12-05-one-active-runner).
+func TestLeaveSendsOnlyLeaving(t *testing.T) {
+	s := &server{status: []int{200}, body: `{}`}
+	c := s.client(t)
+	if err := c.Leave(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if s.paths[0] != "POST /api/runner/v2/poll" || s.bodies[0] != `{"leaving":true}` {
+		t.Errorf("request %s %s", s.paths[0], s.bodies[0])
+	}
+}
+
 // Decision 2026-12-05-one-active-runner: every request of a client with an
 // instance id carries it.
 func TestEveryRequestCarriesTheInstance(t *testing.T) {
@@ -441,7 +454,9 @@ func TestEveryRequestCarriesTheInstance(t *testing.T) {
 	c.Queue("CSR-1", NextRequest{ID: "a"})
 	c.Replay(context.Background())
 	check("outbox")
-	if len(s.paths) != 4 {
+	_ = c.Leave(context.Background())
+	check("leaving")
+	if len(s.paths) != 5 {
 		t.Errorf("requests %v", s.paths)
 	}
 }

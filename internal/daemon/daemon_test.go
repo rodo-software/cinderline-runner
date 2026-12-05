@@ -44,6 +44,9 @@ type app struct {
 	polls     []string
 	idle      []bool   // per poll, whether it offered a team slot
 	instances []string // per poll, its token's key and its instance id
+	leaving   []bool   // per poll, whether it was a leaving poll
+	locked    string   // the key whose polls, not leaving ones, are answered 423
+	leave     int      // the status of leaving polls, 0: 200; -1: no answer
 }
 
 // last is the last poll and whether it offered a slot.
@@ -69,6 +72,30 @@ func (a *app) count() int {
 	return len(a.polls)
 }
 
+// leavingOf is, per poll of project key so far, whether it was a leaving
+// poll without a report and with the instance id of the key's other polls.
+func (a *app) leavingOf(key string) []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var out []string
+	id := ""
+	for i, p := range a.polls {
+		k, in, _ := strings.Cut(a.instances[i], " ")
+		if k != key {
+			continue
+		}
+		switch {
+		case !a.leaving[i]:
+			out, id = append(out, "poll"), in
+		case p == "Bearer tok-"+key+" " && in != "" && in == id:
+			out = append(out, "leaving")
+		default:
+			out = append(out, "leaving with report "+p+" from instance "+in)
+		}
+	}
+	return out
+}
+
 // countOf is the polls of project key so far.
 func (a *app) countOf(key string) int {
 	a.mu.Lock()
@@ -90,8 +117,9 @@ func newApp(t *testing.T) *app {
 			return
 		}
 		var req struct {
-			Report json.RawMessage `json:"report"`
-			Idle   bool            `json:"idle"`
+			Report  json.RawMessage `json:"report"`
+			Idle    bool            `json:"idle"`
+			Leaving bool            `json:"leaving"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		key := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer tok-")
@@ -99,7 +127,21 @@ func newApp(t *testing.T) *app {
 		a.polls = append(a.polls, r.Header.Get("Authorization")+" "+string(req.Report))
 		a.idle = append(a.idle, req.Idle)
 		a.instances = append(a.instances, key+" "+r.Header.Get("Cinderline-Runner-Instance"))
+		a.leaving = append(a.leaving, req.Leaving)
+		locked, leave := a.locked == key, a.leave
 		a.mu.Unlock()
+		switch {
+		case req.Leaving && leave == -1:
+			<-r.Context().Done()
+			return
+		case req.Leaving && leave != 0:
+			w.WriteHeader(leave)
+			return
+		case locked && !req.Leaving:
+			w.WriteHeader(http.StatusLocked)
+			io.WriteString(w, `{"message":"another runner"}`)
+			return
+		}
 		job := "null"
 		if req.Idle {
 			job = `{"issue":{"ref":"` + key + `-1","title":"T","body":""},"team":{"name":"Dev","max_minutes":10,"max_turns":50,"agents":[{"name":"X","client":"nope"}]}}`
@@ -486,6 +528,10 @@ func TestReload(t *testing.T) {
 		return a.countOf("A") > before && a.countOf("B") >= 1 && !status(t, c)["A"].Draining &&
 			strings.Count(string(raw), `"msg":"project started","project":"A"`) >= 2
 	})
+	// CLR-376: the process and its id stay, so A's old loop sends no leaving poll.
+	if got := a.leavingOf("A"); slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "leaving") }) {
+		t.Errorf("A's polls %q after a reload", got)
+	}
 	// Decision 2026-11-24-rolling-reload: A, idle, drains and starts again; B starts.
 	if a, b, m := strings.Count(string(raw), `"msg":"project started","project":"A"`), strings.Count(string(raw), `"msg":"project started","project":"B"`), strings.Count(string(raw), `"msg":"project stopped"`); a != 2 || b != 1 || m != 1 {
 		t.Errorf("A started %d, B %d times, a project stopped %d times; want 2, 1 and 1:\n%s", a, b, m, raw)
