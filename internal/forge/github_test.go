@@ -605,3 +605,65 @@ func TestGitHubCheckLogFollowsTheRedirectWithoutTheToken(t *testing.T) {
 		t.Errorf("redirected request header = %v; want a range and no token", blob)
 	}
 }
+
+// CLR-365: a fine-grained token gets 403 on the check runs; the runner then
+// reads the head's GitHub Actions jobs. Any other error is no fallback, and
+// a fallback that fails is an error, never "no checks".
+func TestGitHubMergeStateActionsFallback(t *testing.T) {
+	const repo = "GET https://api.github.com/repos/willem/cinderline"
+	const list = repo + "/pulls?state=all&head=willem%3Acinderline%2FEMBER-1"
+	const checks = repo + "/commits/abc/check-runs?per_page=100&page=1"
+	const runs = repo + "/actions/runs?head_sha=abc&per_page=100&page=1"
+	const jobs = repo + "/actions/runs/7/jobs?per_page=100"
+	const combined = repo + "/commits/abc/status?per_page=100"
+	open := reply{200, `[{"head":{"sha":"abc"},"state":"open","auto_merge":{}}]`}
+	refused := reply{403, `{"message":"Resource not accessible by personal access token"}`}
+	oneRun := reply{200, `{"total_count":1,"workflow_runs":[{"id":7,"name":"CI","status":"completed"}]}`}
+	none := reply{200, `{"state":"pending","statuses":[]}`}
+	for _, tt := range []struct {
+		name    string
+		replies []reply
+		want    PullState
+		urls    []string
+	}{
+		{"failed job", []reply{open, refused, oneRun, {200, `{"jobs":[` +
+			`{"id":31,"name":"vet","status":"completed","conclusion":"success","html_url":"h31"},` +
+			`{"id":32,"name":"test","status":"completed","conclusion":"failure","html_url":"https://github.com/willem/cinderline/actions/runs/7/job/32"}]}`}, none},
+			PullState{State: MergeFailed, Head: "abc", Failed: []Check{{Name: "test", URL: "https://github.com/willem/cinderline/actions/runs/7/job/32", job: "32"}}},
+			[]string{list, checks, runs, jobs, combined}},
+		{"running job", []reply{open, refused, oneRun, {200, `{"jobs":[{"id":31,"name":"test","status":"in_progress","conclusion":null}]}`}, none},
+			PullState{State: MergePending, Head: "abc", Running: true}, []string{list, checks, runs, jobs, combined}},
+		{"queued run without jobs", []reply{open, refused, {200, `{"workflow_runs":[{"id":7,"name":"CI","status":"queued"}]}`}, {200, `{"jobs":[]}`}, none},
+			PullState{State: MergePending, Head: "abc", Running: true}, []string{list, checks, runs, jobs, combined}},
+		{"succeeded", []reply{open, refused, oneRun, {200, `{"jobs":[{"id":31,"name":"test","status":"completed","conclusion":"success"},{"id":32,"name":"opt","status":"completed","conclusion":"skipped"}]}`}, none},
+			PullState{State: MergePending, Head: "abc"}, []string{list, checks, runs, jobs, combined}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			g, reqs := recorded(t, "https://github.com/willem/cinderline.git", tt.replies...)
+			s, err := g.MergeState(context.Background(), "cinderline/EMBER-1")
+			if err != nil || !reflect.DeepEqual(s, tt.want) {
+				t.Errorf("MergeState = %+v, %v; want %+v", s, err, tt.want)
+			}
+			wantURLs(t, *reqs, tt.urls...)
+		})
+	}
+
+	// The failed job's log is read as a check run's.
+	g, reqs := recorded(t, "https://github.com/willem/cinderline.git", reply{200, "##[error]exit 1"})
+	if log, err := g.CheckLog(context.Background(), Check{job: "32"}); log != "##[error]exit 1" || err != nil {
+		t.Errorf("CheckLog = %q, %v", log, err)
+	}
+	wantURLs(t, *reqs, repo+"/actions/jobs/32/logs")
+
+	g, reqs = recorded(t, "https://github.com/willem/cinderline.git", open, refused, reply{403, `{"message":"Resource not accessible by personal access token"}`})
+	if _, err := g.MergeState(context.Background(), "cinderline/EMBER-1"); status(err) != 403 || !strings.Contains(err.Error(), "/actions/runs") {
+		t.Errorf("MergeState with Actions refused = %v, want the Actions 403", err)
+	}
+	wantURLs(t, *reqs, list, checks, runs)
+
+	g, reqs = recorded(t, "https://github.com/willem/cinderline.git", open, reply{500, `{"message":"boom"}`})
+	if _, err := g.MergeState(context.Background(), "cinderline/EMBER-1"); status(err) != 500 {
+		t.Errorf("MergeState with check runs 500 = %v, want the 500", err)
+	}
+	wantURLs(t, *reqs, list, checks)
+}

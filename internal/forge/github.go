@@ -205,36 +205,13 @@ func (g *GitHub) MergeState(ctx context.Context, branch string) (PullState, erro
 	case pr.State == "closed":
 		return PullState{State: MergeClosed, Head: pr.Head.SHA}, nil
 	}
-	// shortcut: 100 check runs to a page, at most 10 pages.
-	type checkRun struct {
-		ID         int64  `json:"id"`
-		Name       string `json:"name"`
-		Status     string `json:"status"` // queued, in_progress, completed, ...
-		Conclusion string `json:"conclusion"`
-		HTMLURL    string `json:"html_url"`
-		Output     struct {
-			Title   string `json:"title"`
-			Summary string `json:"summary"`
-			Text    string `json:"text"`
-		} `json:"output"`
-		App struct {
-			Slug string `json:"slug"`
-		} `json:"app"`
-	}
-	var runs []checkRun
 	commit := g.repo + "/commits/" + url.PathEscape(pr.Head.SHA)
-	for page := 1; page <= 10; page++ {
-		var checks struct {
-			CheckRuns []checkRun `json:"check_runs"`
-		}
-		u := commit + "/check-runs?per_page=100&page=" + strconv.Itoa(page)
-		if err := g.do(ctx, http.MethodGet, u, nil, &checks); err != nil {
-			return PullState{}, err
-		}
-		runs = append(runs, checks.CheckRuns...)
-		if len(checks.CheckRuns) < 100 {
-			break
-		}
+	runs, err := g.checkRuns(ctx, commit)
+	if status(err) == http.StatusForbidden { // a fine-grained token has no Checks permission
+		runs, err = g.actionsJobs(ctx, pr.Head.SHA)
+	}
+	if err != nil {
+		return PullState{}, err
 	}
 	s := PullState{State: MergePending, Head: pr.Head.SHA}
 	for _, c := range runs {
@@ -276,6 +253,87 @@ func (g *GitHub) MergeState(ctx context.Context, branch string) (PullState, erro
 		s.Unscheduled, s.UnscheduledCode = "GitHub has no auto-merge enabled on it", text.Coded{Code: "merge_dropped_github"}
 	}
 	return s, nil
+}
+
+// githubCheckRun is a GitHub check run, or an Actions job: a job has the
+// same id, name, status, conclusion and html_url, and no output.
+type githubCheckRun struct {
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	Status     string `json:"status"` // queued, in_progress, completed, ...
+	Conclusion string `json:"conclusion"`
+	HTMLURL    string `json:"html_url"`
+	Output     struct {
+		Title   string `json:"title"`
+		Summary string `json:"summary"`
+		Text    string `json:"text"`
+	} `json:"output"`
+	App struct {
+		Slug string `json:"slug"`
+	} `json:"app"`
+}
+
+// checkRuns is the check runs of the commit at the REST URL commit.
+// shortcut: 100 check runs to a page, at most 10 pages.
+func (g *GitHub) checkRuns(ctx context.Context, commit string) ([]githubCheckRun, error) {
+	var runs []githubCheckRun
+	for page := 1; page <= 10; page++ {
+		var checks struct {
+			CheckRuns []githubCheckRun `json:"check_runs"`
+		}
+		if err := g.do(ctx, http.MethodGet, commit+"/check-runs?per_page=100&page="+strconv.Itoa(page), nil, &checks); err != nil {
+			return nil, err
+		}
+		runs = append(runs, checks.CheckRuns...)
+		if len(checks.CheckRuns) < 100 {
+			break
+		}
+	}
+	return runs, nil
+}
+
+// actionsJobs is the GitHub Actions jobs of the workflow runs on sha, as
+// check runs of the github-actions app, for a token GitHub refuses the
+// check runs: a fine-grained one, which cannot have "Checks: read"
+// (decision 2026-12-05-github-actions-fallback). A workflow run not
+// completed counts as a running check, also before it has jobs.
+// shortcut: check runs of other apps (Vercel, CodeQL, ...) are not seen
+// this way; a classic token reads them. 100 runs to a page, at most 10
+// pages; the first 100 jobs of a run, its latest attempt.
+func (g *GitHub) actionsJobs(ctx context.Context, sha string) ([]githubCheckRun, error) {
+	var out []githubCheckRun
+	for page := 1; page <= 10; page++ {
+		var runs struct {
+			WorkflowRuns []struct {
+				ID     int64  `json:"id"`
+				Name   string `json:"name"`
+				Status string `json:"status"`
+			} `json:"workflow_runs"`
+		}
+		u := g.repo + "/actions/runs?head_sha=" + url.QueryEscape(sha) + "&per_page=100&page=" + strconv.Itoa(page)
+		if err := g.do(ctx, http.MethodGet, u, nil, &runs); err != nil {
+			return nil, err
+		}
+		for _, r := range runs.WorkflowRuns {
+			if r.Status != "completed" {
+				out = append(out, githubCheckRun{Name: r.Name, Status: r.Status})
+			}
+			var jobs struct {
+				Jobs []githubCheckRun `json:"jobs"`
+			}
+			if err := g.do(ctx, http.MethodGet, g.repo+"/actions/runs/"+strconv.FormatInt(r.ID, 10)+"/jobs?per_page=100", nil, &jobs); err != nil {
+				return nil, err
+			}
+			for _, j := range jobs.Jobs {
+				j.App.Slug = "github-actions"
+				out = append(out, j)
+			}
+		}
+		if len(runs.WorkflowRuns) < 100 {
+			break
+		}
+	}
+	return out, nil
 }
 
 // CheckLog reads the log of a GitHub Actions job. GitHub answers with a
