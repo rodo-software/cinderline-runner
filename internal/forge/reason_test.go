@@ -121,3 +121,24 @@ func TestFakeUnscheduled(t *testing.T) {
 		t.Errorf("Unscheduled = %q", s.Unscheduled)
 	}
 }
+
+// CLR-366: only a 401, 403 or 404 answer is permanent; a 429, a 5xx and no
+// answer at all are tried again.
+func TestPermanent(t *testing.T) {
+	for _, tt := range []struct {
+		err  error
+		want bool
+	}{
+		{RefusedError("GitHub", http.StatusUnauthorized, "Bad credentials"), true},
+		{fmt.Errorf("check runs: %w", RefusedError("GitHub", http.StatusForbidden, "Resource not accessible")), true},
+		{RefusedError("Forgejo", http.StatusNotFound, "not found"), true},
+		{RefusedError("GitHub", http.StatusTooManyRequests, "rate limit"), false},
+		{RefusedError("GitLab", http.StatusInternalServerError, "oops"), false},
+		{errors.New("dial tcp: connection refused"), false},
+		{nil, false},
+	} {
+		if got := Permanent(tt.err); got != tt.want {
+			t.Errorf("Permanent(%v) = %v, want %v", tt.err, got, tt.want)
+		}
+	}
+}

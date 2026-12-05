@@ -137,6 +137,15 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 		last.Merge = ptr(string(forge.MergePending))
 		return last, nil
 	}
+	if forge.Permanent(err) {
+		// An error, not a reason: the app sends a reason back to the agent,
+		// who cannot fix the forge's permissions (CLR-366).
+		log.Warn("merge status not readable, merge not waited for", "pull_request", pr.URL, "err", err)
+		r, v := forge.Refusal(err)
+		last.Merge, last.Error = ptr(string(forge.MergePending)), ptr("The runner cannot read the pull request's merge status: "+r)
+		last.ErrorCode, last.ErrorValues = "merge_status_unreadable", text.Values{"status": v["status"], "error": r}
+		return last, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +190,8 @@ func (p *Project) attempt(ctx context.Context, j *job, title string) (conflicts 
 // ("": unknown, any head), and no other check of it still runs, so one
 // report holds every failure; a failure on another head is an earlier
 // push's (CLR-201). At mergeLimit it is failed when CI failed on head, else
-// pending. A failed poll is logged and tried again.
+// pending. A failed poll is logged and tried again, except a permanent one
+// (forge.Permanent), which ends the wait as err.
 //
 // With direct, the forge merges nothing by itself: awaitMerge first waits
 // unprotectedWait, so CI has started, and asks the forge to merge direct
@@ -199,6 +209,8 @@ func (p *Project) awaitMerge(ctx context.Context, fg forge.Forge, branch, head s
 		switch {
 		case ctx.Err() != nil:
 			return forge.PullState{}, nil, ctx.Err()
+		case forge.Permanent(err):
+			return forge.PullState{}, nil, err // a retry gets the same answer (CLR-366)
 		case err != nil:
 			p.Log.Warn("merge not checked, trying again", "project", p.Config.Key, "branch", branch, "err", err)
 		case state.State == forge.MergeMerged || state.State == forge.MergeClosed:

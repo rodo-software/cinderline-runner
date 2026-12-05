@@ -3,6 +3,7 @@ package run
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"runtime/debug"
 	"slices"
 
@@ -72,11 +73,14 @@ func (p *Project) upkeep(ctx context.Context, proj cinderline.Project, items []c
 		return fail(err)
 	}
 	// Only the listed issues keep their checks.
-	known := p.reviewChecks
-	p.reviewChecks = map[string]headChecks{}
+	known, unreadable := p.reviewChecks, p.unreadable
+	p.reviewChecks, p.unreadable = map[string]headChecks{}, map[string]string{}
 	for _, it := range items {
 		if c, ok := known[it.Ref]; ok {
 			p.reviewChecks[it.Ref] = c
+		}
+		if e, ok := unreadable[it.Ref]; ok {
+			p.unreadable[it.Ref] = e
 		}
 	}
 	for _, it := range items {
@@ -104,9 +108,18 @@ func (p *Project) keepCurrent(ctx context.Context, fg forge.Forge, base string, 
 	// pull requests that stay the same; keep one if a forge's rate limit bites.
 	pull, err := fg.MergeState(ctx, branch)
 	if err != nil {
-		log.Warn("pull request not checked", "err", err)
+		level := slog.LevelWarn
+		if forge.Permanent(err) {
+			// Warned once, then at Debug until the answer changes (CLR-366).
+			if p.unreadable[it.Ref] == err.Error() {
+				level = slog.LevelDebug
+			}
+			p.unreadable[it.Ref] = err.Error()
+		}
+		log.Log(ctx, level, "pull request not checked", "err", err)
 		return fact, false
 	}
+	delete(p.unreadable, it.Ref)
 	state, pushed := pull.State, false
 	open := state == forge.MergePending || state == forge.MergeFailed
 	if ch := it.DivergedChoice; ch != nil && p.divergedOf(it.Ref) != nil {

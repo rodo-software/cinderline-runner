@@ -176,6 +176,13 @@ func Refusal(err error) (string, text.Values) {
 	return "", nil
 }
 
+// Permanent says whether err is the forge's 401, 403 or 404, an answer that
+// does not change between two tries seconds apart (CLR-366).
+func Permanent(err error) bool {
+	s := status(err)
+	return s == http.StatusUnauthorized || s == http.StatusForbidden || s == http.StatusNotFound
+}
+
 // logBytes is how much of the end of a check's log CheckLog reads: enough
 // for the 4,000 characters the app takes, in any UTF-8.
 const logBytes = 16 << 10

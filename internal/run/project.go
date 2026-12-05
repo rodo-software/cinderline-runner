@@ -158,6 +158,9 @@ type Project struct {
 	// reviewChecks are, by Review issue ref, the failed checks of its pull
 	// request's head, read once per head; only upkeep passes touch it, one at a time.
 	reviewChecks map[string]headChecks
+	// unreadable is, by Review issue ref, the permanent error its last
+	// merge status read got, so it is warned about once; as reviewChecks.
+	unreadable map[string]string
 
 	detectMu sync.Mutex    // one detection at a time
 	detected chan struct{} // closed by the first detection, so the loop polls at once; nil in tests

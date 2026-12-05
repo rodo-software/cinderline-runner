@@ -1,13 +1,18 @@
 package run
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/forge"
+	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
 // waits records each sleep of the package with the forge calls made
@@ -195,5 +200,57 @@ func TestAMergeWithProtectionIsUnchanged(t *testing.T) {
 	}
 	if got := mergeNows(fg); !slices.Equal(got, []bool{false}) {
 		t.Errorf("RequestMerge now = %v, want one ask, not now", got)
+	}
+}
+
+// CLR-366: a 403 on the merge status is not tried again for mergeLimit:
+// the publish reports pending at once, with the forge's answer as an
+// error, never as a reason, which would send the issue back to the agent.
+func TestAnUnreadableMergeStatusEndsTheWaitAtOnce(t *testing.T) {
+	var fg *forge.Fake
+	last := publishOnce(t, `{"kind":"publish","merge":true}`, func(f *fixture) {
+		fg = f.fg
+		f.fg.Merges = []error{nil}
+		f.fg.MergeStates = fill(3, forge.MergeStateReply{Err: forge.RefusedError("GitHub", 403, "Resource not accessible by personal access token")})
+	})
+	if deref(last.Merge) != "pending" || last.Reason != nil || last.ErrorCode != "merge_status_unreadable" || fmt.Sprint(last.ErrorValues["status"]) != "403" ||
+		deref(last.Error) != "The runner cannot read the pull request's merge status: GitHub answered 403: Resource not accessible by personal access token" {
+		t.Errorf("last = %s; want pending with merge_status_unreadable and no reason", show(last))
+	}
+	if got := mergeCalls(fg); !slices.Equal(got, []string{"RequestMerge", "MergeState"}) {
+		t.Errorf("merge calls = %q; want one MergeState", got)
+	}
+}
+
+// CLR-366: a server error is still tried again.
+func TestAServerErrorOnTheMergeStatusIsTriedAgain(t *testing.T) {
+	last := publishOnce(t, `{"kind":"publish","merge":true}`, func(f *fixture) {
+		f.fg.Merges = []error{nil}
+		f.fg.MergeStates = []forge.MergeStateReply{
+			{Err: forge.RefusedError("GitHub", 500, "oops")},
+			{State: forge.MergeMerged, Head: "abc123"},
+		}
+	})
+	if deref(last.Merge) != "merged" || last.Error != nil {
+		t.Errorf("last = %s; want merged", show(last))
+	}
+}
+
+// CLR-366: a Review issue whose merge status answers 403 on every pass is
+// warned about once, and sends no fact.
+func TestAnUnreadableReviewIssueIsWarnedAboutOnce(t *testing.T) {
+	f := newFixture(t)
+	var logs bytes.Buffer
+	f.p.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	f.ws.Strandeds = fill(3, workspace.StrandedReply{})
+	f.ws.Behinds = fill(3, workspace.BehindReply{})
+	f.fg.MergeStates = fill(3, forge.MergeStateReply{Err: forge.RefusedError("GitHub", 403, "Resource not accessible by personal access token")})
+	for range 3 {
+		if facts := f.p.upkeep(context.Background(), proj, []cinderline.ReviewItem{{Ref: "CSR-7", Title: "Seven"}}); len(facts) != 0 {
+			t.Fatalf("facts = %+v; want none", facts)
+		}
+	}
+	if n := strings.Count(logs.String(), "pull request not checked"); n != 1 {
+		t.Errorf("%d lines on the pull request, want one WARN:\n%s", n, logs.String())
 	}
 }
