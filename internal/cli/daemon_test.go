@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -495,5 +496,28 @@ func TestStatusPrintsMemory(t *testing.T) {
 		Memory: func() localapi.Memory { return localapi.Memory{} }})
 	if code := c.Run([]string{"status"}); code != 0 || !strings.Contains(out.String(), "memory: Docker's memory not known yet") {
 		t.Errorf("code %d, stdout %q, want the budget not known yet", code, out.String())
+	}
+}
+
+// CLR-373: status prints the update's sentence of the daemon's status, and
+// nothing once auto-update is on (decision 2026-12-05-auto-update).
+func TestStatusPrintsTheUpdateSentence(t *testing.T) {
+	var on atomic.Bool // read by the server's goroutine
+	c, out, errb := daemonCLI(t, "")
+	h := localapi.Handlers{Version: "1.2.3", Status: func() []localapi.ProjectStatus { return nil },
+		Release:    func() *localapi.Release { return &localapi.Release{Latest: "1.3.0", Behind: true} },
+		AutoUpdate: on.Load}
+	serve(t, c, h)
+	want := h.Snapshot().UpdateSentence
+	if want == "" {
+		t.Fatal("no sentence for a runner behind with auto-update off")
+	}
+	if code := c.Run([]string{"status"}); code != 0 || !strings.Contains(out.String(), want+"\n") {
+		t.Errorf("code %d, stdout %q, stderr %q; want the line %q", code, out.String(), errb.String(), want)
+	}
+	on.Store(true)
+	out.Reset()
+	if code := c.Run([]string{"status"}); code != 0 || strings.Contains(out.String(), "1.3.0") {
+		t.Errorf("code %d, stdout %q; want no update sentence with auto-update on", code, out.String())
 	}
 }

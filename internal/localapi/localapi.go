@@ -107,6 +107,29 @@ type Status struct {
 	// (decision 2026-12-05-auto-update): "running", "failed: <reason>" until
 	// the next one succeeds, or "".
 	Update string `json:"update,omitempty"`
+	// UpdateSentence is the one sentence for the person at the machine when
+	// the runner is behind with auto-update off, or an update failed with it
+	// on; "" otherwise. The page and status show it as it is (CLR-373).
+	UpdateSentence string `json:"update_sentence,omitempty"`
+}
+
+// updateSentence is Status.UpdateSentence of rel, the setting and the
+// update's state. Nothing before the first release check or on a dev build
+// (rel nil), at the latest release, while an update runs, or while
+// auto-update is on and only waits for the runs to finish (decision
+// 2026-12-05-auto-update).
+func updateSentence(rel *Release, autoUpdate bool, update string) string {
+	if rel == nil || !rel.Behind || update == "running" {
+		return ""
+	}
+	if !autoUpdate {
+		return "A newer release of the runner, " + rel.Latest + ", is out and auto-update is off: click Update in Settings, or switch auto-update on."
+	}
+	if reason, ok := strings.CutPrefix(update, "failed: "); ok {
+		// The automatic update tries a failed one again at the next hourly release check.
+		return "The update to " + rel.Latest + " failed: " + reason + ". The runner tries again within the hour."
+	}
+	return ""
 }
 
 // Handlers are what the daemon does for each endpoint.
@@ -145,6 +168,7 @@ func (h Handlers) Snapshot() Status {
 	if h.Update != nil {
 		st.Update = h.Update()
 	}
+	st.UpdateSentence = updateSentence(st.Release, st.AutoUpdate, st.Update)
 	return st
 }
 

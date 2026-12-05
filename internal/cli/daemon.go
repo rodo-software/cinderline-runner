@@ -65,6 +65,9 @@ func (c *CLI) status(args []string) int {
 	if s.Docker != nil && s.Docker.Sentence != "" { // no project runs until Docker is fine
 		fmt.Fprintln(c.Stdout, s.Docker.Sentence)
 	}
+	if s.UpdateSentence != "" {
+		fmt.Fprintln(c.Stdout, s.UpdateSentence)
+	}
 	if len(s.Projects) == 0 {
 		fmt.Fprintln(c.Stdout, "no projects; add one with "+name.Name+" add")
 	}

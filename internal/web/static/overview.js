@@ -54,9 +54,12 @@
     const needs = projects.filter((p) => p.last_error);
     // No project runs until Docker is fine (decision 2026-11-30-runner-starts-without-docker).
     const docker = st.docker?.sentence;
+    // Behind with auto-update off, or a failed update (decision 2026-12-05-auto-update).
+    const update = st.update_sentence;
     const attention = [
       ...docker ? [el("div", "attention", el("p", "what", docker),
         el("p", "muted", "No project runs until this is fixed. The runner checks Docker again every 10 seconds."))] : [],
+      ...update ? [el("div", "attention", el("p", "what", update))] : [],
       ...needs.map((p) => el("div", "attention",
         el("p", "what", p.project + ": " + p.last_error),
         el("p", "muted", (p.connected ? "Connected" : "Not connected") + " · last error ", when(p.last_error_at)))),
@@ -93,7 +96,8 @@
 
     $("lead").replaceChildren(
       docker ? el("span", "status error", "Docker needs you")
-        : needs.length ? el("span", "status error", plural(needs.length, "project needs", "projects need") + " you") : el("span", "status ok", "All is well"),
+        : needs.length ? el("span", "status error", (update ? plural(needs.length, "project", "projects") + " and the runner's update need" : plural(needs.length, "project needs", "projects need")) + " you")
+          : update ? el("span", "status error", "The runner's update needs you") : el("span", "status ok", "All is well"),
       el("span", "muted", plural(runs.length, "run", "runs") + " in flight"));
 
     // Two entries of the config can share a key; the second gets its own fold.

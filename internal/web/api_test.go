@@ -82,6 +82,47 @@ func TestAPIStatusCarriesTheLatestRelease(t *testing.T) {
 	}
 }
 
+// CLR-373: /api/status carries the update's sentence when the runner is
+// behind with auto-update off or an update failed, and none otherwise; the
+// Overview shows it under "Needs you" and counts it in its headline, and
+// Settings in its Runner section (decision 2026-12-05-auto-update).
+func TestAPIStatusCarriesTheUpdateSentence(t *testing.T) {
+	dir := t.TempDir()
+	tok := token(t, dir)
+	behind := &localapi.Release{Latest: "1.3.0", Behind: true}
+	for _, c := range []struct {
+		name    string
+		version string
+		release *localapi.Release
+		auto    bool
+		update  string
+		want    string // "": no sentence
+	}{
+		{"behind and off", "1.2.3", behind, false, "", "auto-update is off"},
+		{"failed", "1.2.3", behind, true, "failed: exit status 22", "failed: exit status 22"},
+		{"behind and on, waiting", "1.2.3", behind, true, "", ""},
+		{"at the latest", "1.3.0", &localapi.Release{Latest: "1.3.0"}, false, "", ""},
+		{"dev", "dev", nil, false, "", ""},
+	} {
+		st := localapi.Handlers{Version: c.version, Status: func() []localapi.ProjectStatus { return nil },
+			Release: func() *localapi.Release { return c.release }, AutoUpdate: func() bool { return c.auto }, Update: func() string { return c.update }}.Snapshot()
+		got := doTo(t, Handler(dir, port, Handlers{Status: func() localapi.Status { return st }}), "GET", "/api/status", tok, nil).Body.String()
+		has := strings.Contains(got, `"update_sentence":`)
+		if c.want == "" && has || c.want != "" && (!has || !strings.Contains(got, c.want)) {
+			t.Errorf("%s: body %s, want %s", c.name, got, cmp.Or(c.want, "no update_sentence"))
+		}
+	}
+	for page, s := range map[string]string{"overview.js": "st.update_sentence", "settings.js": "st.update_sentence"} {
+		b, err := fs.ReadFile(static, page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), s) {
+			t.Errorf("%s does not show %s", page, s)
+		}
+	}
+}
+
 // stream opens /api/status/stream on a server of h and returns its data
 // lines (and event lines, whole) and its comment lines as they come; the stream ends with the test.
 func stream(t *testing.T, h Handlers) (data, comments <-chan string) {

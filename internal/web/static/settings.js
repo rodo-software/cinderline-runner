@@ -262,9 +262,12 @@
     }
     const runs = (st.projects || []).flatMap((p) => [...p.issues || [], ...p.manager ? [p.manager] : []]);
     const [text, cls] = u === "running" ? ["Updating… The runner restarts with the new version once its runs in flight have finished.", ""]
-      : u.startsWith("failed:") ? ["The update failed:" + u.slice("failed:".length), "field-error"]
+      : u.startsWith("failed:") && !st.update_sentence ? ["The update failed:" + u.slice("failed:".length), "field-error"]
         : draining ? ["Draining: the runner stops once its runs in flight have finished" + (runs.length ? ": " + runs.join(", ") + "." : "."), ""]
           : [said, ""];
+    // Behind with auto-update off, or a failed update; it names the failure itself (decision 2026-12-05-auto-update).
+    $("update-sentence").textContent = st.update_sentence || "";
+    $("update-sentence").hidden = !st.update_sentence;
     $("runner-now").textContent = text;
     $("runner-now").className = cls;
   };
