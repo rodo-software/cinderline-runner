@@ -168,6 +168,9 @@ type Project struct {
 	// fine the project takes no work and does no Docker work (decision
 	// 2026-12-04-docker-watched). Nil: fine.
 	Docker func() (fine bool, why error)
+	// UpgradeRequired is called on a 426: the runner checks its latest
+	// release at once (decision 2026-12-05-auto-update). Nil: nothing.
+	UpgradeRequired func()
 
 	// Set only by NewProject; nil in tests.
 	deleteSession func(ctx context.Context, ref, session string) error                                                         // a session's files on the state volume

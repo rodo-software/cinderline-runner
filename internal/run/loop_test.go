@@ -190,9 +190,12 @@ func TestDrainDuringAPollLeavesItsJob(t *testing.T) {
 	}
 }
 
-// A 426 shows in the status and waits an hour.
+// A 426 shows in the status, has the runner check its latest release at
+// once and waits an hour.
 func TestUpgradeRequired(t *testing.T) {
 	f := newFixture(t)
+	var told atomic.Int32
+	f.p.UpgradeRequired = func() { told.Add(1) }
 	app := &fakeApp{}
 	var waits []time.Duration
 	old := waitFor
@@ -204,6 +207,9 @@ func TestUpgradeRequired(t *testing.T) {
 	}
 	if st := f.p.Status(); st.Connected || !strings.Contains(st.LastError, "9.9.9") {
 		t.Errorf("status = %+v", st)
+	}
+	if told.Load() == 0 {
+		t.Error("the 426 did not ask for a release check")
 	}
 }
 

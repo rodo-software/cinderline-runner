@@ -3,11 +3,13 @@ package web
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -45,6 +47,38 @@ func TestAPIStatusAnswersTheStatus(t *testing.T) {
 	want, _ := json.Marshal(st)
 	if got := strings.TrimSpace(w.Body.String()); got != string(want) || !strings.Contains(got, `"docker":{"state":"not_running","sentence":"Docker Desktop is not running`) {
 		t.Errorf("body %s, want %s with Docker's state and sentence", got, want)
+	}
+}
+
+// Settings' Runner section says from the status whether a newer release
+// is out or this is the latest, and nothing before the first check.
+func TestAPIStatusCarriesTheLatestRelease(t *testing.T) {
+	dir := t.TempDir()
+	tok := token(t, dir)
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		release *localapi.Release
+		want    string
+	}{
+		{&localapi.Release{Latest: "1.3.0", Published: at, Behind: true}, `"release":{"latest":"1.3.0","published":"2026-12-01T10:00:00Z","behind":true}`},
+		{&localapi.Release{Latest: "1.2.3", Published: at}, `"release":{"latest":"1.2.3","published":"2026-12-01T10:00:00Z","behind":false}`},
+		{nil, ""},
+	} {
+		st := localapi.Status{Version: "1.2.3", Release: c.release}
+		w := doTo(t, Handler(dir, port, Handlers{Status: func() localapi.Status { return st }}), "GET", "/api/status", tok, nil)
+		got := w.Body.String()
+		if c.want == "" && strings.Contains(got, `"release"`) || !strings.Contains(got, c.want) {
+			t.Errorf("body %s, want %s", got, cmp.Or(c.want, "no release"))
+		}
+	}
+	b, err := fs.ReadFile(static, "settings.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sentence := range []string{"A newer release is available: ", "This is the latest release."} {
+		if !strings.Contains(string(b), sentence) {
+			t.Errorf("settings.js does not say %q", sentence)
+		}
 	}
 }
 

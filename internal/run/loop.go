@@ -369,6 +369,9 @@ func (l *loop) failed(err error) time.Duration {
 			p.Log.Error(msg, "project", p.Config.Key)
 			l.upgrade = msg
 		}
+		if p.UpgradeRequired != nil {
+			p.UpgradeRequired()
+		}
 		p.setStatus(func(s *localapi.ProjectStatus) { s.LastError = msg })
 		return waitFor(upgradeWait)
 	}

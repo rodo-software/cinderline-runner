@@ -125,6 +125,7 @@ type daemon struct {
 	webAddr    string             // the address the config asks the page on, "" for off
 	transcript *transcript.Store  // every project's transcripts
 	dockerOK   bool               // Docker is fine: agent CLI updates may run
+	releases   *releases          // the runner's latest release, one check for the process
 
 	// snapshot is the status GET /status answers, which the page shows too.
 	snapshot func() localapi.Status
@@ -164,6 +165,8 @@ func Run(ctx context.Context, o Options) error {
 		docker: localapi.Docker{State: "checking"}}
 	d.transcript = &transcript.Store{Dir: filepath.Join(o.Paths.State, "transcripts"), Log: log}
 	d.claude = run.NewSubscription(filepath.Join(o.Paths.State, run.SubscriptionFile), log)
+	d.releases = newReleases(o.Version, log)
+	go d.releases.Run(ctx)
 	defer func() {
 		d.stopModels()
 		d.stopTools()
@@ -188,9 +191,10 @@ func Run(ctx context.Context, o Options) error {
 			defer d.mu.Unlock()
 			return d.docker
 		},
-		Stop:   stop,
-		Drain:  func() { drainOnce.Do(func() { close(drain) }) },
-		Follow: lf.follow,
+		Release: d.releases.Latest,
+		Stop:    stop,
+		Drain:   func() { drainOnce.Do(func() { close(drain) }) },
+		Follow:  lf.follow,
 		Reload: func() error {
 			reply := make(chan error, 1)
 			select {
@@ -563,6 +567,7 @@ func (d *daemon) start(p config.Project) (*run.Project, error) {
 	proj.MaxParallelRuns = cfg.MaxParallelRuns
 	proj.Subscription = d.claude
 	proj.Docker = d.dockerState
+	proj.UpgradeRequired = d.releases.UpgradeRequired
 	proj.Transcripts, proj.DiscardTranscripts = d.transcript, cfg.TranscriptDaysFor(p) == 0
 	proj.AllowSkills = slices.Concat(cfg.AllowSkills, p.AllowSkills)
 	s := &slot{id: p.ID(), proj: proj, env: env, drain: make(chan struct{}), blind: len(proj.Unbuilt) > 0}

@@ -83,6 +83,15 @@ type Docker struct {
 	Sentence string `json:"sentence,omitempty"`
 }
 
+// Release is the runner's latest release as the daemon last found it on
+// GitHub, and whether the running version is lower (decision
+// 2026-12-05-auto-update).
+type Release struct {
+	Latest    string    `json:"latest"`
+	Published time.Time `json:"published"`
+	Behind    bool      `json:"behind"`
+}
+
 // Status is the answer of GET /status.
 type Status struct {
 	Version  string          `json:"version"`
@@ -90,14 +99,16 @@ type Status struct {
 	Projects []ProjectStatus `json:"projects"`
 	Memory   *Memory         `json:"memory,omitempty"`
 	Docker   *Docker         `json:"docker,omitempty"`
+	Release  *Release        `json:"release,omitempty"` // nil before the first successful check
 }
 
 // Handlers are what the daemon does for each endpoint.
 type Handlers struct {
 	Version string
 	Status  func() []ProjectStatus
-	Memory  func() Memory // nil: no budget
-	Docker  func() Docker // nil: not reported
+	Memory  func() Memory   // nil: no budget
+	Docker  func() Docker   // nil: not reported
+	Release func() *Release // nil, or nil returned: no release known
 	Reload  func() error
 	Stop    func()
 	// Drain makes the daemon finish its runs in flight, take no new work, and exit.
@@ -117,6 +128,9 @@ func (h Handlers) Snapshot() Status {
 	if h.Docker != nil {
 		dk := h.Docker()
 		st.Docker = &dk
+	}
+	if h.Release != nil {
+		st.Release = h.Release()
 	}
 	return st
 }

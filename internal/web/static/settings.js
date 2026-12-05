@@ -241,7 +241,11 @@
   const runnerNow = () => {
     if (!st) return;
     const u = st.update || "";
-    $("version").textContent = "Version " + st.version;
+    // The latest release the runner found; nothing before its first check.
+    const r = st.release;
+    $("version").textContent = "Version " + st.version + (!r ? ""
+      : r.behind ? " · A newer release is available: " + r.latest + ", published " + new Date(r.published).toLocaleDateString() + "."
+        : " · This is the latest release.");
     $("update").disabled = u === "running";
     if (u === "running") seen = true;
     else if (from && st.version !== from) {
