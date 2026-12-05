@@ -71,7 +71,6 @@ func TestARunLeavesOneTranscriptFilePerStep(t *testing.T) {
 	s := withTranscripts(t, f)
 	f.cl.Runs = fill(1, ok("sess-1", "Done."))
 	f.env.Runs = []environment.RunReply{{Output: "ok"}}
-	f.ws.Ancestors = []workspace.IsAncestorReply{{Yes: false}}
 	f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{URL: "u"}}}
 	app := &fakeApp{onNext: stepsOf(runNew, `{"kind":"check","issue":{"ref":"CSR-1","title":"Fix it"}}`, `{"kind":"publish"}`, `{"kind":"stop"}`)}
 	jb := soloJob()

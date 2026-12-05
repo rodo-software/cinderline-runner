@@ -160,13 +160,15 @@ func fill[T any](n int, v T) []T {
 	return out
 }
 
-// okWorkspace answers every call that changes nothing; IsAncestor, Behind and
-// Stranded are left to each test (Stranded: none).
+// okWorkspace answers every call that changes nothing, and SameTree with
+// files that differ from the base; IsAncestor, Behind and Stranded are left
+// to each test (Stranded: none).
 func okWorkspace() *workspace.Fake {
 	return &workspace.Fake{
 		Prepares:   fill(5, workspace.PrepareReply{Dir: "/runs/CSR-1"}),
 		Commits:    fill(20, workspace.CommitReply{Committed: true}),
 		MergeBases: fill(20, workspace.MergeBaseReply{}),
+		Trees:      fill(20, workspace.BoolReply{}),
 		Pushes:     fill(20, error(nil)),
 		Heads:      fill(20, workspace.HeadReply{Commit: "abc123"}),
 		Strandeds:  fill(5, workspace.StrandedReply{}),

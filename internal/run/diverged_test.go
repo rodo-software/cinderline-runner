@@ -242,7 +242,6 @@ func TestACombineConflictGoesToTheResolveStep(t *testing.T) {
 // once, and the fact holds.
 func TestAPublishOfADivergedBranchIsNotRetried(t *testing.T) {
 	f := newFixture(t)
-	f.ws.Ancestors = fill(5, workspace.IsAncestorReply{})
 	f.ws.Pushes = []error{divergedAt(forgeHead)}
 	app := &fakeApp{onNext: stepsOf(`{"kind":"publish"}`)}
 	if started, err := f.p.run(context.Background(), app.client(t), proj, soloJob(), 0); !started || err != nil {

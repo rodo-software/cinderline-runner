@@ -254,3 +254,23 @@ func TestAnUnreadableReviewIssueIsWarnedAboutOnce(t *testing.T) {
 		t.Errorf("%d lines on the pull request, want one WARN:\n%s", n, logs.String())
 	}
 }
+
+// CLR-367: after a squash merge the branch's head is not in the base, but
+// its files are: the publish, compared after its commit and base merge, is unchanged,
+// with no push and no pull request.
+func TestAPublishWithTheBasesFilesIsUnchanged(t *testing.T) {
+	var f *fixture
+	last := publishOnce(t, `{"kind":"publish","merge":true}`, func(fx *fixture) {
+		f = fx
+		f.ws.Trees = []workspace.BoolReply{{Yes: true}}
+	})
+	if last.Outcome != "unchanged" || last.PullRequest != nil {
+		t.Errorf("last = %s; want unchanged", show(last))
+	}
+	if got := methods(f.ws); slices.Contains(got, "Push") || !slices.Equal(got[len(got)-4:], []string{"Commit", "MergeBase", "SameTree", "Head"}) {
+		t.Errorf("workspace calls %q; want the publish's SameTree after its commit and base merge, and no push", got)
+	}
+	if got := f.fg.Calls(); len(got) != 0 {
+		t.Errorf("forge calls %v; want none", got)
+	}
+}

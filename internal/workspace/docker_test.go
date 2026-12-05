@@ -466,6 +466,23 @@ func TestDockerIsAncestor(t *testing.T) {
 	}
 }
 
+func TestDockerSameTree(t *testing.T) {
+	for _, tt := range []struct {
+		reply error
+		want  bool
+	}{{nil, true}, {exitErr(1), false}} {
+		d, calls := scripted(nil, map[int]error{0: tt.reply})
+		if got, err := d.SameTree(context.Background(), dir, "main"); err != nil || got != tt.want {
+			t.Errorf("SameTree = %v, %v; want %v", got, err, tt.want)
+		}
+		checkCalls(t, *calls, []execCall{{nil, agentArgv("diff-tree", "--quiet", "refs/remotes/origin/main", "HEAD")}})
+	}
+	d, _ := scripted(nil, map[int]error{0: exitErr(128)})
+	if _, err := d.SameTree(context.Background(), dir, "main"); err == nil {
+		t.Error("SameTree = nil error on exit 128")
+	}
+}
+
 func TestDockerClean(t *testing.T) {
 	status := execCall{nil, agentArgv("status", "--porcelain")}
 	merging := execCall{nil, agentArgv("rev-parse", "--verify", "--quiet", "MERGE_HEAD")}

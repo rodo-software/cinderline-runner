@@ -33,7 +33,6 @@ func TestARunFollowsNextToDone(t *testing.T) {
 	reply := ok("sess-1", "Done.")
 	reply.Result.Tools = map[string]int{"Edit": 1, "Bash": 2}
 	f.cl.Runs = []client.RunReply{reply}
-	f.ws.Ancestors = []workspace.IsAncestorReply{{Yes: false}}
 	f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{Number: 4, URL: "https://git.example/o/r/pulls/4"}}}
 	app := &fakeApp{onNext: stepsOf(runNew, `{"kind":"publish"}`)}
 
@@ -107,7 +106,6 @@ func TestStepFacts(t *testing.T) {
 			f.ws.Found = [][]workspace.Secret{{knownSecret, shapeSecret}}
 		}, cinderline.LastStep{Step: "stop", Issue: "CSR-1", Outcome: "secret", Commit: ptr("abc123"), Error: ptr(errSecret.Error()), Secrets: stepSecrets([]workspace.Secret{knownSecret, shapeSecret})}},
 		{"publish secret", `{"kind":"publish","merge":true}`, func(f *fixture) {
-			f.ws.Ancestors = []workspace.IsAncestorReply{{Yes: false}}
 			f.ws.Pushes = []error{errSecret}
 			f.ws.Found = [][]workspace.Secret{{knownSecret}}
 		}, cinderline.LastStep{Step: "publish", Issue: "CSR-1", Outcome: "secret", Commit: ptr("abc123"), Error: ptr(errSecret.Error()), Secrets: stepSecrets([]workspace.Secret{knownSecret})}},
@@ -119,25 +117,21 @@ func TestStepFacts(t *testing.T) {
 			f.ws.Found = [][]workspace.Secret{{shapeSecret}}
 		}, cinderline.LastStep{Step: "stop", Issue: "CSR-1", Outcome: "ci_files", Commit: ptr("def456"), Error: ptr(errCIFiles.Error()), CIFiles: errCIFiles.Paths, Secrets: stepSecrets([]workspace.Secret{shapeSecret})}},
 		{"publish ci_files", `{"kind":"publish","merge":true}`, func(f *fixture) {
-			f.ws.Ancestors = []workspace.IsAncestorReply{{Yes: false}}
 			f.ws.Pushes = []error{errCIFiles}
 		}, cinderline.LastStep{Step: "publish", Issue: "CSR-1", Outcome: "ci_files", Commit: ptr("def456"), Error: ptr(errCIFiles.Error()), CIFiles: errCIFiles.Paths}},
 		{"publish warns", `{"kind":"publish"}`, func(f *fixture) {
-			f.ws.Ancestors = []workspace.IsAncestorReply{{Yes: false}}
 			f.ws.Found = [][]workspace.Secret{{shapeSecret}}
 			f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{URL: "u"}}}
 		}, cinderline.LastStep{Step: "publish", Issue: "CSR-1", Outcome: "published", PullRequest: ptr("u"), Commit: ptr("abc123"), Secrets: stepSecrets([]workspace.Secret{shapeSecret})}},
-		{"publish unchanged", `{"kind":"publish"}`, func(f *fixture) { f.ws.Ancestors = []workspace.IsAncestorReply{{Yes: true}} },
+		{"publish unchanged", `{"kind":"publish"}`, func(f *fixture) { f.ws.Trees = []workspace.BoolReply{{Yes: true}} },
 			cinderline.LastStep{Step: "publish", Issue: "CSR-1", Outcome: "unchanged", Commit: ptr("abc123")}},
 		{"publish merged", `{"kind":"publish","merge":true}`, func(f *fixture) {
-			f.ws.Ancestors = []workspace.IsAncestorReply{{Yes: false}}
 			f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{URL: "u"}}}
 			f.fg.Merges = []error{nil}
 			f.fg.MergeStates = []forge.MergeStateReply{{State: forge.MergePending}, {State: forge.MergeMerged}}
 		}, cinderline.LastStep{Step: "publish", Issue: "CSR-1", Outcome: "published", PullRequest: ptr("u"), Merge: ptr("merged"), Commit: ptr("abc123")}},
 		{"publish merge with conflicts", `{"kind":"publish","merge":true}`, func(f *fixture) {
 			f.ws.MergeBases = append([]workspace.MergeBaseReply{{}, {Conflicts: []string{"a.go"}}}, f.ws.MergeBases...)
-			f.ws.Ancestors = []workspace.IsAncestorReply{{Yes: false}}
 			f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{URL: "u"}}}
 		}, cinderline.LastStep{Step: "publish", Issue: "CSR-1", Outcome: "published", PullRequest: ptr("u"), Merge: ptr("failed"), Commit: ptr("abc123"), Conflicts: []string{"a.go"},
 			Reason: ptr("Merging the base branch main into the branch conflicts in: a.go"), ReasonCode: "base_conflicts", ReasonValues: map[string]any{"base": "main", "files": "a.go"}}},
@@ -146,7 +140,6 @@ func TestStepFacts(t *testing.T) {
 		// failed check; a log that cannot be read twice is the forge's text
 		// and the error (CLR-244).
 		{"publish CI failed", `{"kind":"publish","merge":true}`, func(f *fixture) {
-			f.ws.Ancestors = []workspace.IsAncestorReply{{Yes: false}}
 			f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{URL: "u"}}}
 			f.fg.Merges = []error{nil}
 			test, lint := forge.Check{Name: "test", Description: "exit 1", URL: "t"}, forge.Check{Name: "lint"}
@@ -162,13 +155,11 @@ func TestStepFacts(t *testing.T) {
 					LogCode: "log_failed_failed_only", LogValues: map[string]any{"error": "403"}}}}},
 		// CLR-201: a merge the forge refused has no checks.
 		{"publish merge refused", `{"kind":"publish","merge":true}`, func(f *fixture) {
-			f.ws.Ancestors = []workspace.IsAncestorReply{{Yes: false}}
 			f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{URL: "u"}}}
 			f.fg.Merges = []error{errors.New("405 not allowed")}
 		}, cinderline.LastStep{Step: "publish", Issue: "CSR-1", Outcome: "published", PullRequest: ptr("u"), Merge: ptr("failed"), Commit: ptr("abc123"),
 			Error: ptr("asking the forge to merge u failed: 405 not allowed"), ErrorCode: "merge_request_failed", ErrorValues: map[string]any{"error": "405 not allowed"}}},
 		{"publish failed", `{"kind":"publish"}`, func(f *fixture) {
-			f.ws.Ancestors = fill(5, workspace.IsAncestorReply{})
 			f.ws.Pushes = fill(5, errors.New("denied"))
 		}, cinderline.LastStep{Step: "publish", Issue: "CSR-1", Outcome: "failed", Error: ptr("denied"), Commit: ptr("abc123")}},
 		{"turn failed", runNew, func(f *fixture) {
@@ -413,7 +404,6 @@ func TestEveryPushOfARunCarriesTheJobsAllowedCommit(t *testing.T) {
 	f := newFixture(t)
 	f.cl.Runs = []client.RunReply{ok("w1", "Sub done.")}
 	f.env.Runs = []environment.RunReply{{Output: "ok"}}
-	f.ws.Ancestors = []workspace.IsAncestorReply{{Yes: false}}
 	f.ws.Pushes = append([]error{errCIFiles}, f.ws.Pushes...)
 	f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{URL: "u"}}}
 	app := &fakeApp{onNext: stepsOf(`{"kind":"run","issue":{"ref":"CSR-1.2","title":"Part"},"agent":"Coder","session":"new","token":null,"prompt":"Part."}`,
@@ -707,7 +697,6 @@ func (s stoppingForge) OpenPullRequest(ctx context.Context, in forge.PullRequest
 // and merge stays null.
 func TestAStopDuringThePublishSkipsTheMerge(t *testing.T) {
 	f := newFixture(t)
-	f.ws.Ancestors = []workspace.IsAncestorReply{{Yes: false}}
 	f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{URL: "u"}}}
 	f.fg.Merges = []error{nil}
 	f.fg.MergeStates = []forge.MergeStateReply{{State: forge.MergeMerged}}
@@ -745,7 +734,6 @@ func (s stopWhileWaiting) MergeState(ctx context.Context, branch string) (forge.
 // not seen yet), not null.
 func TestAStopWhileWaitingForTheMergeReportsItPending(t *testing.T) {
 	f := newFixture(t)
-	f.ws.Ancestors = []workspace.IsAncestorReply{{Yes: false}}
 	f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{URL: "u"}}}
 	f.fg.Merges = []error{nil}
 	f.fg.MergeStates = []forge.MergeStateReply{{State: forge.MergePending}}
@@ -775,7 +763,6 @@ func TestTheMergeWaitEndsAtItsLimit(t *testing.T) {
 		{"old", "pending", nil},
 	} {
 		f := newFixture(t)
-		f.ws.Ancestors = []workspace.IsAncestorReply{{Yes: false}}
 		f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{URL: "u"}}}
 		f.fg.Merges = []error{nil}
 		f.fg.MergeStates = fill(polls, forge.MergeStateReply{State: forge.MergeFailed, Head: tc.head, Running: true, Failed: []forge.Check{{Name: "test"}}})

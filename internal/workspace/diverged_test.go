@@ -253,3 +253,47 @@ func TestDockerForgeHead(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// CLR-367: a branch squash-merged into the base, with the base merged back
+// in, has the base's files though not its history: the same tree. One more
+// committed file is not; an uncommitted one does not count.
+func TestDockerSameTreeAfterASquashMerge(t *testing.T) {
+	w := newGitWorld(t)
+	ctx := context.Background()
+	commitFiles(t, w.clone, map[string]string{"a": "a"})
+	if _, err := w.d.Push(ctx, w.dir, w.branch, "main", ""); err != nil {
+		t.Fatal(err)
+	}
+	repoGit(t, w.other, "fetch", "--quiet")
+	repoGit(t, w.other, "merge", "--quiet", "--squash", "origin/"+w.branch)
+	repoGit(t, w.other, "commit", "--quiet", "-m", "squashed")
+	repoGit(t, w.other, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+	repoGit(t, w.repo, "fetch", "--quiet", w.forge, "+refs/heads/*:refs/heads/*") // Fetch, without its volume
+	repoGit(t, w.clone, "fetch", "--quiet", "origin")
+	repoGit(t, w.clone, "merge", "--quiet", "--no-edit", "origin/main")
+
+	sameTree := func() bool {
+		t.Helper()
+		same, err := w.d.SameTree(ctx, w.dir, "main")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return same
+	}
+	if ancestor, err := w.d.IsAncestor(ctx, w.dir, "HEAD", "main"); ancestor || err != nil {
+		t.Fatalf("IsAncestor = %v, %v; the test needs a head the base lacks", ancestor, err)
+	}
+	if !sameTree() {
+		t.Error("SameTree = false after the squash merge, want true")
+	}
+	if err := os.WriteFile(filepath.Join(w.clone, "b"), []byte("b"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !sameTree() {
+		t.Error("SameTree = false with an uncommitted file, want the committed head compared")
+	}
+	commitFiles(t, w.clone, map[string]string{"b": "b"})
+	if sameTree() {
+		t.Error("SameTree = true with a changed file, want false")
+	}
+}

@@ -168,13 +168,15 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 }
 
 // attempt is one try of the publish: the base merge, the check whether the
-// branch has anything the base lacks, the push and the pull request.
+// branch's files differ from the base's, the push and the pull request.
 func (p *Project) attempt(ctx context.Context, j *job, title string) (conflicts []string, unchanged bool, pr forge.PullRequest, found []workspace.Secret, err error) {
 	// Branch protection may block outdated pull requests.
 	if conflicts, err = p.Workspace.MergeBase(ctx, j.dir, j.base, leadAuthor(j.team)); err != nil {
 		return nil, false, pr, nil, err
 	}
-	if unchanged, err = p.Workspace.IsAncestor(ctx, j.dir, "HEAD", j.base); err != nil || unchanged {
+	// Files, not history: a squash or rebase merge never makes the branch an
+	// ancestor of the base (CLR-367).
+	if unchanged, err = p.Workspace.SameTree(ctx, j.dir, j.base); err != nil || unchanged {
 		return conflicts, unchanged, pr, nil, err
 	}
 	// Built here from the ref, never passed in, so the push can never target the base.

@@ -88,7 +88,6 @@ func TestStepsReportTheirTimes(t *testing.T) {
 	}
 	f.p.Clients["claude"] = timedClient{clk, 5 * time.Second, 60 * time.Second}
 	f.p.Env = &timedEnv{clk: clk, setup: 3 * time.Second, ran: 20 * time.Second}
-	f.ws.Ancestors = []workspace.IsAncestorReply{{Yes: false}}
 	f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{Number: 4, URL: "https://git.example/o/r/pulls/4"}}}
 	f.fg.Merges = []error{nil}
 	f.fg.MergeStates = []forge.MergeStateReply{{State: forge.MergePending}, {State: forge.MergePending}, {State: forge.MergeMerged}}

@@ -27,7 +27,6 @@ func TestStepTextCodes(t *testing.T) {
 		f.cl.Runs = []client.RunReply{ok("r1", "Merged.")}
 	}
 	publish := func(f *fixture) {
-		f.ws.Ancestors = []workspace.IsAncestorReply{{Yes: false}}
 		f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{URL: "u"}}}
 	}
 	check := `{"kind":"check","issue":{"ref":"CSR-1","title":"Fix it"}}`

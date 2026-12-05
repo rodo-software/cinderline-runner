@@ -23,6 +23,9 @@ type Workspace interface {
 	// descendant. A branch name other than the clone's own means the
 	// remote's branch as last fetched.
 	IsAncestor(ctx context.Context, dir, ancestor, descendant string) (bool, error)
+	// SameTree reports whether the clone's last commit has the same files
+	// as the remote's branch base as last fetched.
+	SameTree(ctx context.Context, dir, base string) (bool, error)
 	// Clean reports whether the clone has nothing uncommitted or untracked
 	// and no merge in progress.
 	Clean(ctx context.Context, dir string) (bool, error)

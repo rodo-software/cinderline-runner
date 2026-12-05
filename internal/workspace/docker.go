@@ -519,6 +519,12 @@ func (d *Docker) IsAncestor(ctx context.Context, dir, ancestor, descendant strin
 	return d.succeeds(ctx, dir, "merge-base", "--is-ancestor", rev(ancestor), rev(descendant))
 }
 
+// SameTree compares the trees of HEAD and base's remote branch with
+// plumbing, so no diff setting of the clone's applies.
+func (d *Docker) SameTree(ctx context.Context, dir, base string) (bool, error) {
+	return d.succeeds(ctx, dir, "diff-tree", "--quiet", rev(base), "HEAD")
+}
+
 // rev is HEAD or a commit as given, and any other name the remote's branch.
 func rev(s string) string {
 	if s == "HEAD" || hash.MatchString(s) {

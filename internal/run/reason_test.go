@@ -18,7 +18,6 @@ import (
 func publishOnce(t *testing.T, step string, setup func(*fixture)) cinderline.LastStep {
 	t.Helper()
 	f := newFixture(t)
-	f.ws.Ancestors = []workspace.IsAncestorReply{{Yes: false}}
 	f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{URL: "https://git.example/r/pulls/7"}}}
 	setup(f)
 	app := &fakeApp{onNext: stepsOf(step)}
@@ -72,8 +71,8 @@ func TestAnUnresolvedConflictHasTheFiles(t *testing.T) {
 	f := newFixture(t)
 	f.ws.MergeBases = append([]workspace.MergeBaseReply{{}, {Conflicts: []string{"a.go", "b.go"}}, {Conflicts: []string{"a.go", "b.go"}}}, f.ws.MergeBases...)
 	f.ws.Logs = []workspace.LogReply{{Log: "abc fix"}}
-	f.ws.Cleans = []workspace.BoolReply{{Yes: true}}                         // aborted: clean, but without the base
-	f.ws.Ancestors = []workspace.IsAncestorReply{{Yes: false}, {Yes: false}} // the resolve's check, then the publish's
+	f.ws.Cleans = []workspace.BoolReply{{Yes: true}}           // aborted: clean, but without the base
+	f.ws.Ancestors = []workspace.IsAncestorReply{{Yes: false}} // the resolve's check
 	f.ws.Resets = []error{nil}
 	f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{URL: "u"}}}
 	f.cl.Runs = []client.RunReply{ok("r1", "\n**Blocked:** both sides rewrote parse()\n\nI ran git merge --abort.")}
