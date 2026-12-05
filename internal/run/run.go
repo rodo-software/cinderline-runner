@@ -43,7 +43,7 @@ type job struct {
 	ciAllowed        string // the job's ci_files_allowed, for every push of the run
 	dir              string
 	team             cinderline.Team // the lead first
-	check            string          // the project's check command
+	check            string          // the project's check command at the run's start; a check step's own wins
 	idle             time.Duration   // the project's idle limit for a turn
 	fg               forge.Forge
 	ws               cinderline.RunWorkspace
@@ -779,7 +779,10 @@ func (p *Project) checkStep(ctx context.Context, c *cinderline.Client, j *job, h
 		setError(last, err)
 		return last, nil
 	}
-	if j.check == "" {
+	// The step's command is the project's when the app sent it; an app from
+	// before CL-605 leaves it out (decision 2026-12-05-check-command-on-the-step).
+	check := cmp.Or(step.CheckCommand, j.check)
+	if check == "" {
 		return fail(text.Wrap(errors.New("the project has no check command"), "no_check_command", nil))
 	}
 	// The work is pushed before the check can stop anything.
@@ -791,7 +794,7 @@ func (p *Project) checkStep(ctx context.Context, c *cinderline.Client, j *job, h
 	}
 	cctx, end := p.stoppable(ctx, j.ref)
 	ready := lap(&j.clock.setup) // until the container starts; all of the check, if it never did
-	failed, tail, err := p.runCheck(cctx, j.dir, j.check, j.team.MaxMinutes, p.allowHosts(issue, step.AllowHosts), j.tstep.Out, ready)
+	failed, tail, err := p.runCheck(cctx, j.dir, check, j.team.MaxMinutes, p.allowHosts(issue, step.AllowHosts), j.tstep.Out, ready)
 	ready()
 	var oom *environment.OutOfMemoryError
 	switch {

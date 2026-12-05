@@ -7,7 +7,7 @@ import "github.com/rodo-software/cinderline-runner/internal/config"
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "e7bfab72fb9a95edd70e5a63bc690fcd0bea32b12f3d54588d2871af2570a471"
+const contractSHA256 = "c55e25182e0ef1c8c542e658382a5f7ff7e11e3d8d7dcf7b2ac3fd31ad5fce8f"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -562,6 +562,9 @@ type Step struct {
 	// (run, resolve and check): checked as allow_hosts entries, and ignored
 	// on a strict runner, before they join the step's allowlist.
 	AllowHosts []string `json:"allow_hosts"`
+	// CheckCommand is the project's check command when the app sent the
+	// step; an app from before it leaves it out (check).
+	CheckCommand string `json:"check_command"`
 	// publish
 	ResolveConflicts bool   `json:"resolve_conflicts"`
 	Merge            bool   `json:"merge"`

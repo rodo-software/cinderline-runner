@@ -532,7 +532,7 @@ components:
         reason:
           type: [string, 'null']
           maxLength: 2000
-          description: Why the pull request could not be merged, in the forge's own words (required approvals missing, branch protection, not mergeable, the merge API's error), or the files of a conflict the runner could not resolve. Never for a pull request a person closed. The runner clips it and removes every URL; the app removes URLs again. With a reason, the app sends the issue back to To do with it, counted with the CI fixes (decision 2026-11-25-merge-failures-go-back-to-the-agent). Left out or null, as before. The English fallback of `reason_code` (`TextCode`).
+          description: Why the pull request could not be merged, in the forge's own words (required approvals missing, branch protection, not mergeable, the merge API's error), or the files of a conflict the runner could not resolve. Never for a pull request a person closed. The runner clips it and removes every URL; the app removes URLs again. With a reason, the app sends the issue back to To do with it, counted with the CI fixes (decision 2026-11-25-merge-failures-go-back-to-the-agent); with `reason_code` `merge_refused`, to Blocked at once (decision 2026-12-04-refused-merges-go-to-a-person). Left out or null, as before. The English fallback of `reason_code` (`TextCode`).
         reason_code:
           $ref: '#/components/schemas/TextCode'
         reason_values:
@@ -833,7 +833,7 @@ components:
           description: For `docker`; null, the runner's default.
         check_command:
           type: [string, 'null']
-          description: Run as it is by a `check` step; null, the project has none and no `check` step comes.
+          description: The command when the run starts; null, the project has none. A `check` step carries the command as it is then in its own `check_command`, which wins.
         idle_minutes:
           type: integer
           description: Minutes without output after which the runner stops a turn, with the outcome `idle`.
@@ -1225,8 +1225,10 @@ components:
         A `publish` whose pull request was not merged for a reason the runner
         read (the forge refused the merge, or a conflict it could not resolve)
         reports it in `reason`. The app then moves the issue to To do with it
-        too, counted with the CI fixes (decision
-        2026-11-25-merge-failures-go-back-to-the-agent).
+        too, counted with the CI fixes, or to Blocked at once for `merge_refused`
+        (decisions
+        2026-11-25-merge-failures-go-back-to-the-agent,
+        2026-12-04-refused-merges-go-to-a-person).
       properties:
         step:
           type: string
@@ -1313,7 +1315,7 @@ components:
         reason:
           type: [string, 'null']
           maxLength: 2000
-          description: With `published`, why the pull request could not be merged, as a Review fact's `reason`. The app sends the issue back to To do with it instead of moving it to Review (decision 2026-11-25-merge-failures-go-back-to-the-agent). The English fallback of `reason_code` (`TextCode`).
+          description: With `published`, why the pull request could not be merged, as a Review fact's `reason`. The app sends the issue back to To do with it instead of moving it to Review (decision 2026-11-25-merge-failures-go-back-to-the-agent), or to Blocked at once with `reason_code` `merge_refused` (decision 2026-12-04-refused-merges-go-to-a-person). The English fallback of `reason_code` (`TextCode`).
         reason_code:
           $ref: '#/components/schemas/TextCode'
         reason_values:
@@ -1572,6 +1574,14 @@ components:
           const: check
         issue:
           $ref: '#/components/schemas/StepIssue'
+        check_command:
+          type: string
+          minLength: 1
+          description: >-
+            The project's check command at the moment the app sends the step;
+            the runner runs it through `sh -c` in the clone. Left out by an
+            older app: the runner uses the poll's value from the start of the
+            run (decision 2026-12-05-check-step-carries-the-command).
         allow_hosts:
           $ref: '#/components/schemas/AllowHosts'
         reason:
