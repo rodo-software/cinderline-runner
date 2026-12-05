@@ -192,9 +192,8 @@ func Run(ctx context.Context, o Options) error {
 			defer d.mu.Unlock()
 			return d.docker
 		},
-		Release: d.releases.Latest,
-		// Before the first config is applied: absent is on.
-		AutoUpdate: func() bool { cfg := d.shown.Load(); return cfg == nil || cfg.AutoUpdateOn() },
+		Release:    d.releases.Latest,
+		AutoUpdate: d.autoUpdateOn,
 		Update: func() string {
 			d.mu.Lock()
 			defer d.mu.Unlock()
@@ -582,6 +581,7 @@ func (d *daemon) start(p config.Project) (*run.Project, error) {
 	proj.Subscription = d.claude
 	proj.Docker = d.dockerState
 	proj.UpgradeRequired = d.releases.UpgradeRequired
+	proj.Update = d.reportUpdate
 	proj.Transcripts, proj.DiscardTranscripts = d.transcript, cfg.TranscriptDaysFor(p) == 0
 	proj.AllowSkills = slices.Concat(cfg.AllowSkills, p.AllowSkills)
 	s := &slot{id: p.ID(), proj: proj, env: env, drain: make(chan struct{}), blind: len(proj.Unbuilt) > 0}

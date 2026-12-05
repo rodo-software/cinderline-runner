@@ -274,7 +274,8 @@ func TestSameKeyInTwoWorkspacesRuns(t *testing.T) {
 	waitFor(t, "both to poll", func() bool { m := status(t, c); return m["acme-A"].Connected && m["beta-A"].Connected })
 }
 
-// Each project polls at start with its whole report.
+// Each project polls at start with its whole report; update's release is
+// null before the first check (CLR-372).
 func TestPollAtStart(t *testing.T) {
 	keyring.MockInit()
 	a := newApp(t)
@@ -294,7 +295,7 @@ func TestPollAtStart(t *testing.T) {
 	}
 	delete(r, "clients")
 	got, _ := json.Marshal(r)
-	if want := `{"environments":["default","docker"],"errors":[],"model_providers":[],"provider_models":[],"refused_connections":0,"runner_version":"1.2.3","strict_hosts":false}`; auth != "Bearer tok-A" || string(got) != want {
+	if want := `{"environments":["default","docker"],"errors":[],"model_providers":[],"provider_models":[],"refused_connections":0,"runner_version":"1.2.3","strict_hosts":false,"update":{"auto_update":true,"latest_version":null,"published_at":null}}`; auth != "Bearer tok-A" || string(got) != want {
 		t.Errorf("report = %s, want Bearer tok-A with %s", a.polls[0], want)
 	}
 }

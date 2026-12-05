@@ -1,13 +1,17 @@
 package cinderline
 
-import "github.com/rodo-software/cinderline-runner/internal/config"
+import (
+	"time"
+
+	"github.com/rodo-software/cinderline-runner/internal/config"
+)
 
 // contractSHA256 is the SHA-256 of docs/runner-api/openapi.yaml, the contract
 // these types follow, as copied from the app repository. A test fails when the
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "6f0a2c77645d5d32de9738b72aeebbd507dfceb57e86223a057c88f1970a511f"
+const contractSHA256 = "6638926dbfdf5e8c7712a4a1395d2e52f0ef82aa9419abd6b626acdaaeeb47ef"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -104,6 +108,20 @@ type Report struct {
 	// StrictHosts says the runner ignores the allow_hosts of a step, so the
 	// app does not ask a person to open a host (decision 2026-11-17-hosts-from-cinderline).
 	StrictHosts bool `json:"strict_hosts"`
+	// Update is the auto-update setting and the latest release the runner
+	// saw, facts only: whether it is behind is the app's to say (decision
+	// 2026-12-05-auto-update; app decision 2026-12-05-runner-update-report).
+	// Nil: left out, as by a runner before it.
+	Update *ReportUpdate `json:"update,omitempty"`
+}
+
+// ReportUpdate is the report's update; the release is null before the
+// runner's first successful check, and always for a build that does not
+// check (dev, or CINDERLINE_DOWNLOAD_URL set).
+type ReportUpdate struct {
+	AutoUpdate    bool       `json:"auto_update"`
+	LatestVersion *string    `json:"latest_version"`
+	PublishedAt   *time.Time `json:"published_at"`
 }
 
 // ProviderModels is the model ids one provider served at its last good

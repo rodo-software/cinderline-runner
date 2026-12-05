@@ -534,6 +534,31 @@ components:
                 type: [integer, 'null']
                 minimum: 0
                 description: Seconds since `models` was fetched, as a client's `models_age`. Left out or null, the list is not current, as from a runner before decision 2026-11-24-model-lists-from-runners.
+        update:
+          type: object
+          description: |
+            The runner's auto-update setting and the latest runner release it
+            saw, from its own check of the releases (decision
+            2026-12-05-runner-update-report). Left out, as by a runner before
+            it: the app never marks it as behind. The app marks a runner whose
+            `runner_version` and `latest_version` are both numeric and lower:
+            at once with `auto_update` false, and with it true once
+            `published_at` is more than 48 hours ago. A runner below the
+            minimum version gets `426` as before.
+          required: [auto_update, latest_version, published_at]
+          properties:
+            auto_update:
+              type: boolean
+              description: Whether the runner updates itself to a newer release.
+            latest_version:
+              type: [string, 'null']
+              maxLength: 100
+              description: The latest runner release it saw, e.g. `0.9.2`; null before its first check.
+            published_at:
+              type: [string, 'null']
+              format: date-time
+              maxLength: 40
+              description: When `latest_version` was published (RFC 3339); null before its first check.
 
     ReviewFact:
       type: object

@@ -171,6 +171,9 @@ type Project struct {
 	// UpgradeRequired is called on a 426: the runner checks its latest
 	// release at once (decision 2026-12-05-auto-update). Nil: nothing.
 	UpgradeRequired func()
+	// Update is the report's update, asked at every poll so a changed
+	// setting or a new check is in the next one. Nil: left out.
+	Update func() cinderline.ReportUpdate
 
 	// Set only by NewProject; nil in tests.
 	deleteSession func(ctx context.Context, ref, session string) error                                                         // a session's files on the state volume

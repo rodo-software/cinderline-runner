@@ -5,6 +5,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/localapi"
 	"github.com/rodo-software/cinderline-runner/internal/manage"
 	"github.com/rodo-software/cinderline-runner/internal/run"
@@ -69,6 +70,23 @@ func (d *daemon) runUpdate(to string, x workspace.Exec) {
 	if state == "running" {
 		d.restart()
 	}
+}
+
+// autoUpdateOn is the config's setting; before the first config is
+// applied, absent is on.
+func (d *daemon) autoUpdateOn() bool {
+	cfg := d.shown.Load()
+	return cfg == nil || cfg.AutoUpdateOn()
+}
+
+// reportUpdate is the poll report's update: the setting and the last
+// release check's result, nulls before the first.
+func (d *daemon) reportUpdate() cinderline.ReportUpdate {
+	u := cinderline.ReportUpdate{AutoUpdate: d.autoUpdateOn()}
+	if rel := d.releases.Latest(); rel != nil {
+		u.LatestVersion, u.PublishedAt = &rel.Latest, &rel.Published
+	}
+	return u
 }
 
 // autoUpdate installs a newer release by itself, while the config has

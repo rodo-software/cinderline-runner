@@ -419,7 +419,12 @@ func (l *loop) report() cinderline.Report {
 			errs = append(errs, *h.notStarted)
 		}
 	}
-	return cinderline.Report{RunnerVersion: l.c.Version(), Clients: clients, Environments: Environments, Errors: errs, RefusedConnections: refused, ModelProviders: providers, FreeProviders: free, ProviderModels: p.Models.Get(openRouter), StrictHosts: p.StrictHosts}
+	r := cinderline.Report{RunnerVersion: l.c.Version(), Clients: clients, Environments: Environments, Errors: errs, RefusedConnections: refused, ModelProviders: providers, FreeProviders: free, ProviderModels: p.Models.Get(openRouter), StrictHosts: p.StrictHosts}
+	if p.Update != nil {
+		u := p.Update()
+		r.Update = &u
+	}
+	return r
 }
 
 // holdClaude makes a ready claude client of clients usage_held while its

@@ -28,6 +28,7 @@ type fakeUpdate struct {
 	installs atomic.Int32
 	fail     atomic.Bool   // the install script fails
 	gate     chan struct{} // non-nil: the install script ends once it is closed
+	answer   chan struct{} // non-nil: the release check is answered once it is closed
 }
 
 // updatesTo fakes the update's commands and serves tag as the latest
@@ -39,6 +40,12 @@ func updatesTo(t *testing.T, tag, to string, checkEvery time.Duration) (u *fakeU
 	t.Setenv(strings.ToUpper(name.Name)+"_DOWNLOAD_URL", "")
 	u, offset = &fakeUpdate{to: to}, new(atomic.Int64)
 	srv, requests := releaseServer(t, func(w http.ResponseWriter) {
+		if u.answer != nil {
+			select {
+			case <-u.answer:
+			case <-t.Context().Done(): // a failed test: the server's Close waits for this handler
+			}
+		}
 		w.Write([]byte(`{"tag_name":"` + tag + `","published_at":"2026-12-01T10:00:00Z"}`))
 	})
 	oldExec, oldURL, oldFirst, oldEvery, oldAuto, oldClock := webExec, releaseURL, firstRelease, releaseEvery, autoEvery, autoClock
@@ -160,12 +167,14 @@ func TestNoAutoUpdate(t *testing.T) {
 // release is installed and the daemon restarts after the run.
 func TestAutoUpdateWaitsForTheRun(t *testing.T) {
 	u, _, _ := updatesTo(t, "v9.9.9", "9.9.9", time.Hour)
+	u.answer = make(chan struct{})
 	busy := busyAs(t)
 	busy.Store(true)
 	f, p, pr, release := rolling(t, "A")
 	saveConfig(t, p, nil, pr...)
 	_, done := start(t, p)
 	waitFor(t, "A to start", func() bool { return len(f.of("A")) == 1 })
+	close(u.answer) // before A started, nothing would run and the update would not wait
 	waitFor(t, "the update to wait", func() bool { return logged(p, "update waits for the runs in flight") })
 	wantRunning(t, done)
 	if n := u.installs.Load(); n != 0 {
@@ -187,10 +196,13 @@ func TestAutoUpdateAfter24Hours(t *testing.T) {
 	for _, stop := range []bool{false, true} {
 		t.Run("stop="+strconv.FormatBool(stop), func(t *testing.T) {
 			u, offset, _ := updatesTo(t, "v9.9.9", "9.9.9", time.Hour)
+			u.answer = make(chan struct{})
 			busyAs(t).Store(true)
 			f, p, pr, release := rolling(t, "A")
 			saveConfig(t, p, nil, pr...)
 			c, done := start(t, p)
+			waitFor(t, "A to start", func() bool { return len(f.of("A")) == 1 })
+			close(u.answer) // before A started, nothing would run and the update would not wait
 			waitFor(t, "the update to wait", func() bool { return logged(p, "update waits for the runs in flight") })
 			offset.Store(int64(23 * time.Hour))
 			wantRunning(t, done)
@@ -357,5 +369,52 @@ func TestDrainDuringAutoUpdateStops(t *testing.T) {
 	}
 	if len(f.cuts()) != 0 {
 		t.Errorf("runs cut: %v", f.cuts())
+	}
+}
+
+// pollWith starts a daemon of version with project A of a, which answers
+// with poll_after 1, and auto-update as autoUpdate.
+func pollWith(t *testing.T, a *app, version, autoUpdate string) (config.Paths, *config.Config, localapi.Client) {
+	t.Helper()
+	a.pollAfter.Store(1)
+	p := paths(t)
+	pa := project(a.url, "A")
+	cfg := &config.Config{Projects: []config.Project{pa}, AutoUpdate: autoUpdate}
+	if err := cfg.Save(p.File); err != nil {
+		t.Fatal(err)
+	}
+	setToken(t, p, pa)
+	var fine atomic.Value
+	fine.Store(environment.DockerFine)
+	c, _ := startWith(t, Options{Paths: p, Version: version, Exec: dockerAs(&fine)})
+	return p, cfg, c
+}
+
+// CLR-372: every poll carries the setting and the last release check's
+// result, and a changed setting is in the next poll.
+func TestThePollReportsTheUpdate(t *testing.T) {
+	updatesTo(t, "v1.2.3", "1.2.3", time.Hour) // the running release: nothing to install
+	a := newApp(t)
+	p, cfg, c := pollWith(t, a, "1.2.3", "off")
+	const release = `"latest_version":"1.2.3","published_at":"2026-12-01T10:00:00Z"}`
+	waitFor(t, "a poll with the release", func() bool { r, _ := a.last(); return strings.Contains(r, `"update":{"auto_update":false,`+release) })
+	cfg.AutoUpdate = ""
+	if err := cfg.Save(p.File); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Reload(ctxT(t)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "a poll with auto-update on", func() bool { r, _ := a.last(); return strings.Contains(r, `"update":{"auto_update":true,`+release) })
+}
+
+// CLR-372: a dev build never checks, so it sends the setting with nulls.
+func TestADevBuildReportsTheSettingWithNulls(t *testing.T) {
+	_, _, requests := updatesTo(t, "v1.2.3", "1.2.3", time.Hour)
+	a := newApp(t)
+	pollWith(t, a, "dev", "off")
+	waitFor(t, "a second poll", func() bool { return a.count() >= 2 })
+	if r, _ := a.last(); !strings.Contains(r, `"update":{"auto_update":false,"latest_version":null,"published_at":null}`) || requests.Load() != 0 {
+		t.Errorf("report %s after %d release checks; want auto-update off with nulls and no check", r, requests.Load())
 	}
 }
