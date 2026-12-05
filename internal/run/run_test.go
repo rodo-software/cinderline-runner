@@ -320,13 +320,14 @@ func TestAnUnreachableNextPausesAndQueues(t *testing.T) {
 	}
 }
 
-// A 409 on the first call drops the job quietly; another refusal is a run
-// that did not start. Either way a resumed note is put back.
+// A 409 on the first call drops the job quietly, and so does a 423
+// (decision 2026-12-05-one-active-runner); another refusal is a run that
+// did not start. Either way a resumed note is put back.
 func TestAFirstNextThatIsRefused(t *testing.T) {
 	for _, tc := range []struct {
 		status  int
 		wantErr bool
-	}{{409, false}, {422, true}} {
+	}{{409, false}, {423, false}, {422, true}} {
 		f := newFixture(t)
 		f.p.saveNote("CSR-1", Note{Dir: t.TempDir(), Session: "s0", Client: "claude", Origin: "paused"})
 		app := &fakeApp{onNext: func(int, string, cinderline.NextRequest) reply {
@@ -339,6 +340,41 @@ func TestAFirstNextThatIsRefused(t *testing.T) {
 		if n, ok := f.p.readNote("CSR-1"); !ok || n.Session != "s0" || n.Origin != "paused" {
 			t.Errorf("%d: note = %+v, %v; want it back", tc.status, n, ok)
 		}
+	}
+}
+
+// Decision 2026-12-05-one-active-runner: a later next refused with a 423
+// ends the run as one the app does not answer: pushed, the session paused
+// and the report queued, without the retries.
+func TestALaterNextRefusedWithA423Pauses(t *testing.T) {
+	f := newFixture(t)
+	f.cl.Runs = []client.RunReply{ok("sess-1", "Done.")}
+	app := &fakeApp{}
+	app.onNext = func(n int, ref string, req cinderline.NextRequest) reply {
+		if n > 0 {
+			return reply{423, `{"message":"another runner"}`}
+		}
+		return stepsOf(runNew)(n, ref, req)
+	}
+	c := app.client(t)
+	c.Instance = "instance-1"
+	if started, err := f.p.run(context.Background(), c, proj, soloJob(), 0); !started || err != nil {
+		t.Fatalf("run = %v, %v", started, err)
+	}
+	if reqs := app.requests(); len(reqs) != 2 {
+		t.Errorf("%d requests; want the first and one try of the second", len(reqs))
+	}
+	if n, _ := f.p.readNote("CSR-1"); n.Origin != "paused" || n.Session != "sess-1" {
+		t.Errorf("note = %+v; want the paused session", n)
+	}
+	if !slices.Contains(methods(f.ws), "Push") {
+		t.Errorf("workspace calls %v; want a push", methods(f.ws))
+	}
+	if q := c.Queued(); !slices.Equal(q, []string{"CSR-1"}) {
+		t.Errorf("queued = %v", q)
+	}
+	if !slices.Equal(app.instances, []string{"instance-1", "instance-1"}) {
+		t.Errorf("instances %v", app.instances)
 	}
 }
 

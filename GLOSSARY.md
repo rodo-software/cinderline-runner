@@ -15,3 +15,9 @@ The runner's domain terms, as code, issues and decisions use them.
 **Auto-update**: the runner installing a new release by itself when nothing runs; on unless `auto_update` is `"off"` (decision 2026-12-05-auto-update).
 
 **Behind**: a runner whose version is lower than the latest release it saw (decision 2026-12-05-auto-update).
+
+**Runner instance**: one running process of the runner, named by the random id it makes at start (decision 2026-12-05-one-active-runner).
+
+**Active instance**: the runner instance Cinderline serves for a runner token; every other one gets `423` while it is online (decision 2026-12-05-one-active-runner).
+
+**Standing by**: a runner instance refused with `423`, which starts nothing and polls until it takes over (decision 2026-12-05-one-active-runner).

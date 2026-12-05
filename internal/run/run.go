@@ -148,7 +148,7 @@ func malformed(c *cinderline.Client, kind, why string) error {
 
 // run prepares and does one job in the slot, following next until done. It reports
 // started false when the run did not start; err then says why, or is nil
-// when the app took the job back (a 409 on the first call). Nothing is
+// when the app took the job back (a 409 or a 423 on the first call). Nothing is
 // claimed before the first call, so a run that did not start wrote nothing.
 func (p *Project) run(ctx context.Context, c *cinderline.Client, proj cinderline.Project, jb cinderline.Job, slot int) (started bool, err error) {
 	began := now() // the job is taken; its prepare may wait behind another slot's
@@ -214,7 +214,8 @@ func (p *Project) steps(ctx context.Context, c *cinderline.Client, j *job, cf *c
 		case ctx.Err() != nil:
 			return !first, nil // a plain stop: the app blocks the issue after the restart
 		case err == nil:
-		case first && errors.As(err, &taken):
+		case first && (errors.As(err, &taken) || cinderline.AnotherInstance(err)):
+			// A 423: another instance of the runner is active on the token and nothing was claimed (decision 2026-12-05-one-active-runner).
 			log.Info("job taken back, dropped", "err", err)
 			p.keepResumed(j, h)
 			return false, nil
@@ -222,7 +223,7 @@ func (p *Project) steps(ctx context.Context, c *cinderline.Client, j *job, cf *c
 			// Never queued: nothing was claimed, so the run did not start.
 			p.keepResumed(j, h)
 			return false, err
-		case cinderline.Unavailable(err):
+		case cinderline.Unavailable(err) || cinderline.AnotherInstance(err):
 			log.Warn("next step not reached, run paused and its report queued", "err", err)
 			p.pause(ctx, j, h)
 			c.Queue(j.ref, req)

@@ -123,6 +123,28 @@ func TestAPIStatusCarriesTheUpdateSentence(t *testing.T) {
 	}
 }
 
+// Decision 2026-12-05-one-active-runner: /api/status carries why a project
+// stands by, and the pages show it: its state, the Overview's "Needs you"
+// and the project's facts.
+func TestAPIStatusCarriesStandingBy(t *testing.T) {
+	dir := t.TempDir()
+	tok := token(t, dir)
+	st := localapi.Status{Version: "1.2.3", Projects: []localapi.ProjectStatus{{Project: "CSR", StandingBy: "another runner uses this project's runner token."}}}
+	got := doTo(t, Handler(dir, port, Handlers{Status: func() localapi.Status { return st }}), "GET", "/api/status", tok, nil).Body.String()
+	if !strings.Contains(got, `"standing_by":"another runner uses this project's runner token."`) {
+		t.Errorf("body %s", got)
+	}
+	for _, page := range []string{"app.js", "overview.js", "project.js", "setup.js", "projects.js"} {
+		b, err := fs.ReadFile(static, page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), ".standing_by") {
+			t.Errorf("%s does not show standing_by", page)
+		}
+	}
+}
+
 // stream opens /api/status/stream on a server of h and returns its data
 // lines (and event lines, whole) and its comment lines as they come; the stream ends with the test.
 func stream(t *testing.T, h Handlers) (data, comments <-chan string) {

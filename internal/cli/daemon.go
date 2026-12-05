@@ -76,6 +76,9 @@ func (c *CLI) status(args []string) int {
 		if p.Connected {
 			parts[0] = "connected"
 		}
+		if p.StandingBy != "" {
+			parts[0] = "standing by" // decision 2026-12-05-one-active-runner; why comes last
+		}
 		if p.LastPoll.IsZero() {
 			parts = append(parts, "never polled")
 		} else {
@@ -98,6 +101,9 @@ func (c *CLI) status(args []string) int {
 		}
 		if p.LastError != "" {
 			parts = append(parts, "last error "+p.LastErrorAt.Local().Format(time.DateTime)+": "+p.LastError)
+		}
+		if p.StandingBy != "" {
+			parts = append(parts, p.StandingBy)
 		}
 		fmt.Fprintf(c.Stdout, "%s: %s\n", p.Project, strings.Join(parts, ", "))
 	}

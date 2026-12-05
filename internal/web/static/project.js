@@ -100,6 +100,7 @@
       ["Connected", !s ? "Not started" : s.connected ? "Yes" : "No"],
       ["Runs in flight", s ? [...(s.issues || []), ...s.manager ? [s.manager + " (Project Manager)"] : []].join(", ") || "None" : "None"],
       ["Last error", s?.last_error ? [s.last_error, " ", when(s.last_error_at)] : "None"],
+      ...s?.standing_by ? [["Standing by", s.standing_by]] : [],
     ]));
   };
 

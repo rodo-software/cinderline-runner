@@ -216,7 +216,7 @@
       ...dockerState === "fine" ? [["Docker", "ok", "Ready"]] : [],
       ...tools,
       // The words of projectState's, the Overview's.
-      ...projects.map((p) => ["Project " + p.project, ...p.connected ? ["ok", "Connected"] : p.last_error ? ["error", "Not connected"] : ["", "Connecting"]]),
+      ...projects.map((p) => ["Project " + p.project, ...p.standing_by ? ["warn", "Standing by"] : p.connected ? ["ok", "Connected"] : p.last_error ? ["error", "Not connected"] : ["", "Connecting"]]),
     ];
     // Each missing thing, and the step (its index) or page where it is done.
     const missing = [

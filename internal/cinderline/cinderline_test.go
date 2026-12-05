@@ -73,6 +73,10 @@ func TestPollSendsTheReportAndReadsTheAnswer(t *testing.T) {
 	if s.paths[0] != "POST /api/runner/v2/poll" || s.header.Get("Authorization") != "Bearer runner-token" || s.header.Get("Cinderline-Runner-Version") != "1.2.3" {
 		t.Errorf("request %s, headers %v", s.paths[0], s.header)
 	}
+	// Without an instance id, as the CLI's own requests, none is sent.
+	if _, ok := s.header["Cinderline-Runner-Instance"]; ok {
+		t.Errorf("headers %v; want no instance", s.header)
+	}
 	body := s.bodies[0]
 	// model_providers and provider_models are never null (decisions
 	// 2026-11-17-local-model-providers and 2026-11-17-provider-models).
@@ -398,18 +402,47 @@ func TestErrorsAreTyped(t *testing.T) {
 			var e *APIError
 			return errors.As(err, &e) && e.StatusCode == 422 && e.Message == "bad"
 		}},
+		{423, `{"message":"another runner"}`, false, AnotherInstance},
 		{503, `not json`, true, func(err error) bool { return err != nil }},
 		{429, ``, true, func(err error) bool { return err != nil }},
 		{408, ``, true, func(err error) bool { return err != nil }},
 	} {
 		c := (&server{status: []int{tc.status}, body: tc.body}).client(t)
 		_, err := c.Next(context.Background(), "CSR-1", NextRequest{})
-		if !tc.check(err) || Unavailable(err) != tc.unavailable {
-			t.Errorf("%d: err %v, unavailable %v", tc.status, err, Unavailable(err))
+		if !tc.check(err) || Unavailable(err) != tc.unavailable || AnotherInstance(err) != (tc.status == 423) {
+			t.Errorf("%d: err %v, unavailable %v, another instance %v", tc.status, err, Unavailable(err), AnotherInstance(err))
 		}
 	}
 	if !Unavailable(&url.Error{Op: "Post", URL: "u", Err: errors.New("refused")}) {
 		t.Error("no answer is not unavailable")
+	}
+}
+
+// Decision 2026-12-05-one-active-runner: every request of a client with an
+// instance id carries it.
+func TestEveryRequestCarriesTheInstance(t *testing.T) {
+	s := &server{status: []int{200}, body: `{}`}
+	c := s.client(t)
+	c.Instance = "k3J9x0Qa2LmZ"
+	check := func(what string) {
+		t.Helper()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if got := s.header.Get("Cinderline-Runner-Instance"); got != c.Instance {
+			t.Errorf("%s: instance %q", what, got)
+		}
+	}
+	_, _ = c.Poll(context.Background(), PollRequest{})
+	check("poll")
+	_, _ = c.Next(context.Background(), "CSR-1", NextRequest{})
+	check("next")
+	_ = c.DownloadAttachment(context.Background(), "CSR-1", 7, filepath.Join(t.TempDir(), "a"))
+	check("attachment")
+	c.Queue("CSR-1", NextRequest{ID: "a"})
+	c.Replay(context.Background())
+	check("outbox")
+	if len(s.paths) != 4 {
+		t.Errorf("requests %v", s.paths)
 	}
 }
 
@@ -519,6 +552,22 @@ func TestAQueuedRequestTheAppFailsOnIsDroppedInTheEnd(t *testing.T) {
 	again.Replay(context.Background())
 	if q := again.Queued(); len(q) != 0 || len(s.bodies) != maxServerErrors+1 {
 		t.Errorf("queued %v after %d requests; want a dropped and b delivered", q, len(s.bodies))
+	}
+}
+
+// A 423 is a request not delivered: it stays, and so do the ones after it.
+func TestAQueuedRequestWaitsWhileAnotherInstanceIsActive(t *testing.T) {
+	s := &server{status: []int{423, 200}, body: `{}`}
+	c := s.client(t)
+	c.Queue("CSR-a", NextRequest{ID: "a"})
+	c.Queue("CSR-b", NextRequest{ID: "b"})
+	c.Replay(context.Background())
+	if q := c.Queued(); strings.Join(q, ",") != "CSR-a,CSR-b" || c.queued[0].ServerErrors != 0 {
+		t.Fatalf("queued %v after a 423", c.queued)
+	}
+	c.Replay(context.Background())
+	if q := c.Queued(); len(q) != 0 {
+		t.Errorf("queued %v", q)
 	}
 }
 

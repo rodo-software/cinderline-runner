@@ -33,6 +33,7 @@ import (
 // Header names.
 var (
 	runnerVersionHeader = name.Name + "-Runner-Version"
+	instanceHeader      = name.Name + "-Runner-Instance"
 	apiVersionHeader    = name.Name + "-Api-Version"
 )
 
@@ -78,6 +79,15 @@ func Unavailable(err error) bool {
 	return errors.As(err, &u)
 }
 
+// AnotherInstance reports whether err is a 423: another instance of the
+// runner is active on this runner token and online, so this one stands by
+// (decision 2026-12-05-one-active-runner). Told by the status only, never
+// by the message (app decision 2026-11-30-app-texts-as-data).
+func AnotherInstance(err error) bool {
+	var api *APIError
+	return errors.As(err, &api) && api.StatusCode == http.StatusLocked
+}
+
 // Client talks to one instance with one runner token. Set its fields before
 // first use; after that it is safe for concurrent use.
 type Client struct {
@@ -87,6 +97,9 @@ type Client struct {
 	// Outbox is the file of the Next requests that could not be delivered;
 	// empty keeps them in memory only.
 	Outbox string
+	// Instance is the daemon's runner instance id, sent on every request;
+	// empty, as for the CLI's own requests, sends none.
+	Instance string
 
 	base, token, version string
 
@@ -416,6 +429,9 @@ func (c *Client) request(ctx context.Context, op, method, path string, in any) (
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set(runnerVersionHeader, c.version)
+	if c.Instance != "" {
+		req.Header.Set(instanceHeader, c.Instance)
+	}
 	return req, nil
 }
 

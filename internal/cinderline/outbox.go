@@ -49,7 +49,7 @@ func (c *Client) Queued() []string {
 }
 
 // Replay sends the outbox's requests in order. The first that the app does
-// not answer, or answers with a 426, stops the replay: it and the later ones
+// not answer, or answers with a 426 or a 423, stops the replay: it and the later ones
 // wait for the next. One the app refuses for good, or has answered with a
 // 5xx maxServerErrors times, is dropped and logged.
 func (c *Client) Replay(ctx context.Context) {
@@ -77,7 +77,7 @@ func (c *Client) Replay(ctx context.Context) {
 				return
 			}
 			c.Log.Error("queued report dropped: the app failed on it every time", "issue", q.Ref, "answers", q.ServerErrors, "err", err)
-		case Unavailable(err) || errors.As(err, &upgrade) || ctx.Err() != nil:
+		case Unavailable(err) || errors.As(err, &upgrade) || AnotherInstance(err) || ctx.Err() != nil:
 			return
 		default:
 			c.Log.Warn("queued report refused, dropped", "issue", q.Ref, "err", err)

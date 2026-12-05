@@ -5,6 +5,7 @@ package daemon
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -127,6 +128,10 @@ type daemon struct {
 	transcript *transcript.Store  // every project's transcripts
 	dockerOK   bool               // Docker is fine: agent CLI updates may run
 	releases   *releases          // the runner's latest release, one check for the process
+	// instance names this process to the app on every project's requests:
+	// made at each start and never written, as an id per install is copied
+	// with a cloned VM or a home folder (decision 2026-12-05-one-active-runner).
+	instance string
 
 	// snapshot is the status GET /status answers, which the page shows too.
 	snapshot func() localapi.Status
@@ -163,7 +168,7 @@ func Run(ctx context.Context, o Options) error {
 	f, isFile := o.Verbose.(*os.File)
 	log := logger(lf, o.Verbose, isFile && term.IsTerminal(int(f.Fd())))
 	d := &daemon{ctx: ctx, log: log, o: o, slots: map[string]*slot{}, ended: make(chan *slot), stopModels: func() {}, stopTools: func() {}, budget: run.NewBudget(dockerMemory), turns: &run.ProviderTurns{},
-		docker: localapi.Docker{State: "checking"}}
+		docker: localapi.Docker{State: "checking"}, instance: rand.Text()}
 	d.transcript = &transcript.Store{Dir: filepath.Join(o.Paths.State, "transcripts"), Log: log}
 	d.claude = run.NewSubscription(filepath.Join(o.Paths.State, run.SubscriptionFile), log)
 	d.releases = newReleases(o.Version, log)
@@ -564,6 +569,7 @@ func (d *daemon) start(p config.Project) (*run.Project, error) {
 	c := cinderline.New(p.URL, token, d.o.Version)
 	c.Log = log.With("project", p.Key)
 	c.Outbox = run.OutboxFile(d.o.Paths.State, p)
+	c.Instance = d.instance
 	var proj *run.Project
 	env := &environment.Docker{
 		Project: p.ID(), Log: log, Exec: projectExec, Memory: p.MemoryLimit(),

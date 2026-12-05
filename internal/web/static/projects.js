@@ -21,7 +21,7 @@
     const projects = cfg.config.projects || [];
     const rows = statuses(projects, st).map((s, i) => [projects[i], s]);
     const json = JSON.stringify(rows.map(([p, s]) => [p.key, p.url, p.workspace, p.repository,
-      s && [s.connected, !!s.last_error, s.draining, s.waits_for_memory, runCount(s)]]));
+      s && [s.connected, !!s.last_error, !!s.standing_by, s.draining, s.waits_for_memory, runCount(s)]]));
     if (json === last) return;
     last = json;
     $("projects").replaceChildren(...rows.map(([p, s]) => row(p, s)));

@@ -367,6 +367,59 @@ func TestTheOutboxIsReplayedBeforeEachPoll(t *testing.T) {
 	}
 }
 
+// Decision 2026-12-05-one-active-runner: a poll refused with a 423 starts
+// nothing, shows why and polls again after the last poll_after; the next
+// answered poll ends it. Every poll carries the instance id.
+func TestAPollRefusedWithA423StandsBy(t *testing.T) {
+	f := newFixture(t)
+	f.p.clients = []cinderline.ReportClient{{Name: "claude", State: "ready"}}
+	app := &fakeApp{}
+	c := app.client(t)
+	c.Instance = "instance-1"
+	var waits []time.Duration
+	old := waitFor
+	t.Cleanup(func() { waitFor = old })
+	waitFor = func(d time.Duration) time.Duration { waits = append(waits, d); return time.Millisecond }
+	refused := reply{423, `{"message":"another runner"}`}
+	polls := runLoop(t, f, app, c, nil, func(n int, _ cinderline.PollRequest, stop func()) reply {
+		st := f.p.Status()
+		switch n {
+		case 0:
+			return refused
+		case 1:
+			if st.Connected || st.LastError != "" || st.StandingBy != standingBy("CSR") || !strings.Contains(st.StandingBy, "key set runner-token --project CSR") {
+				t.Errorf("status while standing by = %+v", st)
+			}
+			if len(f.env.Calls()) != 0 || len(f.cl.Calls()) != 0 {
+				t.Errorf("environment calls %v, client calls %v; want nothing started", f.env.Calls(), f.cl.Calls())
+			}
+			return refused
+		case 2:
+			// Tidying waits too: the clones were listed for the first poll only.
+			if n := strings.Count(strings.Join(methods(f.ws), " "), "Stranded"); n != 1 {
+				t.Errorf("clones listed %d times while standing by, want once", n)
+			}
+			return answer(t, proj, `"poll_after":7`)
+		case 3:
+			if !st.Connected || st.StandingBy != "" {
+				t.Errorf("status once answered = %+v", st)
+			}
+			return refused
+		}
+		stop()
+		return answer(t, proj, "")
+	})
+	if want := []time.Duration{defaultPollAfter, defaultPollAfter, 7 * time.Second, 7 * time.Second}; !slices.Equal(waits[:4], want) {
+		t.Errorf("waits = %v, want %v: the last poll_after, no back-off", waits, want)
+	}
+	if errs := polls[2].Report.Errors; len(errs) != 0 {
+		t.Errorf("report errors after standing by = %+v; want none", errs)
+	}
+	if len(app.instances) != len(polls) || slices.ContainsFunc(app.instances, func(id string) bool { return id != "instance-1" }) {
+		t.Errorf("instances %v for %d polls", app.instances, len(polls))
+	}
+}
+
 // The runner is not idle before client detection has a result, so the app
 // never judges its clients by an empty report.
 func TestNotIdleBeforeDetection(t *testing.T) {
@@ -577,11 +630,12 @@ func TestDockerDownTakesNoWork(t *testing.T) {
 			fine.Store(true)
 			return answer(t, proj, work)
 		case 1: // fine: the job does not start
+			return answer(t, proj, jobJSON)
+		case 2: // its not_started
+			// Cleaned at the answer of poll 1, before its job: not before a poll is answered (decision 2026-12-05-one-active-runner).
 			if !cleaned() {
 				t.Error("not cleaned up once Docker was fine")
 			}
-			return answer(t, proj, jobJSON)
-		case 2: // its not_started
 			fine.Store(false)
 		case 3: // down
 			fine.Store(true)

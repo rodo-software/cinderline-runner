@@ -57,6 +57,8 @@ type fakeApp struct {
 	onNext func(n int, ref string, req cinderline.NextRequest) reply
 	files  map[string]string
 	onFile func() // called as a file is served
+	// instances are the Cinderline-Runner-Instance headers of every request.
+	instances []string
 }
 
 func (a *fakeApp) client(t *testing.T) *cinderline.Client {
@@ -65,6 +67,7 @@ func (a *fakeApp) client(t *testing.T) *cinderline.Client {
 		path := strings.TrimPrefix(r.URL.Path, "/api/runner/v2")
 		rep := reply{404, `{"message":"Not found."}`}
 		a.mu.Lock()
+		a.instances = append(a.instances, r.Header.Get("Cinderline-Runner-Instance"))
 		switch {
 		case r.Method == "POST" && path == "/poll":
 			var req cinderline.PollRequest

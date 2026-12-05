@@ -144,6 +144,8 @@ const outcome = (word, live) => live ? el("span", "badge running", "running")
 // projectState is a project's status dot, from its entry of /api/status and
 // its count of runs in flight: the one fact that matters most.
 const projectState = (p, runs) => {
+  // Another instance of the runner is active on the token (decision 2026-12-05-one-active-runner).
+  if (p.standing_by) return el("span", "status warn", "Standing by");
   if (!p.connected) return p.last_error ? el("span", "status error", "Not connected") : el("span", "status", "Connecting");
   if (p.draining) return el("span", "status warn", "Draining");
   if (p.waits_for_memory) return el("span", "status warn", "Waits for memory");

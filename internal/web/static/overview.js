@@ -43,6 +43,7 @@
     if (p.draining) rows.push(["Draining", "Takes the new config when its runs have finished"]);
     if (p.run_memory) rows.push(["Memory per run", bytes(p.run_memory) + (p.waits_for_memory ? ", waits for memory" : "")]);
     if (p.last_error) rows.push(["Last error", p.last_error], ["Last error at", when(p.last_error_at)]);
+    if (p.standing_by) rows.push(["Standing by", p.standing_by]);
     d.lastChild.replaceChildren(kv(rows));
     return d;
   };
@@ -51,7 +52,8 @@
     const projects = st.projects || [];
     $("welcome").hidden = !!projects.length;
 
-    const needs = projects.filter((p) => p.last_error);
+    // A project standing by says why and what moves it here (decision 2026-12-05-one-active-runner).
+    const needs = projects.filter((p) => p.last_error || p.standing_by);
     // No project runs until Docker is fine (decision 2026-11-30-runner-starts-without-docker).
     const docker = st.docker?.sentence;
     // Behind with auto-update off, or a failed update (decision 2026-12-05-auto-update).
@@ -60,7 +62,7 @@
       ...docker ? [el("div", "attention", el("p", "what", docker),
         el("p", "muted", "No project runs until this is fixed. The runner checks Docker again every 10 seconds."))] : [],
       ...update ? [el("div", "attention", el("p", "what", update))] : [],
-      ...needs.map((p) => el("div", "attention",
+      ...needs.map((p) => p.standing_by ? el("div", "attention warn", el("p", "what", p.project + " stands by: " + p.standing_by)) : el("div", "attention",
         el("p", "what", p.project + ": " + p.last_error),
         el("p", "muted", (p.connected ? "Connected" : "Not connected") + " · last error ", when(p.last_error_at)))),
     ];

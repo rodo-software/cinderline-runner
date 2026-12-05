@@ -31,6 +31,16 @@ info:
     including errors, carries `Cinderline-Api-Version`. Both sides ignore
     properties they do not know.
 
+    **One active instance** (decision 2026-12-05-one-active-runner). A
+    runner process makes a random id at start and sends it as
+    `Cinderline-Runner-Instance` on every request. A poll with a `report`
+    makes it the token's active instance when the token has none, when it is
+    already this one, or when the active one is not online (no poll for two
+    minutes). While the active instance is online, every other instance, and
+    a request without the header, gets `423` and nothing is done: it stands
+    by and polls again until it takes over. With no active instance, a
+    request without the header is served and makes nothing active.
+
     **Unavailable.** Any request may get `429` or `503` with `Retry-After`. A
     `next` request that gets no answer is tried again after 2 and 8 seconds
     with the same `id`. A first request (`state` null) that still gets no
@@ -69,6 +79,7 @@ paths:
         sessions and which Review branches to keep current.
       parameters:
         - $ref: '#/components/parameters/RunnerVersion'
+        - $ref: '#/components/parameters/RunnerInstance'
       requestBody:
         required: true
         content:
@@ -91,6 +102,8 @@ paths:
           $ref: '#/components/responses/Error'
         '422':
           $ref: '#/components/responses/Invalid'
+        '423':
+          $ref: '#/components/responses/AnotherInstance'
         '426':
           $ref: '#/components/responses/UpgradeRequired'
 
@@ -110,6 +123,7 @@ paths:
         written.
       parameters:
         - $ref: '#/components/parameters/RunnerVersion'
+        - $ref: '#/components/parameters/RunnerInstance'
         - $ref: '#/components/parameters/Ref'
       requestBody:
         required: true
@@ -153,6 +167,8 @@ paths:
                     $ref: '#/components/schemas/IssueStatus'
         '422':
           $ref: '#/components/responses/Invalid'
+        '423':
+          $ref: '#/components/responses/AnotherInstance'
         '426':
           $ref: '#/components/responses/UpgradeRequired'
 
@@ -162,6 +178,7 @@ paths:
       summary: The bytes of a file a `run` step named.
       parameters:
         - $ref: '#/components/parameters/RunnerVersion'
+        - $ref: '#/components/parameters/RunnerInstance'
         - $ref: '#/components/parameters/Ref'
         - name: id
           in: path
@@ -186,6 +203,10 @@ paths:
           $ref: '#/components/responses/Error'
         '404':
           $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '423':
+          $ref: '#/components/responses/AnotherInstance'
         '426':
           $ref: '#/components/responses/UpgradeRequired'
 
@@ -210,6 +231,14 @@ components:
       description: An issue reference of the token's project, e.g. `CSR-9`.
       schema:
         type: string
+    RunnerInstance:
+      name: Cinderline-Runner-Instance
+      in: header
+      required: false
+      description: The id of this runner process, made at random at its start, e.g. `k3J9x0Qa2LmZ`. Another shape is `422`.
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9_-]{8,64}$'
   headers:
     ApiVersion:
       description: The version of this API, `2.0.0`.
@@ -248,6 +277,19 @@ components:
                   type: array
                   items:
                     type: string
+    AnotherInstance:
+      description: Another instance of the runner is active on this token and online. Nothing was done; the runner stands by.
+      headers:
+        Cinderline-Api-Version:
+          $ref: '#/components/headers/ApiVersion'
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [message]
+            properties:
+              message:
+                type: string
     UpgradeRequired:
       description: The runner is older than the app serves, or sent no version.
       headers:

@@ -64,6 +64,11 @@ type ProjectStatus struct {
 	// not fit in what is left (decision 2026-11-24-agent-memory-limit).
 	RunMemory      int64 `json:"run_memory,omitempty"`
 	WaitsForMemory bool  `json:"waits_for_memory,omitempty"`
+	// StandingBy says why the last poll was refused with a 423: another
+	// instance of the runner is active on the project's runner token. The
+	// loop starts nothing until a poll is answered (decision
+	// 2026-12-05-one-active-runner); "": it is not standing by.
+	StandingBy string `json:"standing_by,omitempty"`
 }
 
 // Memory is the runner's memory budget, which the runs of every project

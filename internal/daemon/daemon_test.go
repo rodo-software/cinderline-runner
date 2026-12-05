@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -41,7 +42,8 @@ type app struct {
 	pollAfter atomic.Int32 // the answers' poll_after; 0: 30
 	mu        sync.Mutex
 	polls     []string
-	idle      []bool // per poll, whether it offered a team slot
+	idle      []bool   // per poll, whether it offered a team slot
+	instances []string // per poll, its token's key and its instance id
 }
 
 // last is the last poll and whether it offered a slot.
@@ -96,6 +98,7 @@ func newApp(t *testing.T) *app {
 		a.mu.Lock()
 		a.polls = append(a.polls, r.Header.Get("Authorization")+" "+string(req.Report))
 		a.idle = append(a.idle, req.Idle)
+		a.instances = append(a.instances, key+" "+r.Header.Get("Cinderline-Runner-Instance"))
 		a.mu.Unlock()
 		job := "null"
 		if req.Idle {
@@ -205,6 +208,56 @@ func status(t *testing.T, c localapi.Client) map[string]localapi.ProjectStatus {
 		m[p.Project] = p
 	}
 	return m
+}
+
+// Decision 2026-12-05-one-active-runner: the project loops of one process
+// send one instance id, a second process another, and neither is written to
+// the config or the state folder, so a copied folder does not copy it.
+func TestOneInstanceIDPerProcess(t *testing.T) {
+	keyring.MockInit()
+	a := newApp(t)
+	pa, pb := project(a.url, "A"), project(a.url, "B")
+	first, second := paths(t), paths(t)
+	for _, p := range []config.Paths{first, second} {
+		writeConfig(t, p, pa, pb)
+		setToken(t, p, pa)
+		setToken(t, p, pb)
+	}
+	// ids are the instance ids the app has seen, by project key.
+	ids := func() map[string][]string {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		m := map[string][]string{}
+		for _, in := range a.instances {
+			key, id, _ := strings.Cut(in, " ")
+			if !slices.Contains(m[key], id) {
+				m[key] = append(m[key], id)
+			}
+		}
+		return m
+	}
+	start(t, first)
+	waitFor(t, "both projects to poll", func() bool { return a.countOf("A") > 0 && a.countOf("B") > 0 })
+	m := ids()
+	one := m["A"][0]
+	if len(m["A"]) != 1 || !slices.Equal(m["B"], m["A"]) || !regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`).MatchString(one) {
+		t.Fatalf("instance ids %v; want one of the contract's shape for both projects", m)
+	}
+	start(t, second)
+	waitFor(t, "the second process to poll", func() bool { m := ids(); return len(m["A"]) > 1 && len(m["B"]) > 1 })
+	if m = ids(); len(m["A"]) != 2 || !slices.Equal(m["B"], m["A"]) || m["A"][1] == one {
+		t.Fatalf("instance ids %v; want another one for the second process, the same for both its projects", m)
+	}
+	for _, p := range []config.Paths{first, second} {
+		_ = filepath.WalkDir(p.Dir, func(path string, e os.DirEntry, err error) error {
+			if err == nil && e.Type().IsRegular() {
+				if b, _ := os.ReadFile(path); strings.Contains(string(b), m["A"][0]) || strings.Contains(string(b), m["A"][1]) {
+					t.Errorf("%s holds an instance id", path)
+				}
+			}
+			return nil
+		})
+	}
 }
 
 func TestStatus(t *testing.T) {

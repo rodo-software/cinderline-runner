@@ -108,17 +108,22 @@ func TestStatusPrintsEachProject(t *testing.T) {
 		return []localapi.ProjectStatus{
 			{Project: "WEB", Connected: true, LastPoll: at, Issues: []string{"WEB-7"}, Manager: "WEB-9", Draining: true},
 			{Project: "API", LastError: "token not found", LastErrorAt: at},
+			{Project: "OPS", LastPoll: at, StandingBy: "another runner uses this project's runner token."},
 		}
 	}})
 	if code := c.Run([]string{"status"}); code != 0 {
 		t.Fatalf("code %d, stderr %q", code, errb.String())
 	}
 	got := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
-	if len(got) != 4 {
-		t.Fatalf("want a version line, two project lines and the web page's:\n%s", out.String())
+	if len(got) != 5 {
+		t.Fatalf("want a version line, three project lines and the web page's:\n%s", out.String())
 	}
-	if want := "Web page: http://127.0.0.1:7420, open it with: " + name.Name + " web"; got[3] != want {
-		t.Errorf("last line %q, want %q", got[3], want)
+	if want := "Web page: http://127.0.0.1:7420, open it with: " + name.Name + " web"; got[4] != want {
+		t.Errorf("last line %q, want %q", got[4], want)
+	}
+	// Decision 2026-12-05-one-active-runner: standing by, and why.
+	if want := "OPS: standing by, last poll 2026-11-06 14:30:00, another runner uses this project's runner token."; got[3] != want {
+		t.Errorf("line %q, want %q", got[3], want)
 	}
 	if !strings.Contains(got[0], "4.5.6") {
 		t.Errorf("line %q lacks the daemon version", got[0])

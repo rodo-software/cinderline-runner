@@ -82,9 +82,11 @@ type loop struct {
 	dockerOK  bool
 	dockerWhy error // nil before the daemon's first check
 
-	backoff  time.Duration          // after a failed poll
-	upgrade  string                 // the 426 logged last
-	mismatch cinderline.ReportError // why the repository pin refuses; no message: it holds
+	backoff   time.Duration          // after a failed poll
+	pollAfter time.Duration          // the app's last poll_after
+	standby   bool                   // the last poll was refused with a 423 (decision 2026-12-05-one-active-runner)
+	upgrade   string                 // the 426 logged last
+	mismatch  cinderline.ReportError // why the repository pin refuses; no message: it holds
 
 	// The team's slots share one hold, so a job that does not start is not
 	// tried again at once in the next free slot; the manager's is its own,
@@ -111,7 +113,7 @@ type startHold struct {
 // new job and lets the run in flight finish.
 func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan struct{}) {
 	n := p.Config.Parallel(p.MaxParallelRuns)
-	l := &loop{p: p, c: c, ctx: ctx, drain: drain, running: make([]string, n), runDone: make(chan ended, n+1), upkeepDone: make(chan []cinderline.ReviewFact, 1), review: defaultReviewAfter}
+	l := &loop{p: p, c: c, ctx: ctx, drain: drain, running: make([]string, n), runDone: make(chan ended, n+1), upkeepDone: make(chan []cinderline.ReviewFact, 1), review: defaultReviewAfter, pollAfter: defaultPollAfter}
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	detected := p.detected
@@ -181,12 +183,6 @@ func (l *loop) poll() (wait time.Duration) {
 		// which the report says instead, and its hold must not keep the
 		// slots back once Docker is fine again.
 		l.teamHold, l.managerHold = startHold{}, startHold{}
-	} else if !l.cleaned {
-		// What an earlier process left, before the first run starts. Only hygiene, so a failure only logs.
-		if err := p.Env.Cleanup(l.ctx); err != nil && l.ctx.Err() == nil {
-			p.Log.Warn("stale containers and networks not removed", "project", p.Config.Key, "err", err)
-		}
-		l.cleaned = true
 	}
 	// The runs, an upkeep pass and tidying share the bare repository, which
 	// the workspace locks, and work side by side, never on the same issue's
@@ -256,7 +252,8 @@ func (l *loop) poll() (wait time.Duration) {
 	}()
 	var asked []string
 	var stranded []workspace.Clone
-	tidy := !l.upkeep && !l.draining && l.dockerOK && l.mismatch.Message == "" && (l.lastTidy.IsZero() || time.Since(l.lastTidy) >= tidyEvery)
+	// Standing by, the poll is refused anyway: no Docker work to list the clones each poll_after.
+	tidy := !l.upkeep && !l.draining && !l.standby && l.dockerOK && l.mismatch.Message == "" && (l.lastTidy.IsZero() || time.Since(l.lastTidy) >= tidyEvery)
 	if tidy {
 		var ok bool
 		if asked, stranded, ok = p.held(l.ctx); !ok {
@@ -277,13 +274,30 @@ func (l *loop) poll() (wait time.Duration) {
 	}
 
 	ans, err := l.c.Poll(l.ctx, req)
+	if cinderline.AnotherInstance(err) && l.ctx.Err() == nil {
+		return l.standBy()
+	}
 	if err != nil {
 		return l.failed(err)
 	}
 	l.backoff, l.upgrade = 0, ""
+	if l.standby {
+		l.standby = false
+		p.Log.Info("no longer standing by: this runner is the active one on the project's runner token", "project", p.Config.Key)
+	}
 	p.setStatus(func(s *localapi.ProjectStatus) {
-		s.Connected, s.LastPoll, s.LastError, s.LastErrorAt = true, time.Now(), "", time.Time{}
+		s.Connected, s.LastPoll, s.LastError, s.LastErrorAt, s.StandingBy = true, time.Now(), "", time.Time{}, ""
 	})
+	if l.dockerOK && !l.cleaned {
+		// What an earlier process left, before the first run starts. Only
+		// after an answered poll: an instance standing by may share Docker
+		// with the active one, whose containers carry the same labels.
+		// Only hygiene, so a failure only logs.
+		if err := p.Env.Cleanup(l.ctx); err != nil && l.ctx.Err() == nil {
+			p.Log.Warn("stale containers and networks not removed", "project", p.Config.Key, "err", err)
+		}
+		l.cleaned = true
+	}
 	// A drain while the poll was out: the answer's job and pass are offers,
 	// left so a run that starts after a reload has the new config (decision
 	// 2026-11-24-rolling-reload). The loop logs the drain itself.
@@ -344,11 +358,38 @@ func (l *loop) poll() (wait time.Duration) {
 		l.start(proj, *ans.ManagerJob, managerSlot, req.ProviderPlaces)
 	}
 
-	after := defaultPollAfter
+	l.pollAfter = defaultPollAfter
 	if ans.PollAfter > 0 {
-		after = time.Duration(min(ans.PollAfter, int(maxPollAfter/time.Second))) * time.Second
+		l.pollAfter = time.Duration(min(ans.PollAfter, int(maxPollAfter/time.Second))) * time.Second
 	}
-	return waitFor(after)
+	return waitFor(l.pollAfter)
+}
+
+// standBy is a poll refused with a 423: another instance of the runner is
+// active on the project's runner token. Nothing starts, and the next poll
+// waits the last poll_after, as the wait ends by itself once the other has
+// been offline for two minutes. It is shown and logged, once, but not
+// reported: the app takes no report from this instance.
+func (l *loop) standBy() time.Duration {
+	p := l.p
+	why := standingBy(p.Config.Label())
+	if !l.standby {
+		l.standby = true
+		p.Log.Warn("standing by: "+why, "project", p.Config.Key)
+	}
+	l.backoff = 0
+	p.setStatus(func(s *localapi.ProjectStatus) {
+		s.Connected, s.LastError, s.LastErrorAt, s.StandingBy = false, "", time.Time{}, why
+	})
+	return waitFor(l.pollAfter)
+}
+
+// standingBy is why a project stands by, one text for both causes, which
+// the app cannot tell apart either.
+func standingBy(project string) string {
+	return "another runner uses this project's runner token, or this runner's previous process was stopped less than two minutes ago. " +
+		"This runner takes over by itself once the other has been offline for two minutes. " +
+		"To move the project here at once, create a new runner token in Cinderline and set it with `" + name.Name + " key set runner-token --project " + project + "`."
 }
 
 // failed shows a failed poll in the status and returns the wait before the
