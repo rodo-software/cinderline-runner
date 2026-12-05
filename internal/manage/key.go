@@ -135,12 +135,16 @@ func DeleteKey(paths config.Paths, sec *secrets.Secrets, p config.Project, kind 
 }
 
 // TokenProject asks p's instance which project runner token v is for. A
-// token the instance refuses is Refused; no error holds v.
+// token the instance refuses is Refused, one in use Refused with
+// ErrTokenInUse; no error holds v.
 func TokenProject(ctx context.Context, p config.Project, v, version string) (cinderline.Project, error) {
 	proj, err := cinderline.New(p.URL, v, version).Project(ctx)
 	var apiErr *cinderline.APIError
 	if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden) {
 		return proj, Refused{errors.New("the instance rejected this runner token")}
+	}
+	if cinderline.AnotherInstance(err) {
+		return proj, Refused{ErrTokenInUse}
 	}
 	if err != nil {
 		msg := err.Error()

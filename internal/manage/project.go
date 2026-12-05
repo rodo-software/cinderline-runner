@@ -29,6 +29,11 @@ type NewProject struct {
 // ErrTokenRejected is the instance refusing the runner token; add asks it again.
 var ErrTokenRejected = errors.New("the instance rejected this runner token")
 
+// ErrTokenInUse is a 423 to the token check: a runner that is online uses the
+// token, perhaps this machine's own, as the CLI sends no instance id
+// (decision 2026-12-05-one-active-runner); add asks the token again.
+var ErrTokenInUse = errors.New("this runner token is in use by a runner that is online, and only one runner runs a project: create a new runner token in " + name.Name + " to move the project to this machine (that stops the other runner), or stop the other runner and try again after two minutes")
+
 // CheckInstanceURL refuses a URL the runner token may not be sent to
 // (decision 2026-11-19-https-instance) and returns it without a trailing slash.
 func CheckInstanceURL(v string) (string, error) {
@@ -39,8 +44,8 @@ func CheckInstanceURL(v string) (string, error) {
 }
 
 // Instance asks the instance at url, checked first, which project token is
-// for. A refused token is Refused with ErrTokenRejected, any other failure
-// Refused too: add asks the URL again. Each is a Field of NewProject's.
+// for. A refused token is Refused with ErrTokenRejected, one in use with
+// ErrTokenInUse, any other failure Refused too: add asks the URL again. Each is a Field of NewProject's.
 // No error holds the token.
 func Instance(ctx context.Context, url, token, version string) (cinderline.Project, error) {
 	url, err := CheckInstanceURL(url)
@@ -54,6 +59,9 @@ func Instance(ctx context.Context, url, token, version string) (cinderline.Proje
 	var apiErr *cinderline.APIError
 	if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden) {
 		return proj, Field{"runner_token", Refused{ErrTokenRejected}}
+	}
+	if cinderline.AnotherInstance(err) {
+		return proj, Field{"runner_token", Refused{ErrTokenInUse}}
 	}
 	if err != nil {
 		msg := strings.ReplaceAll(err.Error(), token, "[redacted runner token]") // an app could echo it

@@ -50,7 +50,7 @@ func (c *CLI) add(args []string) int {
 	}
 	say := func(format string, a ...any) { fmt.Fprintf(c.Stdout, format+"\n", a...) }
 
-	// URL and token, re-asking the token when it is rejected and the URL when
+	// URL and token, re-asking the token when it is rejected or in use and the URL when
 	// it is not an instance; each answer is checked as manage.AddProject checks it again.
 	var in manage.NewProject
 	var proj cinderline.Project
@@ -72,6 +72,11 @@ func (c *CLI) add(args []string) int {
 		proj, err = manage.Instance(context.Background(), in.URL, in.RunnerToken, c.Version)
 		if errors.Is(err, manage.ErrTokenRejected) {
 			say("The instance rejected this runner token.")
+			in.RunnerToken = ""
+			continue
+		}
+		if errors.Is(err, manage.ErrTokenInUse) {
+			say("%v.", err)
 			in.RunnerToken = ""
 			continue
 		}

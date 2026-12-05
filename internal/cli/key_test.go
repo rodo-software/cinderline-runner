@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/rodo-software/cinderline-runner/internal/config"
+	"github.com/rodo-software/cinderline-runner/internal/manage"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
 )
 
@@ -158,6 +159,15 @@ func TestKeyRunnerAndGitToken(t *testing.T) {
 	if code, got := run("wrong\n", "key", "set", "runner-token", "--project", "WEB"); code != 1 || !strings.Contains(got, "rejected") || !strings.HasSuffix(got, "||") {
 		t.Errorf("rejected runner token: code %d, %q", code, got)
 	}
+	// CLR-375: a token in use is explained and the stored one stays.
+	c, out, errb := newCLI(t, inUseToken+"\n")
+	saveConfig(t, c, web)
+	if _, err := c.Secrets.Set(web, secrets.RunnerToken, goodToken); err != nil {
+		t.Fatal(err)
+	}
+	if code := c.Run([]string{"key", "set", "runner-token", "--project", "WEB"}); code != 1 || !strings.Contains(out.String()+errb.String(), manage.ErrTokenInUse.Error()) || secret(t, c, web, secrets.RunnerToken) != goodToken {
+		t.Errorf("runner token in use: code %d, %q, stored %q", code, out.String()+errb.String(), secret(t, c, web, secrets.RunnerToken))
+	}
 	if code, got := run("git-new\n", "key", "set", "git-token", "--project", "WEB"); code != 0 || !strings.HasSuffix(got, "||git-new") || strings.Contains(strings.TrimSuffix(got, "git-new"), "git-new") {
 		t.Errorf("git token: code %d, %q", code, got)
 	}
@@ -165,13 +175,13 @@ func TestKeyRunnerAndGitToken(t *testing.T) {
 	// A token of the same key in another workspace is not this project's.
 	beta := web
 	beta.Workspace = "beta"
-	c, _, errb := newCLI(t, goodToken+"\n")
+	c, _, errb = newCLI(t, goodToken+"\n")
 	saveConfig(t, c, beta)
 	if code := c.Run([]string{"key", "set", "runner-token", "--project", "WEB"}); code != 1 || !strings.Contains(errb.String(), "workspace acme") {
 		t.Errorf("another workspace's token: code %d, stderr %q", code, errb.String())
 	}
 
-	c, out, errb := newCLI(t, "")
+	c, out, errb = newCLI(t, "")
 	saveConfig(t, c, web)
 	for _, k := range []secrets.Kind{secrets.GitToken, secrets.OpenRouterKey} {
 		if _, err := c.Secrets.Set(web, k, "v"); err != nil {

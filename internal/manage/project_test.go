@@ -139,6 +139,16 @@ func TestAddProjectInstanceErrors(t *testing.T) {
 	if err := addProject(p, sec, NewProject{URL: instance(t, "default"), RunnerToken: "wrong-token-of-sixteen", GitToken: gitToken}); !errors.Is(err, ErrTokenRejected) {
 		t.Errorf("wrong token: %v, want ErrTokenRejected", err)
 	}
+	// CLR-375: a 423 is told by its status, not by the message, and stays at the token.
+	locked := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusLocked)
+		w.Write([]byte(`{"message":"could not be reached"}`))
+	}))
+	t.Cleanup(locked.Close)
+	var f Field
+	if err := addProject(p, sec, NewProject{URL: locked.URL, RunnerToken: goodToken, GitToken: gitToken}); !errors.Is(err, ErrTokenInUse) || !errors.As(err, &f) || f.Name != "runner_token" || !errors.As(err, new(Refused)) {
+		t.Errorf("token in use: %v, want ErrTokenInUse at runner_token", err)
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		w.Write([]byte(`{"message":"broken for ` + r.Header.Get("Authorization") + `"}`))

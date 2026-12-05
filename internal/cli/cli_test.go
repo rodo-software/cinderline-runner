@@ -18,6 +18,7 @@ import (
 
 	"github.com/rodo-software/cinderline-runner/internal/client"
 	"github.com/rodo-software/cinderline-runner/internal/config"
+	"github.com/rodo-software/cinderline-runner/internal/manage"
 	"github.com/rodo-software/cinderline-runner/internal/name"
 	"github.com/rodo-software/cinderline-runner/internal/run"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
@@ -26,8 +27,9 @@ import (
 // No test here may use t.Parallel: keyring.MockInit replaces a global provider.
 
 const (
-	goodToken = "runner-good"
-	repoURL   = "https://git.example.com/owner/Repo"
+	goodToken  = "runner-good"
+	inUseToken = "runner-in-use" // answered 423: a runner that is online uses it
+	repoURL    = "https://git.example.com/owner/Repo"
 )
 
 // instance answers a poll with goodToken's project and 401 to any other
@@ -47,6 +49,11 @@ func instanceIn(t *testing.T, key, repo, workspace string) string {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" || r.URL.Path != "/api/runner/v2/poll" {
 			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") == "Bearer "+inUseToken {
+			w.WriteHeader(http.StatusLocked)
+			w.Write([]byte(`{"message":"In use."}`))
 			return
 		}
 		if r.Header.Get("Authorization") != "Bearer "+goodToken {
@@ -229,6 +236,28 @@ func TestAddReasksRejectedToken(t *testing.T) {
 	p := config.Project{Workspace: "default", URL: u, Key: "WEB"}
 	if v := secret(t, c, p, secrets.RunnerToken); v != goodToken {
 		t.Errorf("runner token %q, want the good one", v)
+	}
+}
+
+// CLR-375: a token in use is explained and asked again, not the URL, and
+// nothing is stored.
+func TestAddReasksTokenInUse(t *testing.T) {
+	u := instance(t, "WEB", repoURL)
+	c, out, _ := newCLI(t, lines(u, inUseToken))
+	if code := c.Run([]string{"add"}); code == 0 {
+		t.Fatal("add ended well with only a token in use")
+	}
+	if !strings.Contains(out.String(), manage.ErrTokenInUse.Error()+".") {
+		t.Errorf("stdout does not explain the token in use:\n%s", out.String())
+	}
+	if t1, u1 := strings.Count(out.String(), "Runner token"), strings.Count(out.String(), "URL of the "); t1 != 2 || u1 != 1 {
+		t.Errorf("asked the token %d and the URL %d times, want 2 and 1:\n%s", t1, u1, out.String())
+	}
+	if got := projects(t, c); len(got) != 0 {
+		t.Errorf("projects %+v, want none", got)
+	}
+	if v := secret(t, c, config.Project{Workspace: "default", URL: u, Key: "WEB"}, secrets.RunnerToken); v != "" {
+		t.Errorf("stored runner token %q", v)
 	}
 }
 

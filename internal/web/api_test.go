@@ -1020,7 +1020,10 @@ func TestAPIRunnerKeysRefuse(t *testing.T) {
 func addInstance(t *testing.T) string {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "); tok != runnerToken {
+		if tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "); tok == "a-runner-token-in-use" {
+			w.WriteHeader(http.StatusLocked) // CLR-375: a runner that is online uses it
+			return
+		} else if tok != runnerToken {
 			w.WriteHeader(http.StatusUnauthorized)
 			w.Write([]byte(`{"message":"bad token ` + tok + `"}`))
 			return
@@ -1054,6 +1057,7 @@ func TestAPIAddProject(t *testing.T) {
 		"not an instance":  {body(notAnInstance.URL, runnerToken, "", gitToken), "could not be reached as a", "url"},
 		"no runner token":  {body(u, "", "", gitToken), "a runner token is needed", "runner_token"},
 		"wrong token":      {body(u, "a-wrong-runner-token", "", gitToken), "the instance rejected this runner token", "runner_token"},
+		"token in use":     {body(u, "a-runner-token-in-use", "", gitToken), manage.ErrTokenInUse.Error(), "runner_token"},
 		"other repository": {body(u, runnerToken, "https://git.example.com/o/web", gitToken), "is not the project's repository", "repository"},
 		"no git token":     {body(u, runnerToken, "", ""), "a git token is needed", "git_token"},
 		"unknown field":    {`{"url": "` + u + `", "runner_token": "` + runnerToken + `", "key": "NEW"}`, "unknown field", ""},
