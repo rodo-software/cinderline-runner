@@ -437,6 +437,21 @@ func TestReload(t *testing.T) {
 		t.Errorf("A started %d, B %d times, a project stopped %d times; want 2, 1 and 1:\n%s", a, b, m, raw)
 	}
 
+	// CLR-370: the status carries auto-update, on while unset, and a reload
+	// changes it.
+	if s, err := c.Status(ctxT(t)); err != nil || !s.AutoUpdate {
+		t.Errorf("status = %+v, %v; want auto-update on", s, err)
+	}
+	if err := (&config.Config{AutoUpdate: "off", Projects: []config.Project{pa, pb}}).Save(p.File); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Reload(ctxT(t)); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := c.Status(ctxT(t)); err != nil || s.AutoUpdate {
+		t.Errorf("status = %+v, %v; want auto-update off after the reload", s, err)
+	}
+
 	if err := os.WriteFile(p.File, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}

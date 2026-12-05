@@ -825,6 +825,22 @@ func TestWebOnAndAddr(t *testing.T) {
 	}
 }
 
+// CLR-370, decision 2026-12-05-auto-update: auto_update absent is on, "off"
+// is off; "on" is read as on; anything else is refused.
+func TestAutoUpdate(t *testing.T) {
+	for v, want := range map[string]bool{"": true, "on": true, "off": false} {
+		c := &Config{AutoUpdate: v}
+		if err := c.Validate(); err != nil || c.AutoUpdateOn() != want {
+			t.Errorf("auto_update %q: AutoUpdateOn %v, Validate %v; want %v", v, c.AutoUpdateOn(), err, want)
+		}
+	}
+	for _, bad := range []string{"yes", "Off", "true"} {
+		if err := (&Config{AutoUpdate: bad}).Validate(); err == nil {
+			t.Errorf("auto_update %q: Validate passed", bad)
+		}
+	}
+}
+
 // CLR-273: agents never reach the web page's port on the runner's own
 // machine. allow_hosts, runner-wide and per project, and an app approval
 // refuse it as any port there; a provider there is refused on that port

@@ -76,9 +76,14 @@ type Config struct {
 	// Web turns the daemon's local web page on or off: "on", "off" or ""
 	// for webDefaultOn; WebPort is its port on 127.0.0.1, 0 for
 	// DefaultWebPort (decision 2026-11-26-local-web-page).
-	Web      string    `json:"web,omitempty"`
-	WebPort  int       `json:"web_port,omitempty"`
-	Projects []Project `json:"projects"`
+	Web     string `json:"web,omitempty"`
+	WebPort int    `json:"web_port,omitempty"`
+	// AutoUpdate is "off", or absent for on: the runner installs a new
+	// release by itself when nothing runs. "on" is read as on but never
+	// written, so a runner that never set it stays on (decision
+	// 2026-12-05-auto-update).
+	AutoUpdate string    `json:"auto_update,omitempty"`
+	Projects   []Project `json:"projects"`
 	// Dropped names the fields an older runner wrote that Load dropped, for
 	// a warning; the next Save leaves them out (CLR-191).
 	Dropped []string `json:"-"`
@@ -104,6 +109,9 @@ func (c *Config) WebOn() bool {
 	}
 	return c.Web == "on"
 }
+
+// AutoUpdateOn says whether the runner may update itself.
+func (c *Config) AutoUpdateOn() bool { return c.AutoUpdate != "off" }
 
 // WebAddr is the address the page listens on: loopback only.
 func (c *Config) WebAddr() string {
@@ -614,6 +622,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Web != "" && c.Web != "on" && c.Web != "off" {
 		return fmt.Errorf("web %q must be on or off", c.Web)
+	}
+	if c.AutoUpdate != "" && c.AutoUpdate != "on" && c.AutoUpdate != "off" {
+		return fmt.Errorf("auto_update %q must be on or off", c.AutoUpdate)
 	}
 	if c.WebPort != 0 && (c.WebPort < 1024 || c.WebPort > 65535) {
 		return fmt.Errorf("web_port %d must be 1024 to 65535", c.WebPort)

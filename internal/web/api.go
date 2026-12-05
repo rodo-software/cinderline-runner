@@ -50,6 +50,7 @@ func configRoutes(mux *http.ServeMux, h *Handlers) {
 			"claude_seen": seen, // null: no turn has reported the windows yet
 			"web_on":      cfg.WebOn(),
 			"web_addr":    cfg.WebAddr(),
+			"auto_update": cfg.AutoUpdateOn(),
 			"defaults": map[string]any{ // what applies when the config sets none
 				"memory":              config.DefaultMemory,
 				"max_parallel_runs":   config.Project{}.Parallel(0),
@@ -67,6 +68,14 @@ func configRoutes(mux *http.ServeMux, h *Handlers) {
 			return manage.Refused{Err: errors.New("on must be true or false")}
 		}
 		return manage.SetStrictHosts(h.Paths, *b.On)
+	})
+	writeRoute(mux, "PUT /api/settings/auto-update", h, func(_ *http.Request, b struct {
+		On *bool `json:"on"`
+	}) error {
+		if b.On == nil {
+			return manage.Refused{Err: errors.New("on must be true or false")}
+		}
+		return manage.SetAutoUpdate(h.Paths, *b.On)
 	})
 	writeRoute(mux, "PUT /api/settings/memory", h, func(_ *http.Request, b struct {
 		manage.Project

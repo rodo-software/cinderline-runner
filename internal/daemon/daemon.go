@@ -192,9 +192,11 @@ func Run(ctx context.Context, o Options) error {
 			return d.docker
 		},
 		Release: d.releases.Latest,
-		Stop:    stop,
-		Drain:   func() { drainOnce.Do(func() { close(drain) }) },
-		Follow:  lf.follow,
+		// Before the first config is applied: absent is on.
+		AutoUpdate: func() bool { cfg := d.shown.Load(); return cfg == nil || cfg.AutoUpdateOn() },
+		Stop:       stop,
+		Drain:      func() { drainOnce.Do(func() { close(drain) }) },
+		Follow:     lf.follow,
 		Reload: func() error {
 			reply := make(chan error, 1)
 			select {

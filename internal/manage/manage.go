@@ -69,6 +69,20 @@ func SetStrictHosts(paths config.Paths, on bool) error {
 	return save(paths, cfg)
 }
 
+// SetAutoUpdate turns auto-update on or off for the whole runner. On removes
+// the field, as absent is on (decision 2026-12-05-auto-update).
+func SetAutoUpdate(paths config.Paths, on bool) error {
+	cfg, err := Load(paths)
+	if err != nil {
+		return err
+	}
+	cfg.AutoUpdate = "off"
+	if on {
+		cfg.AutoUpdate = ""
+	}
+	return save(paths, cfg)
+}
+
 // SetTranscriptMaxSize sets the runner-wide transcript_max_size, such as
 // "2g", or clears it with "" (decision 2026-11-26-local-web-page).
 func SetTranscriptMaxSize(paths config.Paths, value string) error {

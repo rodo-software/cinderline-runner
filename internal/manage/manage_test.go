@@ -2,6 +2,7 @@ package manage
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -32,6 +33,29 @@ func TestSetStrictHosts(t *testing.T) {
 		}
 		if cfg.StrictHosts != on || len(cfg.Projects) != 1 || len(cfg.AllowHosts) != 1 {
 			t.Errorf("on %v: strict %v, %d projects, allow_hosts %q", on, cfg.StrictHosts, len(cfg.Projects), cfg.AllowHosts)
+		}
+	}
+}
+
+// CLR-370: SetAutoUpdate stores off as "off" and on as no field, so absent
+// stays on, and keeps the rest of the config.
+func TestSetAutoUpdate(t *testing.T) {
+	p := paths(t)
+	web := config.Project{Workspace: "default", URL: "https://a.example.com", Key: "WEB", Repository: "https://git.example.com/o/web"}
+	if err := (&config.Config{Projects: []config.Project{web}}).Save(p.File); err != nil {
+		t.Fatal(err)
+	}
+	for _, on := range []bool{false, true} {
+		if err := SetAutoUpdate(p, on); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.Load(p.File)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := os.ReadFile(p.File)
+		if cfg.AutoUpdateOn() != on || len(cfg.Projects) != 1 || strings.Contains(string(raw), "auto_update") == on {
+			t.Errorf("on %v: auto_update %q, %d projects, file:\n%s", on, cfg.AutoUpdate, len(cfg.Projects), raw)
 		}
 	}
 }

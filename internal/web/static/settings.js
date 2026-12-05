@@ -112,6 +112,7 @@
     $("panels").hidden = false;
 
     $("strict").elements.on.checked = !!c.strict_hosts;
+    $("auto-update").elements.on.checked = cfg.auto_update;
     $("hosts").replaceChildren(items(c.allow_hosts || [], (h) => el("code", "", h), (h) => h,
       (b, h) => act(b, "DELETE", "/api/hosts", { project: "", host: h })));
     $("skills").replaceChildren(items(c.allow_skills || [],
@@ -173,6 +174,10 @@
   $("strict").elements.on.addEventListener("change", (e) => {
     const s = e.currentTarget;
     act(s, "PUT", "/api/settings/strict-hosts", { on: s.checked }).then((ok) => { if (!ok) s.checked = !s.checked; });
+  });
+  $("auto-update").elements.on.addEventListener("change", (e) => {
+    const s = e.currentTarget;
+    act(s, "PUT", "/api/settings/auto-update", { on: s.checked }).then((ok) => { if (!ok) s.checked = !s.checked; });
   });
   onSubmit("add-host", (b, f) => act(b, "POST", "/api/hosts", { project: "", host: f.host.value })
     .then((ok) => ok && b.form.reset()));

@@ -156,7 +156,7 @@ func next(t *testing.T, ch <-chan string, what string) string {
 func TestStreamSendsTheStatusAtOnce(t *testing.T) {
 	c := &changing{version: "1"}
 	data, _ := stream(t, Handlers{Status: c.status, Tick: time.Hour}) // no tick comes: the first event must not wait for one
-	if got := next(t, data, "first event"); got != `{"version":"1","pid":0,"projects":null}` {
+	if got := next(t, data, "first event"); got != `{"version":"1","pid":0,"projects":null,"auto_update":false}` {
 		t.Errorf("first event %s", got)
 	}
 }
@@ -347,6 +347,48 @@ func TestAPIStrictHosts(t *testing.T) {
 	}
 	if *reloads != 2 {
 		t.Errorf("%d reloads, want 2", *reloads)
+	}
+}
+
+// CLR-370: GET /api/config says whether auto-update is on, on while unset;
+// the PUT writes it through manage and reloads the daemon; Settings' Runner
+// section has the switch and says what it does.
+func TestAPIAutoUpdate(t *testing.T) {
+	h, tok, paths, reloads := configHandler(t, nil)
+	onNow := func() *bool {
+		var got struct {
+			AutoUpdate *bool `json:"auto_update"`
+		}
+		getJSON(t, h, tok, "/api/config", &got)
+		return got.AutoUpdate
+	}
+	if v := onNow(); v == nil || !*v {
+		t.Errorf("auto_update %v, want true while unset", v)
+	}
+	for _, on := range []bool{false, true} {
+		if w := put(t, h, tok, "/api/settings/auto-update", fmt.Sprintf(`{"on": %v}`, on)); w.Code != http.StatusNoContent {
+			t.Fatalf("PUT on %v = %d %s, want 204", on, w.Code, w.Body)
+		}
+		cfg, err := config.Load(paths.File)
+		if err != nil || cfg.AutoUpdateOn() != on || len(cfg.Projects) != 1 {
+			t.Errorf("on %v: config %+v, %v", on, cfg, err)
+		}
+		if v := onNow(); v == nil || *v != on {
+			t.Errorf("on %v: /api/config says %v", on, v)
+		}
+	}
+	if w := put(t, h, tok, "/api/settings/auto-update", `{}`); w.Code != http.StatusBadRequest {
+		t.Errorf("PUT {} = %d, want 400", w.Code)
+	}
+	if *reloads != 2 {
+		t.Errorf("%d reloads, want 2", *reloads)
+	}
+	html, err := fs.ReadFile(static, "settings.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(html), `id="auto-update"`) || !strings.Contains(string(html), "installs a new release by itself when nothing runs") {
+		t.Error("settings.html has no auto-update switch with its sentence")
 	}
 }
 

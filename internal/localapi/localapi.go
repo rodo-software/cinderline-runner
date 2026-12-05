@@ -100,17 +100,21 @@ type Status struct {
 	Memory   *Memory         `json:"memory,omitempty"`
 	Docker   *Docker         `json:"docker,omitempty"`
 	Release  *Release        `json:"release,omitempty"` // nil before the first successful check
+	// AutoUpdate is the config's auto_update as the daemon runs it (decision
+	// 2026-12-05-auto-update).
+	AutoUpdate bool `json:"auto_update"`
 }
 
 // Handlers are what the daemon does for each endpoint.
 type Handlers struct {
-	Version string
-	Status  func() []ProjectStatus
-	Memory  func() Memory   // nil: no budget
-	Docker  func() Docker   // nil: not reported
-	Release func() *Release // nil, or nil returned: no release known
-	Reload  func() error
-	Stop    func()
+	Version    string
+	Status     func() []ProjectStatus
+	Memory     func() Memory   // nil: no budget
+	Docker     func() Docker   // nil: not reported
+	Release    func() *Release // nil, or nil returned: no release known
+	AutoUpdate func() bool     // nil: on
+	Reload     func() error
+	Stop       func()
 	// Drain makes the daemon finish its runs in flight, take no new work, and exit.
 	Drain func()
 	// Follow returns the last n lines of the log file and a channel of every
@@ -132,6 +136,7 @@ func (h Handlers) Snapshot() Status {
 	if h.Release != nil {
 		st.Release = h.Release()
 	}
+	st.AutoUpdate = h.AutoUpdate == nil || h.AutoUpdate()
 	return st
 }
 
