@@ -65,6 +65,25 @@ func modelCredential(ctx context.Context, exec workspace.Exec, sec *secrets.Secr
 	return "", runnerLogin, err
 }
 
+// claudeAccount is the Claude subscription a project's Claude turns use with
+// cred, as modelCredential found it: "runner" for the runner's sign-in or
+// token, "project <ID>" for the project's own, "" for an API key, which has
+// no subscription windows (CLR-362). A project ID has no space.
+func claudeAccount(sec *secrets.Secrets, p config.Project, cred string, runnerLogin bool) string {
+	own := !runnerLogin
+	if cred != "" {
+		if !client.ClaudeOAuth(cred) {
+			return ""
+		}
+		_, _, err := sec.Get(p, keys["claude"])
+		own = err == nil
+	}
+	if own {
+		return "project " + p.ID()
+	}
+	return "runner"
+}
+
 // OpenRouterKeyed says whether a project of projects has an OpenRouter
 // key, its own or the runner's (modelCredential): OpenCode has no sign-in.
 func OpenRouterKeyed(sec *secrets.Secrets, projects []config.Project) bool {
@@ -134,6 +153,10 @@ type Project struct {
 	// Turns are the agent turns in flight on each of the runner's providers,
 	// which every project's runs share, for their max_agents (CLR-243); nil: no limit.
 	Turns *ProviderTurns
+	// Subscription keeps what the Claude turns saw of each subscription's
+	// windows, and the limits that hold back runs with a Claude agent,
+	// which every project shares (CLR-362); nil: none.
+	Subscription *Subscription
 	// Transcripts keeps each run's steps on disk (decision
 	// 2026-11-26-local-web-page); nil: none.
 	Transcripts *transcript.Store
@@ -155,6 +178,9 @@ type Project struct {
 	detect        func(ctx context.Context) (clients []cinderline.ReportClient, openRouter bool)
 	listModels    func(ctx context.Context, clients []string) map[string][]string                // each client's models; none for one that failed
 	checkTools    func(ctx context.Context, v tools.Versions, listed []string) ([]string, error) // as checkTools, in the default image
+	// claudeAccount is the Claude subscription of the project's Claude
+	// turns (claudeAccount); "": none, so nothing is held back for it.
+	claudeAccount string
 	// reviewChecks are, by Review issue ref, the failed checks of its pull
 	// request's head, read once per head; only upkeep passes touch it, one at a time.
 	reviewChecks map[string]headChecks
@@ -231,6 +257,9 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 		// OpenCode the runner's providers.
 		if cred == "" && name == "opencode" && len(providers) == 0 {
 			continue
+		}
+		if name == "claude" {
+			p.claudeAccount = claudeAccount(sec, cfg, cred, runnerLogin)
 		}
 		cl := &client.CLI{Name: name, Project: cfg.ID(), Env: env, Exec: exec, Credential: cred, RunnerLogin: runnerLogin, BaseURL: cfg.OpenAIBaseURL, Vertex: cfg.GeminiVertex, MCPURL: mcpURL}
 		if name == "opencode" {
@@ -588,11 +617,12 @@ func stripURL(s string) string {
 	return s
 }
 
-func deref(s *string) string {
-	if s == nil {
-		return ""
+func deref[T any](p *T) T {
+	var zero T
+	if p == nil {
+		return zero
 	}
-	return *s
+	return *p
 }
 
 func ptr[T any](v T) *T { return &v }

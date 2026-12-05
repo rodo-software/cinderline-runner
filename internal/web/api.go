@@ -16,6 +16,7 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/localapi"
 	"github.com/rodo-software/cinderline-runner/internal/manage"
+	"github.com/rodo-software/cinderline-runner/internal/run"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
@@ -40,10 +41,15 @@ func configRoutes(mux *http.ServeMux, h *Handlers) {
 			writeError(w, err)
 			return
 		}
+		var seen []run.Seen
+		if h.Claude != nil {
+			_, _, seen = h.Claude.Status()
+		}
 		writeJSON(w, map[string]any{
-			"config":   c,
-			"web_on":   cfg.WebOn(),
-			"web_addr": cfg.WebAddr(),
+			"config":      c,
+			"claude_seen": seen, // null: no turn has reported the windows yet
+			"web_on":      cfg.WebOn(),
+			"web_addr":    cfg.WebAddr(),
 			"defaults": map[string]any{ // what applies when the config sets none
 				"memory":              config.DefaultMemory,
 				"max_parallel_runs":   config.Project{}.Parallel(0),
@@ -73,6 +79,13 @@ func configRoutes(mux *http.ServeMux, h *Handlers) {
 		Value int `json:"value"`
 	}) error {
 		return manage.SetParallel(h.Paths, b.Project, b.Value)
+	})
+	// Each limit 1 to 100; null clears it (CLR-362).
+	writeRoute(mux, "PUT /api/settings/claude-limits", h, func(_ *http.Request, b struct {
+		FiveHour *int `json:"five_hour"`
+		Week     *int `json:"week"`
+	}) error {
+		return manage.SetClaudeLimits(h.Paths, b.FiveHour, b.Week)
 	})
 	writeRoute(mux, "PUT /api/settings/transcript-days", h, func(_ *http.Request, b struct {
 		manage.Project

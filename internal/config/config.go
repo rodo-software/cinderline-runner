@@ -56,6 +56,11 @@ type Config struct {
 	// MaxParallelRuns is every project's max_parallel_runs unless it sets
 	// its own, 1 to MaxParallel; 0 is 1 (decision 2026-11-25-parallel-runs-default).
 	MaxParallelRuns int `json:"max_parallel_runs,omitempty"`
+	// ClaudeFiveHourLimit and ClaudeWeekLimit stop the runner starting runs
+	// with Claude agents once the subscription's 5-hour or weekly window is
+	// used to this percent, 1 to 100; 0 is no limit (CLR-362).
+	ClaudeFiveHourLimit int `json:"claude_five_hour_limit,omitempty"`
+	ClaudeWeekLimit     int `json:"claude_week_limit,omitempty"`
 	// Pinned holds agent CLIs at a version, by client, for a vendor's
 	// broken release; a client left out follows its vendor's latest (CLR-317).
 	// The runner checks each pin when it resolves it.
@@ -595,6 +600,11 @@ func (c *Config) Validate() error {
 	}
 	if problem := checkAllowSkills(c.AllowSkills); problem != "" {
 		return errors.New(problem)
+	}
+	for field, n := range map[string]int{"claude_five_hour_limit": c.ClaudeFiveHourLimit, "claude_week_limit": c.ClaudeWeekLimit} {
+		if n < 0 || n > 100 {
+			return fmt.Errorf("%s %d must be 1 to 100", field, n)
+		}
 	}
 	if problem := checkTranscriptDays(c.TranscriptDays); problem != "" {
 		return errors.New(problem)

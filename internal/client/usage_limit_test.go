@@ -104,3 +104,29 @@ func TestClaudeUsageLimitEventKeepsEarlierSession(t *testing.T) {
 		t.Fatalf("result = %+v", got)
 	}
 }
+
+// The event Claude Code 2.1.33x printed on a subscription (CLR-362).
+const claudeWindowsEvent = `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1796445000,"rateLimitType":"five_hour",` +
+	`"overageStatus":"rejected","overageDisabledReason":"org_level_disabled","isUsingOverage":false,` +
+	`"unifiedWindows":{"five_hour":{"utilization":0.26,"resetsAt":1796445000,"status":"allowed"},` +
+	`"seven_day":{"utilization":0.17,"resetsAt":1796547600,"status":"allowed"}}},"uuid":"u","session_id":"s1"}`
+
+func TestParseClaudeWindows(t *testing.T) {
+	got := parseClaude(claudeWindowsEvent + "\n" + `{"type":"result","result":"done","session_id":"s1"}`)
+	want := &Windows{
+		FiveHour: &Window{Utilization: 0.26, ResetsAt: time.Unix(1796445000, 0).UTC()},
+		SevenDay: &Window{Utilization: 0.17, ResetsAt: time.Unix(1796547600, 0).UTC()},
+	}
+	if !reflect.DeepEqual(got.Windows, want) || got.HitUsageLimit {
+		t.Errorf("windows = %+v, %+v", got.Windows.FiveHour, got.Windows.SevenDay)
+	}
+	// Without unifiedWindows: an event, but no window to read.
+	got = parseClaude(`{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1796445000,"rateLimitType":"five_hour"}}`)
+	if got.Windows == nil || got.Windows.FiveHour != nil || got.Windows.SevenDay != nil {
+		t.Errorf("without unifiedWindows = %+v", got.Windows)
+	}
+	// No event at all, as on an API key.
+	if got := parseClaude(`{"type":"result","result":"done"}`); got.Windows != nil {
+		t.Errorf("without an event = %+v", got.Windows)
+	}
+}

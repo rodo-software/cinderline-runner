@@ -405,7 +405,37 @@ components:
                 maxLength: 100
               state:
                 type: string
-                enum: [ready, missing_binary, missing_credential, invalid_credential]
+                enum: [ready, missing_binary, missing_credential, invalid_credential, usage_held]
+                description: |
+                  `usage_held`: the client is installed and its credential works,
+                  but the runner starts no new run with it, because its
+                  subscription's use reached a limit the runner's person set
+                  (CL-604). The app offers no issue whose team has an agent on
+                  it, and offers the next ones; it still counts the client's
+                  `models`. Runs already going, and their next steps, carry on.
+              held:
+                type: [object, 'null']
+                description: Only with `usage_held`, where it may be left out; null or left out otherwise. The window that holds the client back.
+                required: [window, utilization, limit, resets_at]
+                properties:
+                  window:
+                    type: string
+                    enum: [five_hour, seven_day]
+                  utilization:
+                    type: integer
+                    minimum: 0
+                    maximum: 100
+                    description: The percent of the window used, as last seen.
+                  limit:
+                    type: integer
+                    minimum: 1
+                    maximum: 100
+                    description: The runner's setting, in percent, at which it holds the client back.
+                  resets_at:
+                    type: string
+                    format: date-time
+                    maxLength: 40
+                    description: When the window resets (RFC 3339).
               models:
                 type: [array, 'null']
                 maxItems: 500

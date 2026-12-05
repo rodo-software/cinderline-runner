@@ -237,3 +237,29 @@ func SetTranscriptDays(paths config.Paths, project Project, days *int) error {
 	}
 	return save(paths, cfg)
 }
+
+// SetClaudeLimits sets the runner-wide percents of a Claude subscription's
+// 5-hour and weekly windows at which no run with a Claude agent starts,
+// each 1 to 100; nil clears it: no limit (CLR-362). A refusal names the
+// page's field, five_hour or week.
+func SetClaudeLimits(paths config.Paths, fiveHour, week *int) error {
+	cfg, err := Load(paths)
+	if err != nil {
+		return err
+	}
+	for _, l := range []struct {
+		field, key string
+		n          *int
+		to         *int
+	}{{"five_hour", "claude_five_hour_limit", fiveHour, &cfg.ClaudeFiveHourLimit}, {"week", "claude_week_limit", week, &cfg.ClaudeWeekLimit}} {
+		*l.to = 0
+		if l.n == nil {
+			continue
+		}
+		if *l.n < 1 || *l.n > 100 {
+			return Field{l.field, Refused{fmt.Errorf("%s %d must be 1 to 100", l.key, *l.n)}}
+		}
+		*l.to = *l.n
+	}
+	return save(paths, cfg)
+}

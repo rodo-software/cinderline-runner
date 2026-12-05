@@ -110,6 +110,22 @@ type Result struct {
 	// slowest first, at most 10 (app decision 2026-11-29-time-per-prompt).
 	CommandSeconds *int
 	Commands       []Command
+	// Windows are the subscription's usage windows of the turn's last
+	// rate-limit event (Claude Code's); nil: the turn printed none, as on an
+	// API key. Both windows nil: the event had none to read (CLR-362).
+	Windows *Windows
+}
+
+// Windows are a Claude subscription's 5-hour and weekly usage windows.
+type Windows struct {
+	FiveHour *Window `json:"five_hour,omitempty"`
+	SevenDay *Window `json:"seven_day,omitempty"`
+}
+
+// Window is one usage window: the share used, 0 to 1, and when it resets.
+type Window struct {
+	Utilization float64   `json:"utilization"`
+	ResetsAt    time.Time `json:"resets_at"`
 }
 
 // countTool counts one call of the tool name; a call without a name is not counted.

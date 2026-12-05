@@ -92,6 +92,16 @@
   </form>
   <p class="hint" id="parallel-hint">1 to 10.</p>
 
+  <h3>Claude subscription limits</h3>
+  <p class="muted">No new run with a Claude agent starts once a Claude subscription's window is used this far. Runs already going carry on. An API key is never held back.</p>
+  <div id="claude-seen"></div>
+  <form class="row" id="claude" novalidate>
+    <label>Stop at % of the 5-hour limit <input type="number" name="five_hour" min="1" max="100" aria-describedby="claude-hint"></label>
+    <label>% of the weekly limit <input type="number" name="week" min="1" max="100" aria-describedby="claude-hint"></label>
+    <button type="submit" class="primary">Save</button>
+  </form>
+  <p class="hint" id="claude-hint">1 to 100 each. Empty: no limit.</p>
+
   <h3>Transcripts</h3>
   <p class="muted">What the runner keeps of each run for the Runs page: its steps, prompts and the agent's output.</p>
   <p id="days-now"></p>

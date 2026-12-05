@@ -1170,6 +1170,11 @@ func TestAPIProjectSettings(t *testing.T) {
 			func(c *config.Config) bool {
 				return c.Projects[0].TranscriptDays == nil && c.TranscriptDaysFor(c.Projects[0]) == 30
 			}},
+		// CLR-362: 1 to 100 each, null clears; the refusal names its field.
+		{"/api/settings/claude-limits", `{"five_hour": 80, "week": 100}`, `{"five_hour": 80, "week": 0}`, `"field":"week"`,
+			func(c *config.Config) bool { return c.ClaudeFiveHourLimit == 80 && c.ClaudeWeekLimit == 100 }},
+		{"/api/settings/claude-limits", `{"five_hour": null, "week": 1}`, `{"five_hour": 101, "week": null}`, "1 to 100",
+			func(c *config.Config) bool { return c.ClaudeFiveHourLimit == 0 && c.ClaudeWeekLimit == 1 }},
 	} {
 		if w := put(t, h, tok, tc.path, tc.good); w.Code != http.StatusNoContent {
 			t.Fatalf("PUT %s %s = %d %s, want 204", tc.path, tc.good, w.Code, w.Body)
@@ -1182,8 +1187,8 @@ func TestAPIProjectSettings(t *testing.T) {
 			t.Errorf("after PUT %s %s: config %+v, %v", tc.path, tc.good, cfg, err)
 		}
 	}
-	if *reloads != 7 {
-		t.Errorf("%d reloads, want 7", *reloads)
+	if *reloads != 9 {
+		t.Errorf("%d reloads, want 9", *reloads)
 	}
 }
 

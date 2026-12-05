@@ -84,6 +84,23 @@
     return el("div", "", el("p", "", label + " ", state, todo), copyable(name + " login " + s.client));
   };
 
+  // windowLine is one window of a Claude sign-in as its last turn saw it, such
+  // as "5 hours: 26%, resets 14:30"; a passed reset counts as 0 (CLR-362).
+  const windowLine = (label, w) => {
+    if (!w) return label + ": unknown";
+    const reset = new Date(w.resets_at);
+    if (reset <= new Date()) return label + ": 0%, reset";
+    const soon = reset - new Date() < 86400000;
+    const at = reset.toLocaleString([], soon ? { hour: "2-digit", minute: "2-digit" } : { weekday: "short", hour: "2-digit", minute: "2-digit" });
+    return label + ": " + Math.round(w.utilization * 100) + "%, resets " + at;
+  };
+  // claudeSeen is a line per Claude sign-in with what its last turn saw.
+  const claudeSeen = (seen) => seen.length
+    ? seen.map((s) => el("p", "", (s.label === "runner" ? "Runner's sign-in" : s.label) + " · ",
+      s.unknown ? "unknown: Claude Code no longer reports its windows" : windowLine("5 hours", s.five_hour) + " · " + windowLine("Week", s.seven_day),
+      " · seen ", when(s.at)))
+    : [none("Not seen yet: a Claude turn on a subscription reports it.")];
+
   let cfg, keys, signIns, name, last = "";
   const render = () => {
     // Drawn again only on a change, so a focused button and a form's error stay.
@@ -111,6 +128,10 @@
     fill(size, c.transcript_max_size || "");
     fill(port, portOf(cfg.web_addr));
     parallel.placeholder = d.max_parallel_runs;
+    const claude = $("claude").elements;
+    fill(claude.five_hour, c.claude_five_hour_limit ? String(c.claude_five_hour_limit) : "");
+    fill(claude.week, c.claude_week_limit ? String(c.claude_week_limit) : "");
+    $("claude-seen").replaceChildren(...claudeSeen(cfg.claude_seen || []));
     days.placeholder = d.transcript_days;
     size.placeholder = d.transcript_max_size;
 
@@ -168,6 +189,11 @@
   };
   setting("parallel", "/api/settings/parallel", number, 0);
   setting("days", "/api/settings/transcript-days", number, null);
+  // Both limits at once; an empty field is null: no limit.
+  onSubmit("claude", (b, f) => act(b, "PUT", "/api/settings/claude-limits", {
+    five_hour: f.five_hour.value.trim() === "" ? null : number(f.five_hour.value),
+    week: f.week.value.trim() === "" ? null : number(f.week.value),
+  }));
   setting("size", "/api/settings/transcript-max-size", (v) => v, "");
 
   // A new port: the daemon answers, then this address stops answering, so

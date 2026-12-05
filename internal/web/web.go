@@ -18,6 +18,7 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/localapi"
 	"github.com/rodo-software/cinderline-runner/internal/manage"
 	"github.com/rodo-software/cinderline-runner/internal/name"
+	"github.com/rodo-software/cinderline-runner/internal/run"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
 	"github.com/rodo-software/cinderline-runner/internal/transcript"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
@@ -31,6 +32,9 @@ type Handlers struct {
 
 	Transcripts transcript.Store
 	Config      func() *config.Config // the config now, safe from any goroutine
+	// Claude is what the runner's Claude turns last saw of the subscription
+	// windows, shown next to their limits (CLR-362); nil: nothing seen.
+	Claude *run.Subscription
 
 	// Paths are where the config API reads and writes config.json, and
 	// Reload makes the daemon take a write (localapi.Handlers.Reload).

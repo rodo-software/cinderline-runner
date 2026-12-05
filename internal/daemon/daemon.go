@@ -120,6 +120,7 @@ type daemon struct {
 	ended      chan *slot         // a slot's loop has ended
 	budget     *run.Budget        // the memory every project's runs share, one for the process
 	turns      *run.ProviderTurns // the turns in flight on each provider, over every project and config, one for the process
+	claude     *run.Subscription  // the Claude subscription windows seen and their limits, one for the process
 	web        *http.Server       // serves the local web page; nil while it does not
 	webAddr    string             // the address the config asks the page on, "" for off
 	transcript *transcript.Store  // every project's transcripts
@@ -162,6 +163,7 @@ func Run(ctx context.Context, o Options) error {
 	d := &daemon{ctx: ctx, log: log, o: o, slots: map[string]*slot{}, ended: make(chan *slot), stopModels: func() {}, stopTools: func() {}, budget: run.NewBudget(dockerMemory), turns: &run.ProviderTurns{},
 		docker: localapi.Docker{State: "checking"}}
 	d.transcript = &transcript.Store{Dir: filepath.Join(o.Paths.State, "transcripts"), Log: log}
+	d.claude = run.NewSubscription(filepath.Join(o.Paths.State, run.SubscriptionFile), log)
 	defer func() {
 		d.stopModels()
 		d.stopTools()
@@ -338,6 +340,8 @@ func (d *daemon) apply(cfg *config.Config) {
 		d.stopModels = func() {}
 	}
 	d.shown.Store(cfg)
+	// At once, not after the loops drain: a limit holds back only starts (CLR-362).
+	d.claude.SetLimits(cfg.ClaudeFiveHourLimit, cfg.ClaudeWeekLimit)
 	d.serveWeb(cfg)
 	d.cfg = cfg
 	d.startTools()
@@ -481,7 +485,7 @@ func (d *daemon) serveWeb(cfg *config.Config) {
 		return
 	}
 	d.web = &http.Server{Handler: web.Handler(d.o.Paths.State, ln.Addr().(*net.TCPAddr).Port, web.Handlers{Status: d.snapshot, Follow: d.follow,
-		Transcripts: *d.transcript, Config: d.shown.Load, Stats: d.stats, Paths: d.o.Paths, Reload: d.reload,
+		Transcripts: *d.transcript, Config: d.shown.Load, Stats: d.stats, Paths: d.o.Paths, Reload: d.reload, Claude: d.claude,
 		Secrets: secrets.New(d.o.Paths.State), Exec: webExec, Log: d.log, Version: d.o.Version,
 		Stop: d.stop, Drain: d.drain, Restart: d.restart, ServiceInstalled: manage.ServiceInstalled})}
 	go d.web.Serve(ln)
@@ -557,6 +561,7 @@ func (d *daemon) start(p config.Project) (*run.Project, error) {
 	}
 	proj.KeepFor, proj.MinFree, proj.Others, proj.Models, proj.StrictHosts, proj.Budget, proj.Turns = cfg.KeepSessions(), cfg.MinFree(), cfg.Projects, d.models, cfg.StrictHosts, d.budget, d.turns
 	proj.MaxParallelRuns = cfg.MaxParallelRuns
+	proj.Subscription = d.claude
 	proj.Docker = d.dockerState
 	proj.Transcripts, proj.DiscardTranscripts = d.transcript, cfg.TranscriptDaysFor(p) == 0
 	proj.AllowSkills = slices.Concat(cfg.AllowSkills, p.AllowSkills)

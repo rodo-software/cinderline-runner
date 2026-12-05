@@ -7,7 +7,7 @@ import "github.com/rodo-software/cinderline-runner/internal/config"
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "c55e25182e0ef1c8c542e658382a5f7ff7e11e3d8d7dcf7b2ac3fd31ad5fce8f"
+const contractSHA256 = "6f0a2c77645d5d32de9738b72aeebbd507dfceb57e86223a057c88f1970a511f"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -116,7 +116,7 @@ type ProviderModels struct {
 }
 
 // ReportClient is the state of one agent CLI on this machine: ready,
-// missing_binary, missing_credential or invalid_credential.
+// missing_binary, missing_credential, invalid_credential or usage_held.
 type ReportClient struct {
 	Name    string  `json:"name"`
 	Version *string `json:"version"`
@@ -127,6 +127,19 @@ type ReportClient struct {
 	// seconds since that fetch, set with Models.
 	Models    []string `json:"models,omitzero"`
 	ModelsAge *int     `json:"models_age,omitempty"`
+	// Held is the window that holds a usage_held client back; nil otherwise
+	// (CL-604).
+	Held *ClientHeld `json:"held,omitempty"`
+}
+
+// ClientHeld is a subscription window at or over the runner's limit:
+// five_hour or seven_day, its use and the limit in percent, and its reset
+// (RFC 3339).
+type ClientHeld struct {
+	Window      string `json:"window"`
+	Utilization int    `json:"utilization"`
+	Limit       int    `json:"limit"`
+	ResetsAt    string `json:"resets_at"`
 }
 
 // ReportError is one error the runner holds. Message is the English

@@ -101,8 +101,7 @@ func claudeEnv(credential string, t Turn) []string {
 	// decision 2026-11-25-client-own-traffic).
 	env := []string{claudeHome, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"}
 	if credential != "" {
-		// A `claude setup-token` token is an OAuth token; anything else is an API key.
-		if strings.HasPrefix(credential, "sk-ant-oat") {
+		if ClaudeOAuth(credential) {
 			env = append(env, "CLAUDE_CODE_OAUTH_TOKEN="+credential)
 		} else {
 			env = append(env, "ANTHROPIC_API_KEY="+credential)
@@ -111,12 +110,16 @@ func claudeEnv(credential string, t Turn) []string {
 	return withToken(env, t, "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1")
 }
 
+// ClaudeOAuth says a Claude credential is a `claude setup-token` token, a
+// subscription's OAuth token; anything else is an API key.
+func ClaudeOAuth(credential string) bool { return strings.HasPrefix(credential, "sk-ant-oat") }
+
 // parseClaude reads Claude Code's JSON result: the last line of the output
 // that parses as JSON, as stdout and stderr are mixed. With stream-json that
 // is the result event, or the last message of a stopped turn, which carries
 // only the session (decision 2026-11-14-run-failsafes). The latest rate-limit
-// event supplies the usage-limit status and reset; session IDs survive events
-// that omit them. The tool calls are the tool_use blocks of the assistant
+// event supplies the usage-limit status and reset, and its unifiedWindows the
+// subscription's windows (Windows); session IDs survive events that omit them. The tool calls are the tool_use blocks of the assistant
 // messages, a subagent's included.
 func parseClaude(out string) Result {
 	var r struct {
@@ -149,6 +152,11 @@ func parseClaude(out string) Result {
 			RateLimitInfo struct {
 				Status   string `json:"status"`
 				ResetsAt int64  `json:"resetsAt"`
+				// Not documented by Anthropic: seen with 2.1.33x (CLR-362).
+				Windows *struct {
+					FiveHour *claudeWindow `json:"five_hour"`
+					SevenDay *claudeWindow `json:"seven_day"`
+				} `json:"unifiedWindows"`
 			} `json:"rate_limit_info"`
 		}
 		_ = json.Unmarshal([]byte(line), &e)
@@ -158,6 +166,10 @@ func parseClaude(out string) Result {
 		switch e.Type {
 		case "rate_limit_event":
 			status, resetsAt = e.RateLimitInfo.Status, e.RateLimitInfo.ResetsAt
+			res.Windows = &Windows{}
+			if w := e.RateLimitInfo.Windows; w != nil {
+				res.Windows.FiveHour, res.Windows.SevenDay = w.FiveHour.window(), w.SevenDay.window()
+			}
 		case "assistant":
 			for _, b := range e.Message.Content {
 				if b.Type == "tool_use" {
@@ -175,6 +187,21 @@ func parseClaude(out string) Result {
 		res.Usage = &Usage{InputTokens: u.Input, OutputTokens: u.Output, CacheReadTokens: u.CacheRead, CacheWriteTokens: u.CacheWrite, CostUSD: r.Cost}
 	}
 	return res
+}
+
+// claudeWindow is one window of a rate-limit event's unifiedWindows.
+type claudeWindow struct {
+	Utilization *float64 `json:"utilization"`
+	ResetsAt    int64    `json:"resetsAt"`
+}
+
+// window is w as the runner keeps it; nil without a utilization or a
+// reset representable as RFC3339.
+func (w *claudeWindow) window() *Window {
+	if w == nil || w.Utilization == nil || w.ResetsAt <= 0 || w.ResetsAt > 253402300799 {
+		return nil
+	}
+	return &Window{Utilization: *w.Utilization, ResetsAt: time.Unix(w.ResetsAt, 0).UTC()}
 }
 
 // timeClaude times Claude Code's tool calls: a tool_use block of an
