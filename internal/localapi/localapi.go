@@ -103,6 +103,10 @@ type Status struct {
 	// AutoUpdate is the config's auto_update as the daemon runs it (decision
 	// 2026-12-05-auto-update).
 	AutoUpdate bool `json:"auto_update"`
+	// Update is the runner's update, from the page's button or its own
+	// (decision 2026-12-05-auto-update): "running", "failed: <reason>" until
+	// the next one succeeds, or "".
+	Update string `json:"update,omitempty"`
 }
 
 // Handlers are what the daemon does for each endpoint.
@@ -113,6 +117,7 @@ type Handlers struct {
 	Docker     func() Docker   // nil: not reported
 	Release    func() *Release // nil, or nil returned: no release known
 	AutoUpdate func() bool     // nil: on
+	Update     func() string   // nil: no update known
 	Reload     func() error
 	Stop       func()
 	// Drain makes the daemon finish its runs in flight, take no new work, and exit.
@@ -137,6 +142,9 @@ func (h Handlers) Snapshot() Status {
 		st.Release = h.Release()
 	}
 	st.AutoUpdate = h.AutoUpdate == nil || h.AutoUpdate()
+	if h.Update != nil {
+		st.Update = h.Update()
+	}
 	return st
 }
 

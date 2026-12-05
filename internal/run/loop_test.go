@@ -417,9 +417,15 @@ func TestAnUpkeepPassRunsNextToJobs(t *testing.T) {
 	runLoop(t, f, app, nil, nil, func(n int, req cinderline.PollRequest, stop func()) reply {
 		switch {
 		case n == 0:
+			if f.p.InFlight() {
+				t.Error("in flight before anything started")
+			}
 			return answer(t, proj, `"review":[{"ref":"CSR-7","title":"T","merge":false}]`)
 		case phase == 0:
 			<-fg.started
+			if !f.p.InFlight() { // CLR-371: the automatic update waits for a pass too
+				t.Error("not in flight during the upkeep pass")
+			}
 			phase, during = 1, append(during, req)
 			return answer(t, proj, strings.Replace(jobJSON, "CSR-1", "CSR-7", 1)+`,"review":[]`)
 		case phase == 1:

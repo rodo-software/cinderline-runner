@@ -19,13 +19,13 @@ import (
 )
 
 // releaseURL is the latest release of the repository scripts/install.sh
-// downloads from (decision 2026-12-05-auto-update).
-const releaseURL = "https://api.github.com/repos/rodo-software/" + name.Name + "-runner/releases/latest"
+// downloads from (decision 2026-12-05-auto-update); a variable so tests serve it.
+var releaseURL = "https://api.github.com/repos/rodo-software/" + name.Name + "-runner/releases/latest"
 
 // firstRelease and releaseEvery are when the runner looks for its latest
 // release: 5 minutes after start and then every hour, as the agent CLIs'
-// check (decision 2026-11-27-agent-cli-updates).
-const (
+// check (decision 2026-11-27-agent-cli-updates); variables so tests are quick.
+var (
 	firstRelease = 5 * time.Minute
 	releaseEvery = time.Hour
 )
@@ -43,12 +43,14 @@ type releases struct {
 	http    *http.Client
 	now     chan struct{} // a 426: check at once
 
+	first, every time.Duration // firstRelease and releaseEvery
+
 	mu   sync.Mutex
 	last *localapi.Release
 }
 
 func newReleases(version string, log *slog.Logger) *releases {
-	return &releases{version: version, log: log, url: releaseURL, http: &http.Client{Timeout: time.Minute}, now: make(chan struct{}, 1)}
+	return &releases{version: version, log: log, url: releaseURL, http: &http.Client{Timeout: time.Minute}, now: make(chan struct{}, 1), first: firstRelease, every: releaseEvery}
 }
 
 // Run checks firstRelease after start, then every releaseEvery and at once
@@ -59,7 +61,7 @@ func (r *releases) Run(ctx context.Context) {
 	if !releaseVersion.MatchString(r.version) || os.Getenv(strings.ToUpper(name.Name)+"_DOWNLOAD_URL") != "" {
 		return
 	}
-	wait := time.NewTimer(firstRelease)
+	wait := time.NewTimer(r.first)
 	defer wait.Stop()
 	for {
 		select {
@@ -69,7 +71,7 @@ func (r *releases) Run(ctx context.Context) {
 		case <-r.now:
 		}
 		r.check(ctx)
-		wait.Reset(releaseEvery)
+		wait.Reset(r.every)
 	}
 }
 

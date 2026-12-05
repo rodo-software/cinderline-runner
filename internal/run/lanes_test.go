@@ -96,6 +96,7 @@ func TestJobsRunSideBySide(t *testing.T) {
 	app := &fakeApp{onNext: perRef(map[string][]string{"CSR-1": {runOn("CSR-1")}, "CSR-3": {runOn("CSR-3")}})}
 	var during []cinderline.PollRequest
 	var status []string
+	var inFlight bool
 	phase := 0
 	polls := runLoop(t, f, app, nil, nil, func(n int, req cinderline.PollRequest, stop func()) reply {
 		switch {
@@ -105,7 +106,7 @@ func TestJobsRunSideBySide(t *testing.T) {
 		case phase == 1 && g.isStarted("/runs/CSR-1") && g.isStarted("/runs/CSR-3"):
 			during = append(during, req)
 			if len(during) == 2 {
-				phase, status = 2, f.p.Status().Issues
+				phase, status, inFlight = 2, f.p.Status().Issues, f.p.InFlight()
 				close(g.release["/runs/CSR-1"])
 				close(g.release["/runs/CSR-3"])
 			}
@@ -132,6 +133,9 @@ func TestJobsRunSideBySide(t *testing.T) {
 	}
 	if len(f.p.Status().Issues) != 0 {
 		t.Errorf("status after both runs: issues %v", f.p.Status().Issues)
+	}
+	if !inFlight || f.p.InFlight() { // CLR-371: what the automatic update waits for
+		t.Errorf("in flight %v during both runs and %v after them, want true then false", inFlight, f.p.InFlight())
 	}
 	var branches []string
 	for _, c := range f.ws.Calls() {

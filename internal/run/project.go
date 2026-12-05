@@ -195,13 +195,14 @@ type Project struct {
 	detected chan struct{} // closed by the first detection, so the loop polls at once; nil in tests
 	prepMu   sync.Mutex    // one run prepares at a time: every slot's run shares the environment, the bare repository and the extra volumes
 
-	mu       sync.Mutex
-	clients  []cinderline.ReportClient           // the last detection; nil before the first
-	refused  int                                 // connections the egress proxy refused since start
-	hosts    map[string][]cinderline.RefusedHost // by run's issue ref: the hosts it refused since takeRefused, as AddRefused keeps them
-	status   localapi.ProjectStatus
-	stopRuns map[string]context.CancelCauseFunc // by run's issue ref: ends its step in flight
-	waits    map[string]string                  // by run's issue ref: the provider its turn waits for a place on
+	mu        sync.Mutex
+	clients   []cinderline.ReportClient           // the last detection; nil before the first
+	refused   int                                 // connections the egress proxy refused since start
+	hosts     map[string][]cinderline.RefusedHost // by run's issue ref: the hosts it refused since takeRefused, as AddRefused keeps them
+	status    localapi.ProjectStatus
+	upkeeping bool                               // an upkeep pass is in flight, which status does not show
+	stopRuns  map[string]context.CancelCauseFunc // by run's issue ref: ends its step in flight
+	waits     map[string]string                  // by run's issue ref: the provider its turn waits for a place on
 	// diverged are by issue ref the branch_diverged facts the project
 	// holds now (app decision 2026-12-02-diverged-branch-choices).
 	diverged map[string]*workspace.DivergedError
@@ -557,6 +558,14 @@ func (p *Project) Status() localapi.ProjectStatus {
 	return st
 }
 
+// InFlight says whether the project has a run or an upkeep pass in flight,
+// which the daemon's automatic update waits for (CLR-371).
+func (p *Project) InFlight() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.status.Issues) > 0 || p.status.Manager != "" || p.upkeeping
+}
+
 // managerSlot is the Project Manager's slot; the team's are 0 up to the
 // project's Parallel (decision 2026-11-30-one-queue in the app repository).
 const managerSlot = -1
@@ -606,6 +615,12 @@ func (p *Project) setStatus(change func(*localapi.ProjectStatus)) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	change(&p.status)
+}
+
+func (p *Project) setUpkeep(on bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.upkeeping = on
 }
 
 // stripURL removes user info from a URL string, as one the app sends may

@@ -54,7 +54,7 @@ var errStopping = errors.New("stopping")
 // 2026-11-28-update-restart).
 var ErrRestart = errors.New("restart with the new binary")
 
-// webExec is what the page's handlers run commands with; a variable so tests fake an update.
+// webExec is what the page's handlers and the update run commands with; a variable so tests fake an update.
 var webExec = workspace.RunCommand
 
 // projectExec runs the projects' docker and git commands; a variable so
@@ -108,6 +108,7 @@ type daemon struct {
 	slots    map[string]*slot         // by ID: the loop that runs now, under this config or an older one
 	docker   localapi.Docker          // Docker's state as last checked
 	whyNot   error                    // why Docker is not fine, with its code; nil while it is or before the first check
+	update   string                   // as localapi.Status.Update; written by startUpdate and the update's goroutine
 
 	// Only Run's goroutine uses these.
 	ctx        context.Context
@@ -135,7 +136,7 @@ type daemon struct {
 	reload func() error
 	// stop and drain end the daemon, at once or once its runs have finished, for the CLI and the page alike.
 	stop, drain func()
-	// restart drains the daemon, after which Run returns ErrRestart, for the page's update.
+	// restart drains the daemon, after which Run returns ErrRestart, for an update.
 	restart func()
 	// shown is cfg for the page's handlers, which run on other goroutines.
 	shown atomic.Pointer[config.Config]
@@ -194,9 +195,14 @@ func Run(ctx context.Context, o Options) error {
 		Release: d.releases.Latest,
 		// Before the first config is applied: absent is on.
 		AutoUpdate: func() bool { cfg := d.shown.Load(); return cfg == nil || cfg.AutoUpdateOn() },
-		Stop:       stop,
-		Drain:      func() { drainOnce.Do(func() { close(drain) }) },
-		Follow:     lf.follow,
+		Update: func() string {
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			return d.update
+		},
+		Stop:   stop,
+		Drain:  func() { drainOnce.Do(func() { close(drain) }) },
+		Follow: lf.follow,
 		Reload: func() error {
 			reply := make(chan error, 1)
 			select {
@@ -217,7 +223,13 @@ func Run(ctx context.Context, o Options) error {
 		},
 	}
 	d.snapshot, d.follow, d.reload, d.stop, d.drain = api.Snapshot, api.Follow, api.Reload, api.Stop, api.Drain
-	d.restart = func() { restarting.Store(true); api.Drain() }
+	// A restart asked for once a drain has begun (stop --drain, update's own
+	// drain) does nothing: the process ends as that drain asked, also when an
+	// automatic install was under way (CLR-371).
+	d.restart = func() { drainOnce.Do(func() { restarting.Store(true); close(drain) }) }
+	var auto sync.WaitGroup
+	auto.Go(func() { d.autoUpdate(ctx, drain) })
+	defer auto.Wait() // it ends with the daemon's ctx or its drain, both of which Run returns after
 	srv := &http.Server{Handler: localapi.Handler(api)}
 	go srv.Serve(ln)
 	defer srv.Close() // closes the listener, which removes the socket file
@@ -493,7 +505,7 @@ func (d *daemon) serveWeb(cfg *config.Config) {
 	d.web = &http.Server{Handler: web.Handler(d.o.Paths.State, ln.Addr().(*net.TCPAddr).Port, web.Handlers{Status: d.snapshot, Follow: d.follow,
 		Transcripts: *d.transcript, Config: d.shown.Load, Stats: d.stats, Paths: d.o.Paths, Reload: d.reload, Claude: d.claude,
 		Secrets: secrets.New(d.o.Paths.State), Exec: webExec, Log: d.log, Version: d.o.Version,
-		Stop: d.stop, Drain: d.drain, Restart: d.restart, ServiceInstalled: manage.ServiceInstalled})}
+		Stop: d.stop, Drain: d.drain, Update: func() bool { return d.startUpdate("") }, ServiceInstalled: manage.ServiceInstalled})}
 	go d.web.Serve(ln)
 	d.log.Info("web page served", "url", "http://"+addr+"/")
 }

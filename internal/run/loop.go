@@ -145,6 +145,7 @@ func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan s
 			}
 		case facts := <-l.upkeepDone:
 			l.upkeep, l.upkeepRefs, l.facts, l.lastUpkeep = false, nil, facts, time.Now()
+			p.setUpkeep(false)
 			timer.Reset(0) // its facts, and a job the pass held back, need not wait for poll_after
 		case <-detected:
 			detected = nil
@@ -617,6 +618,7 @@ func (l *loop) ended(e ended) {
 func (l *loop) startUpkeep(proj cinderline.Project, items []cinderline.ReviewItem) {
 	items = slices.DeleteFunc(slices.Clone(items), func(it cinderline.ReviewItem) bool { return l.holds(it.Ref) })
 	l.upkeep, l.upkeepRefs = true, nil
+	l.p.setUpkeep(true)
 	for _, it := range items {
 		l.upkeepRefs = append(l.upkeepRefs, it.Ref)
 	}
