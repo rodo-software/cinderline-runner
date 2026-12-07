@@ -230,6 +230,40 @@ func (r *RateLimit) LogValue() slog.Value {
 	return slog.GroupValue(append(a, slog.Bool("api_error_usage_limit_reached", r.UsageLimitReached))...)
 }
 
+// Limit is the contract's kind of the limit r names: session, week,
+// model_week or credits; "" when r is nil, did not itself refuse the turn
+// (allowed, or on overage) or names nothing it knows, never a guess. Read
+// in Claude Code 2.1.316 (decision 2026-12-07-claude-limit-kind).
+func (r *RateLimit) Limit() string {
+	if r == nil || r.Status != "rejected" || r.UsingOverage != nil && *r.UsingOverage {
+		return ""
+	}
+	switch r.Type {
+	case "five_hour":
+		return "session"
+	case "seven_day":
+		return "week"
+	case "seven_day_opus", "seven_day_sonnet", "seven_day_overage_included":
+		return "model_week"
+	case "overage":
+		return "credits"
+	case "":
+		if creditsOff[r.OverageDisabledReason] {
+			return "credits"
+		}
+	}
+	return ""
+}
+
+// creditsOff is the overageDisabledReason values that say usage credits are
+// not available; fetch_error, unknown and no_limits_configured say nothing.
+var creditsOff = map[string]bool{
+	"overage_not_provisioned": true, "org_level_disabled": true, "org_level_disabled_until": true,
+	"out_of_credits": true, "seat_tier_level_disabled": true, "member_level_disabled": true,
+	"seat_tier_zero_credit_limit": true, "group_zero_credit_limit": true, "member_zero_credit_limit": true,
+	"org_service_level_disabled": true,
+}
+
 // claudeWindow is one window of a rate-limit event's unifiedWindows.
 type claudeWindow struct {
 	Utilization *float64 `json:"utilization"`

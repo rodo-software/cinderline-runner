@@ -28,6 +28,7 @@ func TestUsageLimitReportedAndSessionPaused(t *testing.T) {
 			res := client.Result{SessionID: session, HitUsageLimit: true, Report: "limit", Tail: "output"}
 			if knownReset {
 				res.ResetsAt = time.Unix(1795084800, 0).UTC()
+				res.RateLimit = &client.RateLimit{Status: "rejected", Type: "five_hour"}
 			}
 			f.cl.Runs = []client.RunReply{{Result: res, Err: errors.New("exit 1")}}
 			app := &fakeApp{onNext: stepsOf(step, `{"kind":"stop"}`, `{"kind":"done","session":"paused"}`)}
@@ -42,8 +43,11 @@ func TestUsageLimitReportedAndSessionPaused(t *testing.T) {
 				if deref(last.ResetsAt) != "2026-11-19T10:40:00Z" {
 					t.Errorf("reset = %v", last.ResetsAt)
 				}
-			} else if last.ResetsAt != nil {
-				t.Errorf("unexpected reset = %v", last.ResetsAt)
+				if deref(last.Limit) != "session" {
+					t.Errorf("limit = %v", last.Limit)
+				}
+			} else if last.ResetsAt != nil || last.Limit != nil {
+				t.Errorf("unexpected reset = %v, limit = %v", last.ResetsAt, last.Limit)
 			}
 			sessions := app.requests()[1].Sessions
 			if len(sessions) != 1 || sessions[0] != (cinderline.Session{Issue: "CSR-1", Agent: "Coder", Origin: "turn"}) {

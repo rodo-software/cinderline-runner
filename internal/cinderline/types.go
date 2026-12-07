@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "4b1e98cd01c64f9f93a329a78da88129003d188260a32487d4bffb0694527c70"
+const contractSHA256 = "c3c75abdd1ae171392d2c24fda8493d3d94010a87f5f3b255d58d9013cccd342"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -448,6 +448,7 @@ type LastStep struct {
 	Agent       *string  `json:"agent"`
 	Outcome     string   `json:"outcome"`
 	ResetsAt    *string  `json:"resets_at,omitempty"`    // usage_limit only, UTC; nil when unknown
+	Limit       *string  `json:"limit,omitempty"`        // usage_limit only: session, week, model_week or credits; nil when unknown (CL-618)
 	MemoryLimit *int64   `json:"memory_limit,omitempty"` // out_of_memory only: the killed container's limit, in bytes
 	Error       *string  `json:"error"`
 	Report      *string  `json:"report"`

@@ -641,6 +641,9 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 		if !res.ResetsAt.IsZero() {
 			last.ResetsAt = ptr(res.ResetsAt.UTC().Format(time.RFC3339))
 		}
+		if l := res.RateLimit.Limit(); l != "" {
+			last.Limit = &l
+		}
 	case res.HitTurnLimit:
 		last.Outcome = "turn_limit"
 	case errors.Is(err, environment.ErrTimeout):

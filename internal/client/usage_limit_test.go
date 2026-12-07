@@ -25,22 +25,31 @@ func TestParseClaudeUsageLimit(t *testing.T) {
 		name, out string
 		hit       bool
 		reset     int64
+		limit     string // the contract's kind (decision 2026-12-07-claude-limit-kind)
 	}{
-		{"five hour", event("rejected", "five_hour", `,"resetsAt":1795084800`) + "\n" + claudeUsageResult, true, 1795084800},
-		{"weekly event alone", event("rejected", "seven_day", `,"resetsAt":1795084800`), true, 1795084800},
-		{"without reset", claudeUsageResult, true, 0},
-		{"invalid reset", event("rejected", "five_hour", `,"resetsAt":9223372036854775807`), true, 0},
-		{"event without reset", event("rejected", "five_hour", ""), true, 0},
-		{"ordinary 429", `{"type":"result","is_error":true,"api_error_status":429,"api_error":"rate_limit_error"}`, false, 0},
-		{"last event wins", event("rejected", "five_hour", `,"resetsAt":1795084800`) + "\n" + event("allowed", "five_hour", ""), false, 0},
-		{"reset does not leak", event("allowed", "five_hour", `,"resetsAt":1795084800`) + "\n" + event("rejected", "seven_day", ""), true, 0},
-		{"allowed reset with explicit error", event("allowed", "five_hour", `,"resetsAt":1795084800`) + "\n" + claudeUsageResult, true, 1795084800},
+		{"five hour", event("rejected", "five_hour", `,"resetsAt":1795084800`) + "\n" + claudeUsageResult, true, 1795084800, "session"},
+		{"weekly event alone", event("rejected", "seven_day", `,"resetsAt":1795084800`), true, 1795084800, "week"},
+		{"opus week", event("rejected", "seven_day_opus", ""), true, 0, "model_week"},
+		{"sonnet week", event("rejected", "seven_day_sonnet", ""), true, 0, "model_week"},
+		{"included model week", event("rejected", "seven_day_overage_included", ""), true, 0, "model_week"},
+		{"credits", event("rejected", "overage", `,"resetsAt":1798761600`), true, 1798761600, "credits"},
+		{"credits off, no limit named", event("rejected", "", `,"overageDisabledReason":"seat_tier_level_disabled"`), true, 0, "credits"},
+		{"window wins over credits off", event("rejected", "seven_day", `,"overageDisabledReason":"out_of_credits"`), true, 0, "week"},
+		{"unknown reason", event("rejected", "", `,"overageDisabledReason":"fetch_error"`), true, 0, ""},
+		{"unknown limit", event("rejected", "seven_day_cowork", `,"overageDisabledReason":"out_of_credits"`), true, 0, ""},
+		{"without reset", claudeUsageResult, true, 0, ""},
+		{"invalid reset", event("rejected", "five_hour", `,"resetsAt":9223372036854775807`), true, 0, "session"},
+		{"event without reset", event("rejected", "five_hour", ""), true, 0, "session"},
+		{"ordinary 429", `{"type":"result","is_error":true,"api_error_status":429,"api_error":"rate_limit_error"}`, false, 0, ""},
+		{"last event wins", event("rejected", "five_hour", `,"resetsAt":1795084800`) + "\n" + event("allowed", "five_hour", ""), false, 0, ""},
+		{"reset does not leak", event("allowed", "five_hour", `,"resetsAt":1795084800`) + "\n" + event("rejected", "seven_day", ""), true, 0, "week"},
+		{"allowed reset with explicit error", event("allowed", "five_hour", `,"resetsAt":1795084800`) + "\n" + claudeUsageResult, true, 1795084800, ""}, // the event did not refuse
 		// Served on overage (decision 2026-12-07-claude-overage); false is a hit, as are the
 		// events above without the field.
-		{"rejected on overage", event("rejected", "five_hour", `,"resetsAt":1795084800,"isUsingOverage":true`), false, 0},
-		{"rejected not on overage", event("rejected", "five_hour", `,"resetsAt":1795084800,"isUsingOverage":false`), true, 1795084800},
-		{"overage with explicit error", event("rejected", "five_hour", `,"resetsAt":1795084800,"isUsingOverage":true`) + "\n" + claudeUsageResult, true, 1795084800},
-		{"text is not a signal", `{"type":"result","result":"usage_limit_reached"}`, false, 0},
+		{"rejected on overage", event("rejected", "five_hour", `,"resetsAt":1795084800,"isUsingOverage":true`), false, 0, ""},
+		{"rejected not on overage", event("rejected", "five_hour", `,"resetsAt":1795084800,"isUsingOverage":false`), true, 1795084800, "session"},
+		{"overage with explicit error", event("rejected", "five_hour", `,"resetsAt":1795084800,"isUsingOverage":true`) + "\n" + claudeUsageResult, true, 1795084800, ""},
+		{"text is not a signal", `{"type":"result","result":"usage_limit_reached"}`, false, 0, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := parseClaude(tc.out)
@@ -53,6 +62,9 @@ func TestParseClaudeUsageLimit(t *testing.T) {
 				}
 			} else if !got.ResetsAt.Equal(time.Unix(tc.reset, 0)) || got.ResetsAt.Location() != time.UTC {
 				t.Errorf("reset = %v", got.ResetsAt)
+			}
+			if l := got.RateLimit.Limit(); l != tc.limit {
+				t.Errorf("limit = %q, want %q", l, tc.limit)
 			}
 		})
 	}

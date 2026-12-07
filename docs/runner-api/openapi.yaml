@@ -1281,7 +1281,7 @@ components:
 
         | `step` | `outcome` | Other facts |
         | --- | --- | --- |
-        | `run` | `finished`, `failed`, `turn_limit`, `time_limit`, `usage_limit` (the client's usage limit), `out_of_memory` (killed at the container's memory limit), `stopped` (the poll's `stop`), `idle` (the idle limit), `not_started` | `report`, `tail`, `error`, `usage`, `resets_at`, `memory_limit` |
+        | `run` | `finished`, `failed`, `turn_limit`, `time_limit`, `usage_limit` (the client's usage limit), `out_of_memory` (killed at the container's memory limit), `stopped` (the poll's `stop`), `idle` (the idle limit), `not_started` | `report`, `tail`, `error`, `usage`, `resets_at`, `limit`, `memory_limit` |
         | `resolve` | as `run` except `usage_limit` and `out_of_memory`, and `not_verified` (the runner undid a merge it could not verify) | `report`, `tail`, `error`, `usage` |
         | `check` | `passed`, `failed`, `out_of_memory` (killed at the container's memory limit), `not_started`, `stopped` (the poll's `stop` cancelled the check) | `tail`, `error`, `report` (the checked turn's), `memory_limit` |
         | `merge` | `conflict` | `conflicts`, `commits`, `merged` |
@@ -1300,9 +1300,11 @@ components:
         A `run` with `usage_limit` ends without a retry or spending an attempt:
         `stop`, then Blocked and `done` with session `paused`. No sub-issue is
         reported failed for it. The comment names `resets_at` in UTC when
-        supplied. Moving the issue back to To do continues the paused session,
-        rather than following up on finished work. Deploy app support before
-        releasing a runner that sends this outcome (CL-269, CLR-209).
+        supplied, and which limit it was when `limit` says so. Moving the
+        issue back to To do continues the paused session, rather than
+        following up on finished work. Deploy app support before releasing a
+        runner that sends this outcome (CL-269, CLR-209), or that sends
+        `limit` (CL-618).
 
         A `run` or `check` with `out_of_memory` went over its container's
         memory limit and was killed. The app goes on as after `failed` (a
@@ -1360,6 +1362,18 @@ components:
           format: date-time
           maxLength: 40
           description: 'With run outcome usage_limit: when the client says its limit resets, as an ISO-8601 timestamp with a timezone (Z or an explicit offset). Omitted or null when unknown. The app displays it explicitly in UTC; it never schedules an automatic pickup.'
+        limit:
+          type: [string, 'null']
+          enum: [session, week, model_week, credits, null]
+          description: |
+            With run outcome usage_limit: which limit the client reached, as
+            it says (Claude Code's rate-limit event). `session`: the 5-hour
+            window. `week`: the weekly window. `model_week`: the weekly window
+            of one model. `credits`: the agent's model needs usage credits (extra
+            usage) that the account does not have; the comment then says to
+            change the agent's model or have credits turned on, and leaves out
+            `resets_at`. Omitted or null when the runner does not know; the
+            comment then names no limit. Another value is `422` (CL-618).
         memory_limit:
           type: [integer, 'null']
           minimum: 1
