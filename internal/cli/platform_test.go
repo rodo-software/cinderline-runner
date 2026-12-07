@@ -44,3 +44,20 @@ func TestRunVersionOnOldWindowsBuild(t *testing.T) {
 		t.Errorf("version on build 17763: code %d, stdout %q", code, out.String())
 	}
 }
+
+func TestDarwinPath(t *testing.T) {
+	docker := "/Applications/Docker.app/Contents/Resources/bin"
+	for _, tc := range []struct{ path, home, goos, want string }{
+		{"", "/Users/w", "darwin", "/Users/w/.docker/bin:/usr/local/bin:/opt/homebrew/bin:" + docker},
+		{"/usr/bin:/bin", "/Users/w", "darwin", "/usr/bin:/bin:/Users/w/.docker/bin:/usr/local/bin:/opt/homebrew/bin:" + docker},
+		{"/opt/homebrew/bin:/usr/bin:/usr/local/bin", "/Users/w", "darwin", "/opt/homebrew/bin:/usr/bin:/usr/local/bin:/Users/w/.docker/bin:" + docker},
+		{"/Users/w/.docker/bin:/usr/local/bin:/opt/homebrew/bin:" + docker, "/Users/w", "darwin", "/Users/w/.docker/bin:/usr/local/bin:/opt/homebrew/bin:" + docker},
+		{"/usr/bin", "", "darwin", "/usr/bin:/usr/local/bin:/opt/homebrew/bin:" + docker},
+		{"/usr/bin", "/home/w", "linux", "/usr/bin"},
+		{"", "/home/w", "linux", ""},
+	} {
+		if got := darwinPath(tc.path, tc.home, tc.goos); got != tc.want {
+			t.Errorf("darwinPath(%q, %q, %q) = %q, want %q", tc.path, tc.home, tc.goos, got, tc.want)
+		}
+	}
+}

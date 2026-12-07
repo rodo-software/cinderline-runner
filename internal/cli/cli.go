@@ -9,6 +9,8 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"os"
+	"runtime"
 	"strings"
 
 	"github.com/rodo-software/cinderline-runner/internal/config"
@@ -84,6 +86,8 @@ func commands() []command {
 
 // Main runs the command in args with this machine's paths and secrets and returns the exit code.
 func Main(version string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	home, _ := os.UserHomeDir() // without one, only ~/.docker/bin is left out
+	os.Setenv("PATH", darwinPath(os.Getenv("PATH"), home, runtime.GOOS))
 	c := &CLI{Version: version, Stdin: stdin, Stdout: stdout, Stderr: stderr, exec: workspace.RunCommand}
 	c.WindowsBuild = windowsBuild()
 	c.Paths, c.pathsErr = config.DefaultPaths()
