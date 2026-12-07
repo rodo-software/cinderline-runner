@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -25,6 +26,10 @@ const SubscriptionFile = "claude-windows.json"
 // with a Claude agent starts (CLR-362). It is a cache on disk, like the
 // session notes: lost, starts are not held back until the next turn. It is
 // safe for concurrent use: every project's runs report to it.
+//
+// What was seen is read from the file at each use, not kept: the CLI and
+// the page forget a sign-in's entry there when its credential changes
+// (ForgetClaudeWindows), and a running runner takes that at once (CLR-384).
 type Subscription struct {
 	file string
 	log  *slog.Logger
@@ -32,9 +37,12 @@ type Subscription struct {
 	mu       sync.Mutex
 	fiveHour int // percent; 0: no limit
 	week     int
-	seen     map[string]Seen // by account (Project.claudeAccount)
-	warned   bool            // the windows' absence was logged
+	warned   bool // the windows' absence was logged
 }
+
+// fileMu serialises this process's changes of the file: a page's
+// ForgetClaudeWindows and the runs' saw.
+var fileMu sync.Mutex
 
 // Seen is the windows a sign-in's last turn reported.
 type Seen struct {
@@ -46,19 +54,57 @@ type Seen struct {
 	At      time.Time `json:"at"`
 }
 
-// NewSubscription reads what an earlier process saw from file; a file it
-// cannot read is logged and starts empty.
+// NewSubscription keeps what the turns see in file, which an earlier
+// process may have written.
 func NewSubscription(file string, log *slog.Logger) *Subscription {
-	s := &Subscription{file: file, log: log, seen: map[string]Seen{}}
+	return &Subscription{file: file, log: log}
+}
+
+// readSeen is what file holds, by account (Project.claudeAccount): empty
+// when there is none, or with the error when it cannot be read.
+func readSeen(file string) (map[string]Seen, error) {
+	seen := map[string]Seen{}
 	b, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return seen, nil
+	}
 	if err == nil {
-		err = json.Unmarshal(b, &s.seen)
+		err = json.Unmarshal(b, &seen)
 	}
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		log.Warn("Claude subscription windows not read", "err", err)
-		s.seen = map[string]Seen{}
+	if err != nil || seen == nil { // a null file too
+		return map[string]Seen{}, err
 	}
-	return s
+	return seen, nil
+}
+
+// seen is what file holds; one it cannot read is logged and holds nothing.
+func (s *Subscription) seen() map[string]Seen {
+	seen, err := readSeen(s.file)
+	if err != nil {
+		s.log.Warn("Claude subscription windows not read", "err", err)
+	}
+	return seen
+}
+
+// ForgetClaudeWindows forgets the windows last seen for p's own Claude
+// sign-in or token, or with the zero p the runner's, in the state folder:
+// a new one, or none, may be another subscription (CLR-384). A file that
+// cannot be read holds nothing back, so it is left as it is.
+//
+// shortcut: a turn of a run started on the old key that ends after this
+// records the old subscription's windows again; stamp the forget and the
+// turn's start if a hold comes back after a key change.
+func ForgetClaudeWindows(state string, p config.Project) error {
+	file := filepath.Join(state, SubscriptionFile)
+	fileMu.Lock()
+	defer fileMu.Unlock()
+	seen, err := readSeen(file)
+	if _, ok := seen[claudeSlot(p)]; !ok || err != nil {
+		return nil
+	}
+	delete(seen, claudeSlot(p))
+	b, _ := json.Marshal(seen)
+	return config.WriteFile(file, b)
 }
 
 // SetLimits sets the percents of the 5-hour and weekly windows at which no
@@ -81,8 +127,11 @@ func (s *Subscription) saw(account, label string, w *client.Windows) {
 		s.log.Warn("the Claude subscription limits could not be read: Claude Code's rate-limit event has no unifiedWindows, so no start is held back for them", "label", label)
 	}
 	s.warned = s.warned || unknown
-	s.seen[account] = Seen{Label: label, Windows: *w, Unknown: unknown, At: time.Now()}
-	b, _ := json.Marshal(s.seen)
+	fileMu.Lock()
+	defer fileMu.Unlock()
+	seen := s.seen()
+	seen[account] = Seen{Label: label, Windows: *w, Unknown: unknown, At: time.Now()}
+	b, _ := json.Marshal(seen)
 	if err := config.WriteFile(s.file, b); err != nil {
 		s.log.Warn("Claude subscription windows not written", "err", err)
 	}
@@ -100,7 +149,7 @@ type Hold struct {
 func (s *Subscription) held(account string, now time.Time) (Hold, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	seen := s.seen[account]
+	seen := s.seen()[account]
 	// Compared as parsed: a utilization of 0.29 is 29/100.
 	for _, h := range []Hold{{"five_hour", deref(seen.FiveHour), s.fiveHour}, {"seven_day", deref(seen.SevenDay), s.week}} {
 		if h.Limit > 0 && now.Before(h.ResetsAt) && h.Utilization >= float64(h.Limit)/100 {
@@ -114,7 +163,7 @@ func (s *Subscription) held(account string, now time.Time) (Hold, bool) {
 func (s *Subscription) Status() (fiveHour, week int, seen []Seen) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	seen = slices.Collect(maps.Values(s.seen))
+	seen = slices.Collect(maps.Values(s.seen()))
 	slices.SortFunc(seen, func(a, b Seen) int { return strings.Compare(a.Label, b.Label) })
 	return s.fiveHour, s.week, seen
 }

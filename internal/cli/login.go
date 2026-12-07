@@ -14,6 +14,7 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/client"
 	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/environment"
+	"github.com/rodo-software/cinderline-runner/internal/manage"
 	"github.com/rodo-software/cinderline-runner/internal/name"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
 	"github.com/rodo-software/cinderline-runner/internal/tools"
@@ -45,6 +46,9 @@ func (c *CLI) login(args []string) int {
 	if code != 0 {
 		return code
 	}
+	if err := manage.NewCredential(c.Paths, p, clientName); err != nil {
+		fmt.Fprintf(c.Stdout, "Warning: %v.\n", err) // the sign-in stands, and the reload below still runs
+	}
 	fmt.Fprintf(c.Stdout, "%s is signed in for project %s; the credentials are on its %s state volume%s\n", clientName, p.Key, clientName, replaced)
 	c.reload()
 	return 0
@@ -62,6 +66,9 @@ func (c *CLI) runnerLogin(clientName string) int {
 	replaced, code := c.replaceKey(secrets.Runner, clientName, "for the runner", "")
 	if code != 0 {
 		return code
+	}
+	if err := manage.NewCredential(c.Paths, config.Project{}, clientName); err != nil {
+		fmt.Fprintf(c.Stdout, "Warning: %v.\n", err) // as in login
 	}
 	fmt.Fprintf(c.Stdout, "%s is signed in for the runner; the credentials are on the %s volume%s. Every project without a %s key or sign-in of its own now uses, and bills, this account\n",
 		clientName, client.LoginVolume("", clientName), replaced, clientName)

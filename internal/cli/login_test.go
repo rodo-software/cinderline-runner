@@ -6,8 +6,11 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +18,7 @@ import (
 
 	"github.com/rodo-software/cinderline-runner/internal/client"
 	"github.com/rodo-software/cinderline-runner/internal/config"
+	"github.com/rodo-software/cinderline-runner/internal/run"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
 )
 
@@ -249,6 +253,11 @@ func testLoginRunner(t *testing.T, cl string) {
 					t.Fatal(err)
 				}
 			}
+			windows := filepath.Join(c.Paths.State, run.SubscriptionFile)
+			b, _ := json.Marshal(map[string]run.Seen{"runner": {Label: "runner"}, "project WEB": {Label: "WEB"}})
+			if err := config.WriteFile(windows, b); err != nil {
+				t.Fatal(err)
+			}
 			var created, checked []string
 			c.exec = func(_ context.Context, _ []string, argv ...string) (string, error) {
 				cmd := strings.Join(argv, " ")
@@ -292,6 +301,14 @@ func testLoginRunner(t *testing.T, cl string) {
 			}
 			if got := secret(t, c, p, kind); got != "sk-WEB" {
 				t.Errorf("project's key %q: a runner's login leaves it", got)
+			}
+			// CLR-384: a new Claude sign-in of the runner forgets its windows alone.
+			wantSeen := 2
+			if cl == "claude" && tc.code == 0 {
+				wantSeen = 1
+			}
+			if _, _, seen := run.NewSubscription(windows, slog.New(slog.DiscardHandler)).Status(); len(seen) != wantSeen || seen[0].Label != "WEB" {
+				t.Errorf("windows of %+v, want %d with WEB's", seen, wantSeen)
 			}
 		})
 	}

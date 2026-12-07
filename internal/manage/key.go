@@ -9,6 +9,7 @@ import (
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/config"
+	"github.com/rodo-software/cinderline-runner/internal/run"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
 )
 
@@ -105,7 +106,7 @@ func ListKeys(sec *secrets.Secrets, p config.Project) ([]KeyInfo, error) {
 // checked. A model key wins over a login made before; a later login
 // deletes it (decision 2026-11-19-login-replaces-key). No error holds the value.
 func SetKey(ctx context.Context, paths config.Paths, sec *secrets.Secrets, version string, p config.Project, kind, value string) (secrets.Store, error) {
-	p, k, err := keyOwner(paths, p, kind)
+	owner, k, err := keyOwner(paths, p, kind)
 	if err != nil {
 		return "", err
 	}
@@ -113,25 +114,44 @@ func SetKey(ctx context.Context, paths config.Paths, sec *secrets.Secrets, versi
 		return "", Refused{errors.New("empty value; nothing was stored")}
 	}
 	if k == secrets.RunnerToken {
-		proj, err := TokenProject(ctx, p, value, version)
+		proj, err := TokenProject(ctx, owner, value, version)
 		if err != nil {
 			return "", err
 		}
-		if proj.Key != p.Key || proj.WorkspaceSlug() != p.Workspace {
-			return "", Refused{fmt.Errorf("this runner token is for %s in workspace %s, not %s in %s", proj.Key, proj.WorkspaceSlug(), p.Key, p.Workspace)}
+		if proj.Key != owner.Key || proj.WorkspaceSlug() != owner.Workspace {
+			return "", Refused{fmt.Errorf("this runner token is for %s in workspace %s, not %s in %s", proj.Key, proj.WorkspaceSlug(), owner.Key, owner.Workspace)}
 		}
 	}
-	return sec.Set(p, k, value)
+	if err := NewCredential(paths, p, kind); err != nil {
+		return "", fmt.Errorf("nothing was stored: %w", err)
+	}
+	return sec.Set(owner, k, value)
 }
 
 // DeleteKey deletes p's secret kind, or with the zero p the runner's key
 // of provider:NAME or of a client; one that is not stored is no error.
 func DeleteKey(paths config.Paths, sec *secrets.Secrets, p config.Project, kind string) error {
-	p, k, err := keyOwner(paths, p, kind)
+	owner, k, err := keyOwner(paths, p, kind)
 	if err != nil {
 		return err
 	}
-	return sec.Delete(p, k)
+	if err := NewCredential(paths, p, kind); err != nil {
+		return fmt.Errorf("nothing was deleted: %w", err)
+	}
+	return sec.Delete(owner, k)
+}
+
+// NewCredential forgets the Claude subscription windows last seen for p's
+// sign-in, or with the zero p the runner's, when client is claude: its new
+// key or sign-in, or none, may be another subscription (CLR-384).
+func NewCredential(paths config.Paths, p config.Project, client string) error {
+	if client != "claude" {
+		return nil
+	}
+	if err := run.ForgetClaudeWindows(paths.State, p); err != nil {
+		return fmt.Errorf("the Claude subscription windows last seen were not forgotten: %w", err)
+	}
+	return nil
 }
 
 // TokenProject asks p's instance which project runner token v is for. A

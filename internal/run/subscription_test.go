@@ -11,6 +11,7 @@ import (
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/client"
+	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
 	"github.com/zalando/go-keyring"
 )
@@ -133,5 +134,38 @@ func TestTheReportHoldsClaudeAtItsLimit(t *testing.T) {
 	}
 	if s, e := strings.Count(logs.String(), "no new Claude runs"), strings.Count(logs.String(), "Claude runs start again"); s != 2 || e != 2 {
 		t.Errorf("%d start and %d end lines, want 2 each (the API key let go once):\n%s", s, e, logs.String())
+	}
+}
+
+// CLR-384: a new sign-in or key forgets its windows at once in a running
+// runner and in the file, and no other sign-in's.
+func TestForgetClaudeWindows(t *testing.T) {
+	state := t.TempDir()
+	s := NewSubscription(filepath.Join(state, SubscriptionFile), slog.New(slog.DiscardHandler))
+	s.SetLimits(0, 80)
+	now := time.Now()
+	full := &client.Windows{SevenDay: &client.Window{Utilization: 0.9, ResetsAt: now.Add(72 * time.Hour)}}
+	s.saw("runner", "runner", full)
+	s.saw("project WEB", "WEB", full)
+
+	for _, p := range []config.Project{{}, testCfg} { // the runner's, then a project's without windows
+		if err := ForgetClaudeWindows(state, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, held := s.held("runner", now); held {
+		t.Error("the runner's sign-in still held")
+	}
+	if _, held := s.held("project WEB", now); !held {
+		t.Error("another sign-in's windows forgotten")
+	}
+	if _, _, seen := NewSubscription(s.file, s.log).Status(); len(seen) != 1 || seen[0].Label != "WEB" {
+		t.Errorf("file holds %+v, want WEB's alone", seen)
+	}
+	if err := ForgetClaudeWindows(state, config.Project{Key: "WEB", Workspace: config.DefaultWorkspace}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, seen := s.Status(); len(seen) != 0 {
+		t.Errorf("after the project's: %+v", seen)
 	}
 }

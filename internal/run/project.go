@@ -79,9 +79,18 @@ func claudeAccount(sec *secrets.Secrets, p config.Project, cred string, runnerLo
 		own = err == nil
 	}
 	if own {
-		return "project " + p.ID()
+		return claudeSlot(p)
 	}
-	return "runner"
+	return claudeSlot(config.Project{})
+}
+
+// claudeSlot is the account of p's own Claude sign-in or token, or with
+// the zero p the runner's, as claudeAccount names it.
+func claudeSlot(p config.Project) string {
+	if p.Key == "" {
+		return "runner"
+	}
+	return "project " + p.ID()
 }
 
 // OpenRouterKeyed says whether a project of projects has an OpenRouter

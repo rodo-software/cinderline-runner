@@ -2,16 +2,21 @@ package manage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/zalando/go-keyring"
 
 	"github.com/rodo-software/cinderline-runner/internal/config"
+	"github.com/rodo-software/cinderline-runner/internal/run"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
 )
 
@@ -253,6 +258,41 @@ func TestRunnerModelKeys(t *testing.T) {
 		}
 		if got := stored(t, sec, secrets.Runner, k); got != "" || list()[n] {
 			t.Errorf("%s left after delete: %q, list %v", n, got, list())
+		}
+	}
+}
+
+// CLR-384: setting or deleting a claude key, the runner's or a project's,
+// forgets that sign-in's subscription windows, at once for a running
+// runner; other keys and other sign-ins' windows are left.
+func TestClaudeKeyForgetsWindows(t *testing.T) {
+	p, sec, _ := keySetup(t, "https://a.example.com")
+	file := filepath.Join(p.State, run.SubscriptionFile)
+	b, _ := json.Marshal(map[string]run.Seen{"runner": {Label: "runner"}, "project WEB": {Label: "WEB"}})
+	if err := config.WriteFile(file, b); err != nil {
+		t.Fatal(err)
+	}
+	s := run.NewSubscription(file, slog.New(slog.DiscardHandler))
+	labels := func() (l []string) {
+		_, _, seen := s.Status()
+		for _, x := range seen {
+			l = append(l, x.Label)
+		}
+		return l
+	}
+	for _, step := range []struct {
+		do   func() error
+		want []string
+	}{
+		{func() error { return setKey(p, sec, "", "codex", "x") }, []string{"WEB", "runner"}},
+		{func() error { return setKey(p, sec, "WEB", "claude", "x") }, []string{"runner"}},
+		{func() error { return DeleteKey(p, sec, config.Project{}, "claude") }, nil},
+	} {
+		if err := step.do(); err != nil {
+			t.Fatal(err)
+		}
+		if got := labels(); !slices.Equal(got, step.want) {
+			t.Fatalf("windows of %v, want %v", got, step.want)
 		}
 	}
 }
