@@ -93,6 +93,10 @@ Claude Code's docs say `--bare` will become the default for `-p`. Under bare mod
 - **What will catch it.** `scripts/smoke-clients.sh` runs a Claude Code turn with a mounted probe package. Its `skill` check fails when plugins stop loading, and its `turn` check fails for a `setup-token` credential that bare mode no longer reads.
 - **What to look for at that bump.** Look for the opt-out in the new version's `--help`, and check whether it reads `CLAUDE_CODE_SIMPLE=0` as an explicit "off". 2.1.316 has a helper that tells an explicit false (`0`, `false`, `no`, `off`) from unset, but does not use it for bare mode. Add the opt-out to `claudeArgs` or `claudeEnv` in `internal/client/claude.go`, and run the smoke check again.
 
+## Mistral Vibe 3.2.1 (CLR-388)
+
+Vibe loads plain skills only: each skill package's `skills/` folder and the library's `/library_skills/skills` go in `VIBE_SKILL_PATHS`, a JSON list, which adds them to Vibe's own skill folders. Checked with a fake model: a `SKILL.md` in such a folder reached the model's request. A package's plugins, hooks and agents are not loaded. A repository's own `.vibe/` config and `AGENTS.md` load only with `--trust`, which the runner passes only to agents with Cinderline access.
+
 ## Library skills (CLR-347)
 
 A library skill is one `SKILL.md` that the run writes in a host folder and binds read-only at `/library_skills/skills/<name>` (decision 2026-12-01-library-skill-mounts). Each client loads it as it loads a package's plain skills. No client needs anything beyond that, with two points to know:

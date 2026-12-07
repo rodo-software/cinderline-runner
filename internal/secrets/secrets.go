@@ -34,6 +34,8 @@ const (
 	OpenAIKey Kind = "openai"
 	// GeminiKey is a Gemini API key or a Vertex AI express-mode key, for Gemini CLI.
 	GeminiKey Kind = "gemini"
+	// MistralKey is a Mistral API key, for Mistral Vibe.
+	MistralKey Kind = "mistral"
 )
 
 // ExtraGitToken is the kind of an extra repository's git token: one per URL,
@@ -53,7 +55,7 @@ var Runner = config.Project{Key: name.Name, Workspace: config.DefaultWorkspace}
 
 // Kinds are all the kinds of secret p may hold, for removing them.
 func Kinds(p config.Project) []Kind {
-	ks := []Kind{RunnerToken, GitToken, AnthropicCredential, OpenRouterKey, OpenAIKey, GeminiKey}
+	ks := []Kind{RunnerToken, GitToken, AnthropicCredential, OpenRouterKey, OpenAIKey, GeminiKey, MistralKey}
 	for _, r := range p.ExtraRepositories {
 		ks = append(ks, ExtraGitToken(r.URL))
 	}
@@ -61,12 +63,12 @@ func Kinds(p config.Project) []Kind {
 }
 
 // ClientKeys is the model credential each agent client runs with.
-var ClientKeys = map[string]Kind{"claude": AnthropicCredential, "codex": OpenAIKey, "opencode": OpenRouterKey, "gemini": GeminiKey}
+var ClientKeys = map[string]Kind{"claude": AnthropicCredential, "codex": OpenAIKey, "opencode": OpenRouterKey, "gemini": GeminiKey, "vibe": MistralKey}
 
 // ModelCredentials are the clients' model keys: those CopyModelCredentials
 // copies, and those the runner may hold for every project without its own
 // (decision 2026-11-30-runner-wide-credentials).
-var ModelCredentials = []Kind{AnthropicCredential, OpenRouterKey, OpenAIKey, GeminiKey}
+var ModelCredentials = []Kind{AnthropicCredential, OpenRouterKey, OpenAIKey, GeminiKey, MistralKey}
 
 // Store says where a secret was found or written.
 type Store string
@@ -115,7 +117,7 @@ func (s *Secrets) Get(p config.Project, k Kind) (string, Store, error) {
 // labels name each kind in the redaction marker, e.g. [redacted git token].
 var labels = map[Kind]string{
 	RunnerToken: "runner token", GitToken: "git token",
-	AnthropicCredential: "anthropic key", OpenRouterKey: "openrouter key", OpenAIKey: "openai key", GeminiKey: "gemini key",
+	AnthropicCredential: "anthropic key", OpenRouterKey: "openrouter key", OpenAIKey: "openai key", GeminiKey: "gemini key", MistralKey: "mistral key",
 }
 
 // label is the kind's redaction label; extra repositories' tokens and

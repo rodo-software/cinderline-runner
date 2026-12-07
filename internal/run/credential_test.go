@@ -45,15 +45,18 @@ var credCases = []credCase{
 	{"project key over all", true, true, true, true, "project key"},
 }
 
+// keyOnly says client name has no sign-in, only keys: OpenCode and Mistral Vibe.
+func keyOnly(name string) bool { return name == "opencode" || name == "vibe" }
+
 // wantFor is where client name's credential comes from: claude's place,
-// except that OpenCode has no sign-in and only client.RunnerLogins have the
-// runner's.
+// except that OpenCode and Mistral Vibe have no sign-in and only
+// client.RunnerLogins have the runner's.
 func (c credCase) wantFor(name string) string {
 	w := c.want
 	switch {
-	case name == "opencode" && w == "project sign-in" && c.runnerKey:
+	case keyOnly(name) && w == "project sign-in" && c.runnerKey:
 		return "runner key"
-	case name == "opencode" && strings.HasSuffix(w, "sign-in"),
+	case keyOnly(name) && strings.HasSuffix(w, "sign-in"),
 		w == "runner sign-in" && !slices.Contains(client.RunnerLogins, name):
 		return ""
 	}
@@ -156,7 +159,7 @@ func TestModelCredentialOrder(t *testing.T) {
 				}
 				// The sign-ins are checked only when they decide: no project key,
 				// and a runner's key or a client that can have the runner's sign-in.
-				canDecide := c.runnerKey && name != "opencode" || slices.Contains(client.RunnerLogins, name)
+				canDecide := c.runnerKey && !keyOnly(name) || slices.Contains(client.RunnerLogins, name)
 				if n, want := x.loginChecks(), !c.projectKey && canDecide; (n > 0) != want {
 					t.Errorf("%d sign-in checks, want any: %v", n, want)
 				}
@@ -240,9 +243,9 @@ func TestNewProjectCredentialOrder(t *testing.T) {
 			for name := range secrets.ClientKeys {
 				want := c.wantCred(name)
 				cl, ok := p.Clients[name].(*client.CLI)
-				if name == "opencode" && want == "" {
+				if keyOnly(name) && want == "" {
 					if ok {
-						t.Errorf("opencode built without a key or a provider")
+						t.Errorf("%s built without a key or a provider", name)
 					}
 					continue
 				}

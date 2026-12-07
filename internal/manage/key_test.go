@@ -81,7 +81,7 @@ func TestSetListDeleteKey(t *testing.T) {
 	p, sec, w := keySetup(t, instance(t, "default"))
 	kinds := map[string]secrets.Kind{
 		"runner-token": secrets.RunnerToken, "git-token": secrets.GitToken,
-		"claude": secrets.AnthropicCredential, "opencode": secrets.OpenRouterKey, "codex": secrets.OpenAIKey, "gemini": secrets.GeminiKey,
+		"claude": secrets.AnthropicCredential, "opencode": secrets.OpenRouterKey, "codex": secrets.OpenAIKey, "gemini": secrets.GeminiKey, "vibe": secrets.MistralKey,
 	}
 	list := func() map[string]bool {
 		t.Helper()
@@ -235,7 +235,7 @@ func TestRunnerModelKeys(t *testing.T) {
 		}
 		return m
 	}
-	if got, want := list(), map[string]bool{"claude": false, "opencode": false, "codex": false, "gemini": false}; !maps.Equal(got, want) {
+	if got, want := list(), map[string]bool{"claude": false, "opencode": false, "codex": false, "gemini": false, "vibe": false}; !maps.Equal(got, want) {
 		t.Fatalf("list %v, want %v", got, want)
 	}
 	for n, k := range secrets.ClientKeys {

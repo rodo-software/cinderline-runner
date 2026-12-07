@@ -1,5 +1,5 @@
-// Package client defines Client, the agent CLI (Claude Code, Codex, OpenCode or
-// Gemini CLI) that runs one agent turn, and Fake, its in-memory stand-in for
+// Package client defines Client, the agent CLI (Claude Code, Codex, OpenCode,
+// Gemini CLI or Mistral Vibe) that runs one agent turn, and Fake, its in-memory stand-in for
 // tests. It is not the REST client of the issue tracker, which is its own package.
 package client
 
@@ -33,7 +33,7 @@ type Turn struct {
 	// stops it as stalled (CSR-159); 0: never.
 	Idle   time.Duration
 	Model  string // the agent's model; empty: the client's default
-	Effort string // the agent's effort level; empty: the client's default. Not for Gemini CLI, which has no such option
+	Effort string // the agent's effort level; empty: the client's default. Not for Gemini CLI or Mistral Vibe, which have no such option
 	// Author is the agent's git identity, "<team> / <agent>", the name of its
 	// Cinderline token; the clients set it with workspace.Identity (CSR-169).
 	Author string

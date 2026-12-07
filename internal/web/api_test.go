@@ -767,7 +767,7 @@ func TestAPIKeys(t *testing.T) {
 		}
 	}
 	values := map[string]string{"runner-token": runnerToken}
-	for _, n := range []string{"git-token", "claude", "opencode", "codex", "gemini"} {
+	for _, n := range []string{"git-token", "claude", "opencode", "codex", "gemini", "vibe"} {
 		values[n] = "secret-value-of-" + n
 	}
 	for n, v := range values {

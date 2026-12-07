@@ -1,5 +1,5 @@
 // Package tools fills and mounts the tools volume: the agent CLIs (Claude
-// Code, OpenCode, Codex, Gemini CLI), Node and ripgrep, downloaded on the
+// Code, OpenCode, Codex, Gemini CLI, Mistral Vibe), Node and ripgrep, downloaded on the
 // user's machine from their official sources and checked by hash (EMBER-57),
 // in a read-only volume per set that every agent container mounts. The CLIs
 // follow the vendors' releases (CLR-317, versions.go). No image of ours carries them, so Claude
@@ -30,7 +30,8 @@ import (
 
 // Path is where agent containers see the volume: the CLIs (Claude Code, OpenCode,
 // Codex) in Path/bin, Gemini CLI in Path/gemini, node in Path/bin, ripgrep in
-// RgDir and, on musl, OpenCode's and Gemini's libraries in Path/lib.
+// RgDir, on glibc Mistral Vibe with its Python in Path/vibe (VibeBin) and, on
+// musl, OpenCode's and Gemini's libraries in Path/lib.
 const Path = "/opt/" + name.Name
 
 // RgDir holds only rg, so that putting it on an agent's PATH adds nothing
@@ -47,6 +48,11 @@ chmod 755 bin/claude bin/opencode bin/codex bin/codex-code-mode-host
 if [ -f /s/node ]; then cp /s/node bin/ && chmod 755 bin/node; fi
 if [ -f /s/rg ]; then mkdir -p rg && cp /s/rg rg/ && chmod 755 rg/rg; fi
 tar -xzf /s/gemini.tgz && mv package gemini
+if [ -f /s/python.tgz ]; then
+  mkdir vibe && tar -xzf /s/python.tgz -C vibe
+  cp -R /s/site-packages/. vibe/python/lib/` + pythonLib + `/site-packages/
+  cp -R /s/scripts/. vibe/python/bin/
+fi
 touch complete`
 
 // Mount is how an agent container gets the tools volume.
@@ -200,6 +206,14 @@ func (t *Tools) fill(ctx context.Context, x workspace.Exec, s set) error {
 			return err
 		}
 	}
+	if s.PythonURL != "" {
+		if err := Download(ctx, hc, s.PythonURL, filepath.Join(staging, "python.tgz"), s.PythonSHA256); err != nil {
+			return err
+		}
+		if err := installWheels(ctx, hc, s.VibeWheels, filepath.Join(staging, "site-packages"), filepath.Join(staging, "scripts")); err != nil {
+			return err
+		}
+	}
 
 	steps := [][]string{
 		{"docker", "volume", "rm", "--force", vol},
@@ -231,6 +245,9 @@ type set struct {
 	NodeURL, NodeSHA256, NodeBinary                string
 	RgURL, RgSHA256, RgBinary                      string
 	LibsImage                                      string
+	// PythonURL is empty without Vibe: on musl, or before its first release.
+	PythonURL, PythonSHA256 string
+	VibeWheels              []Wheel
 }
 
 // set is v's set for a Docker engine arch (amd64 or arm64) and libc, with
@@ -276,6 +293,11 @@ func (v Versions) set(arch string, musl bool) (set, error) {
 		s.RgURL = "https://github.com/BurntSushi/ripgrep/releases/download/" + RipgrepVersion + "/" + dir + ".tar.gz"
 		s.RgSHA256 = ripgrepSHA256[rgTarget]
 		s.RgBinary = dir + "/rg"
+	}
+	if !musl && v.Vibe != "" {
+		s.PythonURL = "https://github.com/astral-sh/python-build-standalone/releases/download/" + PythonBuild + "/cpython-" + PythonVersion + "+" + PythonBuild + "-" + vibeTargets[arch] + "-unknown-linux-gnu-install_only_stripped.tar.gz"
+		s.PythonSHA256 = pythonSHA256[arch]
+		s.VibeWheels = v.VibeWheels[arch]
 	}
 	return s, nil
 }

@@ -20,10 +20,21 @@ const (
 	// NodeVersion is the nodejs.org release, for glibc images; musl takes node
 	// from muslLibsImage, the same version.
 	NodeVersion = "22.23.4"
+	// PythonVersion is the CPython of astral-sh/python-build-standalone's
+	// release PythonBuild that runs Mistral Vibe, a Python program, on glibc
+	// images: Mistral ships no musl wheel of it (decision
+	// 2026-12-07-vibe-tools-volume). Vibe itself follows its PyPI releases.
+	PythonVersion = "3.14.10"
+	PythonBuild   = "20261201"
+	// pythonLib is PythonVersion's library folder, and pythonTag its wheel tag.
+	pythonLib = "python3.14"
+	pythonTag = "cp314"
 )
 
 // Pinned is the agent CLIs of this file, the fallback until the runner has
-// made newer ones live.
+// made newer ones live. It has no Mistral Vibe: Vibe's wheels are some
+// hundred hashes per arch, so it comes with the first release the runner
+// resolves and checks (decision 2026-12-07-vibe-tools-volume).
 func Pinned() Versions {
 	return Versions{
 		Claude: ClaudeVersion, ClaudeSHA256: claudeSHA256,
@@ -84,6 +95,14 @@ var nodeSHA256 = map[string]string{
 var ripgrepSHA256 = map[string]string{
 	"x86_64-unknown-linux-musl": "1c9297be4a084eea7ecaedf93eb03d058d6faae29bbc57ecdaf5063921491599",
 	"aarch64-unknown-linux-gnu": "2b661c6ef508e902f388e9098d9c4c5aca72c87b55922d94abdba830b4dc885e",
+}
+
+// pythonSHA256 is per arch, the SHA-256 of
+// cpython-<PythonVersion>+<PythonBuild>-<target>-install_only_stripped.tar.gz
+// as the GitHub release API lists it (assets[].digest).
+var pythonSHA256 = map[string]string{
+	"amd64": "5fb0ad8fb10728de5e0edc7d70b816263cbeed6760cea9d0bcd9846fd2039589",
+	"arm64": "c621a9b25eeca6cd6f5d0d7c5b555c3a5d6035703986b0e14625cc181e83a34c",
 }
 
 // muslLibsImage supplies libstdc++ and libgcc_s, which OpenCode's musl build

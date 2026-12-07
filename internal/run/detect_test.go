@@ -112,10 +112,12 @@ func TestDetectBinaryMissing(t *testing.T) {
 	}
 	// Gemini needs different argv
 	s.add([]string{"docker", "run", "--rm", "-v", "cinderline-tools-test:/opt/cinderline:ro", "-e", "DISABLE_AUTOUPDATER=1", "--user", workspace.AgentUser, "test-image", tools.Path + "/bin/node", tools.Path + "/gemini/bundle/gemini.js", "--version"}, "", errors.New("not found"))
+	// Vibe is in the volume only on glibc, with its Python.
+	s.add([]string{"docker", "run", "--rm", "-v", "cinderline-tools-test:/opt/cinderline:ro", "-e", "DISABLE_AUTOUPDATER=1", "--user", workspace.AgentUser, "test-image", tools.Path + "/vibe/python/bin/vibe", "--version"}, "", errors.New("not found"))
 
 	got := testDetect(ctx, s.exec, sec, testCfg)
-	if len(got) != 4 {
-		t.Fatalf("got %d clients, want 4", len(got))
+	if len(got) != 5 {
+		t.Fatalf("got %d clients, want 5", len(got))
 	}
 	for _, rc := range got {
 		if rc.State != "missing_binary" {
@@ -381,7 +383,7 @@ func TestDetectNoKeyInArgv(t *testing.T) {
 		}
 	}
 	s.mu.Unlock()
-	if len(got) != 4 {
+	if len(got) != 5 {
 		t.Fatalf("got %d clients", len(got))
 	}
 }
@@ -510,7 +512,7 @@ func TestDetectScriptNoKeyOrBaseURLValueInArgv(t *testing.T) {
 		}
 	}
 	s.mu.Unlock()
-	if len(got) != 4 {
+	if len(got) != 5 {
 		t.Fatalf("got %d clients", len(got))
 	}
 }
@@ -619,6 +621,7 @@ func TestCheckKeyEnv(t *testing.T) {
 		{"codex", []string{"KEY=k", "URL=https://custom.openai.com/v1/models", "HEADER=Authorization", "PREFIX=Bearer ", "VERSION="}},
 		{"opencode", []string{"KEY=k", "URL=https://openrouter.ai/api/v1/key", "HEADER=Authorization", "PREFIX=Bearer ", "VERSION="}},
 		{"gemini", []string{"KEY=k", "URL=https://generativelanguage.googleapis.com/v1beta/models", "HEADER=x-goog-api-key", "PREFIX=", "VERSION="}},
+		{"vibe", []string{"KEY=k", "URL=https://api.mistral.ai/v1/models", "HEADER=Authorization", "PREFIX=Bearer ", "VERSION="}},
 	} {
 		var env, argv []string
 		exec := func(_ context.Context, e []string, a ...string) (string, error) {

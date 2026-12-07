@@ -115,6 +115,9 @@ func binaryArgv(mount tools.Mount, image, name string) []string {
 		return append(argv, image, tools.Path+"/bin/node", tools.Path+"/gemini/bundle/gemini.js", "--version")
 	case "opencode":
 		return append(argv, image, tools.Path+"/bin/opencode", "--version")
+	case "vibe":
+		// Only a glibc set has it; elsewhere this fails, as missing_binary.
+		return append(argv, image, tools.VibeBin+"/vibe", "--version")
 	}
 	return nil
 }
@@ -150,6 +153,8 @@ func checkKey(ctx context.Context, exec workspace.Exec, mount tools.Mount, image
 			return "ready"
 		}
 		url, header = "https://generativelanguage.googleapis.com/v1beta/models", "x-goog-api-key"
+	case "vibe":
+		url, header, prefix = "https://api.mistral.ai/v1/models", "Authorization", "Bearer "
 	default:
 		return "ready"
 	}

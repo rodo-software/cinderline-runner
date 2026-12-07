@@ -22,7 +22,7 @@ import (
 
 // Clients are the agent CLIs of the tools volume, as a team's agent names
 // its client.
-var Clients = []string{"claude", "codex", "gemini", "opencode"}
+var Clients = []string{"claude", "codex", "gemini", "opencode", "vibe"}
 
 // Versions are the agent CLIs of a tools volume, each with the hashes its
 // vendor publishes. The runner resolves them from the vendors' release
@@ -39,16 +39,28 @@ type Versions struct {
 	CodexHostSHA256 map[string]string `json:"codex_host_sha256"`
 	Gemini          string            `json:"gemini"`
 	GeminiSRI       string            `json:"gemini_sri"`
+	// Vibe is Mistral Vibe's PyPI release; "": none, as pins.go has none and
+	// a release that failed its check is left out. VibeWheels are, per arch,
+	// the wheels of Vibe and of every package it pins, for PythonVersion on
+	// glibc (decision 2026-12-07-vibe-tools-volume).
+	Vibe       string             `json:"vibe,omitempty"`
+	VibeWheels map[string][]Wheel `json:"vibe_wheels,omitempty"`
+}
+
+// Wheel is a wheel file on PyPI and its SHA-256, as PyPI lists them.
+type Wheel struct {
+	URL    string `json:"url"`
+	SHA256 string `json:"sha256"`
 }
 
 // Version is v's version of client; "" for another name.
 func (v Versions) Version(client string) string {
-	return map[string]string{"claude": v.Claude, "opencode": v.OpenCode, "codex": v.Codex, "gemini": v.Gemini}[client]
+	return map[string]string{"claude": v.Claude, "opencode": v.OpenCode, "codex": v.Codex, "gemini": v.Gemini, "vibe": v.Vibe}[client]
 }
 
 // String names each client's version, for log lines.
 func (v Versions) String() string {
-	return fmt.Sprintf("claude %s, codex %s, gemini %s, opencode %s", v.Claude, v.Codex, v.Gemini, v.OpenCode)
+	return fmt.Sprintf("claude %s, codex %s, gemini %s, opencode %s, vibe %s", v.Claude, v.Codex, v.Gemini, v.OpenCode, cmp.Or(v.Vibe, "none"))
 }
 
 // same says a and b fill the same volumes. fmt prints maps sorted.
@@ -66,6 +78,8 @@ func (v Versions) with(old Versions, clients []string) Versions {
 			v.Codex, v.CodexSHA256, v.CodexHostSHA256 = old.Codex, old.CodexSHA256, old.CodexHostSHA256
 		case "gemini":
 			v.Gemini, v.GeminiSRI = old.Gemini, old.GeminiSRI
+		case "vibe":
+			v.Vibe, v.VibeWheels = old.Vibe, old.VibeWheels
 		}
 	}
 	return v
@@ -77,6 +91,9 @@ var (
 	VersionPat = regexp.MustCompile(`^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(-[0-9A-Za-z.]{1,40})?$`)
 	sha256Pat  = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	sriPat     = regexp.MustCompile(`^sha512-[A-Za-z0-9+/]{86}==$`)
+	// wheelURL is a wheel file on PyPI's file host; fill names its download
+	// by number, never by this name.
+	wheelURL = regexp.MustCompile(`^https://files\.pythonhosted\.org/packages/[0-9a-f/]+/[A-Za-z0-9_.+!-]+\.whl$`)
 )
 
 var (
@@ -88,6 +105,9 @@ var (
 // damaged state file never reaches a URL or a volume.
 func (v Versions) valid() error {
 	for _, c := range Clients {
+		if c == "vibe" && v.Vibe == "" && v.VibeWheels == nil {
+			continue
+		}
 		if !VersionPat.MatchString(v.Version(c)) {
 			return fmt.Errorf("%s: bad version %q", c, v.Version(c))
 		}
@@ -105,6 +125,16 @@ func (v Versions) valid() error {
 	if !sriPat.MatchString(v.GeminiSRI) {
 		return errors.New("no hash of gemini")
 	}
+	for arch := range codexTargets {
+		if v.Vibe != "" && len(v.VibeWheels[arch]) == 0 {
+			return fmt.Errorf("no wheels of vibe for %s", arch)
+		}
+		for _, w := range v.VibeWheels[arch] {
+			if !wheelURL.MatchString(w.URL) || !sha256Pat.MatchString(w.SHA256) {
+				return fmt.Errorf("bad wheel of vibe %q", w.URL)
+			}
+		}
+	}
 	return nil
 }
 
@@ -113,13 +143,15 @@ var (
 	claudeReleases = "https://downloads.claude.ai/claude-code-releases"
 	npmRegistry    = "https://registry.npmjs.org"
 	githubAPI      = "https://api.github.com"
+	pypi           = "https://pypi.org/pypi"
 )
 
 // Resolve asks each vendor for its latest release, or the version pins
 // holds for the client, and the hashes it publishes for it: Claude Code's
 // stable channel (Willem, CLR-317) and the release's manifest.json, npm's
 // latest dist-tag and dist.integrity for OpenCode and Gemini CLI, and
-// Codex's latest GitHub release with its assets' digests.
+// Codex's latest GitHub release with its assets' digests, and Mistral
+// Vibe's latest PyPI release with its pinned packages' wheels (resolveVibe).
 func Resolve(ctx context.Context, hc *http.Client, pins map[string]string) (Versions, error) {
 	for c, p := range pins {
 		if !slices.Contains(Clients, c) || !VersionPat.MatchString(p) {
@@ -162,6 +194,9 @@ func Resolve(ctx context.Context, hc *http.Client, pins map[string]string) (Vers
 		return Versions{}, fmt.Errorf("gemini: got %q, not %s", g.Version, pins["gemini"])
 	}
 	v.Gemini, v.GeminiSRI = g.Version, g.Dist.Integrity
+	if v.Vibe, v.VibeWheels, err = resolveVibe(ctx, hc, pins["vibe"]); err != nil {
+		return Versions{}, fmt.Errorf("vibe: %w", err)
+	}
 	return v, v.valid()
 }
 

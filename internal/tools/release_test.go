@@ -13,6 +13,7 @@ func TestReleaseNotesNamePins(t *testing.T) {
 		"Claude Code " + ClaudeVersion,
 		"OpenCode " + OpenCodeVersion,
 		"Gemini CLI " + GeminiVersion,
+		"Python " + PythonVersion,
 		"Node.js " + NodeVersion,
 		"ripgrep " + RipgrepVersion,
 	} {

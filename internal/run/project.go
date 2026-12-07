@@ -270,8 +270,8 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 		}
 		// Without a key, Claude Code, Codex and Gemini CLI use the login
 		// that `login` stored on the state volume, or the runner's, and
-		// OpenCode the runner's providers.
-		if cred == "" && name == "opencode" && len(providers) == 0 {
+		// OpenCode the runner's providers. Mistral Vibe has only its key.
+		if cred == "" && (name == "opencode" && len(providers) == 0 || name == "vibe") {
 			continue
 		}
 		if name == "claude" {

@@ -15,7 +15,9 @@ package client_test
 // A client runs when its key is in the environment and is skipped otherwise:
 // claude ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN, codex CODEX_API_KEY or
 // OPENAI_API_KEY, gemini GEMINI_API_KEY, opencode OPENROUTER_API_KEY with
-// OPENCODE_MODEL (openrouter/<model id>). <CLIENT>_MODEL picks a client's
+// OPENCODE_MODEL (openrouter/<model id>), vibe MISTRAL_API_KEY. pins.go pins
+// no Mistral Vibe, so for vibe the tools volume gets Vibe's latest release,
+// or VIBE_VERSION, resolved from PyPI next to the other pinned CLIs. <CLIENT>_MODEL picks a client's
 // model; empty: the client's default, as an agent without a model gets.
 // Each check prints one line, "PASS <client> <check>" or "FAIL <client>
 // <check>: <why>", and a fail fails the test.
@@ -60,6 +62,7 @@ var smokeClients = []struct {
 	{"codex", []string{"CODEX_API_KEY", "OPENAI_API_KEY"}, false},
 	{"gemini", []string{"GEMINI_API_KEY"}, true},
 	{"opencode", []string{"OPENROUTER_API_KEY"}, false},
+	{"vibe", []string{"MISTRAL_API_KEY"}, true},
 }
 
 // probeSkill is the SKILL.md of the probe package; %s is the code word,
@@ -156,7 +159,19 @@ func TestSmokeClients(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mount, err := (&tools.Tools{State: state, Exec: x}).Mount(ctx, image)
+	versions := tools.Pinned()
+	if creds["vibe"] != "" {
+		pins := map[string]string{}
+		if v := os.Getenv("VIBE_VERSION"); v != "" {
+			pins["vibe"] = v
+		}
+		r, err := tools.Resolve(ctx, http.DefaultClient, pins)
+		if err != nil {
+			t.Fatal(err)
+		}
+		versions.Vibe, versions.VibeWheels = r.Vibe, r.VibeWheels
+	}
+	mount, err := (&tools.Tools{State: state, Exec: x, Versions: &versions}).Mount(ctx, image)
 	if err != nil {
 		t.Fatal(err)
 	}

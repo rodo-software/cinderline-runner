@@ -21,6 +21,9 @@ import (
 var (
 	anthropicModels = "https://api.anthropic.com/v1/models?limit=1000"
 	googleModels    = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000"
+	// vibeModels is the catalog Mistral Vibe itself fetches for its account
+	// (vibe/core/model_catalog, 3.2.1), which no Vibe command prints.
+	vibeModels = "https://api.mistral.ai/v1/model-catalog?surface=vibe-code"
 )
 
 // maxListBody is the most of a model list read; a longer one is not read.
@@ -56,8 +59,9 @@ const (
 // credential, without a turn. For a Claude Code API key it is Anthropic's
 // list after the CLI's default (Willem, CLR-218, answer B); for a Gemini API
 // key, Google's generateContent models follow the CLI's list (decision
-// all-gemini-models in the app repository). OpenCode has none: nil, nil, as
-// its models are its providers'. c.Tools must be set.
+// all-gemini-models in the app repository). For Mistral Vibe it is the model
+// catalog Vibe fetches with the key, asked directly. OpenCode has none: nil,
+// nil, as its models are its providers'. c.Tools must be set.
 func (c *CLI) Models(ctx context.Context, image string) ([]string, error) {
 	var ids []string
 	var err error
@@ -92,6 +96,8 @@ func (c *CLI) Models(ctx context.Context, image string) ([]string, error) {
 			api, err = fetchIDs(ctx, googleModels, map[string]string{"x-goog-api-key": c.Credential}, googleIDs)
 			ids = defaultFirst(ids, api)
 		}
+	case "vibe":
+		ids, err = fetchIDs(ctx, vibeModels, map[string]string{"Authorization": "Bearer " + c.Credential}, vibeIDs)
 	default:
 		return nil, nil
 	}
@@ -292,6 +298,39 @@ func googleIDs(body io.Reader) ([]string, error) {
 		}
 	}
 	return ids, nil
+}
+
+// vibeIDs are the models of Mistral's catalog that Vibe offers, as Vibe
+// reads it (vibe/core/config/layers/model_catalog.py, 3.2.1): those with
+// function calling, served by Mistral, and not kept for a plan the account
+// may lack. The recommended one first, which Vibe runs by default.
+func vibeIDs(body io.Reader) ([]string, error) {
+	var list struct {
+		Models *[]struct {
+			ID           string          `json:"id"`
+			Recommended  bool            `json:"recommended"`
+			Requires     json.RawMessage `json:"requires"`
+			Provider     json.RawMessage `json:"provider"`
+			Capabilities struct {
+				FunctionCalling bool `json:"function_calling"`
+			} `json:"capabilities"`
+		} `json:"models"`
+	}
+	if err := json.NewDecoder(body).Decode(&list); err != nil || list.Models == nil {
+		return nil, fmt.Errorf("not a model catalog: %v", err)
+	}
+	none := func(r json.RawMessage) bool { return len(r) == 0 || string(r) == "null" }
+	var def, ids []string
+	for _, m := range *list.Models {
+		switch {
+		case m.ID == "" || !m.Capabilities.FunctionCalling || !none(m.Requires) || !none(m.Provider) && string(m.Provider) != `"mistral"`:
+		case m.Recommended && def == nil:
+			def = []string{m.ID}
+		default:
+			ids = append(ids, m.ID)
+		}
+	}
+	return defaultFirst(def, ids), nil
 }
 
 // fetchIDs is the ids of the model list at url, asked with headers, read by

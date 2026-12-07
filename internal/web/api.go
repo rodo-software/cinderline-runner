@@ -344,7 +344,7 @@ func configRoutes(mux *http.ServeMux, h *Handlers) {
 func runnerClient(r *http.Request) (string, error) {
 	c := r.PathValue("client")
 	if _, ok := secrets.ClientKeys[c]; !ok {
-		return "", manage.Refused{Err: fmt.Errorf("unknown client %q; use claude, opencode, codex or gemini", c)}
+		return "", manage.Refused{Err: fmt.Errorf("unknown client %q; use claude, opencode, codex, gemini or vibe", c)}
 	}
 	return c, nil
 }

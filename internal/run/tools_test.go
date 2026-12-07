@@ -37,7 +37,7 @@ func TestRunKeepsItsToolsMount(t *testing.T) {
 // lists no models while the live one did; the listing asks only those.
 func TestCheckTools(t *testing.T) {
 	s := newScriptedExec()
-	for _, n := range []string{"claude", "gemini", "opencode"} {
+	for _, n := range []string{"claude", "gemini", "opencode", "vibe"} {
 		s.add(binaryArgv(testMount, "img", n), n+" 1.2.3\n", nil)
 	}
 	s.add(binaryArgv(testMount, "img", "codex"), "codex-cli\n", nil) // starts, prints no version

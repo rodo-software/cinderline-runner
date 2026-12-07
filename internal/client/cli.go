@@ -25,7 +25,7 @@ import (
 // Environment (decision 2026-11-06-container-per-turn), the binary from the
 // tools volume. Name picks what differs per CLI, from kinds.
 type CLI struct {
-	Name       string                  // claude, codex, opencode or gemini
+	Name       string                  // claude, codex, opencode, gemini or vibe
 	Project    string                  // project key, for its volumes
 	Env        environment.Environment // where the turn runs
 	Exec       workspace.Exec          // prepares the state volume
@@ -89,7 +89,7 @@ type kind struct {
 	stateDirs []string
 }
 
-var kinds = map[string]kind{"claude": claude, "codex": codex, "opencode": opencode, "gemini": gemini}
+var kinds = map[string]kind{"claude": claude, "codex": codex, "opencode": opencode, "gemini": gemini, "vibe": vibe}
 
 // Run runs one turn. The turn limit is an error with HitTurnLimit set. A
 // turn that printed no session keeps the one it resumed, never the ID the

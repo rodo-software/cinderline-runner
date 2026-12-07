@@ -20,6 +20,7 @@ var modelKeys = []struct{ client, label string }{
 	{"opencode", "OpenRouter key"},
 	{"codex", "OpenAI API key"},
 	{"gemini", "Gemini API key"},
+	{"vibe", "Mistral API key"},
 }
 
 const keyUsage = "list|set NAME|delete NAME " + projectUsage + " | list | set|delete CLIENT | set|delete provider:NAME"

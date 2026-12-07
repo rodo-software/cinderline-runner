@@ -110,6 +110,7 @@
     ["codex", "Codex", "An OpenAI API key.", "your ChatGPT subscription"],
     ["gemini", "Gemini CLI", "A Gemini API key.", "your Google account"],
     ["opencode", "OpenCode", "An OpenRouter key."],
+    ["vibe", "Mistral Vibe", "A Mistral API key."],
   ];
   // The sign-in's own steps after pasting the command: Codex shows a code to
   // type in the browser, Claude Code and Gemini CLI one to paste back.

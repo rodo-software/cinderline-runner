@@ -456,7 +456,7 @@ components:
               name:
                 type: string
                 maxLength: 100
-                description: The agent CLI, as a team's agent names its `client`, e.g. `claude`, `codex`, `gemini`, `opencode`.
+                description: The agent CLI, as a team's agent names its `client`, e.g. `claude`, `codex`, `gemini`, `opencode`, `vibe` (Mistral Vibe).
               version:
                 type: [string, 'null']
                 maxLength: 100

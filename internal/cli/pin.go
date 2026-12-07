@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 
@@ -34,7 +35,7 @@ func (c *CLI) pin(args []string) int {
 			if v, ok := cfg.Pinned[cl]; ok {
 				how = "pinned at " + v
 			}
-			fmt.Fprintf(c.Stdout, "%s %s, %s\n", cl, live.Version(cl), how)
+			fmt.Fprintf(c.Stdout, "%s %s, %s\n", cl, cmp.Or(live.Version(cl), "none yet"), how) // Vibe until its first checked release
 		}
 		return 0
 	}

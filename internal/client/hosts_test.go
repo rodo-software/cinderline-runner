@@ -25,6 +25,7 @@ func TestHostsAreTheProviderHostAndPort(t *testing.T) {
 		{"codex bad base URL", &CLI{Name: "codex", BaseURL: "::"}, nil},
 		{"gemini key", &CLI{Name: "gemini", Credential: "AIza-k"}, []string{"generativelanguage.googleapis.com:443"}},
 		{"gemini vertex", &CLI{Name: "gemini", Credential: "AIza-k", Vertex: true}, []string{"aiplatform.googleapis.com:443"}},
+		{"vibe", &CLI{Name: "vibe", Credential: "mk"}, []string{"api.mistral.ai:443", "chat.mistral.ai:443"}},
 		// Willem's decision on CSR-63 (option A): without a key the run uses the
 		// sign-in `login` stored (CSR-58), which also needs the provider's
 		// sign-in hosts. Unchecked against the CLIs; a missing one shows up as a

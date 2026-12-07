@@ -40,7 +40,7 @@ func KeyKind(name string) (secrets.Kind, error) {
 	if k, ok := secrets.ClientKeys[name]; ok {
 		return k, nil
 	}
-	return "", Refused{fmt.Errorf("unknown key %q; use %s, %s, claude, opencode, codex or gemini", name, secrets.RunnerToken, secrets.GitToken)}
+	return "", Refused{fmt.Errorf("unknown key %q; use %s, %s, claude, opencode, codex, gemini or vibe", name, secrets.RunnerToken, secrets.GitToken)}
 }
 
 // FindProject is config.json's project whose ID is id.
