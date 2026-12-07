@@ -117,7 +117,8 @@
     claude: ["Open the link it prints, sign in, and paste the code you get back into Terminal."],
     codex: ["Open the link it prints, sign in, and type the code Terminal shows."],
     gemini: ["Open the link it prints, sign in, and paste the code you get back into Terminal.",
-      "Once it says \"Authentication succeeded\", type /quit and press Return."],
+      "Once Gemini CLI shows its prompt, type /quit and press Return.",
+      "If it shows its sign-in menu or asks for an API key instead, Google did not accept this account for Gemini CLI: press Ctrl+C twice and set a Gemini API key above instead."],
   };
   let keys, signIns; // undefined until their first answer
   const stateOf = {}; // a client's status line, by client
