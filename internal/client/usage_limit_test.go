@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"reflect"
 	"strings"
 	"testing"
@@ -128,5 +129,29 @@ func TestParseClaudeWindows(t *testing.T) {
 	// No event at all, as on an API key.
 	if got := parseClaude(`{"type":"result","result":"done"}`); got.Windows != nil {
 		t.Errorf("without an event = %+v", got.Windows)
+	}
+}
+
+// At a usage limit the last event's fields are kept for the log (CLR-386).
+func TestParseClaudeRateLimit(t *testing.T) {
+	rejected := strings.Replace(claudeWindowsEvent, `"status":"allowed","resetsAt"`, `"status":"rejected","unifiedRateLimitFallbackAvailable":true,"resetsAt"`, 1)
+	got := parseClaude(rejected + "\n" + claudeUsageResult).RateLimit
+	if got == nil {
+		t.Fatal("no rate limit")
+	}
+	var logs strings.Builder
+	slog.New(slog.NewTextHandler(&logs, nil)).Info("x", "rate_limit", got)
+	want := "rate_limit.status=rejected rate_limit.rateLimitType=five_hour rate_limit.resetsAt=1796445000 rate_limit.overageStatus=rejected " +
+		"rate_limit.overageDisabledReason=org_level_disabled rate_limit.isUsingOverage=false rate_limit.unifiedRateLimitFallbackAvailable=true " +
+		"rate_limit.five_hour_utilization=0.26 rate_limit.seven_day_utilization=0.17 rate_limit.api_error_usage_limit_reached=true\n"
+	if !strings.HasSuffix(logs.String(), want) {
+		t.Errorf("log = %s", logs.String())
+	}
+	if got := parseClaude(claudeWindowsEvent + "\n" + `{"type":"result","result":"done"}`); got.RateLimit != nil {
+		t.Errorf("ordinary turn = %+v", got.RateLimit)
+	}
+	// The result line alone: no event, but its api_error is said.
+	if got := parseClaude(claudeUsageResult).RateLimit; got == nil || !got.UsageLimitReached || got.Status != "" {
+		t.Errorf("result alone = %+v", got)
 	}
 }

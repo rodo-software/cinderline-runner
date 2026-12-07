@@ -114,6 +114,9 @@ type Result struct {
 	// rate-limit event (Claude Code's); nil: the turn printed none, as on an
 	// API key. Both windows nil: the event had none to read (CLR-362).
 	Windows *Windows
+	// RateLimit is what decided a Claude turn's usage limit; nil: no
+	// usage limit, or another client's (CLR-386).
+	RateLimit *RateLimit
 }
 
 // Windows are a Claude subscription's 5-hour and weekly usage windows.

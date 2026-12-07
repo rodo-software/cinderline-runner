@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -140,8 +141,7 @@ func parseClaude(out string) Result {
 		_ = json.Unmarshal([]byte(lines[len(lines)-1]), &r) // a field of another type stays empty
 	}
 	res := Result{SessionID: r.SessionID, Report: strings.TrimSpace(r.Result), HitTurnLimit: r.Subtype == "error_max_turns", HitUsageLimit: r.APIError == "usage_limit_reached"}
-	var status string
-	var resetsAt int64
+	var info RateLimit
 	for _, line := range lines {
 		var e struct {
 			Type      string `json:"type"`
@@ -149,15 +149,7 @@ func parseClaude(out string) Result {
 			Message   struct {
 				Content []struct{ Type, Name string } `json:"content"` // a user message's text fails and stays empty
 			} `json:"message"`
-			RateLimitInfo struct {
-				Status   string `json:"status"`
-				ResetsAt int64  `json:"resetsAt"`
-				// Not documented by Anthropic: seen with 2.1.33x (CLR-362).
-				Windows *struct {
-					FiveHour *claudeWindow `json:"five_hour"`
-					SevenDay *claudeWindow `json:"seven_day"`
-				} `json:"unifiedWindows"`
-			} `json:"rate_limit_info"`
+			RateLimitInfo RateLimit `json:"rate_limit_info"`
 		}
 		_ = json.Unmarshal([]byte(line), &e)
 		if e.SessionID != "" {
@@ -165,7 +157,7 @@ func parseClaude(out string) Result {
 		}
 		switch e.Type {
 		case "rate_limit_event":
-			status, resetsAt = e.RateLimitInfo.Status, e.RateLimitInfo.ResetsAt
+			info = e.RateLimitInfo
 			res.Windows = &Windows{}
 			if w := e.RateLimitInfo.Windows; w != nil {
 				res.Windows.FiveHour, res.Windows.SevenDay = w.FiveHour.window(), w.SevenDay.window()
@@ -178,15 +170,62 @@ func parseClaude(out string) Result {
 			}
 		}
 	}
-	res.HitUsageLimit = res.HitUsageLimit || status == "rejected"
+	info.UsageLimitReached = res.HitUsageLimit
+	res.HitUsageLimit = res.HitUsageLimit || info.Status == "rejected"
+	if res.HitUsageLimit {
+		res.RateLimit = &info
+	}
 	// Only timestamps representable as RFC3339 can cross the API boundary.
-	if res.HitUsageLimit && resetsAt > 0 && resetsAt <= 253402300799 {
-		res.ResetsAt = time.Unix(resetsAt, 0).UTC()
+	if res.HitUsageLimit && info.ResetsAt > 0 && info.ResetsAt <= 253402300799 {
+		res.ResetsAt = time.Unix(info.ResetsAt, 0).UTC()
 	}
 	if u := r.Usage; u != nil {
 		res.Usage = &Usage{InputTokens: u.Input, OutputTokens: u.Output, CacheReadTokens: u.CacheRead, CacheWriteTokens: u.CacheWrite, CostUSD: r.Cost}
 	}
 	return res
+}
+
+// RateLimit is the fields of Claude Code's last rate-limit event that are
+// not secret, and whether the result line said usage_limit_reached: what
+// the log says of a turn stopped at a usage limit (CLR-386).
+type RateLimit struct {
+	Status                string `json:"status"`
+	Type                  string `json:"rateLimitType"`
+	ResetsAt              int64  `json:"resetsAt"`
+	OverageStatus         string `json:"overageStatus"`
+	OverageDisabledReason string `json:"overageDisabledReason"`
+	UsingOverage          *bool  `json:"isUsingOverage"`
+	FallbackAvailable     *bool  `json:"unifiedRateLimitFallbackAvailable"`
+	// Not documented by Anthropic: seen with 2.1.33x (CLR-362).
+	Windows *struct {
+		FiveHour *claudeWindow `json:"five_hour"`
+		SevenDay *claudeWindow `json:"seven_day"`
+	} `json:"unifiedWindows"`
+	UsageLimitReached bool `json:"-"`
+}
+
+// LogValue is r as a group of the event's names; a field the event left
+// out is left out, as a text handler would print a pointer's address.
+func (r *RateLimit) LogValue() slog.Value {
+	a := []slog.Attr{
+		slog.String("status", r.Status), slog.String("rateLimitType", r.Type), slog.Int64("resetsAt", r.ResetsAt),
+		slog.String("overageStatus", r.OverageStatus), slog.String("overageDisabledReason", r.OverageDisabledReason),
+	}
+	if r.UsingOverage != nil {
+		a = append(a, slog.Bool("isUsingOverage", *r.UsingOverage))
+	}
+	if r.FallbackAvailable != nil {
+		a = append(a, slog.Bool("unifiedRateLimitFallbackAvailable", *r.FallbackAvailable))
+	}
+	if w := r.Windows; w != nil {
+		if w.FiveHour != nil && w.FiveHour.Utilization != nil {
+			a = append(a, slog.Float64("five_hour_utilization", *w.FiveHour.Utilization))
+		}
+		if w.SevenDay != nil && w.SevenDay.Utilization != nil {
+			a = append(a, slog.Float64("seven_day_utilization", *w.SevenDay.Utilization))
+		}
+	}
+	return slog.GroupValue(append(a, slog.Bool("api_error_usage_limit_reached", r.UsageLimitReached))...)
 }
 
 // claudeWindow is one window of a rate-limit event's unifiedWindows.

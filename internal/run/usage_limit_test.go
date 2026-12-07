@@ -1,7 +1,10 @@
 package run
 
 import (
+	"bytes"
 	"errors"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -67,5 +70,30 @@ func TestUsageLimitDuringResolveStaysFailed(t *testing.T) {
 	lasts := app.lasts()
 	if len(lasts) != 2 || lasts[1].Outcome != "failed" || lasts[1].ResetsAt != nil || deref(lasts[1].Tail) != "limit" {
 		t.Fatalf("lasts = %+v", lasts)
+	}
+}
+
+// A turn stopped at a usage limit logs which limit it was, with the sign-in;
+// a finished turn does not (CLR-386).
+func TestUsageLimitLogsTheRateLimit(t *testing.T) {
+	for _, hit := range []bool{true, false} {
+		f := newFixture(t)
+		var logs bytes.Buffer
+		f.p.Log = slog.New(slog.NewTextHandler(&logs, nil))
+		f.p.claudeAccount = "runner"
+		res := client.Result{SessionID: "s1", Report: "done"}
+		var err error
+		if hit {
+			res.HitUsageLimit, res.RateLimit, err = true, &client.RateLimit{Status: "rejected", Type: "seven_day", UsageLimitReached: true}, errors.New("exit 1")
+		}
+		f.cl.Runs = []client.RunReply{{Result: res, Err: err}}
+		app := &fakeApp{onNext: stepsOf(runNew, `{"kind":"done","session":"paused"}`)}
+		if _, err := f.run(t, app); err != nil {
+			t.Fatal(err)
+		}
+		line := `msg="turn stopped at a usage limit" project=CSR issue=CSR-1 sign_in=runner rate_limit.status=rejected rate_limit.rateLimitType=seven_day`
+		if strings.Contains(logs.String(), line) != hit {
+			t.Errorf("hit %v, logs:\n%s", hit, logs.String())
+		}
 	}
 }
