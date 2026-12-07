@@ -8,6 +8,11 @@ import "context"
 // Workspace manages the per-issue clones of one project's repository. A clone
 // is identified by the dir Prepare returns.
 type Workspace interface {
+	// InitBase gives a repository without any branch its base branch: one
+	// empty root commit by the runner, pushed without force, and reports
+	// whether it pushed one. A repository with branches but no base is an
+	// error; one with base is left as it is.
+	InitBase(ctx context.Context, base string) (bool, error)
 	// Prepare makes or reuses the clone for branch, starting from base when
 	// the branch is new, and returns its dir.
 	Prepare(ctx context.Context, branch, base string) (string, error)

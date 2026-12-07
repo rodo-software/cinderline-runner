@@ -194,6 +194,12 @@ func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb ci
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	// Before anything reads the base: an empty repository has none yet.
+	if pushed, err := p.Workspace.InitBase(ctx, base); err != nil {
+		return nil, nil, nil, err
+	} else if pushed {
+		p.Log.Info("empty repository: pushed an initial commit to the base", "project", p.Config.Key, "issue", ref, "base", base)
+	}
 	p.prepMu.Lock()
 	defer p.prepMu.Unlock()
 	var mount *tools.Mount

@@ -12,6 +12,7 @@ package run
 // .forgejo/workflows/integration.yml runs it in CI.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -84,50 +85,10 @@ func TestIntegrationOneIssueToForgejo(t *testing.T) {
 	loopback.Off(t) // the pinned CLIs' downloads and Forgejo on Docker's bridge
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 	defer cancel()
-	log := slog.New(slog.NewTextHandler(t.Output(), nil))
-	project := "IT" + strconv.Itoa(os.Getpid()) // runs on one Docker never share names
-	ref := project + "-1"
-
-	// Everything this test creates carries the project's label, also
-	// Forgejo, so the Environment's own Cleanup removes it.
-	env := &scripted{Docker: &environment.Docker{Project: project, Log: log, Exec: workspace.RunCommand, Memory: 4 << 30}}
+	w := newITWorld(t, ctx, "IT"+strconv.Itoa(os.Getpid()), true) // runs on one Docker never share names
+	p, env, fg, forgejoURL, token, project, cleanup := w.p, w.env, w.fg, w.url, w.token, w.project, w.cleanup
 	label := "label=" + workspace.ProjectLabel(project)
-	cleanup := func() {
-		ctx := context.WithoutCancel(ctx)
-		if err := env.Cleanup(ctx); err != nil {
-			t.Errorf("cleanup: %v", err)
-		}
-		if vols := docker(t, ctx, "volume", "ls", "--quiet", "--filter", label); vols != "" {
-			docker(t, ctx, append([]string{"volume", "rm", "--force"}, strings.Fields(vols)...)...)
-		}
-	}
-	t.Cleanup(cleanup)
-
-	forgejoURL, token := startForgejo(t, ctx, project)
-	env.forge = strings.TrimPrefix(forgejoURL, "http://")
-	repo := forgejoURL + "/it/repo"
-	createRepo(t, ctx, forgejoURL, token)
-
-	// The Forgejo Forge takes https only (its token must not travel in
-	// clear); the throwaway one speaks http, so its requests are sent there.
-	fg, err := forge.NewForgejo(strings.Replace(repo, "http://", "https://", 1), token)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fg.HTTP = &http.Client{Timeout: 30 * time.Second, Transport: toHTTP{}}
-
-	p := &Project{Config: config.Project{URL: "http://cinderline.invalid", Key: project, Repository: repo}, State: t.TempDir(), Env: env, Log: log}
-	p.Workspace = &workspace.Docker{Project: project, Repository: repo + ".git", Token: token, Exec: workspace.RunCommand}
-	p.Forge = func(string) (forge.Forge, error) { return fg, nil }
-	image, err := env.Image(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mount, err := (&tools.Tools{State: p.State, Exec: workspace.RunCommand}).Mount(ctx, image)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p.Clients = map[string]client.Client{"claude": &client.CLI{Name: "claude", Project: project, Env: env, Exec: workspace.RunCommand, Credential: itCredential, MCPURL: "http://host.docker.internal/mcp", Tools: mount}}
+	ref := project + "-1"
 	branch := name.Name + "/" + ref
 
 	// The prompt is the app's; the scripted agent only checks its first line.
@@ -139,7 +100,7 @@ func TestIntegrationOneIssueToForgejo(t *testing.T) {
 		Issue: cinderline.JobIssue{Ref: ref, Title: "Add hello.txt", Body: "Add a file."},
 		Team:  cinderline.Team{Name: "Dev", MaxMinutes: 10, MaxTurns: 10, Agents: []cinderline.TeamAgent{{Name: "Coder", Client: "claude"}}},
 	}
-	started, err := p.run(ctx, app.client(t), cinderline.Project{Key: project, RepositoryURL: repo, Forge: "forgejo", IdleMinutes: 20}, jb, 0)
+	started, err := p.run(ctx, app.client(t), cinderline.Project{Key: project, RepositoryURL: p.Config.Repository, Forge: "forgejo", IdleMinutes: 20}, jb, 0)
 	if !started || err != nil {
 		t.Fatalf("run = %v, %v", started, err)
 	}
@@ -193,6 +154,135 @@ func TestIntegrationOneIssueToForgejo(t *testing.T) {
 	}
 }
 
+// Decision 2026-12-07-empty-repository: on a repository without commits the
+// first run pushes one empty root commit by the runner to the forge's
+// default branch, then runs as usual: the agent's commit goes to its branch,
+// on top of it, and its pull request into main. A second run pushes no
+// other initial commit.
+func TestIntegrationEmptyRepository(t *testing.T) {
+	loopback.Off(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
+	defer cancel()
+	w := newITWorld(t, ctx, "ITE"+strconv.Itoa(os.Getpid()), false)
+	proj := cinderline.Project{Key: w.project, RepositoryURL: w.p.Config.Repository, Forge: "forgejo", IdleMinutes: 20}
+	type commit struct {
+		SHA    string
+		Commit struct {
+			Message string
+			Author  struct{ Name, Email string }
+			Tree    struct{ SHA string }
+		}
+		Parents []struct{ SHA string }
+	}
+	commits := func(branch string) []commit {
+		var c []commit
+		if err := json.Unmarshal([]byte(get(t, ctx, w.url+"/api/v1/repos/it/repo/commits?sha="+branch+"&stat=false&files=false", w.token)), &c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	var initial string
+	for i := 1; i <= 2; i++ {
+		ref := w.project + "-" + strconv.Itoa(i)
+		branch := name.Name + "/" + ref
+		app := &fakeApp{onNext: stepsOf(
+			`{"kind":"run","issue":{"ref":"`+ref+`","title":"Add hello.txt"},"agent":"Coder","session":"new","token":null,"prompt":"# Your task: `+ref+`\nAdd hello.txt."}`,
+			`{"kind":"publish"}`,
+		)}
+		jb := cinderline.Job{
+			Issue: cinderline.JobIssue{Ref: ref, Title: "Add hello.txt", Body: "Add a file."},
+			Team:  cinderline.Team{Name: "Dev", MaxMinutes: 10, MaxTurns: 10, Agents: []cinderline.TeamAgent{{Name: "Coder", Client: "claude"}}},
+		}
+		if started, err := w.p.run(ctx, app.client(t), proj, jb, 0); !started || err != nil {
+			t.Fatalf("run %s = %v, %v", ref, started, err)
+		}
+		if lasts := app.lasts(); len(lasts) != 2 || lasts[0].Outcome != "finished" || lasts[1].Outcome != "published" {
+			t.Fatalf("run %s: lasts = %+v; want the turn finished and the branch published", ref, lasts)
+		}
+		base := commits("main")
+		if len(base) != 1 {
+			t.Fatalf("after run %s, main has %d commits; want the initial commit only", ref, len(base))
+		}
+		c := base[0]
+		if strings.TrimSpace(c.Commit.Message) != "Initial commit" || c.Commit.Author.Name != name.Name+" runner" || c.Commit.Author.Email != workspace.Email ||
+			c.Commit.Tree.SHA != "4b825dc642cb6eb9a060e54bf8d69288fbee4904" || len(c.Parents) != 0 {
+			t.Errorf("main's commit = %+v; want an empty root commit by the runner", c)
+		}
+		if initial = cmp.Or(initial, c.SHA); c.SHA != initial {
+			t.Errorf("run %s: main is at %s, not the initial commit %s", ref, c.SHA, initial)
+		}
+		if got := get(t, ctx, w.url+"/api/v1/repos/it/repo/raw/hello.txt?ref="+branch, w.token); got != "written by the scripted agent\n" {
+			t.Errorf("hello.txt on %s = %q", branch, got)
+		}
+		if on := commits(branch); on[len(on)-1].SHA != initial {
+			t.Errorf("%s starts at %s, not on the initial commit %s", branch, on[len(on)-1].SHA, initial)
+		}
+		if _, found, err := w.fg.FindPullRequest(ctx, branch); !found || err != nil {
+			t.Errorf("FindPullRequest(%s) = %v, %v; want the run's pull request", branch, found, err)
+		}
+	}
+}
+
+// itWorld is a throwaway Forgejo with the repository it/repo, and a Project
+// on it with the Claude client, whose agent is scripted.
+type itWorld struct {
+	p          *Project
+	env        *scripted
+	fg         *forge.Forgejo
+	url, token string // Forgejo's
+	project    string
+	cleanup    func() // removes everything the test made; also run at its end
+}
+
+// newITWorld starts the world for project, which names everything it
+// makes; autoInit gives it/repo one commit on main, else it has none.
+func newITWorld(t *testing.T, ctx context.Context, project string, autoInit bool) *itWorld {
+	t.Helper()
+	log := slog.New(slog.NewTextHandler(t.Output(), nil))
+
+	// Everything this test creates carries the project's label, also
+	// Forgejo, so the Environment's own Cleanup removes it.
+	env := &scripted{Docker: &environment.Docker{Project: project, Log: log, Exec: workspace.RunCommand, Memory: 4 << 30}}
+	label := "label=" + workspace.ProjectLabel(project)
+	cleanup := func() {
+		ctx := context.WithoutCancel(ctx)
+		if err := env.Cleanup(ctx); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+		if vols := docker(t, ctx, "volume", "ls", "--quiet", "--filter", label); vols != "" {
+			docker(t, ctx, append([]string{"volume", "rm", "--force"}, strings.Fields(vols)...)...)
+		}
+	}
+	t.Cleanup(cleanup)
+
+	forgejoURL, token := startForgejo(t, ctx, project)
+	env.forge = strings.TrimPrefix(forgejoURL, "http://")
+	repo := forgejoURL + "/it/repo"
+	createRepo(t, ctx, forgejoURL, token, autoInit)
+
+	// The Forgejo Forge takes https only (its token must not travel in
+	// clear); the throwaway one speaks http, so its requests are sent there.
+	fg, err := forge.NewForgejo(strings.Replace(repo, "http://", "https://", 1), token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fg.HTTP = &http.Client{Timeout: 30 * time.Second, Transport: toHTTP{}}
+
+	p := &Project{Config: config.Project{URL: "http://cinderline.invalid", Key: project, Repository: repo}, State: t.TempDir(), Env: env, Log: log}
+	p.Workspace = &workspace.Docker{Project: project, Repository: repo + ".git", Token: token, Exec: workspace.RunCommand}
+	p.Forge = func(string) (forge.Forge, error) { return fg, nil }
+	image, err := env.Image(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mount, err := (&tools.Tools{State: p.State, Exec: workspace.RunCommand}).Mount(ctx, image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Clients = map[string]client.Client{"claude": &client.CLI{Name: "claude", Project: project, Env: env, Exec: workspace.RunCommand, Credential: itCredential, MCPURL: "http://host.docker.internal/mcp", Tools: mount}}
+	return &itWorld{p: p, env: env, fg: fg, url: forgejoURL, token: token, project: project, cleanup: cleanup}
+}
+
 // startForgejo starts a Forgejo on Docker's default bridge with an admin
 // "it", and returns its URL, at the container's address so the test and the
 // git helper containers both reach it, and the admin's token.
@@ -226,11 +316,12 @@ func startForgejo(t *testing.T, ctx context.Context, project string) (string, st
 	return u, token
 }
 
-// createRepo makes it/repo with one commit on main.
-func createRepo(t *testing.T, ctx context.Context, forgejoURL, token string) {
+// createRepo makes it/repo with main as its default branch, and with one
+// commit on it when autoInit is set.
+func createRepo(t *testing.T, ctx context.Context, forgejoURL, token string, autoInit bool) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, forgejoURL+"/api/v1/user/repos",
-		strings.NewReader(`{"name":"repo","auto_init":true,"readme":"Default","default_branch":"main"}`))
+		strings.NewReader(fmt.Sprintf(`{"name":"repo","auto_init":%t,"readme":"Default","default_branch":"main"}`, autoInit)))
 	if err != nil {
 		t.Fatal(err)
 	}

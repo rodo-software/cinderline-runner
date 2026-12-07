@@ -98,6 +98,7 @@ type Fake struct {
 	Removes      []error
 	Frees        []FreeReply
 	Clones       []string // dirs List returns and Exists reports, besides those on disk
+	InitBaseErr  error    // what InitBase returns; it never pushes
 
 	mu    sync.Mutex
 	calls []Call
@@ -126,6 +127,14 @@ func pop[T any](f *Fake, q *[]T, method string, args ...any) (T, error) {
 	}
 	r, *q = (*q)[0], (*q)[1:]
 	return r, nil
+}
+
+// InitBase returns InitBaseErr: every run calls it, so it needs no script.
+func (f *Fake) InitBase(_ context.Context, base string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("InitBase", base)
+	return false, f.InitBaseErr
 }
 
 func (f *Fake) Prepare(_ context.Context, branch, base string) (string, error) {

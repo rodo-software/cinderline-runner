@@ -15,6 +15,7 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/client"
 	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/forge"
+	"github.com/rodo-software/cinderline-runner/internal/tools"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
@@ -610,6 +611,35 @@ func TestARunThatCannotPrepareDoesNotStart(t *testing.T) {
 	}
 }
 
+// An empty repository gets its base before anything reads it (decision
+// 2026-12-07-empty-repository): InitBase is the run's first workspace call,
+// and when it fails the run does not start, with no environment or clone
+// prepared. A manager run's order is in manager_test.go.
+func TestTheBaseIsInitialisedBeforeTheRunPrepares(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.run(t, &fakeApp{onNext: stepsOf()}); err != nil {
+		t.Fatal(err)
+	}
+	if c := f.ws.Calls(); c[0].Method != "InitBase" || c[0].Args[0] != "main" || !slices.Contains(methods(f.ws), "Prepare") {
+		t.Errorf("workspace calls %+v; want InitBase of main first, then a clone", c)
+	}
+
+	f = newFixture(t)
+	f.ws.InitBaseErr = errors.New("protected branch")
+	prepared := false
+	f.p.prepare = func(context.Context, cinderline.Project, string) (int64, tools.Mount, error) {
+		prepared = true
+		return 0, tools.Mount{}, nil
+	}
+	app := &fakeApp{onNext: stepsOf()}
+	if started, err := f.run(t, app); started || err == nil || !strings.Contains(err.Error(), "protected branch") {
+		t.Errorf("run = %v, %v; want not started with InitBase's error", started, err)
+	}
+	if got := methods(f.ws); prepared || !slices.Equal(got, []string{"InitBase"}) || len(app.requests()) != 0 {
+		t.Errorf("environment prepared %v, workspace calls %v, %d requests; want nothing after InitBase", prepared, got, len(app.requests()))
+	}
+}
+
 // Attachments land under their safe names; a name or issue the runner does
 // not accept means the turn does not start.
 func TestStepAttachments(t *testing.T) {
@@ -829,8 +859,8 @@ func TestAFreshCloneKeepsTheWorkOfTheOldOne(t *testing.T) {
 		app := &fakeApp{onNext: stepsOf(`{"kind":"done","session":"paused"}`)}
 		started, err := f.run(t, app)
 		calls := f.ws.Calls()
-		if len(calls) < 4 || calls[1].Method != "Commit" || calls[1].Args[0] != "/runs/CSR-1" || calls[1].Args[2] != "CSR-1: Fix it" || calls[3].Method != "Push" {
-			t.Fatalf("push error %v: workspace calls %v; want Exists, Commit, Stranded, Push first", pushErr, methods(f.ws))
+		if len(calls) < 5 || calls[2].Method != "Commit" || calls[2].Args[0] != "/runs/CSR-1" || calls[2].Args[2] != "CSR-1: Fix it" || calls[4].Method != "Push" {
+			t.Fatalf("push error %v: workspace calls %v; want InitBase, Exists, Commit, Stranded, Push first", pushErr, methods(f.ws))
 		}
 		prepared := slices.Contains(methods(f.ws), "Prepare")
 		if pushErr == nil && (!started || err != nil || !prepared) {

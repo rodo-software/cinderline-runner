@@ -42,28 +42,42 @@ func newGitWorld(t *testing.T) *gitWorld {
 	repoGit(t, w.repo, "fetch", "--quiet", w.forge, "+refs/heads/*:refs/heads/*")
 	repoGit(t, root, "clone", "--quiet", "--shared", w.repo, w.clone)
 	repoGit(t, w.clone, "checkout", "--quiet", "-b", w.branch)
-	w.d = &Docker{Project: "CSR", Repository: w.forge, Exec: func(ctx context.Context, _ []string, argv ...string) (string, error) {
+	w.d = &Docker{Project: "CSR", Repository: w.forge, Exec: hostGit(t, w.repo, runs)}
+	return w
+}
+
+// hostGit is an Exec that runs the host's git for the helper's and the
+// agent side's git commands, with the repo volume at repo and the runs
+// volume at runs. A volume is a folder made beforehand; the other shell
+// scripts (the bare clone's, a clone's folder) run on the host, without the
+// chown that needs root.
+func hostGit(t *testing.T, repo, runs string) Exec {
+	return func(ctx context.Context, _ []string, argv ...string) (string, error) {
+		if slices.Equal(argv[:3], []string{"docker", "volume", "create"}) {
+			return "", nil
+		}
 		i := slices.Index(argv, GitImage)
 		var args []string
 		switch {
 		case i > 0 && argv[i-1] == "sh" && argv[i+2] == askpassScript: // the helper
-			args = slices.Clone(argv[i+5:])
+			args = append([]string{"git"}, argv[i+5:]...)
+		case i > 0 && argv[i-1] == "sh": // a script as root
+			args = append([]string{"sh", "-c", strings.Replace(argv[i+2], "chown "+AgentUser, "true", 1)}, argv[i+3:]...)
 		case i > 0 && argv[i-1] == "git": // the agent side, in -w's dir
-			args = append([]string{"-C", argv[slices.Index(argv, "-w")+1]}, argv[i+1:]...)
+			args = append([]string{"git", "-C", argv[slices.Index(argv, "-w")+1]}, argv[i+1:]...)
 		default:
 			t.Fatalf("not a git command: %q", argv)
 		}
 		for k, a := range args {
 			switch {
 			case a == RepoPath:
-				args[k] = w.repo
+				args[k] = repo
 			case strings.HasPrefix(a, RunsPath+"/"):
 				args[k] = runs + strings.TrimPrefix(a, RunsPath)
 			}
 		}
-		return RunCommand(ctx, []string{"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}, append([]string{"git"}, args...)...)
-	}}
-	return w
+		return RunCommand(ctx, []string{"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}, args...)
+	}
 }
 
 // diverge gives the forge's branch and the runner's clone each a commit of

@@ -172,6 +172,59 @@ func (d *Docker) Fetch(ctx context.Context) error {
 	return d.helper(ctx, labels, true, false, "-C", RepoPath, "fetch", "--prune", "--quiet", "--no-tags", "--no-write-fetch-head", d.Repository, "+refs/heads/*:refs/heads/*")
 }
 
+// InitBase pushes one empty root commit, "Initial commit" by the runner, to
+// base when the forge's repository has no branch at all, as the merges, the
+// CI files guard and the pull request all need base (decision
+// 2026-12-07-empty-repository). It never makes a base in a repository with
+// branches. A push refused because someone pushed base meanwhile is fine.
+func (d *Docker) InitBase(ctx context.Context, base string) (bool, error) {
+	heads, err := d.heads(ctx)
+	switch {
+	case err != nil:
+		return false, err
+	case slices.Contains(heads, base):
+		return false, nil
+	case len(heads) > 0:
+		return false, fmt.Errorf("the base branch %s does not exist in the repository; push it, or set another base branch on the project in Cinderline", base)
+	}
+	if err := d.Fetch(ctx); err != nil { // makes the bare clone the commit is made in
+		return false, err
+	}
+	d.repoMu.Lock()
+	defer d.repoMu.Unlock()
+	labels := d.labels("")
+	tree, err := d.helperOutput(ctx, labels, false, false, "-C", RepoPath, "hash-object", "-t", "tree", "-w", "/dev/null")
+	if err != nil {
+		return false, err
+	}
+	commit, err := d.helperOutput(ctx, labels, false, false, "-C", RepoPath, "-c", "user.name="+runnerName, "-c", "user.email="+Email,
+		"commit-tree", "-m", "Initial commit", strings.TrimSpace(tree))
+	if err != nil {
+		return false, err
+	}
+	// No "+" and no --force: a base someone pushed meanwhile stays.
+	err = d.helper(ctx, labels, true, false, "-C", RepoPath, "push", "--quiet", d.Repository, strings.TrimSpace(commit)+":refs/heads/"+base)
+	if err == nil {
+		return true, nil
+	}
+	if heads, herr := d.heads(ctx); herr == nil && slices.Contains(heads, base) {
+		return false, nil
+	}
+	return false, fmt.Errorf("the repository is empty and the forge refused the runner's first commit to %s; if %s is protected, push a first commit to it yourself: %w", base, base, err)
+}
+
+// heads lists the names of the forge's branches.
+func (d *Docker) heads(ctx context.Context) ([]string, error) {
+	out, err := d.helperOutput(ctx, d.labels(""), true, false, "ls-remote", "--heads", d.Repository)
+	var names []string
+	for line := range strings.Lines(out) {
+		if _, ref, ok := strings.Cut(strings.TrimSpace(line), "\t"); ok {
+			names = append(names, strings.TrimPrefix(ref, "refs/heads/"))
+		}
+	}
+	return names, err
+}
+
 // initRepoScript makes the bare clone at $1 if missing and removes the
 // FETCH_HEAD an older runner's fetch left, which names the forge's URL: an
 // agent never gets it (CL decision 2026-11-25-forge-off-limits-for-agents).
@@ -391,9 +444,12 @@ var gitConfig = [][2]string{
 	{"core.autocrlf", "false"},
 	{"core.fileMode", "true"},
 	{"core.hooksPath", "/dev/null"},
-	{"user.name", name.Name + " runner"},
+	{"user.name", runnerName},
 	{"user.email", Email},
 }
+
+// runnerName is the name of the runner's own commits.
+const runnerName = name.Name + " runner"
 
 // Email is the address of every commit the runner and its agents make:
 // cinderline-runner@ the host the runner runs on (CLR-196). A host without a

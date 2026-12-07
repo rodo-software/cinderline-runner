@@ -287,10 +287,10 @@ func TestAManagerRunsStopDoesNotPush(t *testing.T) {
 	if stop.Step != "stop" || stop.Issue != "CSR-2" || stop.Outcome != "not_pushed" || stop.Commit != nil || stop.Secrets != nil {
 		t.Errorf("stop facts = %+v", stop)
 	}
-	if got := methods(f.ws); !slices.Equal(got, []string{"Prepare", "Remove"}) {
-		t.Errorf("workspace calls = %v, want Prepare and Remove only", got)
+	if got := methods(f.ws); !slices.Equal(got, []string{"InitBase", "Prepare", "Remove"}) {
+		t.Errorf("workspace calls = %v, want InitBase, Prepare and Remove only", got)
 	}
-	if c := f.ws.Calls(); c[0].Args[0] != "cinderline/CSR-2" || c[0].Args[1] != "main" || c[1].Args[0] != "/runs/CSR-2" {
+	if c := f.ws.Calls(); c[0].Args[0] != "main" || c[1].Args[0] != "cinderline/CSR-2" || c[1].Args[1] != "main" || c[2].Args[0] != "/runs/CSR-2" {
 		t.Errorf("workspace calls = %+v", c)
 	}
 	if tr := turns(f.cl); len(tr) != 1 || tr[0].Dir != "/runs/CSR-2" || tr[0].Token != "manager-token-1234567890" || tr[0].Attachments != attachmentsDir(f.p.State, cfg, "CSR-2") {
@@ -320,7 +320,7 @@ func TestAManagerRunRefusesCheckPublishAndResolve(t *testing.T) {
 		if len(l) != 1 || l[0].Step != "stop" || l[0].Outcome != "not_pushed" || !strings.Contains(deref(l[0].Error), "Project Manager") {
 			t.Errorf("%s: lasts = %+v", step, l)
 		}
-		if got := methods(f.ws); !slices.Equal(got, []string{"Prepare", "Remove"}) {
+		if got := methods(f.ws); !slices.Equal(got, []string{"InitBase", "Prepare", "Remove"}) {
 			t.Errorf("%s: workspace calls = %v", step, got)
 		}
 		if len(f.cl.Calls()) != 0 {
@@ -352,8 +352,8 @@ func TestAManagerRunResumesItsSessionInAFreshClone(t *testing.T) {
 	if l := app.lasts(); len(l) != 1 || l[0].Outcome != "finished" {
 		t.Errorf("lasts = %+v", l)
 	}
-	if got := methods(f.ws); !slices.Equal(got, []string{"Prepare", "Remove"}) {
-		t.Errorf("workspace calls = %v, want Prepare and Remove only", got)
+	if got := methods(f.ws); !slices.Equal(got, []string{"InitBase", "Prepare", "Remove"}) {
+		t.Errorf("workspace calls = %v, want InitBase, Prepare and Remove only", got)
 	}
 	if n, ok := f.p.readNote("CSR-2"); !ok || !n.Manager || n.Session != "s-1" || n.Origin != "kept" {
 		t.Errorf("note = %+v, %v", n, ok)
