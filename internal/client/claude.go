@@ -119,9 +119,10 @@ func ClaudeOAuth(credential string) bool { return strings.HasPrefix(credential, 
 // that parses as JSON, as stdout and stderr are mixed. With stream-json that
 // is the result event, or the last message of a stopped turn, which carries
 // only the session (decision 2026-11-14-run-failsafes). The latest rate-limit
-// event supplies the usage-limit status and reset, and its unifiedWindows the
-// subscription's windows (Windows); session IDs survive events that omit them. The tool calls are the tool_use blocks of the assistant
-// messages, a subagent's included.
+// event supplies the usage-limit status (rejected, unless on overage) and
+// reset, and its unifiedWindows the subscription's windows (Windows); session
+// IDs survive events that omit them. The tool calls are the tool_use blocks
+// of the assistant messages, a subagent's included.
 func parseClaude(out string) Result {
 	var r struct {
 		Subtype   string   `json:"subtype"`
@@ -171,7 +172,8 @@ func parseClaude(out string) Result {
 		}
 	}
 	info.UsageLimitReached = res.HitUsageLimit
-	res.HitUsageLimit = res.HitUsageLimit || info.Status == "rejected"
+	// Rejected and on overage is served (decision 2026-12-07-claude-overage).
+	res.HitUsageLimit = res.HitUsageLimit || info.Status == "rejected" && (info.UsingOverage == nil || !*info.UsingOverage)
 	if res.HitUsageLimit {
 		res.RateLimit = &info
 	}

@@ -35,6 +35,11 @@ func TestParseClaudeUsageLimit(t *testing.T) {
 		{"last event wins", event("rejected", "five_hour", `,"resetsAt":1795084800`) + "\n" + event("allowed", "five_hour", ""), false, 0},
 		{"reset does not leak", event("allowed", "five_hour", `,"resetsAt":1795084800`) + "\n" + event("rejected", "seven_day", ""), true, 0},
 		{"allowed reset with explicit error", event("allowed", "five_hour", `,"resetsAt":1795084800`) + "\n" + claudeUsageResult, true, 1795084800},
+		// Served on overage (decision 2026-12-07-claude-overage); false is a hit, as are the
+		// events above without the field.
+		{"rejected on overage", event("rejected", "five_hour", `,"resetsAt":1795084800,"isUsingOverage":true`), false, 0},
+		{"rejected not on overage", event("rejected", "five_hour", `,"resetsAt":1795084800,"isUsingOverage":false`), true, 1795084800},
+		{"overage with explicit error", event("rejected", "five_hour", `,"resetsAt":1795084800,"isUsingOverage":true`) + "\n" + claudeUsageResult, true, 1795084800},
 		{"text is not a signal", `{"type":"result","result":"usage_limit_reached"}`, false, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
