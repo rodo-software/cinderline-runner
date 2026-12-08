@@ -45,11 +45,12 @@ var credCases = []credCase{
 	{"project key over all", true, true, true, true, "project key"},
 }
 
-// keyOnly says client name has no sign-in, only keys: OpenCode and Mistral Vibe.
-func keyOnly(name string) bool { return name == "opencode" || name == "vibe" }
+// keyOnly says client name has no sign-in, only keys: OpenCode, Mistral Vibe
+// and Gemini CLI (decision 2026-12-08-no-gemini-sign-in).
+func keyOnly(name string) bool { return name == "opencode" || name == "vibe" || name == "gemini" }
 
 // wantFor is where client name's credential comes from: claude's place,
-// except that OpenCode and Mistral Vibe have no sign-in and only
+// except that the keyOnly clients have no sign-in and only
 // client.RunnerLogins have the runner's.
 func (c credCase) wantFor(name string) string {
 	w := c.want
@@ -276,11 +277,6 @@ func TestNewProjectCredentialOrder(t *testing.T) {
 				}
 				if name == "claude" && slices.Contains(s.Allow, "console.anthropic.com:443") != (want == "") {
 					t.Errorf("claude turn hosts %q with credential %q", s.Allow, want)
-				}
-				// Gemini CLI on a sign-in, the project's or the runner's: no key,
-				// the Google login selected, the sign-in's hosts.
-				if name == "gemini" && (strings.Contains(all, `"selectedType":"oauth-personal"`) != (want == "") || slices.Contains(s.Allow, "cloudcode-pa.googleapis.com:443") != (want == "")) {
-					t.Errorf("gemini turn env %q, hosts %q with credential %q", s.Env, s.Allow, want)
 				}
 				if got, want := runnerVolume(s.Mounts), c.wantFor(name) == "runner sign-in"; got != want {
 					t.Errorf("%s turn mounts %q: the runner's sign-in %v, want %v", name, s.Mounts, got, want)

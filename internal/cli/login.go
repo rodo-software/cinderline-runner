@@ -96,13 +96,6 @@ func (c *CLI) signIn(clientName, project string) int {
 		return c.fail(err)
 	}
 
-	if clientName == "gemini" {
-		// In a container Gemini CLI takes a pasted code and never prints
-		// "Authentication succeeded"; a sign-in Google refuses for the account
-		// ends in its auth menu, whose API key the runs never use (CLR-389).
-		fmt.Fprintln(c.Stdout, "Open the link Gemini CLI prints, sign in and paste the code back. Once it shows its prompt, type /quit to finish.\n"+
-			"If it shows its sign-in menu or asks for an API key instead, Google did not accept this account for Gemini CLI (the line above the menu says why): press Ctrl+C twice and set a Gemini API key with `"+name.Name+" key set gemini` instead.")
-	}
 	tty := c.tty
 	if tty == nil {
 		tty = runOnTerminal

@@ -12,7 +12,7 @@ import (
 
 // RunnerLogins are the clients that can sign in once for the whole runner
 // (decision 2026-11-30-runner-wide-credentials): every client with a sign-in.
-var RunnerLogins = []string{"claude", "codex", "gemini"}
+var RunnerLogins = []string{"claude", "codex"}
 
 // LoginVolume is the volume client's sign-in is on: the project's state
 // volume of that client, or for project "" the runner's sign-in volume. That
@@ -27,31 +27,23 @@ func LoginVolume(project, client string) string {
 
 // runnerLoginMount mounts the runner's sign-in of client into a container
 // whose credential it is; the rest of the state volume (sessions, config,
-// history) stays the project's own. For Claude Code and Gemini CLI their
-// sign-in file, as a volume-subpath file mount over the place they read it
-// on their state volume: both write a refreshed token to a temporary file
-// and rename it over the old, which would replace a link with a private
-// copy, while a rename onto a mount point fails and both then write the
-// file in place (read in Claude Code 2.1.326's bundle, and in Gemini CLI
-// 0.67.0's and 0.71.1's cacheCredentials), so the refresh reaches every
-// project. For Codex the whole volume at runnerSignIn, which codexShell
-// links to. Gemini CLI also gets the whole volume there, read-only, for the
-// cached Google account geminiShell copies.
+// history) stays the project's own. For Claude Code its sign-in file, as a
+// volume-subpath file mount over the place it reads it on its state volume:
+// it writes a refreshed token to a temporary file and renames it over the
+// old, which would replace a link with a private copy, while a rename onto a
+// mount point fails and it then writes the file in place (read in Claude
+// Code 2.1.326's bundle), so the refresh reaches every project. For Codex
+// the whole volume at runnerSignIn, which codexShell links to.
 func runnerLoginMount(client string) []string {
 	if client == "codex" {
 		return []string{"-v", LoginVolume("", client) + ":" + runnerSignIn}
 	}
-	m := []string{"--mount", "type=volume,src=" + LoginVolume("", client) + ",dst=" + loginFiles[client] +
+	return []string{"--mount", "type=volume,src=" + LoginVolume("", client) + ",dst=" + loginFiles[client] +
 		",volume-subpath=" + strings.TrimPrefix(loginFiles[client], StatePath+"/")}
-	if client == "gemini" {
-		m = append(m, "-v", LoginVolume("", client)+":"+runnerSignIn+":ro")
-	}
-	return m
 }
 
 // runnerSignIn is where a container whose credential is the runner's
-// sign-in has the runner's sign-in volume of Codex and Gemini CLI
-// (runnerLoginMount).
+// sign-in has the runner's sign-in volume of Codex (runnerLoginMount).
 const runnerSignIn = "/signin"
 
 // LoginArgv returns the docker argv that runs the CLI's own sign-in in an
@@ -84,37 +76,32 @@ func LoginArgv(client, project, image string, t tools.Mount) ([]string, error) {
 		return argv, nil
 
 	case "gemini":
-		// headless Gemini CLI refuses a manual sign-in, so the login starts the
-		// interactive CLI with the Google login preselected.
-		for _, kv := range t.OpenCodeEnv {
-			prefix = append(prefix, "-e", kv)
-		}
-		argv := append(prefix,
-			"-e", geminiHome,
-			image, "sh", "-c", geminiShell(`'{"security":{"auth":{"selectedType":"oauth-personal"}}}'`, false),
-			tools.Path+"/bin/node", tools.Path+"/gemini/bundle/gemini.js")
-		return argv, nil
+		// Google no longer serves Gemini CLI on a personal Google account's
+		// sign-in (Code Assist for individuals, Google AI Pro and Ultra), so
+		// the runner has none (Willem on CLR-394, answer B; decision
+		// 2026-12-08-no-gemini-sign-in).
+		return nil, fmt.Errorf("no Gemini CLI sign-in here: Google no longer serves Gemini CLI on a Google account's sign-in (Code Assist for individuals, Google AI Pro or Ultra); set a Gemini API key or a Vertex AI key with `%s key set gemini` instead", name.Name)
 
 	case "opencode":
 		return nil, fmt.Errorf("OpenCode has no sign-in of its own here; its runs use the project's OpenRouter key, set with `add`")
 
 	default:
-		return nil, fmt.Errorf("%s has no sign-in of its own here; supported clients: claude, codex, gemini", client)
+		return nil, fmt.Errorf("%s has no sign-in of its own here; supported clients: claude, codex", client)
 	}
 }
 
 // loginFiles are where each CLI's own sign-in leaves its credentials on its
-// state volume, under the config dirs of claudeHome, codexHome and geminiHome.
+// state volume, under the config dirs of claudeHome and codexHome. Gemini
+// CLI's oauth_creds.json from an earlier sign-in is ignored: no sign-in.
 var loginFiles = map[string]string{
 	"claude": StatePath + "/claude/.credentials.json",
 	"codex":  StatePath + "/codex/auth.json",
-	"gemini": StatePath + "/gemini/.gemini/oauth_creds.json",
 }
 
 // LoginExists reports whether the client's sign-in file is on LoginVolume,
 // the project's or for project "" the runner's; false for a client without a
 // sign-in. An empty file is none: Docker leaves one on the project's volume
-// as the mount point of Claude Code's and Gemini CLI's runner's sign-in
+// as the mount point of Claude Code's runner's sign-in
 // (runnerLoginMount).
 // Codex's link to the runner's sign-in (codexShell) is none either: its
 // target is not mounted here.

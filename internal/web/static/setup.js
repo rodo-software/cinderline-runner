@@ -108,18 +108,15 @@
   const clients = [
     ["claude", "Claude Code", "An Anthropic API key.", "your Claude subscription"],
     ["codex", "Codex", "An OpenAI API key.", "your ChatGPT subscription"],
-    ["gemini", "Gemini CLI", "A Gemini API key.", "your Google account"],
+    ["gemini", "Gemini CLI", "A Gemini API key."],
     ["opencode", "OpenCode", "An OpenRouter key."],
     ["vibe", "Mistral Vibe", "A Mistral API key."],
   ];
   // The sign-in's own steps after pasting the command: Codex shows a code to
-  // type in the browser, Claude Code and Gemini CLI one to paste back.
+  // type in the browser, Claude Code one to paste back.
   const after = {
     claude: ["Open the link it prints, sign in, and paste the code you get back into Terminal."],
     codex: ["Open the link it prints, sign in, and type the code Terminal shows."],
-    gemini: ["Open the link it prints, sign in, and paste the code you get back into Terminal.",
-      "Once Gemini CLI shows its prompt, type /quit and press Return.",
-      "If it shows its sign-in menu or asks for an API key instead, Google did not accept this account for Gemini CLI: press Ctrl+C twice and set a Gemini API key above instead."],
   };
   let keys, signIns; // undefined until their first answer
   const stateOf = {}; // a client's status line, by client

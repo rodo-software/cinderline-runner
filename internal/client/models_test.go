@@ -150,11 +150,11 @@ const geminiList = `Loaded cached credentials.
 ]
 `
 
-// Gemini CLI's own list for a Google login, its default first.
-func TestGeminiWithALoginListsTheCLIsModels(t *testing.T) {
+// Gemini CLI's own list for a Vertex AI key, its default first.
+func TestGeminiWithAVertexKeyListsTheCLIsModels(t *testing.T) {
 	seen := vendor(t, 200, `{"models":[]}`, &googleModels)
 	x := &listExec{out: geminiList}
-	c := &CLI{Name: "gemini", Project: "WEB", Exec: x.exec}
+	c := &CLI{Name: "gemini", Project: "WEB", Exec: x.exec, Credential: "AIza-v", Vertex: true}
 	got, err := c.Models(context.Background(), "img:1")
 	if err != nil || *seen != nil {
 		t.Fatalf("models %q, %v; Google asked: %v", got, err, *seen != nil)
@@ -165,8 +165,8 @@ func TestGeminiWithALoginListsTheCLIsModels(t *testing.T) {
 	if argv := strings.Join(x.argv, " "); !strings.HasSuffix(argv, "/gemini/bundle/gemini.js models list --output-format json") {
 		t.Errorf("argv %q", argv)
 	}
-	if !slices.ContainsFunc(x.env, func(kv string) bool { return strings.Contains(kv, `"oauth-personal"`) }) {
-		t.Errorf("env %q selects no Google login", x.env)
+	if !slices.ContainsFunc(x.env, func(kv string) bool { return strings.Contains(kv, `"vertex-ai"`) }) {
+		t.Errorf("env %q selects no Vertex AI key", x.env)
 	}
 }
 

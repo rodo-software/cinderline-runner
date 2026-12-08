@@ -603,7 +603,7 @@ func TestSetupModelsStep(t *testing.T) {
 			t.Errorf("setup.js has no sign-in steps for %s", c)
 		}
 	}
-	for _, s := range []string{`copyable(name + " login " + c)`, `getJSON("/api/signins")`, `getJSON("/api/keys")`, `setInterval(`, `/quit`} {
+	for _, s := range []string{`copyable(name + " login " + c)`, `getJSON("/api/signins")`, `getJSON("/api/keys")`, `setInterval(`} {
 		if !strings.Contains(string(js), s) {
 			t.Errorf("setup.js has no %s", s)
 		}

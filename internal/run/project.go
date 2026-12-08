@@ -272,10 +272,11 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 			p.Unbuilt = append(p.Unbuilt, name)
 			continue
 		}
-		// Without a key, Claude Code, Codex and Gemini CLI use the login
-		// that `login` stored on the state volume, or the runner's, and
-		// OpenCode the runner's providers. Mistral Vibe has only its key.
-		if cred == "" && (name == "opencode" && len(providers) == 0 || name == "vibe") {
+		// Without a key, Claude Code and Codex use the login that `login`
+		// stored on the state volume, or the runner's, and OpenCode the
+		// runner's providers. Gemini CLI (decision 2026-12-08-no-gemini-sign-in)
+		// and Mistral Vibe have only their key.
+		if cred == "" && (name == "opencode" && len(providers) == 0 || name == "vibe" || name == "gemini") {
 			continue
 		}
 		if name == "claude" {

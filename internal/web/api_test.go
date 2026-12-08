@@ -1523,9 +1523,9 @@ func TestRunnerSignIns(t *testing.T) {
 		answer error
 		want   string
 	}{
-		{nil, `[{"client":"claude","signed_in":true},{"client":"codex","signed_in":true},{"client":"gemini","signed_in":true}]`},
-		{exitStatus(1), `[{"client":"claude","signed_in":false},{"client":"codex","signed_in":false},{"client":"gemini","signed_in":false}]`},
-		{errors.New("no docker"), `[{"client":"claude","signed_in":null},{"client":"codex","signed_in":null},{"client":"gemini","signed_in":null}]`},
+		{nil, `[{"client":"claude","signed_in":true},{"client":"codex","signed_in":true}]`},
+		{exitStatus(1), `[{"client":"claude","signed_in":false},{"client":"codex","signed_in":false}]`},
+		{errors.New("no docker"), `[{"client":"claude","signed_in":null},{"client":"codex","signed_in":null}]`},
 	} {
 		answer = tc.answer
 		var got json.RawMessage
@@ -1533,7 +1533,7 @@ func TestRunnerSignIns(t *testing.T) {
 		if string(got) != tc.want {
 			t.Errorf("answer %v: %s, want %s", tc.answer, got, tc.want)
 		}
-		if !slices.Contains(argv, client.LoginVolume("", "gemini")+":/state") {
+		if !slices.Contains(argv, client.LoginVolume("", "codex")+":/state") {
 			t.Errorf("checked with %q, not on the runner's sign-in volume", argv)
 		}
 	}

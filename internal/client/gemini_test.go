@@ -4,9 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -256,95 +253,5 @@ func TestGeminiRunStateVolumeFails(t *testing.T) {
 	}
 	if len(env.Calls()) != 0 {
 		t.Error("the turn ran without its state volume")
-	}
-}
-
-// Decision 2026-11-30-runner-wide-credentials: a turn on the runner's
-// sign-in gets the runner's oauth_creds.json over the one on its own state
-// volume, the runner's volume read-only at /signin and a shell that copies
-// its cached Google account, no key, the Google login selected in the
-// settings its shell writes to the project's state, and the sign-in hosts;
-// its model list too. A turn on a project's sign-in gets the same but not
-// the runner's volume or the copy.
-func TestGeminiRunnerLoginMount(t *testing.T) {
-	const signIn = "type=volume,src=cinderline-signin-gemini,dst=/state/gemini/.gemini/oauth_creds.json,volume-subpath=gemini/.gemini/oauth_creds.json"
-	const plain = `mkdir -p "$GEMINI_CLI_HOME/.gemini" && printf '%s' "$CINDERLINE_GEMINI_SETTINGS" > "$GEMINI_CLI_HOME/.gemini/settings.json" && exec "$0" "$@"`
-	const copyAccount = `mkdir -p "$GEMINI_CLI_HOME/.gemini" && { cp /signin/gemini/.gemini/google_accounts.json "$GEMINI_CLI_HOME/.gemini/" 2>/dev/null || :; } && printf '%s' "$CINDERLINE_GEMINI_SETTINGS" > "$GEMINI_CLI_HOME/.gemini/settings.json" && exec "$0" "$@"`
-	for _, runner := range []bool{true, false} {
-		env := &environment.Fake{Runs: make([]environment.RunReply, 1)}
-		c := &CLI{Name: "gemini", Project: "CSR", Env: env, RunnerLogin: runner, Tools: listMount,
-			Exec: func(context.Context, []string, ...string) (string, error) { return "", nil }}
-		if _, err := c.Run(context.Background(), Turn{Dir: "/runs/CSR-7", MaxTurns: 1}); err != nil {
-			t.Fatal(err)
-		}
-		s := turnSpec(env.Calls()[0])
-		mounts := []string{"-v", "cinderline-CSR-repo:/repo:ro", "--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-7,volume-subpath=CSR-7", "-v", "cinderline-CSR-state-gemini:/state"}
-		shell := plain
-		if runner {
-			mounts, shell = append(mounts, "--mount", signIn, "-v", "cinderline-signin-gemini:/signin:ro"), copyAccount
-		}
-		if want := append(mounts, "-v", "tools:"+tools.Path+":ro"); !slices.Equal(s.Mounts, want) {
-			t.Errorf("runner's sign-in %v: mounts\n got %q\nwant %q", runner, s.Mounts, want)
-		}
-		if len(s.Cmd) < 3 || s.Cmd[2] != shell {
-			t.Errorf("runner's sign-in %v: cmd %q", runner, s.Cmd)
-		}
-		// No key, and the Google login selected in the settings the shell
-		// writes to the project's own state.
-		if want := append([]string{"DISABLE_AUTOUPDATER=1"}, geminiEnv("", false, Turn{MaxTurns: 1}, "")...); !slices.Equal(s.Env, want) || !strings.Contains(s.Env[2], `"selectedType":"oauth-personal"`) {
-			t.Errorf("runner's sign-in %v: env\n got %q\nwant %q", runner, s.Env, want)
-		}
-		if want := []string{"generativelanguage.googleapis.com:443", "cloudcode-pa.googleapis.com:443", "oauth2.googleapis.com:443"}; !slices.Equal(s.Allow, want) {
-			t.Errorf("runner's sign-in %v: hosts %q, want %q", runner, s.Allow, want)
-		}
-		x := &listExec{out: geminiList}
-		c.Exec = x.exec
-		if _, err := c.Models(context.Background(), "img:1"); err != nil {
-			t.Fatal(err)
-		}
-		if got := strings.Contains(strings.Join(x.argv, " "), "--mount "+signIn+" -v cinderline-signin-gemini:/signin:ro ") && slices.Contains(x.argv, copyAccount); got != runner {
-			t.Errorf("runner's sign-in %v: model list argv %q", runner, x.argv)
-		}
-	}
-}
-
-// The runner's sign-in shell, run in sh with /signin swapped for a folder:
-// it copies the runner's cached Google account over the project's and
-// writes the settings; a runner without one leaves the project's as it was
-// and the turn still starts.
-func TestGeminiShellCopiesAccount(t *testing.T) {
-	for _, runnerHas := range []bool{true, false} {
-		home, signin := t.TempDir(), t.TempDir()
-		if err := os.MkdirAll(filepath.Join(home, ".gemini"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(home, ".gemini", "google_accounts.json"), []byte("project"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if runnerHas {
-			if err := os.MkdirAll(filepath.Join(signin, "gemini", ".gemini"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(signin, "gemini", ".gemini", "google_accounts.json"), []byte("runner"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		shell := strings.ReplaceAll(geminiShell("'{}'", true), runnerSignIn+"/", signin+"/")
-		cmd := exec.Command("sh", "-c", shell, "echo", "started")
-		cmd.Env = append(os.Environ(), "GEMINI_CLI_HOME="+home)
-		out, err := cmd.CombinedOutput()
-		if err != nil || string(out) != "started\n" {
-			t.Fatalf("runner has an account %v: %q, %v", runnerHas, out, err)
-		}
-		want := "project"
-		if runnerHas {
-			want = "runner"
-		}
-		if got, _ := os.ReadFile(filepath.Join(home, ".gemini", "google_accounts.json")); string(got) != want {
-			t.Errorf("runner has an account %v: project's account %q, want %q", runnerHas, got, want)
-		}
-		if got, _ := os.ReadFile(filepath.Join(home, ".gemini", "settings.json")); string(got) != "{}" {
-			t.Errorf("runner has an account %v: settings %q", runnerHas, got)
-		}
 	}
 }

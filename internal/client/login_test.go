@@ -122,69 +122,14 @@ func TestCodexEnvWithoutKeyUsesLogin(t *testing.T) {
 	}
 }
 
-// Decision B on CSR-58: Gemini CLI signs in with Google. Its headless mode
-// refuses a manual sign-in, so the login starts the interactive CLI with
-// oauth-personal preselected; with no display in the container it prints a
-// link and asks for the code. On musl it needs the volume's libraries, as a run.
-func TestLoginArgvGemini(t *testing.T) {
-	m := loginMount
-	m.OpenCodeEnv = []string{"LD_LIBRARY_PATH=" + tools.Path + "/lib"}
-	got, err := LoginArgv("gemini", "WEB", "img:1", m)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := append(loginPrefix("WEB", "gemini"),
-		"-e", "LD_LIBRARY_PATH="+tools.Path+"/lib",
-		"-e", "GEMINI_CLI_HOME="+StatePath+"/gemini",
-		"img:1", "sh", "-c",
-		`mkdir -p "$GEMINI_CLI_HOME/.gemini" && printf '%s' '{"security":{"auth":{"selectedType":"oauth-personal"}}}' > "$GEMINI_CLI_HOME/.gemini/settings.json" && exec "$0" "$@"`,
-		tools.Path+"/bin/node", tools.Path+"/gemini/bundle/gemini.js")
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("argv\n got %q\nwant %q", got, want)
-	}
-}
-
-// Decision 2026-11-30-runner-wide-credentials: login gemini without a
-// project runs the same sign-in on the runner's sign-in volume and mounts
-// nothing else, so a project's own login (TestLoginArgvGemini) never reaches
-// the runner's.
-func TestLoginArgvGeminiRunner(t *testing.T) {
-	got, err := LoginArgv("gemini", "", "img:1", loginMount)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{
-		"docker", "run", "--rm", "--interactive", "--tty",
-		"--user", workspace.AgentUser,
-		"-v", "cinderline-signin-gemini:" + StatePath,
-		"-v", "tools:" + tools.Path + ":ro",
-		"-e", "DISABLE_AUTOUPDATER=1",
-		"-e", "GEMINI_CLI_HOME=" + StatePath + "/gemini",
-		"img:1", "sh", "-c",
-		`mkdir -p "$GEMINI_CLI_HOME/.gemini" && printf '%s' '{"security":{"auth":{"selectedType":"oauth-personal"}}}' > "$GEMINI_CLI_HOME/.gemini/settings.json" && exec "$0" "$@"`,
-		tools.Path + "/bin/node", tools.Path + "/gemini/bundle/gemini.js",
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("argv\n got %q\nwant %q", got, want)
-	}
-}
-
-// Without a keychain key a Gemini run sets no key and selects the Google
-// login stored on the state volume; the rest of the settings stay as with a key.
-func TestGeminiEnvWithoutKeyUsesLogin(t *testing.T) {
-	for _, vertex := range []bool{false, true} {
-		got := geminiEnv("", vertex, Turn{Token: "tok"}, "https://cs.example/mcp")
-		if len(got) != 3 || got[0] != "GEMINI_CLI_HOME=/state/gemini" || got[2] != "CINDERLINE_TOKEN=tok" {
-			t.Fatalf("vertex %v: env %q, want home, settings, token", vertex, got)
-		}
-		settings, ok := strings.CutPrefix(got[1], "CINDERLINE_GEMINI_SETTINGS=")
-		if !ok {
-			t.Fatalf("vertex %v: env[1] = %q, want the settings", vertex, got[1])
-		}
-		want := decodeSettings(t, geminiSettingsWithAuth(Turn{Token: "tok"}, "https://cs.example/mcp", geminiAuthType(false)))
-		want["security"] = map[string]any{"auth": map[string]any{"selectedType": "oauth-personal"}}
-		if s := decodeSettings(t, settings); !reflect.DeepEqual(s, want) {
-			t.Errorf("vertex %v: settings =\n%v\nwant\n%v", vertex, s, want)
+// Decision 2026-12-08-no-gemini-sign-in (Willem on CLR-394): Google no
+// longer serves Gemini CLI on a Google account's sign-in, so `login gemini`,
+// for a project or the runner, is refused and points to its key.
+func TestLoginArgvGeminiRefused(t *testing.T) {
+	for _, project := range []string{"WEB", ""} {
+		got, err := LoginArgv("gemini", project, "img:1", loginMount)
+		if got != nil || err == nil || !strings.Contains(err.Error(), "key set gemini") {
+			t.Errorf("project %q: %q, %v; want no argv and the key command", project, got, err)
 		}
 	}
 }
@@ -241,7 +186,6 @@ func TestLoginExists(t *testing.T) {
 	for client, file := range map[string]string{
 		"claude": "/state/claude/.credentials.json",
 		"codex":  "/state/codex/auth.json",
-		"gemini": "/state/gemini/.gemini/oauth_creds.json",
 	} {
 		for _, tc := range []struct {
 			err  error
@@ -264,12 +208,15 @@ func TestLoginExists(t *testing.T) {
 	if got, err := LoginExists(context.Background(), x, "WEB", "codex"); got || err == nil {
 		t.Errorf("docker failure: %v, %v; want false and an error", got, err)
 	}
-	x = func(context.Context, []string, ...string) (string, error) {
-		t.Error("opencode ran docker")
-		return "", nil
-	}
-	if got, err := LoginExists(context.Background(), x, "WEB", "opencode"); got || err != nil {
-		t.Errorf("opencode: %v, %v; want false, nil", got, err)
+	// A Gemini CLI oauth_creds.json left by an earlier sign-in is none either.
+	for _, c := range []string{"opencode", "gemini"} {
+		x = func(context.Context, []string, ...string) (string, error) {
+			t.Errorf("%s ran docker", c)
+			return "", nil
+		}
+		if got, err := LoginExists(context.Background(), x, "WEB", c); got || err != nil {
+			t.Errorf("%s: %v, %v; want false, nil", c, got, err)
+		}
 	}
 }
 

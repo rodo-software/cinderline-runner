@@ -87,7 +87,7 @@ func (c *CLI) Models(ctx context.Context, image string) ([]string, error) {
 		}
 	case "gemini":
 		var out string
-		argv := []string{"sh", "-c", geminiShell(`"$`+geminiSettingsVar+`"`, c.RunnerLogin), tools.Path + "/bin/node", tools.Path + "/gemini/bundle/gemini.js", "models", "list", "--output-format", "json"}
+		argv := []string{"sh", "-c", geminiShell, tools.Path + "/bin/node", tools.Path + "/gemini/bundle/gemini.js", "models", "list", "--output-format", "json"}
 		if out, err = c.list(ctx, image, argv, ""); err == nil {
 			ids, err = parseGeminiModels(out)
 		}

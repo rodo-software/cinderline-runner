@@ -16,22 +16,15 @@ var gemini = kind{
 	libs: true,
 	env:  func(c *CLI, t Turn) []string { return geminiEnv(c.Credential, c.Vertex, t, c.MCPURL) },
 	cmd: func(c *CLI, t Turn, _ string) []string {
-		return append([]string{"sh", "-c", geminiShell(`"$`+geminiSettingsVar+`"`, c.RunnerLogin), tools.Path + "/bin/node", tools.Path + "/gemini/bundle/gemini.js"}, geminiArgs(t)...)
+		return append([]string{"sh", "-c", geminiShell, tools.Path + "/bin/node", tools.Path + "/gemini/bundle/gemini.js"}, geminiArgs(t)...)
 	},
 	parse:       parseGemini,
 	timeLine:    timeGemini,
 	skillMounts: geminiSkillMounts,
 	stateDirs:   []string{"gemini", "gemini/.gemini", "gemini/.gemini/extensions", "gemini/.agents", "gemini/.agents/skills"},
 	// The Gemini API, or Vertex AI's global endpoint for an express-mode key.
-	// Not www.googleapis.com: a sign-in turn fetches the account's email from
-	// it only when no account is cached (login caches it), for telemetry,
-	// and runs on without it (0.67.0, CLR-252, decision
-	// 2026-11-25-client-own-traffic).
 	hosts: func(c *CLI, _ Turn) []string {
-		switch {
-		case c.Credential == "":
-			return []string{"generativelanguage.googleapis.com:443", "cloudcode-pa.googleapis.com:443", "oauth2.googleapis.com:443"}
-		case c.Vertex:
+		if c.Vertex {
 			return []string{"aiplatform.googleapis.com:443"}
 		}
 		return []string{"generativelanguage.googleapis.com:443"}
@@ -88,19 +81,9 @@ func geminiSkillMounts(t Turn) []string {
 	return m
 }
 
-// geminiShell writes settings, a shell word, as the user settings file and
-// runs the CLI. On the runner's sign-in it first copies the runner's cached
-// Google account, if it has one: without one Gemini CLI asks
-// www.googleapis.com for the account's email, which the proxy refuses and
-// Cinderline would then ask about on every issue (Willem on CLR-335, answer
-// A; decision 2026-11-30-runner-wide-credentials).
-func geminiShell(settings string, runnerLogin bool) string {
-	copyAccount := ""
-	if runnerLogin {
-		copyAccount = `{ cp ` + runnerSignIn + `/gemini/.gemini/google_accounts.json "$GEMINI_CLI_HOME/.gemini/" 2>/dev/null || :; } && `
-	}
-	return `mkdir -p "$GEMINI_CLI_HOME/.gemini" && ` + copyAccount + `printf '%s' ` + settings + ` > "$GEMINI_CLI_HOME/.gemini/settings.json" && exec "$0" "$@"`
-}
+// geminiShell writes the settings of geminiSettingsVar as the user settings
+// file and runs the CLI.
+var geminiShell = `mkdir -p "$GEMINI_CLI_HOME/.gemini" && printf '%s' "$` + geminiSettingsVar + `" > "$GEMINI_CLI_HOME/.gemini/settings.json" && exec "$0" "$@"`
 
 // geminiArgs is Gemini CLI's headless argv for one turn; the prompt goes in
 // on stdin through "-p". Options before a possible --resume.
@@ -156,21 +139,16 @@ var geminiSettingsVar = strings.ToUpper(name.Name) + "_GEMINI_SETTINGS"
 // geminiEnv is the agent container's environment for a Gemini turn: the Gemini
 // CLI home on the state volume, the project's key (either as GEMINI_API_KEY or,
 // for Vertex, as GOOGLE_API_KEY with Vertex switched on), the settings and,
-// for agents with Cinderline access, the scoped token.
-// When key is empty no key variables are set and the auth type is oauth-personal:
-// the stored Google login on the state volume is used instead.
+// for agents with Cinderline access, the scoped token. A key is always set:
+// Gemini CLI has no sign-in here (decision 2026-12-08-no-gemini-sign-in).
 func geminiEnv(key string, vertex bool, t Turn, mcpURL string) []string {
 	env := []string{geminiHome}
-	auth := geminiAuthType(vertex)
-	switch {
-	case key == "":
-		auth = "oauth-personal"
-	case vertex:
+	if vertex {
 		env = append(env, "GOOGLE_GENAI_USE_VERTEXAI=true", "GOOGLE_API_KEY="+key)
-	default:
+	} else {
 		env = append(env, "GEMINI_API_KEY="+key)
 	}
-	env = append(env, geminiSettingsVar+"="+geminiSettingsWithAuth(t, mcpURL, auth))
+	env = append(env, geminiSettingsVar+"="+geminiSettingsWithAuth(t, mcpURL, geminiAuthType(vertex)))
 	return withToken(env, t)
 }
 

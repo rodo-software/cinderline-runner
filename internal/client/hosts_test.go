@@ -32,7 +32,6 @@ func TestHostsAreTheProviderHostAndPort(t *testing.T) {
 		// refused host in the run's log.
 		{"claude sign-in", &CLI{Name: "claude"}, []string{"api.anthropic.com:443", "console.anthropic.com:443", "platform.claude.com:443"}},
 		{"codex sign-in", &CLI{Name: "codex"}, []string{"api.openai.com:443", "chatgpt.com:443", "auth.openai.com:443"}},
-		{"gemini sign-in", &CLI{Name: "gemini"}, []string{"generativelanguage.googleapis.com:443", "cloudcode-pa.googleapis.com:443", "oauth2.googleapis.com:443"}},
 	}
 	for _, tt := range tests {
 		if got := kinds[tt.client.Name].hosts(tt.client, Turn{}); !reflect.DeepEqual(got, tt.want) {
