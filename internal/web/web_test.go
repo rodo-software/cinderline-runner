@@ -596,7 +596,8 @@ func TestSetupModelsStep(t *testing.T) {
 		}
 	}
 	for _, c := range client.RunnerLogins {
-		if !regexp.MustCompile(`\["` + c + `", "[^"]+", "[^"]+", "your [^"]+"\]`).Match(js) {
+		// A client without a key, as Antigravity CLI, takes none (null).
+		if !regexp.MustCompile(`\["` + c + `", "[^"]+", (?:"[^"]+"|null), "your [^"]+"\]`).Match(js) {
 			t.Errorf("setup.js does not say what signing %s in uses", c)
 		}
 		if !regexp.MustCompile(`\b` + c + `: \["`).Match(js) {

@@ -2,7 +2,6 @@ package client
 
 import (
 	"encoding/json"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -45,39 +44,20 @@ const (
 // install step or network (CLR-256): one with gemini-extension.json as an
 // extension, which brings its skills, context file and hooks; any other as
 // plain skills, one mount per skill folder, as Gemini CLI looks only one
-// level deep. Skill folders are not namespaced there, so a skill whose name
-// an earlier package's took is left out (the run logs it), and so is a
-// library skill of a name a package's skill took. Both folders are
-// a tmpfs, so the mount points stay out of the project's state volume.
+// level deep (skillFolderMounts). Both folders are a tmpfs, so the mount
+// points stay out of the project's state volume.
 func geminiSkillMounts(t Turn) []string {
-	var ext, skills []string
-	taken := map[string]bool{}
+	var ext []string
 	for _, s := range t.Skills {
 		if s.Extension {
 			ext = append(ext, s.mount(s.in(""), geminiExtensions+"/"+s.Name)...)
-			continue
-		}
-		for _, k := range s.Skills {
-			if !taken[k] {
-				taken[k] = true
-				skills = append(skills, s.mount(s.in("skills/"+k), geminiSkills+"/"+k)...)
-			}
-		}
-	}
-	// A package's skill of the same name wins (the run logs it).
-	for _, k := range t.LibrarySkills {
-		if !taken[k] {
-			taken[k] = true
-			skills = append(skills, "-v", filepath.Join(t.Library, "skills", k)+":"+geminiSkills+"/"+k+":ro")
 		}
 	}
 	var m []string
 	if ext != nil {
 		m = append(append(m, "--mount", "type=tmpfs,dst="+geminiExtensions), ext...)
 	}
-	if skills != nil {
-		m = append(append(m, "--mount", "type=tmpfs,dst="+geminiSkills), skills...)
-	}
+	m = append(m, skillFolderMounts(t, geminiSkills, func(s SkillMount) bool { return s.Extension })...)
 	return m
 }
 

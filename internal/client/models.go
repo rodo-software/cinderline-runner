@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -60,7 +61,8 @@ const (
 // list after the CLI's default (Willem, CLR-218, answer B); for a Gemini API
 // key, Google's generateContent models follow the CLI's list (decision
 // all-gemini-models in the app repository). For Mistral Vibe it is the model
-// catalog Vibe fetches with the key, asked directly. OpenCode has none: nil,
+// catalog Vibe fetches with the key, asked directly. For Antigravity CLI it
+// is `agy models` for its sign-in, in the order it prints. OpenCode has none: nil,
 // nil, as its models are its providers'. c.Tools must be set.
 func (c *CLI) Models(ctx context.Context, image string) ([]string, error) {
 	var ids []string
@@ -98,6 +100,11 @@ func (c *CLI) Models(ctx context.Context, image string) ([]string, error) {
 		}
 	case "vibe":
 		ids, err = fetchIDs(ctx, vibeModels, map[string]string{"Authorization": "Bearer " + c.Credential}, vibeIDs)
+	case "agy":
+		var out string
+		if out, err = c.list(ctx, image, []string{"sh", "-c", agyHome + ` && exec "$0" "$@"`, agyBin, "models"}, ""); err == nil {
+			ids, err = parseAgyModels(out)
+		}
 	default:
 		return nil, nil
 	}
@@ -249,6 +256,24 @@ func parseGeminiModels(out string) ([]string, error) {
 		return ids, nil
 	}
 	return nil, errors.New("no model list")
+}
+
+// agyModel is a line of `agy models`: a model's slug, a tab and its name.
+var agyModel = regexp.MustCompile(`^([a-z0-9][a-z0-9.-]*)\t`)
+
+// parseAgyModels reads `agy models`: one model per line, as it prints them
+// (checked with 1.5.26); other lines, such as its progress, are not models.
+func parseAgyModels(out string) ([]string, error) {
+	var ids []string
+	for _, line := range strings.Split(out, "\n") {
+		if m := agyModel.FindStringSubmatch(line); m != nil && !slices.Contains(ids, m[1]) {
+			ids = append(ids, m[1])
+		}
+	}
+	if ids == nil {
+		return nil, errors.New("no model list")
+	}
+	return ids, nil
 }
 
 // defaultFirst is first, then the ids of rest not in it; never nil.

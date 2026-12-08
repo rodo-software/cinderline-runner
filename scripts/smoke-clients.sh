@@ -8,6 +8,7 @@
 #
 #   ANTHROPIC_API_KEY=... GEMINI_API_KEY=... scripts/smoke-clients.sh
 #   scripts/smoke-clients.sh claude gemini   # only these clients
+#   AGY_SIGNED_IN=1 scripts/smoke-clients.sh agy   # after `cinderline login agy`
 #
 # Needs Docker and the network, and costs a few cents per client. The whole
 # output, agent output included, stays in LOG. No client run is a fail.

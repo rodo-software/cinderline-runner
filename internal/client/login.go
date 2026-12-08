@@ -12,7 +12,7 @@ import (
 
 // RunnerLogins are the clients that can sign in once for the whole runner
 // (decision 2026-11-30-runner-wide-credentials): every client with a sign-in.
-var RunnerLogins = []string{"claude", "codex"}
+var RunnerLogins = []string{"claude", "codex", "agy"}
 
 // LoginVolume is the volume client's sign-in is on: the project's state
 // volume of that client, or for project "" the runner's sign-in volume. That
@@ -32,8 +32,11 @@ func LoginVolume(project, client string) string {
 // it writes a refreshed token to a temporary file and renames it over the
 // old, which would replace a link with a private copy, while a rename onto a
 // mount point fails and it then writes the file in place (read in Claude
-// Code 2.1.326's bundle), so the refresh reaches every project. For Codex
-// the whole volume at runnerSignIn, which codexShell links to.
+// Code 2.1.326's bundle), so the refresh reaches every project. Antigravity
+// CLI gets the same file mount: it writes a refreshed token into the file in
+// place, never by a rename (1.5.26: a refresh behind a fake token endpoint
+// kept the file's inode). For Codex the whole volume at runnerSignIn, which
+// codexShell links to.
 func runnerLoginMount(client string) []string {
 	if client == "codex" {
 		return []string{"-v", LoginVolume("", client) + ":" + runnerSignIn}
@@ -82,20 +85,31 @@ func LoginArgv(client, project, image string, t tools.Mount) ([]string, error) {
 		// 2026-12-08-no-gemini-sign-in).
 		return nil, fmt.Errorf("no Gemini CLI sign-in here: Google no longer serves Gemini CLI on a Google account's sign-in (Code Assist for individuals, Google AI Pro or Ultra); set a Gemini API key or a Vertex AI key with `%s key set gemini` instead", name.Name)
 
+	case "agy":
+		// acp --login prints the Google sign-in link, takes the code pasted
+		// back, saves the token and exits, without a model turn.
+		argv := append(prefix,
+			image, "sh", "-c", agyHome+` && exec "$0" "$@"`,
+			agyBin, "acp", "--login")
+		return argv, nil
+
 	case "opencode":
 		return nil, fmt.Errorf("OpenCode has no sign-in of its own here; its runs use the project's OpenRouter key, set with `add`")
 
 	default:
-		return nil, fmt.Errorf("%s has no sign-in of its own here; supported clients: claude, codex", client)
+		return nil, fmt.Errorf("%s has no sign-in of its own here; supported clients: claude, codex, agy", client)
 	}
 }
 
 // loginFiles are where each CLI's own sign-in leaves its credentials on its
-// state volume, under the config dirs of claudeHome and codexHome. Gemini
-// CLI's oauth_creds.json from an earlier sign-in is ignored: no sign-in.
+// state volume, under the config dirs of claudeHome and codexHome and
+// Antigravity CLI's agyGemini. Without D-Bus, as in a container, Antigravity
+// CLI keeps its token in this file, not in a keyring. Gemini CLI's
+// oauth_creds.json from an earlier sign-in is ignored: no sign-in.
 var loginFiles = map[string]string{
 	"claude": StatePath + "/claude/.credentials.json",
 	"codex":  StatePath + "/codex/auth.json",
+	"agy":    agyGemini + "/antigravity-cli/antigravity-oauth-token",
 }
 
 // LoginExists reports whether the client's sign-in file is on LoginVolume,

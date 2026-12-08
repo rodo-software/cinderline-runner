@@ -70,8 +70,12 @@ func (c *CLI) runnerLogin(clientName string) int {
 	if err := manage.NewCredential(c.Paths, config.Project{}, clientName); err != nil {
 		fmt.Fprintf(c.Stdout, "Warning: %v.\n", err) // as in login
 	}
-	fmt.Fprintf(c.Stdout, "%s is signed in for the runner; the credentials are on the %s volume%s. Every project without a %s key or sign-in of its own now uses, and bills, this account\n",
-		clientName, client.LoginVolume("", clientName), replaced, clientName)
+	own := clientName + " key or sign-in"
+	if _, ok := secrets.ClientKeys[clientName]; !ok {
+		own = clientName + " sign-in"
+	}
+	fmt.Fprintf(c.Stdout, "%s is signed in for the runner; the credentials are on the %s volume%s. Every project without a %s of its own now uses, and bills, this account\n",
+		clientName, client.LoginVolume("", clientName), replaced, own)
 	c.reload()
 	return 0
 }
@@ -122,7 +126,10 @@ func (c *CLI) signIn(clientName, project string) int {
 // replaced is what the success line adds; of names the owner, flag how the
 // key command names it.
 func (c *CLI) replaceKey(owner config.Project, clientName, of, flag string) (replaced string, code int) {
-	kind := secrets.ClientKeys[clientName]
+	kind, ok := secrets.ClientKeys[clientName]
+	if !ok {
+		return "", 0 // a client without a key, as Antigravity CLI
+	}
 	switch _, _, err := c.Secrets.Get(owner, kind); {
 	case err == nil:
 		if err := c.Secrets.Delete(owner, kind); err != nil {

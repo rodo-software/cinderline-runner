@@ -15,7 +15,9 @@ package client_test
 // A client runs when its key is in the environment and is skipped otherwise:
 // claude ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN, codex CODEX_API_KEY or
 // OPENAI_API_KEY, gemini GEMINI_API_KEY, opencode OPENROUTER_API_KEY with
-// OPENCODE_MODEL (openrouter/<model id>), vibe MISTRAL_API_KEY. pins.go pins
+// OPENCODE_MODEL (openrouter/<model id>), vibe MISTRAL_API_KEY, agy
+// AGY_SIGNED_IN=1, which runs it on the runner's own sign-in: sign in with
+// `cinderline login agy` first, as it has no key. pins.go pins
 // no Mistral Vibe, so for vibe the tools volume gets Vibe's latest release,
 // or VIBE_VERSION, resolved from PyPI next to the other pinned CLIs. <CLIENT>_MODEL picks a client's
 // model; empty: the client's default, as an agent without a model gets.
@@ -51,18 +53,22 @@ import (
 
 // smokeClients are the clients with the environment variables that hold
 // their key, the first one set wins, and whether they have a turn limit to
-// hit: Codex has none and OpenCode's steps end in a report (codex.go,
-// opencode.go).
+// hit: Codex and Antigravity CLI have none and OpenCode's steps end in a
+// report (codex.go, opencode.go, agy.go). A runnerSignIn client runs on the
+// runner's sign-in volume, so its variable only says it is signed in; that
+// also checks the runner's sign-in mount.
 var smokeClients = []struct {
-	name      string
-	keys      []string
-	turnLimit bool
+	name         string
+	keys         []string
+	turnLimit    bool
+	runnerSignIn bool
 }{
-	{"claude", []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"}, true},
-	{"codex", []string{"CODEX_API_KEY", "OPENAI_API_KEY"}, false},
-	{"gemini", []string{"GEMINI_API_KEY"}, true},
-	{"opencode", []string{"OPENROUTER_API_KEY"}, false},
-	{"vibe", []string{"MISTRAL_API_KEY"}, true},
+	{"claude", []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"}, true, false},
+	{"codex", []string{"CODEX_API_KEY", "OPENAI_API_KEY"}, false, false},
+	{"gemini", []string{"GEMINI_API_KEY"}, true, false},
+	{"opencode", []string{"OPENROUTER_API_KEY"}, false, false},
+	{"vibe", []string{"MISTRAL_API_KEY"}, true, false},
+	{"agy", []string{"AGY_SIGNED_IN"}, false, true},
 }
 
 // probeSkill is the SKILL.md of the probe package; %s is the code word,
@@ -210,6 +216,9 @@ func TestSmokeClients(t *testing.T) {
 			token := randomHex()
 			mcp.add(token, c.name)
 			cl := &client.CLI{Name: c.name, Project: project, Env: env, Exec: x, Credential: cred, MCPURL: "http://" + gateway + "/mcp", Tools: mount}
+			if c.runnerSignIn {
+				cl.Credential, cl.RunnerLogin = "", true
+			}
 			s := &smoke{t: t, client: c.name}
 
 			// Turn 1: a fresh session with the MCP server, the probe package and the library skill.

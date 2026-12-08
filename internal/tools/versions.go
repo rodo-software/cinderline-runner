@@ -22,7 +22,7 @@ import (
 
 // Clients are the agent CLIs of the tools volume, as a team's agent names
 // its client.
-var Clients = []string{"claude", "codex", "gemini", "opencode", "vibe"}
+var Clients = []string{"agy", "claude", "codex", "gemini", "opencode", "vibe"}
 
 // Versions are the agent CLIs of a tools volume, each with the hashes its
 // vendor publishes. The runner resolves them from the vendors' release
@@ -45,6 +45,12 @@ type Versions struct {
 	// glibc (decision 2026-12-07-vibe-tools-volume).
 	Vibe       string             `json:"vibe,omitempty"`
 	VibeWheels map[string][]Wheel `json:"vibe_wheels,omitempty"`
+	// Agy is Antigravity CLI's release, AgyBuild the build number of its
+	// tarballs' path and AgySRI their SHA-512 by platform (agy.go); "":
+	// none, as in a state file from before it.
+	Agy      string            `json:"agy,omitempty"`
+	AgyBuild string            `json:"agy_build,omitempty"`
+	AgySRI   map[string]string `json:"agy_sri,omitempty"`
 }
 
 // Wheel is a wheel file on PyPI and its SHA-256, as PyPI lists them.
@@ -55,12 +61,12 @@ type Wheel struct {
 
 // Version is v's version of client; "" for another name.
 func (v Versions) Version(client string) string {
-	return map[string]string{"claude": v.Claude, "opencode": v.OpenCode, "codex": v.Codex, "gemini": v.Gemini, "vibe": v.Vibe}[client]
+	return map[string]string{"claude": v.Claude, "opencode": v.OpenCode, "codex": v.Codex, "gemini": v.Gemini, "vibe": v.Vibe, "agy": v.Agy}[client]
 }
 
 // String names each client's version, for log lines.
 func (v Versions) String() string {
-	return fmt.Sprintf("claude %s, codex %s, gemini %s, opencode %s, vibe %s", v.Claude, v.Codex, v.Gemini, v.OpenCode, cmp.Or(v.Vibe, "none"))
+	return fmt.Sprintf("agy %s, claude %s, codex %s, gemini %s, opencode %s, vibe %s", cmp.Or(v.Agy, "none"), v.Claude, v.Codex, v.Gemini, v.OpenCode, cmp.Or(v.Vibe, "none"))
 }
 
 // same says a and b fill the same volumes. fmt prints maps sorted.
@@ -80,6 +86,8 @@ func (v Versions) with(old Versions, clients []string) Versions {
 			v.Gemini, v.GeminiSRI = old.Gemini, old.GeminiSRI
 		case "vibe":
 			v.Vibe, v.VibeWheels = old.Vibe, old.VibeWheels
+		case "agy":
+			v.Agy, v.AgyBuild, v.AgySRI = old.Agy, old.AgyBuild, old.AgySRI
 		}
 	}
 	return v
@@ -105,7 +113,7 @@ var (
 // damaged state file never reaches a URL or a volume.
 func (v Versions) valid() error {
 	for _, c := range Clients {
-		if c == "vibe" && v.Vibe == "" && v.VibeWheels == nil {
+		if c == "vibe" && v.Vibe == "" && v.VibeWheels == nil || c == "agy" && v.Agy == "" && v.AgyBuild == "" && v.AgySRI == nil {
 			continue
 		}
 		if !VersionPat.MatchString(v.Version(c)) {
@@ -124,6 +132,16 @@ func (v Versions) valid() error {
 	}
 	if !sriPat.MatchString(v.GeminiSRI) {
 		return errors.New("no hash of gemini")
+	}
+	if v.Agy != "" {
+		if !agyBuildPat.MatchString(v.AgyBuild) {
+			return fmt.Errorf("agy: bad build %q", v.AgyBuild)
+		}
+		for _, p := range platforms {
+			if !sriPat.MatchString(v.AgySRI[p]) {
+				return fmt.Errorf("no hash of agy for %s", p)
+			}
+		}
 	}
 	for arch := range codexTargets {
 		if v.Vibe != "" && len(v.VibeWheels[arch]) == 0 {
@@ -150,11 +168,13 @@ var (
 // holds for the client, and the hashes it publishes for it: Claude Code's
 // stable channel (Willem, CLR-317) and the release's manifest.json, npm's
 // latest dist-tag and dist.integrity for OpenCode and Gemini CLI, and
-// Codex's latest GitHub release with its assets' digests, and Mistral
-// Vibe's latest PyPI release with its pinned packages' wheels (resolveVibe).
+// Codex's latest GitHub release with its assets' digests, Mistral Vibe's
+// latest PyPI release with its pinned packages' wheels (resolveVibe), and
+// Antigravity CLI's release in Google's manifests (resolveAgy). Those name
+// only the latest release, so Antigravity CLI takes no pin.
 func Resolve(ctx context.Context, hc *http.Client, pins map[string]string) (Versions, error) {
 	for c, p := range pins {
-		if !slices.Contains(Clients, c) || !VersionPat.MatchString(p) {
+		if !slices.Contains(Clients, c) || !VersionPat.MatchString(p) || c == "agy" {
 			return Versions{}, fmt.Errorf("bad pin %s %q", c, p)
 		}
 	}
@@ -196,6 +216,9 @@ func Resolve(ctx context.Context, hc *http.Client, pins map[string]string) (Vers
 	v.Gemini, v.GeminiSRI = g.Version, g.Dist.Integrity
 	if v.Vibe, v.VibeWheels, err = resolveVibe(ctx, hc, pins["vibe"]); err != nil {
 		return Versions{}, fmt.Errorf("vibe: %w", err)
+	}
+	if v.Agy, v.AgyBuild, v.AgySRI, err = resolveAgy(ctx, hc); err != nil {
+		return Versions{}, fmt.Errorf("agy: %w", err)
 	}
 	return v, v.valid()
 }

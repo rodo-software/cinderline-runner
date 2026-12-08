@@ -95,19 +95,21 @@
   // Step 2, Models: a card per client with its state, a field for its key
   // and, where it has one, how to sign in in Terminal (decision
   // 2026-11-30-setup-wizard). Each is the client of /api/keys, its name, the
-  // key it takes, and the subscription a sign-in uses.
+  // key it takes (null: none, a sign-in only), and the subscription a sign-in uses.
   const clients = [
     ["claude", "Claude Code", "An Anthropic API key.", "your Claude subscription"],
     ["codex", "Codex", "An OpenAI API key.", "your ChatGPT subscription"],
     ["gemini", "Gemini CLI", "A Gemini API key."],
     ["opencode", "OpenCode", "An OpenRouter key."],
     ["vibe", "Mistral Vibe", "A Mistral API key."],
+    ["agy", "Antigravity CLI", null, "your Google AI subscription"],
   ];
   // The sign-in's own steps after pasting the command: Codex shows a code to
-  // type in the browser, Claude Code one to paste back.
+  // type in the browser, Claude Code and Antigravity CLI one to paste back.
   const after = {
     claude: ["Open the link it prints, sign in, and paste the code you get back into Terminal."],
     codex: ["Open the link it prints, sign in, and type the code Terminal shows."],
+    agy: ["Open the link it prints, sign in with your Google account, and paste the code you get back into Terminal."],
   };
   let keys, signIns; // undefined until their first answer
   const stateOf = {}; // a client's status line, by client
@@ -116,6 +118,15 @@
     const state = el("p", "", el("span", "status", "Checking…"));
     state.setAttribute("aria-live", "polite"); // says "Signed in" when it turns so
     stateOf[c] = state;
+    const head = el("div", "card-head", el("h3", "", label), state);
+    const steps = sub && el("ol", "",
+      el("li", "", "Open Terminal: press Command and Space, type Terminal, and press Return."),
+      el("li", "", "Paste this command and press Return:", copyable(name + " login " + c)),
+      ...after[c].map((s) => el("li", "", s)));
+    if (!which) {
+      return el("li", "card", head, el("p", "", "Sign in with " + sub + ":"), steps,
+        el("p", "hint", "This card shows Signed in by itself once it worked."));
+    }
     const input = el("input");
     input.type = "password";
     input.setAttribute("autocomplete", "off");
@@ -131,14 +142,11 @@
     });
     const hint = el("p", "hint", which + " It is stored for the runner and never shown again.");
     hint.id = "key-hint-" + c;
-    const parts = [el("div", "card-head", el("h3", "", label), state), form, hint];
+    const parts = [head, form, hint];
     if (sub) {
       parts.push(el("details", "",
         el("summary", "", "Or use " + sub + " instead of an API key"),
-        el("ol", "",
-          el("li", "", "Open Terminal: press Command and Space, type Terminal, and press Return."),
-          el("li", "", "Paste this command and press Return:", copyable(name + " login " + c)),
-          ...after[c].map((s) => el("li", "", s))),
+        steps,
         el("p", "hint", "This card shows Signed in by itself once it worked. Signing in replaces the key saved here; a key saved later wins again.")));
     }
     return el("li", "card", ...parts);

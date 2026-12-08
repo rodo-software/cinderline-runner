@@ -97,6 +97,10 @@ Claude Code's docs say `--bare` will become the default for `-p`. Under bare mod
 
 Vibe loads plain skills only: each skill package's `skills/` folder and the library's `/library_skills/skills` go in `VIBE_SKILL_PATHS`, a JSON list, which adds them to Vibe's own skill folders. Checked with a fake model: a `SKILL.md` in such a folder reached the model's request. A package's plugins, hooks and agents are not loaded. A repository's own `.vibe/` config and `AGENTS.md` load only with `--trust`, which the runner passes only to agents with Cinderline access.
 
+## Antigravity CLI 1.5.26 (CLR-396)
+
+Antigravity CLI loads global skills one level deep from `$HOME/.gemini/skills/<skill>/SKILL.md`, which a turn links to `/state/agy/.gemini/skills`. So each skill folder of a package (`<pkg>/skills/<skill>`) and of the library is mounted read-only at `/state/agy/.gemini/skills/<skill>`, over a tmpfs, as Gemini CLI's plain skills, with the same rule for two skills of one name. Checked with a fake model: a `SKILL.md` there reached the model's request, and one nested a level deeper (`<pkg>/skills/<skill>/SKILL.md`) did not. A package's plugin manifest (`.antigravity-plugin/`, `.gemini-plugin/`), hooks and agents are not loaded. It also loads the repository's `.agents/skills`, `AGENTS.md` and `GEMINI.md`, for workers too: no switch was found (decision 2026-12-08-antigravity-cli).
+
 ## Library skills (CLR-347)
 
 A library skill is one `SKILL.md` that the run writes in a host folder and binds read-only at `/library_skills/skills/<name>` (decision 2026-12-01-library-skill-mounts). Each client loads it as it loads a package's plain skills. No client needs anything beyond that, with two points to know:

@@ -20,6 +20,10 @@ const (
 	// NodeVersion is the nodejs.org release, for glibc images; musl takes node
 	// from muslLibsImage, the same version.
 	NodeVersion = "22.23.4"
+	// AgyVersion is Antigravity CLI's release, AgyBuild the build number its
+	// tarballs' path holds (agy.go).
+	AgyVersion = "1.5.26"
+	AgyBuild   = "5842117080252416"
 	// PythonVersion is the CPython of astral-sh/python-build-standalone's
 	// release PythonBuild that runs Mistral Vibe, a Python program, on glibc
 	// images: Mistral ships no musl wheel of it (decision
@@ -41,7 +45,18 @@ func Pinned() Versions {
 		OpenCode: OpenCodeVersion, OpenCodeSRI: openCodeSRI,
 		Codex: CodexVersion, CodexSHA256: codexSHA256, CodexHostSHA256: codexHostSHA256,
 		Gemini: GeminiVersion, GeminiSRI: geminiSRI,
+		Agy: AgyVersion, AgyBuild: AgyBuild, AgySRI: agySRI,
 	}
+}
+
+// agySRI is per platform the SHA-512 of Antigravity CLI's tarball, from
+// Google's release manifests (manifests/<platform>.json, sha512) as an npm
+// integrity; the downloaded tarballs matched.
+var agySRI = map[string]string{
+	"linux-x64":        "sha512-Mp5gdYJrEwR3FAzFPRnFHckjNtQXKDkC0zQUoL704/vJxQTJPYwxdO1eJEnZN47f/vuurKDAocQKSy+3T7f+gQ==",
+	"linux-arm64":      "sha512-5MIaufLU4gH5h+rBOlephIdNWsW66o+K7XqXa9IY8aaRxstqxnqpMW8WU8Tag7wd8tRHSNALR0jP5QfuXwx/Sg==",
+	"linux-x64-musl":   "sha512-WkQxpzDscvi9bgSbySHKNNMQ62x4XweWxkwI4hDNUpycb+3uk4ZlPi3Bgg6Bk0GYhHMRTMxLWX8hWZB9AENctg==",
+	"linux-arm64-musl": "sha512-jk/tTOrMmAza6vuqlHgwc+Wmzm5+gt3idsA7NfXHx7hTsZuI2exzPCFsD1WWg3f7tb7LsQqPa7rR1cSOd+NzoQ==",
 }
 
 // claudeSHA256 is per platform, copied from

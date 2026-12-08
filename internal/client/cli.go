@@ -25,7 +25,7 @@ import (
 // Environment (decision 2026-11-06-container-per-turn), the binary from the
 // tools volume. Name picks what differs per CLI, from kinds.
 type CLI struct {
-	Name       string                  // claude, codex, opencode, gemini or vibe
+	Name       string                  // claude, codex, opencode, gemini, vibe or agy
 	Project    string                  // project key, for its volumes
 	Env        environment.Environment // where the turn runs
 	Exec       workspace.Exec          // prepares the state volume
@@ -63,6 +63,7 @@ var ErrNotStarted = errors.New("turn not started")
 type kind struct {
 	env   func(c *CLI, t Turn) []string                 // the CLI's own environment
 	cmd   func(c *CLI, t Turn, session string) []string // the argv in the container
+	stdin func(t Turn) string                           // what the CLI reads on stdin; nil: the prompt
 	parse func(out string) Result
 	// timeLine times the tool calls of the turn, one JSON line of its
 	// output at a time, as the line arrived (app decision 2026-11-29-time-per-prompt).
@@ -89,7 +90,7 @@ type kind struct {
 	stateDirs []string
 }
 
-var kinds = map[string]kind{"claude": claude, "codex": codex, "opencode": opencode, "gemini": gemini, "vibe": vibe}
+var kinds = map[string]kind{"claude": claude, "codex": codex, "opencode": opencode, "gemini": gemini, "vibe": vibe, "agy": agy}
 
 // Run runs one turn. The turn limit is an error with HitTurnLimit set. A
 // turn that printed no session keeps the one it resumed, never the ID the
@@ -119,6 +120,10 @@ func (c *CLI) Run(ctx context.Context, t Turn) (Result, error) {
 	session := t.SessionID
 	if session == "" && k.ownSession {
 		session = newSessionID()
+	}
+	stdin := t.Prompt
+	if k.stdin != nil {
+		stdin = k.stdin(t)
 	}
 	var libs []string
 	if k.libs {
@@ -156,7 +161,7 @@ func (c *CLI) Run(ctx context.Context, t Turn) (Result, error) {
 		Mounts:   mounts,
 		Env:      slices.Concat(mount.Env, libs, k.env(c, t), workspace.Identity(t.Author)),
 		Cmd:      k.cmd(c, t, session),
-		Stdin:    t.Prompt,
+		Stdin:    stdin,
 		Timeout:  time.Duration(t.MaxMinutes) * time.Minute,
 		Idle:     t.Idle,
 		Allow:    k.hosts(c, t),

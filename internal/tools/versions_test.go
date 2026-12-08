@@ -1,7 +1,9 @@
 package tools
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -17,11 +19,11 @@ import (
 	"time"
 )
 
-// vendors is a fake of the five vendors' release channels.
+// vendors is a fake of the six vendors' release channels.
 type vendors struct {
-	claude, opencode, codex, gemini, vibe string // the latest of each
-	mu                                    sync.Mutex
-	paths                                 []string
+	claude, opencode, codex, gemini, vibe, agy string // the latest of each
+	mu                                         sync.Mutex
+	paths                                      []string
 }
 
 func hex64(c string) string { return strings.Repeat(c, 64) }
@@ -54,6 +56,15 @@ func serveVendors(t *testing.T, v *vendors) *http.Client {
 			npm(w, p[strings.LastIndex(p, "/")+1:], v.gemini)
 		case strings.HasPrefix(p, "/pypi/"):
 			servePyPI(w, r, v.vibe)
+		case strings.HasPrefix(p, "/agy/manifests/"):
+			name := strings.TrimSuffix(strings.TrimPrefix(p, "/agy/manifests/"), ".json")
+			for pl, g := range agyPlatforms {
+				if g.manifest == name {
+					_ = json.NewEncoder(w).Encode(map[string]string{"version": v.agy, "url": agyURL(v.agy, "42", pl), "sha512": strings.Repeat("ab", 64)})
+					return
+				}
+			}
+			http.NotFound(w, r)
 		case strings.HasPrefix(p, "/gh/repos/openai/codex/releases/"):
 			tag := "rust-v" + v.codex
 			if t, ok := strings.CutPrefix(p, "/gh/repos/openai/codex/releases/tags/"); ok {
@@ -71,10 +82,10 @@ func serveVendors(t *testing.T, v *vendors) *http.Client {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	oc, on, og, op := claudeReleases, npmRegistry, githubAPI, pypi
-	claudeReleases, npmRegistry, githubAPI, pypi = srv.URL+"/claude", srv.URL+"/npm", srv.URL+"/gh", srv.URL+"/pypi"
+	oc, on, og, op, oa := claudeReleases, npmRegistry, githubAPI, pypi, agyManifests
+	claudeReleases, npmRegistry, githubAPI, pypi, agyManifests = srv.URL+"/claude", srv.URL+"/npm", srv.URL+"/gh", srv.URL+"/pypi", srv.URL+"/agy/manifests"
 	forgetVibe(t)
-	t.Cleanup(func() { claudeReleases, npmRegistry, githubAPI, pypi = oc, on, og, op })
+	t.Cleanup(func() { claudeReleases, npmRegistry, githubAPI, pypi, agyManifests = oc, on, og, op, oa })
 	return srv.Client()
 }
 
@@ -119,7 +130,7 @@ func servePyPI(w http.ResponseWriter, r *http.Request, latest string) {
 }
 
 func TestResolveLatest(t *testing.T) {
-	v := &vendors{claude: "2.1.326", opencode: "1.19.6", codex: "0.172.0", gemini: "0.71.1", vibe: "3.2.1"}
+	v := &vendors{claude: "2.1.326", opencode: "1.19.6", codex: "0.172.0", gemini: "0.71.1", vibe: "3.2.1", agy: "1.5.30"}
 	got, err := Resolve(context.Background(), serveVendors(t, v), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -134,20 +145,25 @@ func TestResolveLatest(t *testing.T) {
 	if got.Vibe != "3.2.1" || len(got.VibeWheels["amd64"]) != 3 || len(got.VibeWheels["arm64"]) != 3 {
 		t.Fatalf("vibe %s %v", got.Vibe, got.VibeWheels)
 	}
+	// Google's hex SHA-512 becomes the integrity Download checks.
+	if got.Agy != "1.5.30" || got.AgyBuild != "42" || got.AgySRI["linux-arm64-musl"] != "sha512-"+base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0xab}, 64)) {
+		t.Fatalf("agy %s %s %v", got.Agy, got.AgyBuild, got.AgySRI)
+	}
 	// Willem chose Claude Code's stable channel, not latest (CLR-317).
 	if !slices.Contains(v.paths, "/claude/stable") || !slices.Contains(v.paths, "/gh/repos/openai/codex/releases/latest") {
 		t.Fatalf("asked %v", v.paths)
 	}
 	s, err := got.set("arm64", true)
 	if err != nil || !strings.Contains(s.ClaudeURL, "/2.1.326/linux-arm64-musl/claude") || !strings.Contains(s.CodexURL, "rust-v0.172.0/") ||
-		!strings.HasSuffix(s.OpenCodeURL, "opencode-linux-arm64-musl-1.19.6.tgz") || !strings.HasSuffix(s.GeminiURL, "gemini-cli-0.71.1.tgz") {
+		!strings.HasSuffix(s.OpenCodeURL, "opencode-linux-arm64-musl-1.19.6.tgz") || !strings.HasSuffix(s.GeminiURL, "gemini-cli-0.71.1.tgz") ||
+		s.AgyURL != "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.30-42/linux-arm-musl/cli_linux_arm64_musl.tar.gz" {
 		t.Fatalf("set %+v, %v", s, err)
 	}
 }
 
 // A pin holds its client at that version, asked by version, not by channel.
 func TestResolvePins(t *testing.T) {
-	v := &vendors{claude: "2.1.326", opencode: "1.19.6", codex: "0.172.0", gemini: "0.71.1", vibe: "3.2.1"}
+	v := &vendors{claude: "2.1.326", opencode: "1.19.6", codex: "0.172.0", gemini: "0.71.1", vibe: "3.2.1", agy: "1.5.30"}
 	pins := map[string]string{"claude": "2.1.316", "opencode": "1.19.5", "codex": "0.167.0", "gemini": "0.67.0", "vibe": "3.1.5"}
 	got, err := Resolve(context.Background(), serveVendors(t, v), pins)
 	if err != nil {
@@ -171,13 +187,17 @@ func TestResolveRefuses(t *testing.T) {
 		v    *vendors
 		pins map[string]string
 	}{
-		{"claude version with a path", &vendors{claude: "../../x", opencode: "1.0.0", codex: "1.0.0", gemini: "1.0.0", vibe: "1.0.0"}, nil},
-		{"codex not a version", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0?x=1", gemini: "1.0.0", vibe: "1.0.0"}, nil},
-		{"gemini empty", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0", gemini: "", vibe: "1.0.0"}, nil},
-		{"vibe not on PyPI", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0", gemini: "1.0.0"}, nil},
-		{"vibe not a version", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0", gemini: "1.0.0", vibe: "1.0.0/../x"}, nil},
-		{"pin of no client", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0", gemini: "1.0.0", vibe: "1.0.0"}, map[string]string{"cursor": "1.0.0"}},
-		{"pin not a version", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0", gemini: "1.0.0", vibe: "1.0.0"}, map[string]string{"claude": "1.0.0/../x"}},
+		{"claude version with a path", &vendors{claude: "../../x", opencode: "1.0.0", codex: "1.0.0", gemini: "1.0.0", vibe: "1.0.0", agy: "1.5.30"}, nil},
+		{"codex not a version", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0?x=1", gemini: "1.0.0", vibe: "1.0.0", agy: "1.5.30"}, nil},
+		{"gemini empty", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0", gemini: "", vibe: "1.0.0", agy: "1.5.30"}, nil},
+		{"vibe not on PyPI", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0", gemini: "1.0.0", agy: "1.0.0"}, nil},
+		{"vibe not a version", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0", gemini: "1.0.0", vibe: "1.0.0/../x", agy: "1.5.30"}, nil},
+		{"pin of no client", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0", gemini: "1.0.0", vibe: "1.0.0", agy: "1.5.30"}, map[string]string{"cursor": "1.0.0"}},
+		{"pin not a version", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0", gemini: "1.0.0", vibe: "1.0.0", agy: "1.5.30"}, map[string]string{"claude": "1.0.0/../x"}},
+		// Google's manifests name only the latest release.
+		{"pin of agy", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0", gemini: "1.0.0", vibe: "1.0.0", agy: "1.5.30"}, map[string]string{"agy": "1.5.26"}},
+		{"agy not a version", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0", gemini: "1.0.0", vibe: "1.0.0", agy: "1.5/../x"}, nil},
+		{"agy not in the manifests", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0", gemini: "1.0.0", vibe: "1.0.0"}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got, err := Resolve(context.Background(), serveVendors(t, tc.v), tc.pins); err == nil {
@@ -204,6 +224,62 @@ func TestResolveRefuses(t *testing.T) {
 	v.ClaudeSHA256 = map[string]string{"linux-x64": hex64("c")}
 	if v.valid() == nil {
 		t.Fatal("versions without every platform's hash accepted")
+	}
+}
+
+// A manifest is followed only to Google's bucket, with one release for all
+// platforms and a whole SHA-512.
+func TestResolveAgyRefuses(t *testing.T) {
+	good := func(pl string) map[string]string {
+		return map[string]string{"version": "1.5.30", "url": agyURL("1.5.30", "42", pl), "sha512": strings.Repeat("ab", 64)}
+	}
+	for name, change := range map[string]func(pl string, m map[string]string){
+		"another host":            func(_ string, m map[string]string) { m["url"] = "https://evil.example/x.tar.gz" },
+		"another platform's file": func(_ string, m map[string]string) { m["url"] = agyURL("1.5.30", "42", "linux-x64") },
+		"build not a number":      func(pl string, m map[string]string) { m["url"] = agyURL("1.5.30", "4/2", pl) },
+		"two releases": func(pl string, m map[string]string) {
+			if pl == "linux-arm64" {
+				m["version"], m["url"] = "1.5.31", agyURL("1.5.31", "42", pl)
+			}
+		},
+		"short sha512": func(_ string, m map[string]string) { m["sha512"] = "abcd" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				for pl, g := range agyPlatforms {
+					if r.URL.Path == "/"+g.manifest+".json" {
+						m := good(pl)
+						change(pl, m)
+						_ = json.NewEncoder(w).Encode(m)
+						return
+					}
+				}
+				http.NotFound(w, r)
+			}))
+			defer srv.Close()
+			old := agyManifests
+			agyManifests = srv.URL
+			defer func() { agyManifests = old }()
+			if v, b, sums, err := resolveAgy(context.Background(), srv.Client()); err == nil {
+				t.Fatalf("accepted %s %s %v", v, b, sums)
+			}
+		})
+	}
+}
+
+// A state file from before Antigravity CLI stays valid, and its sets have none.
+func TestVersionsWithoutAgy(t *testing.T) {
+	v := Pinned()
+	v.Agy, v.AgyBuild, v.AgySRI = "", "", nil
+	if err := v.valid(); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := v.set("amd64", false); err != nil || s.AgyURL != "" {
+		t.Fatalf("set %q, %v", s.AgyURL, err)
+	}
+	v.Agy = AgyVersion
+	if v.valid() == nil {
+		t.Fatal("agy without its hashes accepted")
 	}
 }
 
@@ -249,7 +325,7 @@ func noVolumes(context.Context, []string, ...string) (string, error) { return ""
 
 func TestUpdate(t *testing.T) {
 	latest := func() *vendors {
-		return &vendors{claude: "2.1.326", opencode: "1.19.6", codex: "0.172.0", gemini: "0.71.1", vibe: "3.2.1"}
+		return &vendors{claude: "2.1.326", opencode: "1.19.6", codex: "0.172.0", gemini: "0.71.1", vibe: "3.2.1", agy: "1.5.30"}
 	}
 	for _, tc := range []struct {
 		name     string
@@ -259,13 +335,14 @@ func TestUpdate(t *testing.T) {
 		want     string // the live versions after, "" for unchanged
 		checks   int
 	}{
-		{"all pass", latest(), nil, nil, "claude 2.1.326, codex 0.172.0, gemini 0.71.1, opencode 1.19.6, vibe 3.2.1", 1},
-		{"codex fails", latest(), []string{"codex"}, nil, "claude 2.1.326, codex " + CodexVersion + ", gemini 0.71.1, opencode 1.19.6, vibe 3.2.1", 2},
+		{"all pass", latest(), nil, nil, "agy 1.5.30, claude 2.1.326, codex 0.172.0, gemini 0.71.1, opencode 1.19.6, vibe 3.2.1", 1},
+		{"codex fails", latest(), []string{"codex"}, nil, "agy 1.5.30, claude 2.1.326, codex " + CodexVersion + ", gemini 0.71.1, opencode 1.19.6, vibe 3.2.1", 2},
 		// A Vibe that fails its check stays out; the pinned sets have none.
-		{"vibe fails", latest(), []string{"vibe"}, nil, "claude 2.1.326, codex 0.172.0, gemini 0.71.1, opencode 1.19.6, vibe none", 2},
-		{"every one fails", latest(), []string{"claude", "codex", "gemini", "opencode", "vibe"}, nil, "", 1},
+		{"vibe fails", latest(), []string{"vibe"}, nil, "agy 1.5.30, claude 2.1.326, codex 0.172.0, gemini 0.71.1, opencode 1.19.6, vibe none", 2},
+		{"agy fails", latest(), []string{"agy"}, nil, "agy " + AgyVersion + ", claude 2.1.326, codex 0.172.0, gemini 0.71.1, opencode 1.19.6, vibe 3.2.1", 2},
+		{"every one fails", latest(), []string{"agy", "claude", "codex", "gemini", "opencode", "vibe"}, nil, "", 1},
 		{"check fails", latest(), nil, errors.New("no image"), "", 1},
-		{"nothing new", &vendors{claude: ClaudeVersion, opencode: OpenCodeVersion, codex: CodexVersion, gemini: GeminiVersion, vibe: "3.2.1"}, nil, nil, "", 0},
+		{"nothing new", &vendors{claude: ClaudeVersion, opencode: OpenCodeVersion, codex: CodexVersion, gemini: GeminiVersion, vibe: "3.2.1", agy: AgyVersion}, nil, nil, "", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			state := t.TempDir()
@@ -288,6 +365,7 @@ func TestUpdate(t *testing.T) {
 					t.Fatal(err)
 				}
 				p.Vibe, p.VibeWheels = r.Vibe, r.VibeWheels
+				p.AgyBuild, p.AgySRI = r.AgyBuild, r.AgySRI
 			}
 			if err := saveLive(state, live{Current: &p}); err != nil {
 				t.Fatal(err)

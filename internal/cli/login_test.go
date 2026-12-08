@@ -249,6 +249,9 @@ func testLoginRunner(t *testing.T, cl string) {
 			p := config.Project{Workspace: "default", URL: "https://cinderline.test", Key: "WEB", Repository: "https://git.test/o/r.git"}
 			saveConfig(t, c, p)
 			for _, owner := range []config.Project{p, secrets.Runner} {
+				if kind == "" { // a sign-in only, as Antigravity CLI: no key to replace
+					break
+				}
 				if _, err := c.Secrets.Set(owner, kind, "sk-"+owner.Key); err != nil {
 					t.Fatal(err)
 				}
@@ -292,15 +295,17 @@ func testLoginRunner(t *testing.T, cl string) {
 			want := "sk-cinderline"
 			if tc.code == 0 {
 				want = ""
-				if !strings.Contains(out.String(), cl+" is signed in for the runner") || !strings.Contains(out.String(), "replace the "+cl+" key stored for the runner") {
+				if !strings.Contains(out.String(), cl+" is signed in for the runner") || kind != "" && !strings.Contains(out.String(), "replace the "+cl+" key stored for the runner") {
 					t.Errorf("stdout %q", out.String())
 				}
 			}
-			if got := secret(t, c, secrets.Runner, kind); got != want {
-				t.Errorf("runner's key %q, want %q", got, want)
-			}
-			if got := secret(t, c, p, kind); got != "sk-WEB" {
-				t.Errorf("project's key %q: a runner's login leaves it", got)
+			if kind != "" {
+				if got := secret(t, c, secrets.Runner, kind); got != want {
+					t.Errorf("runner's key %q, want %q", got, want)
+				}
+				if got := secret(t, c, p, kind); got != "sk-WEB" {
+					t.Errorf("project's key %q: a runner's login leaves it", got)
+				}
 			}
 			// CLR-384: a new Claude sign-in of the runner forgets its windows alone.
 			wantSeen := 2

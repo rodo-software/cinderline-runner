@@ -1,11 +1,12 @@
 // Package client defines Client, the agent CLI (Claude Code, Codex, OpenCode,
-// Gemini CLI or Mistral Vibe) that runs one agent turn, and Fake, its in-memory stand-in for
+// Gemini CLI, Mistral Vibe or Antigravity CLI) that runs one agent turn, and Fake, its in-memory stand-in for
 // tests. It is not the REST client of the issue tracker, which is its own package.
 package client
 
 import (
 	"context"
 	"path"
+	"path/filepath"
 	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/tools"
@@ -88,6 +89,39 @@ func (s SkillMount) mount(sub, dst string) []string {
 
 // in is folder sub of the package's root ("": the root) as a folder of its volume.
 func (s SkillMount) in(sub string) string { return path.Join(workspace.SkillRepo, s.Path, sub) }
+
+// skillFolderMounts mounts each skill folder of the turn's packages (but
+// those skip names; nil: none skipped) and each library skill read-only at
+// dir/<skill>, for a CLI that looks one level deep. Skill folders are not
+// namespaced there, so a skill whose name an earlier package's took is left
+// out (the run logs it), and so is a library skill of a name a package's
+// skill took. dir is a tmpfs, so the mount points stay out of the
+// project's state volume.
+func skillFolderMounts(t Turn, dir string, skip func(SkillMount) bool) []string {
+	var m []string
+	taken := map[string]bool{}
+	for _, s := range t.Skills {
+		if skip != nil && skip(s) {
+			continue
+		}
+		for _, k := range s.Skills {
+			if !taken[k] {
+				taken[k] = true
+				m = append(m, s.mount(s.in("skills/"+k), dir+"/"+k)...)
+			}
+		}
+	}
+	for _, k := range t.LibrarySkills {
+		if !taken[k] {
+			taken[k] = true
+			m = append(m, "-v", filepath.Join(t.Library, "skills", k)+":"+dir+"/"+k+":ro")
+		}
+	}
+	if m == nil {
+		return nil
+	}
+	return append([]string{"--mount", "type=tmpfs,dst=" + dir}, m...)
+}
 
 // Result is the parsed outcome of a turn.
 type Result struct {

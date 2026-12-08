@@ -30,6 +30,10 @@ func TestPin(t *testing.T) {
 	if code := c.Run([]string{"pin", "claude", "2.1.316/../x"}); code != 1 || pinned() != nil {
 		t.Errorf("bad version: code %d, pins %v", code, pinned())
 	}
+	// Google's manifests name only Antigravity CLI's latest release.
+	if code := c.Run([]string{"pin", "agy", "1.5.26"}); code != 1 || pinned() != nil {
+		t.Errorf("agy pinned: code %d, pins %v", code, pinned())
+	}
 	if code := c.Run([]string{"pin", "claude", "2.1.316"}); code != 0 || pinned()["claude"] != "2.1.316" {
 		t.Fatalf("pin: code %d, pins %v", code, pinned())
 	}

@@ -1,5 +1,5 @@
 // Package tools fills and mounts the tools volume: the agent CLIs (Claude
-// Code, OpenCode, Codex, Gemini CLI, Mistral Vibe), Node and ripgrep, downloaded on the
+// Code, OpenCode, Codex, Gemini CLI, Mistral Vibe, Antigravity CLI), Node and ripgrep, downloaded on the
 // user's machine from their official sources and checked by hash (EMBER-57),
 // in a read-only volume per set that every agent container mounts. The CLIs
 // follow the vendors' releases (CLR-317, versions.go). No image of ours carries them, so Claude
@@ -29,7 +29,7 @@ import (
 )
 
 // Path is where agent containers see the volume: the CLIs (Claude Code, OpenCode,
-// Codex) in Path/bin, Gemini CLI in Path/gemini, node in Path/bin, ripgrep in
+// Codex, Antigravity CLI as agy) in Path/bin, Gemini CLI in Path/gemini, node in Path/bin, ripgrep in
 // RgDir, on glibc Mistral Vibe with its Python in Path/vibe (VibeBin) and, on
 // musl, OpenCode's and Gemini's libraries in Path/lib.
 const Path = "/opt/" + name.Name
@@ -47,6 +47,7 @@ cp /s/claude /s/opencode /s/codex /s/codex-code-mode-host bin/
 chmod 755 bin/claude bin/opencode bin/codex bin/codex-code-mode-host
 if [ -f /s/node ]; then cp /s/node bin/ && chmod 755 bin/node; fi
 if [ -f /s/rg ]; then mkdir -p rg && cp /s/rg rg/ && chmod 755 rg/rg; fi
+if [ -f /s/agy ]; then cp /s/agy bin/ && chmod 755 bin/agy; fi
 tar -xzf /s/gemini.tgz && mv package gemini
 if [ -f /s/python.tgz ]; then
   mkdir vibe && tar -xzf /s/python.tgz -C vibe
@@ -60,7 +61,8 @@ type Mount struct {
 	Args []string // docker run flags that mount the volume read-only at Path
 	// Env is for every agent container. DISABLE_AUTOUPDATER stops Claude
 	// Code from updating itself on every run from a read-only volume
-	// (review item 11).
+	// (review item 11), and AGY_CLI_DISABLE_AUTO_UPDATE Antigravity CLI
+	// (checked with 1.5.26: its log says so and it asks no update host).
 	Env []string
 	// OpenCodeEnv is added for OpenCode and Gemini runs: on musl, the libraries
 	// they need from the volume. Only for those runs, so the image's own
@@ -113,7 +115,7 @@ func (t *Tools) Mount(ctx context.Context, image string) (Mount, error) {
 	if err := t.fill(ctx, x, s); err != nil {
 		return Mount{}, fmt.Errorf("tools volume %s: %w", s.volume(), err)
 	}
-	m := Mount{Args: []string{"-v", s.volume() + ":" + Path + ":ro"}, Env: []string{"DISABLE_AUTOUPDATER=1"}}
+	m := Mount{Args: []string{"-v", s.volume() + ":" + Path + ":ro"}, Env: []string{"DISABLE_AUTOUPDATER=1", "AGY_CLI_DISABLE_AUTO_UPDATE=true"}}
 	if musl {
 		m.OpenCodeEnv = []string{"LD_LIBRARY_PATH=" + Path + "/lib"}
 	}
@@ -206,6 +208,15 @@ func (t *Tools) fill(ctx context.Context, x workspace.Exec, s set) error {
 			return err
 		}
 	}
+	if s.AgyURL != "" {
+		agyTgz := filepath.Join(staging, "agy.tgz")
+		if err := Download(ctx, hc, s.AgyURL, agyTgz, s.AgySRI); err != nil {
+			return err
+		}
+		if err := Extract(agyTgz, agyBinary, filepath.Join(staging, "agy")); err != nil {
+			return err
+		}
+	}
 	if s.PythonURL != "" {
 		if err := Download(ctx, hc, s.PythonURL, filepath.Join(staging, "python.tgz"), s.PythonSHA256); err != nil {
 			return err
@@ -248,6 +259,8 @@ type set struct {
 	// PythonURL is empty without Vibe: on musl, or before its first release.
 	PythonURL, PythonSHA256 string
 	VibeWheels              []Wheel
+	// AgyURL is empty without Antigravity CLI, as in a set from before it.
+	AgyURL, AgySRI string
 }
 
 // set is v's set for a Docker engine arch (amd64 or arm64) and libc, with
@@ -293,6 +306,9 @@ func (v Versions) set(arch string, musl bool) (set, error) {
 		s.RgURL = "https://github.com/BurntSushi/ripgrep/releases/download/" + RipgrepVersion + "/" + dir + ".tar.gz"
 		s.RgSHA256 = ripgrepSHA256[rgTarget]
 		s.RgBinary = dir + "/rg"
+	}
+	if v.Agy != "" {
+		s.AgyURL, s.AgySRI = agyURL(v.Agy, v.AgyBuild, p), v.AgySRI[p]
 	}
 	if !musl && v.Vibe != "" {
 		s.PythonURL = "https://github.com/astral-sh/python-build-standalone/releases/download/" + PythonBuild + "/cpython-" + PythonVersion + "+" + PythonBuild + "-" + vibeTargets[arch] + "-unknown-linux-gnu-install_only_stripped.tar.gz"

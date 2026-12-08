@@ -33,14 +33,14 @@ func TestNewProjectBuildsClientsForKeys(t *testing.T) {
 		keys []secrets.Kind
 		want []string
 	}{
-		{"both keys", []secrets.Kind{secrets.AnthropicCredential, secrets.OpenRouterKey}, []string{"claude", "codex", "opencode"}},
-		{"anthropic only", []secrets.Kind{secrets.AnthropicCredential}, []string{"claude", "codex"}},
-		{"openrouter only", []secrets.Kind{secrets.OpenRouterKey}, []string{"claude", "codex", "opencode"}},
-		{"openai only", []secrets.Kind{secrets.OpenAIKey}, []string{"claude", "codex"}},
-		{"all three keys", []secrets.Kind{secrets.AnthropicCredential, secrets.OpenAIKey, secrets.OpenRouterKey}, []string{"claude", "codex", "opencode"}},
-		{"gemini only", []secrets.Kind{secrets.GeminiKey}, []string{"claude", "codex", "gemini"}},
-		{"all four keys", []secrets.Kind{secrets.AnthropicCredential, secrets.OpenAIKey, secrets.GeminiKey, secrets.OpenRouterKey}, []string{"claude", "codex", "gemini", "opencode"}},
-		{"no model key", nil, []string{"claude", "codex"}},
+		{"both keys", []secrets.Kind{secrets.AnthropicCredential, secrets.OpenRouterKey}, []string{"agy", "claude", "codex", "opencode"}},
+		{"anthropic only", []secrets.Kind{secrets.AnthropicCredential}, []string{"agy", "claude", "codex"}},
+		{"openrouter only", []secrets.Kind{secrets.OpenRouterKey}, []string{"agy", "claude", "codex", "opencode"}},
+		{"openai only", []secrets.Kind{secrets.OpenAIKey}, []string{"agy", "claude", "codex"}},
+		{"all three keys", []secrets.Kind{secrets.AnthropicCredential, secrets.OpenAIKey, secrets.OpenRouterKey}, []string{"agy", "claude", "codex", "opencode"}},
+		{"gemini only", []secrets.Kind{secrets.GeminiKey}, []string{"agy", "claude", "codex", "gemini"}},
+		{"all four keys", []secrets.Kind{secrets.AnthropicCredential, secrets.OpenAIKey, secrets.GeminiKey, secrets.OpenRouterKey}, []string{"agy", "claude", "codex", "gemini", "opencode"}},
+		{"no model key", nil, []string{"agy", "claude", "codex"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			keyring.MockInit()
@@ -93,8 +93,8 @@ func TestNewProjectNamesUnbuiltClients(t *testing.T) {
 		t.Fatal(err)
 	}
 	slices.Sort(p.Unbuilt)
-	if !slices.Equal(p.Unbuilt, []string{"claude"}) || p.Clients["codex"] == nil {
-		t.Errorf("unbuilt %v, clients %v; want claude unbuilt, codex on its key", p.Unbuilt, slices.Sorted(maps.Keys(p.Clients)))
+	if !slices.Equal(p.Unbuilt, []string{"agy", "claude"}) || p.Clients["codex"] == nil {
+		t.Errorf("unbuilt %v, clients %v; want agy and claude unbuilt, codex on its key", p.Unbuilt, slices.Sorted(maps.Keys(p.Clients)))
 	}
 }
 

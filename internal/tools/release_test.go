@@ -14,6 +14,7 @@ func TestReleaseNotesNamePins(t *testing.T) {
 		"OpenCode " + OpenCodeVersion,
 		"Gemini CLI " + GeminiVersion,
 		"Python " + PythonVersion,
+		"Antigravity CLI " + AgyVersion,
 		"Node.js " + NodeVersion,
 		"ripgrep " + RipgrepVersion,
 	} {

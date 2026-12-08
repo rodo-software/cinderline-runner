@@ -38,9 +38,17 @@ var keys = secrets.ClientKeys
 // with: the first that exists of, in this order (decision
 // 2026-11-30-runner-wide-credentials), the project's key, the project's
 // sign-in, the runner's key, the runner's sign-in. An empty key is a
-// sign-in, the runner's when runnerLogin, or none.
+// sign-in, the runner's when runnerLogin, or none. A client without a key,
+// as Antigravity CLI, has only the two sign-ins.
 func modelCredential(ctx context.Context, exec workspace.Exec, sec *secrets.Secrets, p config.Project, name string) (key string, runnerLogin bool, err error) {
-	kind := keys[name]
+	kind, keyed := keys[name]
+	if !keyed {
+		if signedIn, err := client.LoginExists(ctx, exec, p.ID(), name); signedIn || err != nil {
+			return "", false, err
+		}
+		runnerLogin, err = client.LoginExists(ctx, exec, "", name)
+		return "", runnerLogin, err
+	}
 	v, _, err := sec.Get(p, kind)
 	if !errors.Is(err, secrets.ErrNotFound) {
 		return v, false, err
@@ -262,7 +270,7 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 	// runner, so what they find holds until the next NewProject.
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	for name := range keys {
+	for _, name := range clientNames {
 		cred, runnerLogin, err := modelCredential(ctx, exec, sec, cfg, name)
 		if err != nil {
 			// shortcut: a failed sign-in check leaves the client unbuilt until the
@@ -272,8 +280,8 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 			p.Unbuilt = append(p.Unbuilt, name)
 			continue
 		}
-		// Without a key, Claude Code and Codex use the login that `login`
-		// stored on the state volume, or the runner's, and OpenCode the
+		// Without a key, Claude Code, Codex and Antigravity CLI use the login
+		// that `login` stored on the state volume, or the runner's, and OpenCode the
 		// runner's providers. Gemini CLI (decision 2026-12-08-no-gemini-sign-in)
 		// and Mistral Vibe have only their key.
 		if cred == "" && (name == "opencode" && len(providers) == 0 || name == "vibe" || name == "gemini") {

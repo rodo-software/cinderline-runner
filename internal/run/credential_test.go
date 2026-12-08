@@ -49,12 +49,22 @@ var credCases = []credCase{
 // and Gemini CLI (decision 2026-12-08-no-gemini-sign-in).
 func keyOnly(name string) bool { return name == "opencode" || name == "vibe" || name == "gemini" }
 
+// signInOnly says client name has no key, only sign-ins: Antigravity CLI
+// (Willem on CLR-396, answer A).
+func signInOnly(name string) bool { return name == "agy" }
+
 // wantFor is where client name's credential comes from: claude's place,
-// except that the keyOnly clients have no sign-in and only
-// client.RunnerLogins have the runner's.
+// except that the keyOnly clients have no sign-in, the signInOnly ones no
+// key, and only client.RunnerLogins have the runner's.
 func (c credCase) wantFor(name string) string {
 	w := c.want
 	switch {
+	case signInOnly(name) && c.signIn:
+		return "project sign-in"
+	case signInOnly(name) && c.runnerSignIn:
+		return "runner sign-in"
+	case signInOnly(name):
+		return ""
 	case keyOnly(name) && w == "project sign-in" && c.runnerKey:
 		return "runner key"
 	case keyOnly(name) && strings.HasSuffix(w, "sign-in"),
@@ -145,7 +155,7 @@ func credSetup(t *testing.T, c credCase) (*secrets.Secrets, *credExec, string) {
 
 func TestModelCredentialOrder(t *testing.T) {
 	for _, c := range credCases {
-		for name := range secrets.ClientKeys {
+		for _, name := range clientNames {
 			t.Run(c.name+"/"+name, func(t *testing.T) {
 				sec, x, _ := credSetup(t, c)
 				got, runnerLogin, err := modelCredential(context.Background(), x.exec, sec, testCfg, name)
@@ -161,7 +171,7 @@ func TestModelCredentialOrder(t *testing.T) {
 				// The sign-ins are checked only when they decide: no project key,
 				// and a runner's key or a client that can have the runner's sign-in.
 				canDecide := c.runnerKey && !keyOnly(name) || slices.Contains(client.RunnerLogins, name)
-				if n, want := x.loginChecks(), !c.projectKey && canDecide; (n > 0) != want {
+				if n, want := x.loginChecks(), (!c.projectKey || signInOnly(name)) && canDecide; (n > 0) != want {
 					t.Errorf("%d sign-in checks, want any: %v", n, want)
 				}
 			})
@@ -241,7 +251,7 @@ func TestNewProjectCredentialOrder(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for name := range secrets.ClientKeys {
+			for _, name := range clientNames {
 				want := c.wantCred(name)
 				cl, ok := p.Clients[name].(*client.CLI)
 				if keyOnly(name) && want == "" {
@@ -281,8 +291,9 @@ func TestNewProjectCredentialOrder(t *testing.T) {
 				if got, want := runnerVolume(s.Mounts), c.wantFor(name) == "runner sign-in"; got != want {
 					t.Errorf("%s turn mounts %q: the runner's sign-in %v, want %v", name, s.Mounts, got, want)
 				}
-				// Codex reaches the runner's sign-in by a link its turn makes.
-				if got, want := strings.Contains(strings.Join(s.Cmd, " "), "ln -sfn"), name == "codex" && c.wantFor(name) == "runner sign-in"; got != want {
+				// Codex reaches the runner's sign-in by a link its turn makes;
+				// Antigravity CLI links its MCP config in every turn.
+				if got, want := strings.Contains(strings.Join(s.Cmd, " "), "ln -sfn"), name == "codex" && c.wantFor(name) == "runner sign-in"; name != "agy" && got != want {
 					t.Errorf("%s turn cmd %q: links the runner's sign-in %v, want %v", name, s.Cmd, got, want)
 				}
 			}

@@ -43,9 +43,6 @@ func detectClients(ctx context.Context, exec workspace.Exec, cfg config.Project,
 			res = append(res, cinderline.ReportClient{Name: name, State: "missing_binary"})
 			continue
 		}
-		if _, ok := keys[name]; !ok {
-			continue
-		}
 		cred, runnerLogin, err := modelCredential(ctx, exec, sec, cfg, name)
 		if err != nil {
 			log.Warn("model credential not read", "client", name, "err", err)
@@ -118,6 +115,8 @@ func binaryArgv(mount tools.Mount, image, name string) []string {
 	case "vibe":
 		// Only a glibc set has it; elsewhere this fails, as missing_binary.
 		return append(argv, image, tools.VibeBin+"/vibe", "--version")
+	case "agy":
+		return append(argv, image, tools.Path+"/bin/agy", "--version")
 	}
 	return nil
 }

@@ -46,6 +46,9 @@ func (c *CLI) pin(args []string) int {
 			cfg.Pinned = nil
 		}
 	} else {
+		if client == "agy" {
+			return c.fail(fmt.Errorf("agy cannot be pinned: Google's release manifests name only Antigravity CLI's latest release; a release that fails the runner's check is not taken anyway"))
+		}
 		if !tools.VersionPat.MatchString(version) {
 			return c.fail(fmt.Errorf("version %q is not like 2.1.316", version))
 		}

@@ -39,6 +39,7 @@
     codex: ["Codex", "An OpenAI API key."],
     gemini: ["Gemini CLI", "A Gemini API key."],
     vibe: ["Mistral Vibe", "A Mistral API key."],
+    agy: ["Antigravity CLI", ""], // a sign-in only: named in the sign-ins
   };
   // keyForm is the form of the runner's key k: whether it is set, a field to
   // set or replace it, and Delete when it is set.

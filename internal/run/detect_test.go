@@ -107,7 +107,7 @@ func TestDetectBinaryMissing(t *testing.T) {
 	sec := secrets.New(t.TempDir())
 	s := newScriptedExec()
 	ctx := context.Background()
-	for _, name := range []string{"claude", "codex", "opencode"} {
+	for _, name := range []string{"agy", "claude", "codex", "opencode"} {
 		s.add([]string{"docker", "run", "--rm", "-v", "cinderline-tools-test:/opt/cinderline:ro", "-e", "DISABLE_AUTOUPDATER=1", "--user", workspace.AgentUser, "test-image", tools.Path + "/bin/" + name, "--version"}, "", errors.New("not found"))
 	}
 	// Gemini needs different argv
@@ -116,8 +116,8 @@ func TestDetectBinaryMissing(t *testing.T) {
 	s.add([]string{"docker", "run", "--rm", "-v", "cinderline-tools-test:/opt/cinderline:ro", "-e", "DISABLE_AUTOUPDATER=1", "--user", workspace.AgentUser, "test-image", tools.Path + "/vibe/python/bin/vibe", "--version"}, "", errors.New("not found"))
 
 	got := testDetect(ctx, s.exec, sec, testCfg)
-	if len(got) != 5 {
-		t.Fatalf("got %d clients, want 5", len(got))
+	if len(got) != 6 {
+		t.Fatalf("got %d clients, want 6", len(got))
 	}
 	for _, rc := range got {
 		if rc.State != "missing_binary" {
@@ -388,7 +388,7 @@ func TestDetectNoKeyInArgv(t *testing.T) {
 		}
 	}
 	s.mu.Unlock()
-	if len(got) != 5 {
+	if len(got) != 6 {
 		t.Fatalf("got %d clients", len(got))
 	}
 }
@@ -517,7 +517,7 @@ func TestDetectScriptNoKeyOrBaseURLValueInArgv(t *testing.T) {
 		}
 	}
 	s.mu.Unlock()
-	if len(got) != 5 {
+	if len(got) != 6 {
 		t.Fatalf("got %d clients", len(got))
 	}
 }

@@ -134,6 +134,11 @@ func TestPinsCoverEveryPlatform(t *testing.T) {
 				s.CodexURL != "https://github.com/openai/codex/releases/download/rust-v"+CodexVersion+"/codex-"+target+".tar.gz" {
 				t.Fatalf("%s musl=%v: bad Codex pins %+v", arch, musl, s)
 			}
+			// Antigravity CLI has a build per platform, musl ones included.
+			pl := map[string]string{"amd64": "linux-x64", "arm64": "linux-arm64"}[arch] + map[bool]string{true: "-musl"}[musl]
+			if s.AgyURL != agyURL(AgyVersion, AgyBuild, pl) || s.AgySRI != agySRI[pl] || !strings.HasPrefix(s.AgySRI, "sha512-") {
+				t.Fatalf("%s musl=%v: bad Antigravity CLI pins %q %q", arch, musl, s.AgyURL, s.AgySRI)
+			}
 			// Codex runs code mode in this host, which it looks for next to itself.
 			if s.CodexHostBinary != "codex-code-mode-host-"+target || len(s.CodexHostSHA256) != 64 ||
 				s.CodexHostURL != "https://github.com/openai/codex/releases/download/rust-v"+CodexVersion+"/codex-code-mode-host-"+target+".tar.gz" {
@@ -231,13 +236,16 @@ func pinsServer(t *testing.T, claude, oc []byte) (string, set) {
 	codex := tgz(t, map[string]string{s.CodexBinary: "CODEX"})
 	host := tgz(t, map[string]string{s.CodexHostBinary: "HOST"})
 	gemini := tgz(t, map[string]string{"package/bundle/gemini.js": "GEMINI"})
+	agy := tgz(t, map[string]string{agyBinary: "AGY"})
+	s.AgySRI = sriSHA512(agy)
 	s.ClaudeSHA256 = sha256Hex(claude)
 	s.OpenCodeSRI = sriSHA512(oc)
 	s.CodexSHA256 = sha256Hex(codex)
 	s.CodexHostSHA256 = sha256Hex(host)
 	s.GeminiSRI = sriSHA512(gemini)
-	base := serve(t, map[string][]byte{"/claude": claude, "/oc.tgz": oc, "/codex.tgz": codex, "/host.tgz": host, "/gemini.tgz": gemini})
+	base := serve(t, map[string][]byte{"/claude": claude, "/oc.tgz": oc, "/codex.tgz": codex, "/host.tgz": host, "/gemini.tgz": gemini, "/agy.tgz": agy})
 	s.ClaudeURL, s.OpenCodeURL, s.CodexURL, s.CodexHostURL, s.GeminiURL = base+"/claude", base+"/oc.tgz", base+"/codex.tgz", base+"/host.tgz", base+"/gemini.tgz"
+	s.AgyURL = base + "/agy.tgz"
 	return base, s
 }
 
@@ -333,7 +341,7 @@ func TestMountStagesGlibcNode(t *testing.T) {
 	s.NodeURL, s.NodeSHA256, s.NodeBinary = base+"/node.tgz", sha256Hex(nodeTgz), "node-v"+NodeVersion+"-linux-arm64/bin/node"
 	s.RgURL, s.RgSHA256, s.RgBinary = base+"/rg.tgz", sha256Hex(rgTgz), rgBin
 	staging := ""
-	var node, rg, gemini []byte
+	var node, rg, gemini, agy []byte
 	f := &fakeDocker{answers: map[string]string{"docker version --format": "arm64\n", "docker run --rm": "glibc\n"}}
 	exec := func(ctx context.Context, env []string, argv ...string) (string, error) {
 		out, err := f.exec(ctx, env, argv...)
@@ -346,6 +354,7 @@ func TestMountStagesGlibcNode(t *testing.T) {
 				node, _ = os.ReadFile(filepath.Join(staging, "node"))
 				rg, _ = os.ReadFile(filepath.Join(staging, "rg"))
 				gemini, _ = os.ReadFile(filepath.Join(staging, "gemini.tgz"))
+				agy, _ = os.ReadFile(filepath.Join(staging, "agy"))
 			}
 		}
 		return out, err
@@ -354,8 +363,8 @@ func TestMountStagesGlibcNode(t *testing.T) {
 	if _, err := tl.Mount(context.Background(), "img"); err != nil {
 		t.Fatal(err)
 	}
-	if staging == "" || string(node) != "NODE" || string(rg) != "RG" || len(gemini) == 0 {
-		t.Fatalf("staged node %q, rg %q, gemini %d bytes, staging %q", node, rg, len(gemini), staging)
+	if staging == "" || string(node) != "NODE" || string(rg) != "RG" || len(gemini) == 0 || string(agy) != "AGY" {
+		t.Fatalf("staged node %q, rg %q, gemini %d bytes, agy %q, staging %q", node, rg, len(gemini), agy, staging)
 	}
 	for _, c := range f.calls {
 		if slices.Contains(c, muslLibsImage) {
@@ -401,6 +410,30 @@ func TestMountRefusesTamperedGemini(t *testing.T) {
 	tl := &Tools{State: t.TempDir(), Exec: exec, pins: func(string, bool) (set, error) { return s, nil }}
 	if _, err := tl.Mount(context.Background(), "img"); err == nil || !strings.Contains(err.Error(), "mismatch") {
 		t.Fatalf("tampered gemini accepted: %v", err)
+	}
+}
+
+// The fill script puts Antigravity CLI next to the other CLIs, as agy.
+func TestFillScriptInstallsAgy(t *testing.T) {
+	if !strings.Contains(fillScript, "if [ -f /s/agy ]; then cp /s/agy bin/ && chmod 755 bin/agy; fi") {
+		t.Fatalf("fill script does not install agy:\n%s", fillScript)
+	}
+}
+
+func TestMountRefusesTamperedAgy(t *testing.T) {
+	_, s := pinsServer(t, []byte("CLAUDE"), tgz(t, map[string]string{"package/bin/opencode": "OC"}))
+	s.AgySRI = sriSHA512([]byte("something else"))
+	f := &fakeDocker{answers: map[string]string{"docker version --format": "arm64\n", "docker run --rm": "musl\n"}}
+	exec := func(ctx context.Context, env []string, argv ...string) (string, error) {
+		out, err := f.exec(ctx, env, argv...)
+		if len(f.calls) == 3 {
+			return "", errors.New("exit status 1")
+		}
+		return out, err
+	}
+	tl := &Tools{State: t.TempDir(), Exec: exec, pins: func(string, bool) (set, error) { return s, nil }}
+	if _, err := tl.Mount(context.Background(), "img"); err == nil || !strings.Contains(err.Error(), "mismatch") {
+		t.Fatalf("tampered agy accepted: %v", err)
 	}
 }
 
@@ -469,7 +502,7 @@ func TestMountFillsMissingVolume(t *testing.T) {
 	}
 	wantMount := Mount{
 		Args:        []string{"-v", vol + ":" + Path + ":ro"},
-		Env:         []string{"DISABLE_AUTOUPDATER=1"},
+		Env:         []string{"DISABLE_AUTOUPDATER=1", "AGY_CLI_DISABLE_AUTO_UPDATE=true"},
 		OpenCodeEnv: []string{"LD_LIBRARY_PATH=" + Path + "/lib"},
 	}
 	if !reflect.DeepEqual(m, wantMount) {
