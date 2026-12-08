@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "5d8c0e60b851d8def9c7ce459dd7f803ebe518392310df7789ea0299e252e100"
+const contractSHA256 = "f992f621502a69f6162bb00dbbcfda251e0f1a1826c365c5fae2dce3abb5571d"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -113,6 +113,10 @@ type Report struct {
 	// 2026-12-05-auto-update; app decision 2026-12-05-runner-update-report).
 	// Nil: left out, as by a runner before it.
 	Update *ReportUpdate `json:"update,omitempty"`
+	// Forge is the forge kind the runner works with for the project: its
+	// own setting, else told from the repository's host; "": left out, as
+	// when the repository does not tell (decision 2026-12-08-runner-owns-repository).
+	Forge string `json:"forge,omitempty"`
 }
 
 // ReportUpdate is the report's update; the release is null before the
@@ -180,9 +184,8 @@ type NoteCode struct {
 
 // The kinds of ReportError.
 const (
-	KindRepositoryMismatch = "repository_mismatch" // no issue
-	KindNotStarted         = "not_started"         // with the issue
-	KindDocker             = "docker"              // no issue: the runner's Docker is not fine, so it takes no work
+	KindNotStarted = "not_started" // with the issue
+	KindDocker     = "docker"      // no issue: the runner's Docker is not fine, so it takes no work
 )
 
 // ReviewFact is what the last upkeep pass found of one Review issue.
@@ -244,11 +247,14 @@ type PollAnswer struct {
 // Project is the project's settings, whole in every poll answer. Empty
 // strings stand for the app's nulls.
 type Project struct {
-	Key            string          `json:"key"`
-	Name           string          `json:"name"`
-	Workspace      string          `json:"workspace"`
-	RepositoryURL  string          `json:"repository_url"`
-	Forge          string          `json:"forge"`       // "": tell it from the repository's host
+	Key       string `json:"key"`
+	Name      string `json:"name"`
+	Workspace string `json:"workspace"`
+	// Forge is the app's, read only for its one-time takeover into
+	// config.json: the loop replaces it with the runner's own before any
+	// use (decision 2026-12-08-runner-owns-repository). repository_url is
+	// not read at all: the repository is config.json's.
+	Forge          string          `json:"forge"`
 	BaseBranch     string          `json:"base_branch"` // "": the forge's default branch
 	Environment    string          `json:"environment"`
 	ComposeFile    string          `json:"compose_file"`
@@ -268,10 +274,9 @@ func (p Project) WorkspaceSlug() string {
 
 // LinkedProject is a project this project's agents may read.
 type LinkedProject struct {
-	Key           string `json:"key"`
-	Name          string `json:"name"`
-	RepositoryURL string `json:"repository_url"`
-	BaseBranch    string `json:"base_branch"`
+	Key        string `json:"key"`
+	Name       string `json:"name"`
+	BaseBranch string `json:"base_branch"`
 }
 
 // Job is an issue the app offers to run; nothing is claimed yet.

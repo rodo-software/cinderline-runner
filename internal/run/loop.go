@@ -14,6 +14,7 @@ import (
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/config"
+	"github.com/rodo-software/cinderline-runner/internal/forge"
 	"github.com/rodo-software/cinderline-runner/internal/localapi"
 	"github.com/rodo-software/cinderline-runner/internal/name"
 	"github.com/rodo-software/cinderline-runner/internal/redact"
@@ -82,11 +83,13 @@ type loop struct {
 	dockerOK  bool
 	dockerWhy error // nil before the daemon's first check
 
-	backoff   time.Duration          // after a failed poll
-	pollAfter time.Duration          // the app's last poll_after
-	standby   bool                   // the last poll was refused with a 423 (decision 2026-12-05-one-active-runner)
-	upgrade   string                 // the 426 logged last
-	mismatch  cinderline.ReportError // why the repository pin refuses; no message: it holds
+	backoff   time.Duration // after a failed poll
+	pollAfter time.Duration // the app's last poll_after
+	standby   bool          // the last poll was refused with a 423 (decision 2026-12-05-one-active-runner)
+	upgrade   string        // the 426 logged last
+	// forge is the project's forge kind: config.json's, or the one taken
+	// over from the app once; "": told from the repository's host.
+	forge string
 
 	// The team's slots share one hold, so a job that does not start is not
 	// tried again at once in the next free slot; the manager's is its own,
@@ -113,7 +116,7 @@ type startHold struct {
 // new job and lets the run in flight finish.
 func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan struct{}) {
 	n := p.Config.Parallel(p.MaxParallelRuns)
-	l := &loop{p: p, c: c, ctx: ctx, drain: drain, running: make([]string, n), runDone: make(chan ended, n+1), upkeepDone: make(chan []cinderline.ReviewFact, 1), review: defaultReviewAfter, pollAfter: defaultPollAfter}
+	l := &loop{p: p, c: c, ctx: ctx, drain: drain, running: make([]string, n), runDone: make(chan ended, n+1), forge: p.Config.Forge, upkeepDone: make(chan []cinderline.ReviewFact, 1), review: defaultReviewAfter, pollAfter: defaultPollAfter}
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	detected := p.detected
@@ -192,7 +195,7 @@ func (l *loop) poll() (wait time.Duration) {
 	// never overlaps a pass.
 	idle := l.idle()
 	managerIdle := l.managerIdle()
-	review := !l.upkeep && !l.draining && l.dockerOK && l.mismatch.Message == "" && time.Since(l.lastUpkeep) >= l.review
+	review := !l.upkeep && !l.draining && l.dockerOK && time.Since(l.lastUpkeep) >= l.review
 	// A slot is offered only with its run's memory reserved, so no other
 	// project's loop can offer the same memory; a slot that gets no job
 	// frees it again (decision 2026-11-24-agent-memory-limit).
@@ -253,7 +256,7 @@ func (l *loop) poll() (wait time.Duration) {
 	var asked []string
 	var stranded []workspace.Clone
 	// Standing by, the poll is refused anyway: no Docker work to list the clones each poll_after.
-	tidy := !l.upkeep && !l.draining && !l.standby && l.dockerOK && l.mismatch.Message == "" && (l.lastTidy.IsZero() || time.Since(l.lastTidy) >= tidyEvery)
+	tidy := !l.upkeep && !l.draining && !l.standby && l.dockerOK && (l.lastTidy.IsZero() || time.Since(l.lastTidy) >= tidyEvery)
 	if tidy {
 		var ok bool
 		if asked, stranded, ok = p.held(l.ctx); !ok {
@@ -310,11 +313,12 @@ func (l *loop) poll() (wait time.Duration) {
 		l.review = time.Duration(min(ans.ReviewAfter, int(maxPollAfter/time.Second))) * time.Second
 	}
 	proj := ans.Project
-	if m := p.pin(proj); m.Message != l.mismatch.Message {
-		if l.mismatch = m; m.Message != "" {
-			p.Log.Error("repository mismatch, no work until it is fixed", "project", p.Config.Key, "err", m.Message)
-		}
+	if l.forge == "" && slices.Contains(config.ForgeKinds, proj.Forge) {
+		l.takeForge(proj.Forge)
 	}
+	// The runner's own forge, never the app's, and its own repository,
+	// whatever the app names (decision 2026-12-08-runner-owns-repository).
+	proj.Forge = l.forge
 
 	for _, ref := range ans.Stop {
 		p.stopTurn(ref)
@@ -341,7 +345,7 @@ func (l *loop) poll() (wait time.Duration) {
 		// An app before parallel runs answers with one job and runs one at a time.
 		jobs = []cinderline.Job{*ans.Job}
 	}
-	if req.Idle && !l.draining && l.mismatch.Message == "" {
+	if req.Idle && !l.draining {
 		// The jobs past the reserved slots are offers left for a later poll.
 		free := offered
 		for _, jb := range jobs {
@@ -354,7 +358,7 @@ func (l *loop) poll() (wait time.Duration) {
 			}
 		}
 	}
-	if ans.ManagerJob != nil && req.ManagerIdle && !l.draining && l.mismatch.Message == "" && !l.holds(ans.ManagerJob.Issue.Ref) {
+	if ans.ManagerJob != nil && req.ManagerIdle && !l.draining && !l.holds(ans.ManagerJob.Issue.Ref) {
 		l.start(proj, *ans.ManagerJob, managerSlot, req.ProviderPlaces)
 	}
 
@@ -448,9 +452,6 @@ func (l *loop) report() cinderline.Report {
 	}
 	l.holdClaude(clients)
 	errs := []cinderline.ReportError{}
-	if l.mismatch.Message != "" {
-		errs = append(errs, l.mismatch)
-	}
 	if !l.dockerOK && l.dockerWhy != nil {
 		c := text.Of(l.dockerWhy)
 		errs = append(errs, cinderline.ReportError{Kind: cinderline.KindDocker, Message: l.dockerWhy.Error(), MessageCode: c.Code, MessageValues: c.Values})
@@ -461,6 +462,8 @@ func (l *loop) report() cinderline.Report {
 		}
 	}
 	r := cinderline.Report{RunnerVersion: l.c.Version(), Clients: clients, Environments: Environments, Errors: errs, RefusedConnections: refused, ModelProviders: providers, FreeProviders: free, ProviderModels: p.Models.Get(openRouter), StrictHosts: p.StrictHosts}
+	// No error: config.json's repository is one forge.Kind reads.
+	r.Forge, _ = forge.Kind(l.forge, p.Config.Repository)
 	if p.Update != nil {
 		u := p.Update()
 		r.Update = &u
@@ -525,14 +528,14 @@ func (l *loop) holds(ref string) bool {
 // idle says the runner can start a team run now: a team slot is free and
 // client detection has a result, so the report names the clients.
 func (l *loop) idle() bool {
-	return slices.Contains(l.running, "") && !l.draining && l.dockerOK && l.mismatch.Message == "" && l.p.hasClients() && !time.Now().Before(l.teamHold.at)
+	return slices.Contains(l.running, "") && !l.draining && l.dockerOK && l.p.hasClients() && !time.Now().Before(l.teamHold.at)
 }
 
 // managerIdle says the Project Manager slot can start a run now: no manager
 // run is in flight. The team's runs and an upkeep pass work in their own
 // clones and do not block the manager's (CLR-194).
 func (l *loop) managerIdle() bool {
-	return l.manager == "" && !l.draining && l.dockerOK && l.mismatch.Message == "" && l.p.hasClients() && !time.Now().Before(l.managerHold.at)
+	return l.manager == "" && !l.draining && l.dockerOK && l.p.hasClients() && !time.Now().Before(l.managerHold.at)
 }
 
 // reserve holds the slot's run's memory in the budget and says whether it
@@ -671,26 +674,20 @@ func (l *loop) startUpkeep(proj cinderline.Project, items []cinderline.ReviewIte
 	go func() { l.upkeepDone <- l.p.upkeep(l.ctx, proj, items) }()
 }
 
-// pin refuses a repository other than the one configured on this machine,
-// so the git token never follows a changed URL. It returns why, as the
-// report's error; no message: it holds.
-func (p *Project) pin(proj cinderline.Project) cinderline.ReportError {
-	repo, url := stripURL(proj.RepositoryURL), stripURL(p.Config.Repository)
-	e := func(code string, values map[string]any, msg string) cinderline.ReportError {
-		return cinderline.ReportError{Kind: cinderline.KindRepositoryMismatch, Message: msg, MessageCode: code, MessageValues: values}
+// takeForge makes kind, the forge the app names, the project's own forge,
+// in config.json too, once: the app stops naming it (decision
+// 2026-12-08-runner-owns-repository). A failed save only logs; the next
+// process takes it over again while the app still names it.
+func (l *loop) takeForge(kind string) {
+	l.forge = kind
+	if l.p.TakeForge == nil {
+		return
 	}
-	switch {
-	case proj.RepositoryURL == "":
-		return e("no_repository", map[string]any{"project": p.Config.Key, "url": url},
-			"the project in Cinderline names no repository for "+p.Config.Key+"; this runner is configured for "+url)
-	case config.CheckRepositoryURL(proj.RepositoryURL) != nil:
-		return e("repository_not_https", map[string]any{"repository": repo, "url": url},
-			"the project in Cinderline names the repository "+repo+", which is not an https URL; the runner signs in to git with its token over https only and is configured for "+url)
-	case !config.SameRepository(proj.RepositoryURL, p.Config.Repository):
-		return e("repository_mismatch", map[string]any{"repository": repo, "url": url},
-			"the project in Cinderline names the repository "+repo+", but this runner is configured for "+url)
+	if err := l.p.TakeForge(kind); err != nil {
+		l.p.Log.Warn("forge Cinderline names not saved in config.json", "project", l.p.Config.Key, "forge", kind, "err", err)
+		return
 	}
-	return cinderline.ReportError{}
+	l.p.Log.Info("forge Cinderline names saved in config.json", "project", l.p.Config.Key, "forge", kind)
 }
 
 // notStartedMessage is the report's message for a run that did not start:

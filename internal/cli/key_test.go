@@ -12,7 +12,7 @@ import (
 func TestAddStoresModelKeys(t *testing.T) {
 	u := instance(t, "WEB", repoURL)
 	// Anthropic (too long, re-asked), OpenRouter (skipped), OpenAI, Gemini.
-	c, out, errb := newCLI(t, lines(u, goodToken, "", "git-tok", strings.Repeat("x", secrets.MaxSecretBytes+1), "sk-ant-1", "", "sk-oai-1", "gem-1"))
+	c, out, errb := newCLI(t, lines(u, goodToken, repoURL, "", "git-tok", strings.Repeat("x", secrets.MaxSecretBytes+1), "sk-ant-1", "", "sk-oai-1", "gem-1"))
 	if code := c.Run([]string{"add"}); code != 0 {
 		t.Fatalf("code %d, stderr %q", code, errb.String())
 	}
@@ -43,7 +43,7 @@ func TestAddStoresModelKeys(t *testing.T) {
 // empty answer uses it, and stores nothing for the project.
 func TestAddOffersRunnerKey(t *testing.T) {
 	u := instance(t, "WEB", repoURL)
-	c, out, errb := newCLI(t, lines(u, goodToken, "", "git-tok", "", "", "", ""))
+	c, out, errb := newCLI(t, lines(u, goodToken, repoURL, "", "git-tok", "", "", "", ""))
 	if _, err := c.Secrets.Set(secrets.Runner, secrets.OpenAIKey, "sk-oai-runner"); err != nil {
 		t.Fatal(err)
 	}

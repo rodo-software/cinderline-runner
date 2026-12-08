@@ -1044,8 +1044,9 @@ func TestAPIAddProject(t *testing.T) {
 	logged.Reset()
 	var answers strings.Builder
 	const gitToken = "the-git-token-of-new"
+	const repo = "https://code.example.org/team/new"
 	body := func(url, runner, repo, git string) string {
-		b, _ := json.Marshal(map[string]string{"url": url, "runner_token": runner, "repository": repo, "git_token": git})
+		b, _ := json.Marshal(map[string]string{"url": url, "runner_token": runner, "repository": repo, "forge": "gitlab", "git_token": git})
 		return string(b)
 	}
 	notAnInstance := httptest.NewServer(http.NotFoundHandler())
@@ -1053,14 +1054,16 @@ func TestAPIAddProject(t *testing.T) {
 	// CLR-337: each refusal names the field it belongs to, for the page to
 	// show it there; "" is one of the whole form.
 	for what, c := range map[string]struct{ body, want, field string }{
-		"plain http":       {body("http://cinderline.example.com", runnerToken, "", gitToken), "must be an absolute https URL", "url"},
-		"not an instance":  {body(notAnInstance.URL, runnerToken, "", gitToken), "could not be reached as a", "url"},
-		"no runner token":  {body(u, "", "", gitToken), "a runner token is needed", "runner_token"},
-		"wrong token":      {body(u, "a-wrong-runner-token", "", gitToken), "the instance rejected this runner token", "runner_token"},
-		"token in use":     {body(u, "a-runner-token-in-use", "", gitToken), manage.ErrTokenInUse.Error(), "runner_token"},
-		"other repository": {body(u, runnerToken, "https://git.example.com/o/web", gitToken), "is not the project's repository", "repository"},
-		"no git token":     {body(u, runnerToken, "", ""), "a git token is needed", "git_token"},
-		"unknown field":    {`{"url": "` + u + `", "runner_token": "` + runnerToken + `", "key": "NEW"}`, "unknown field", ""},
+		"plain http":      {body("http://cinderline.example.com", runnerToken, repo, gitToken), "must be an absolute https URL", "url"},
+		"not an instance": {body(notAnInstance.URL, runnerToken, repo, gitToken), "could not be reached as a", "url"},
+		"no runner token": {body(u, "", repo, gitToken), "a runner token is needed", "runner_token"},
+		"wrong token":     {body(u, "a-wrong-runner-token", repo, gitToken), "the instance rejected this runner token", "runner_token"},
+		"token in use":    {body(u, "a-runner-token-in-use", repo, gitToken), manage.ErrTokenInUse.Error(), "runner_token"},
+		// CLR-392: no repository is taken from the instance.
+		"no repository": {body(u, runnerToken, "", gitToken), "a repository is needed", "repository"},
+		"bad forge":     {strings.Replace(body(u, runnerToken, repo, gitToken), `"gitlab"`, `"gitea"`, 1), `forge "gitea" must be`, "forge"},
+		"no git token":  {body(u, runnerToken, repo, ""), "a git token is needed", "git_token"},
+		"unknown field": {`{"url": "` + u + `", "runner_token": "` + runnerToken + `", "key": "NEW"}`, "unknown field", ""},
 	} {
 		w := send(t, h, "POST", tok, "/api/projects", c.body)
 		answers.WriteString(w.Body.String())
@@ -1081,13 +1084,13 @@ func TestAPIAddProject(t *testing.T) {
 		t.Fatalf("a refused add reloaded %d times or changed the config", *reloads)
 	}
 
-	w := send(t, h, "POST", tok, "/api/projects", body(u, runnerToken, "", gitToken))
+	w := send(t, h, "POST", tok, "/api/projects", body(u, runnerToken, repo, gitToken))
 	answers.WriteString(w.Body.String())
 	if w.Code != http.StatusNoContent || *reloads != 1 {
 		t.Fatalf("add = %d %s, %d reloads; want 204 and 1", w.Code, w.Body, *reloads)
 	}
 	ps := load()
-	if len(ps) != 2 || ps[1].Key != "NEW" || ps[1].URL != u || ps[1].Repository != "https://git.example.com/o/new" {
+	if len(ps) != 2 || ps[1].Key != "NEW" || ps[1].URL != u || ps[1].Repository != repo || ps[1].Forge != "gitlab" {
 		t.Fatalf("projects %+v", ps)
 	}
 	sec := secrets.New(paths.State)
@@ -1097,7 +1100,7 @@ func TestAPIAddProject(t *testing.T) {
 		}
 	}
 
-	w = send(t, h, "POST", tok, "/api/projects", body(u, runnerToken, "", gitToken))
+	w = send(t, h, "POST", tok, "/api/projects", body(u, runnerToken, repo, gitToken))
 	answers.WriteString(w.Body.String())
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "NEW at "+u+" is already added") || *reloads != 1 {
 		t.Errorf("duplicate = %d %s, %d reloads; want 400 already added", w.Code, w.Body, *reloads)
@@ -1297,6 +1300,11 @@ func TestAPIProjectSettings(t *testing.T) {
 		path, good, bad, refusal string
 		check                    func(*config.Config) bool
 	}{
+		// CLR-392: one of config.ForgeKinds, "" clears.
+		{"/api/settings/forge", `{"project": "WEB", "value": "gitlab"}`, `{"project": "WEB", "value": "gitea"}`, "must be github, gitlab",
+			func(c *config.Config) bool { return c.Projects[0].Forge == "gitlab" }},
+		{"/api/settings/forge", `{"project": "WEB", "value": ""}`, `{"project": "", "value": "github"}`, "project",
+			func(c *config.Config) bool { return c.Projects[0].Forge == "" }},
 		{"/api/settings/memory", `{"project": "WEB", "url": "https://a.example.com", "value": "8G"}`, `{"project": "WEB", "value": "100m"}`, "256m",
 			func(c *config.Config) bool { return c.Projects[0].Memory == "8g" }},
 		{"/api/settings/memory", `{"project": "WEB", "value": ""}`, `{"project": "", "value": "8g"}`, "project",
@@ -1330,8 +1338,8 @@ func TestAPIProjectSettings(t *testing.T) {
 			t.Errorf("after PUT %s %s: config %+v, %v", tc.path, tc.good, cfg, err)
 		}
 	}
-	if *reloads != 9 {
-		t.Errorf("%d reloads, want 9", *reloads)
+	if *reloads != 11 {
+		t.Errorf("%d reloads, want 11", *reloads)
 	}
 }
 
@@ -1535,3 +1543,24 @@ type exitStatus int
 
 func (e exitStatus) Error() string { return "exit status " + strconv.Itoa(int(e)) }
 func (e exitStatus) ExitCode() int { return int(e) }
+
+// CLR-392: GET /api/config gives each project the forge told from its
+// repository's host next to its own, which the page shows while it has none.
+func TestAPIConfigHostForge(t *testing.T) {
+	h, tok, _, _ := configHandler(t, nil)
+	if w := put(t, h, tok, "/api/settings/forge", `{"project": "WEB", "value": "gitlab"}`); w.Code != http.StatusNoContent {
+		t.Fatalf("PUT = %d %s", w.Code, w.Body)
+	}
+	var got struct {
+		Config struct {
+			Projects []struct {
+				Forge     string `json:"forge"`
+				HostForge string `json:"host_forge"`
+			} `json:"projects"`
+		} `json:"config"`
+	}
+	getJSON(t, h, tok, "/api/config", &got)
+	if ps := got.Config.Projects; len(ps) != 1 || ps[0].Forge != "gitlab" || ps[0].HostForge != "forgejo" {
+		t.Errorf("projects %+v, want forge gitlab and host_forge forgejo", ps)
+	}
+}

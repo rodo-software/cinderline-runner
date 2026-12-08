@@ -60,16 +60,17 @@ func noTokens(t *testing.T, what string, err error, sec *secrets.Secrets, w conf
 	}
 }
 
-// CLR-301: AddProject adds the instance's project, with the repository it
-// names for an empty one, and stores both tokens.
+// CLR-301: AddProject adds the instance's project with the repository typed
+// and stores both tokens. CLR-392: the repository is never compared with
+// the instance's, and the forge typed is kept.
 func TestAddProject(t *testing.T) {
 	u := instance(t, "default")
 	p, sec := addSetup(t)
-	got, stores, err := AddProject(context.Background(), p, sec, "test", NewProject{URL: u + "/", RunnerToken: goodToken, GitToken: gitToken})
+	got, stores, err := AddProject(context.Background(), p, sec, "test", NewProject{URL: u + "/", RunnerToken: goodToken, Repository: "https://code.example.org/team/shop", Forge: "gitlab", GitToken: gitToken})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := config.Project{LocalID: "WEB", URL: u, Key: "WEB", Workspace: "default", Repository: "https://git.example.com/o/web"}
+	want := config.Project{LocalID: "WEB", URL: u, Key: "WEB", Workspace: "default", Repository: "https://code.example.org/team/shop", Forge: "gitlab"}
 	if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(load(t, p).Projects, []config.Project{want}) {
 		t.Errorf("added %+v, config %+v; want %+v", got, load(t, p).Projects, want)
 	}
@@ -114,9 +115,11 @@ func TestAddProjectRefuses(t *testing.T) {
 		{"wrong token", NewProject{URL: u, RunnerToken: "wrong-token-of-sixteen", GitToken: gitToken}, nil, "the instance rejected this runner token"},
 		{"duplicate", NewProject{URL: u, RunnerToken: goodToken, GitToken: gitToken}, []config.Project{existing}, "WEB at " + u + " is already added, in workspace default; run `"},
 		{"same ID elsewhere", NewProject{URL: u, RunnerToken: goodToken, GitToken: gitToken}, []config.Project{web}, "WEB at https://a.example.com already names its Docker volumes and secrets WEB"},
-		{"other repository", NewProject{URL: u, RunnerToken: goodToken, Repository: "https://git.example.com/o/other", GitToken: gitToken}, nil, "https://git.example.com/o/other is not the project's repository, https://git.example.com/o/web"},
+		{"no repository", NewProject{URL: u, RunnerToken: goodToken, GitToken: gitToken}, nil, "a repository is needed"},
 		{"repository not https", NewProject{URL: u, RunnerToken: goodToken, Repository: "ssh://git@git.example.com/o/web", GitToken: gitToken}, nil, "must be an https URL"},
-		{"no git token", NewProject{URL: u, RunnerToken: goodToken}, nil, "a git token is needed"},
+		{"unknown forge", NewProject{URL: u, RunnerToken: goodToken, Repository: "https://git.example.com/o/web", Forge: "gitea", GitToken: gitToken}, nil, `forge "gitea" must be github, gitlab, forgejo, bitbucket`},
+		{"bitbucket elsewhere", NewProject{URL: u, RunnerToken: goodToken, Repository: "https://git.example.com/o/web", Forge: "bitbucket", GitToken: gitToken}, nil, "is not on Bitbucket Cloud"},
+		{"no git token", NewProject{URL: u, RunnerToken: goodToken, Repository: "https://git.example.com/o/web"}, nil, "a git token is needed"},
 	} {
 		p, sec := addSetup(t, tt.ps...)
 		err := addProject(p, sec, tt.in)
@@ -166,7 +169,7 @@ func TestAddProjectUndoesAFailedStore(t *testing.T) {
 	u := instance(t, "default")
 	api := config.Project{Workspace: "default", URL: "https://b.example.com", Key: "API", Repository: "https://git.example.com/o/api"}
 	p, sec := addSetup(t, api)
-	err := addProject(p, sec, NewProject{URL: u, RunnerToken: goodToken, GitToken: strings.Repeat("g", secrets.MaxSecretBytes+1)})
+	err := addProject(p, sec, NewProject{URL: u, RunnerToken: goodToken, Repository: "https://git.example.com/o/web", GitToken: strings.Repeat("g", secrets.MaxSecretBytes+1)})
 	if err == nil || !strings.Contains(err.Error(), "the limit is") {
 		t.Fatalf("err %v", err)
 	}
@@ -174,4 +177,31 @@ func TestAddProjectUndoesAFailedStore(t *testing.T) {
 		t.Errorf("projects %+v, want only the one before", ps)
 	}
 	noTokens(t, "undo", nil, sec, config.Project{URL: u, Key: "WEB", Workspace: "default"})
+}
+
+// CLR-392: SetForge sets and clears a project's forge, refusing a kind
+// config.json does not take or one its repository cannot be on; TakeForge
+// sets it only while the project has none.
+func TestSetAndTakeForge(t *testing.T) {
+	p := twoWEBs(t)
+	api := Project{Key: "API"}
+	forgeOf := func() string { t.Helper(); return load(t, p).Projects[2].Forge }
+	if err := SetForge(p, api, "gitlab"); err != nil || forgeOf() != "gitlab" {
+		t.Fatalf("set: %v, forge %q", err, forgeOf())
+	}
+	refused(t, "unknown", SetForge(p, api, "gitea"), `forge "gitea" must be`)
+	refused(t, "bitbucket elsewhere", SetForge(p, api, "bitbucket"), "Bitbucket Cloud")
+	refused(t, "no project", SetForge(p, Project{}, "github"), "project")
+	if err := TakeForge(p, api, "github"); err != nil || forgeOf() != "gitlab" {
+		t.Errorf("take over a set forge: %v, forge %q; want gitlab kept", err, forgeOf())
+	}
+	if err := SetForge(p, api, ""); err != nil || forgeOf() != "" {
+		t.Fatalf("clear: %v, forge %q", err, forgeOf())
+	}
+	if err := TakeForge(p, api, "github"); err != nil || forgeOf() != "github" {
+		t.Errorf("take over: %v, forge %q; want github", err, forgeOf())
+	}
+	if ps := load(t, p).Projects; ps[0].Forge != "" || ps[1].Forge != "" {
+		t.Errorf("another project changed: %+v", ps[:2])
+	}
 }

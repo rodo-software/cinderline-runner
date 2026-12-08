@@ -15,6 +15,7 @@
     return el("tr", "", th, el("td", "", ...[v].flat()));
   }));
   const none = (text) => el("p", "muted", text);
+  const forges = { github: "GitHub", gitlab: "GitLab", forgejo: "Forgejo", bitbucket: "Bitbucket Cloud" };
   const fallback = (v, why) => [String(v), " ", el("span", "muted small", "(" + why + ")")];
   // A runner-wide value: set there, else the default.
   const wide = (v, def) => v != null ? fallback(v, "runner-wide") : fallback(def, "default");
@@ -97,6 +98,7 @@
       ["Cinderline", p.url],
       ["Workspace", p.workspace],
       ["Repository", p.repository],
+      ["Forge", forges[p.forge] || fallback(forges[p.host_forge], "from the repository's host")],
       ["Connected", !s ? "Not started" : s.connected ? "Yes" : "No"],
       ["Runs in flight", s ? [...(s.issues || []), ...s.manager ? [s.manager + " (Project Manager)"] : []].join(", ") || "None" : "None"],
       ["Last error", s?.last_error ? [s.last_error, " ", when(s.last_error_at)] : "None"],
@@ -138,6 +140,8 @@
       ["Parallel runs", p.max_parallel_runs ? String(p.max_parallel_runs) : wide(c.max_parallel_runs, d.max_parallel_runs)],
       ["Transcript days", p.transcript_days != null ? String(p.transcript_days) : wide(c.transcript_days, d.transcript_days)],
     ]));
+    fill($("forge").elements.value, p.forge || "");
+    $("forge").elements.value.options[0].textContent = "From the repository's host (" + forges[p.host_forge] + ")";
     const [memory, parallel, days] = ["memory", "parallel", "days"].map((id) => $(id).elements.value);
     fill(memory, p.memory || "");
     fill(parallel, p.max_parallel_runs ? String(p.max_parallel_runs) : "");
@@ -251,6 +255,7 @@
   // A whole number goes as a number; anything else as typed, for the daemon
   // to refuse.
   const number = (v) => /^-?\d+$/.test(v.trim()) ? Number(v) : v;
+  setting("forge", "/api/settings/forge", (v) => v, "");
   setting("memory", "/api/settings/memory", (v) => v, "");
   setting("parallel", "/api/settings/parallel", number, 0);
   setting("days", "/api/settings/transcript-days", number, null);

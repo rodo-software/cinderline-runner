@@ -181,7 +181,7 @@ func TestMainVersion(t *testing.T) {
 
 func TestAddHappyPath(t *testing.T) {
 	u := instance(t, "WEB", repoURL)
-	c, out, errb := newCLI(t, lines(u, goodToken, "", "git-tok"))
+	c, out, errb := newCLI(t, lines(u, goodToken, repoURL, "", "git-tok"))
 	if code := c.Run([]string{"add"}); code != 0 {
 		t.Fatalf("code %d, stderr %q", code, errb.String())
 	}
@@ -208,7 +208,7 @@ func TestAddHappyPath(t *testing.T) {
 
 func TestAddReasksBadURL(t *testing.T) {
 	u := instance(t, "WEB", repoURL)
-	c, out, errb := newCLI(t, lines("ftp://x.example.com", "not a url", "http://cinderline.example.com", u, goodToken, "", "git-tok"))
+	c, out, errb := newCLI(t, lines("ftp://x.example.com", "not a url", "http://cinderline.example.com", u, goodToken, repoURL, "", "git-tok"))
 	if code := c.Run([]string{"add"}); code != 0 {
 		t.Fatalf("code %d, stderr %q", code, errb.String())
 	}
@@ -223,7 +223,7 @@ func TestAddReasksBadURL(t *testing.T) {
 
 func TestAddReasksRejectedToken(t *testing.T) {
 	u := instance(t, "WEB", repoURL)
-	c, out, errb := newCLI(t, lines(u, "", "bad-token", goodToken, "", "git-tok"))
+	c, out, errb := newCLI(t, lines(u, "", "bad-token", goodToken, repoURL, "", "git-tok"))
 	if code := c.Run([]string{"add"}); code != 0 {
 		t.Fatalf("code %d, stderr %q", code, errb.String())
 	}
@@ -264,7 +264,7 @@ func TestAddReasksTokenInUse(t *testing.T) {
 func TestAddUnreachableURLGoesBackToURL(t *testing.T) {
 	u := instance(t, "WEB", repoURL)
 	// The token typed with the unreachable URL is kept and retried with the next URL.
-	c, out, errb := newCLI(t, lines(closedURL(t), goodToken, u, "", "git-tok"))
+	c, out, errb := newCLI(t, lines(closedURL(t), goodToken, u, repoURL, "", "git-tok"))
 	if code := c.Run([]string{"add"}); code != 0 {
 		t.Fatalf("code %d, stderr %q\n%s", code, errb.String(), out.String())
 	}
@@ -279,38 +279,46 @@ func TestAddUnreachableURLGoesBackToURL(t *testing.T) {
 	}
 }
 
+// CLR-392: the repository is typed, never offered or compared with the
+// instance's, and the forge is asked after it, Enter telling it from the host.
 func TestAddRepository(t *testing.T) {
 	u := instance(t, "WEB", repoURL)
 	c, out, errb := newCLI(t, lines(u, goodToken,
-		"https://git.example.com/owner/other", "not a url", "ssh://git@GIT.example.com:2222/owner/repo.git/", "https://GIT.example.com/owner/repo.git/", "git-tok"))
+		"", "not a url", "ssh://git@GIT.example.com:2222/owner/repo.git/", "https://code.example.org/owner/other.git/", "gitea", "bitbucket", "gitlab", "git-tok"))
 	if code := c.Run([]string{"add"}); code != 0 {
 		t.Fatalf("code %d, stderr %q", code, errb.String())
 	}
-	if n := strings.Count(out.String(), "not the project's repository"); n != 1 {
-		t.Errorf("rejected %d times as another repository, want 1:\n%s", n, out.String())
+	if strings.Contains(out.String(), repoURL) {
+		t.Errorf("offered the instance's repository:\n%s", out.String())
 	}
-	if n := strings.Count(out.String(), "must be an https URL"); n != 2 {
-		t.Errorf("rejected %d times as not https, want 2:\n%s", n, out.String())
+	for s, n := range map[string]int{"a repository is needed": 1, "must be an https URL": 2, `forge "gitea" must be`: 1, "Bitbucket Cloud": 1,
+		"Forge (github, gitlab, forgejo, bitbucket) [Enter for forgejo, from the host]: ": 3} {
+		if got := strings.Count(out.String(), s); got != n {
+			t.Errorf("%q %d times, want %d:\n%s", s, got, n, out.String())
+		}
 	}
-	if got := projects(t, c); len(got) != 1 || got[0].Repository != "https://GIT.example.com/owner/repo.git/" {
+	if got := projects(t, c); len(got) != 1 || got[0].Repository != "https://code.example.org/owner/other.git/" || got[0].Forge != "gitlab" {
 		t.Errorf("projects %+v", got)
 	}
 }
 
 func TestAddRepositoryWithoutProjectRepository(t *testing.T) {
 	u := instance(t, "WEB", "")
-	c, _, errb := newCLI(t, lines(u, goodToken, "", "https://any.example.com/x/y", "git-tok"))
+	c, out, errb := newCLI(t, lines(u, goodToken, "https://github.com/x/y", "", "git-tok"))
 	if code := c.Run([]string{"add"}); code != 0 {
 		t.Fatalf("code %d, stderr %q", code, errb.String())
 	}
-	if got := projects(t, c); len(got) != 1 || got[0].Repository != "https://any.example.com/x/y" {
+	if !strings.Contains(out.String(), "[Enter for github, from the host]") {
+		t.Errorf("stdout:\n%s", out.String())
+	}
+	if got := projects(t, c); len(got) != 1 || got[0].Repository != "https://github.com/x/y" || got[0].Forge != "" {
 		t.Errorf("projects %+v", got)
 	}
 }
 
 func TestAddEOFStoresNothing(t *testing.T) {
 	u := instance(t, "WEB", repoURL)
-	for _, in := range []string{"", lines(u), lines(u, goodToken), lines(u, goodToken, "")} {
+	for _, in := range []string{"", lines(u), lines(u, goodToken), lines(u, goodToken, ""), lines(u, goodToken, repoURL), lines(u, goodToken, repoURL, "")} {
 		c, _, errb := newCLI(t, in)
 		if code := c.Run([]string{"add"}); code != 1 {
 			t.Errorf("%q: code %d, want 1", in, code)
@@ -330,7 +338,7 @@ func TestAddEOFStoresNothing(t *testing.T) {
 // CSR-97: one key in two workspaces on one URL are two projects, with their own Docker names and secrets.
 func TestAddSameKeyInAnotherWorkspace(t *testing.T) {
 	u := instanceIn(t, "WEB", repoURL, "beta")
-	c, out, errb := newCLI(t, lines(u, goodToken, "", "git-tok"))
+	c, out, errb := newCLI(t, lines(u, goodToken, repoURL, "", "git-tok"))
 	acme := config.Project{URL: u, Key: "WEB", Repository: repoURL, Workspace: "acme"}
 	saveConfig(t, c, acme)
 	if code := c.Run([]string{"add"}); code != 0 {
@@ -353,7 +361,7 @@ func TestAddSameKeyInAnotherWorkspace(t *testing.T) {
 func TestAddRefusesSameTriple(t *testing.T) {
 	for _, existing := range []string{"acme"} {
 		u := instanceIn(t, "WEB", repoURL, "acme")
-		c, _, errb := newCLI(t, lines(u, goodToken, "", "git-tok"))
+		c, _, errb := newCLI(t, lines(u, goodToken, repoURL, "", "git-tok"))
 		saveConfig(t, c, config.Project{URL: u, Key: "WEB", Repository: repoURL, Workspace: existing})
 		if code := c.Run([]string{"add"}); code != 1 {
 			t.Fatalf("existing workspace %q: code %d, want 1", existing, code)
@@ -370,7 +378,7 @@ func TestAddRefusesSameTriple(t *testing.T) {
 // Two projects with one key would share their Docker volumes (decision 2026-11-11-audit-fixes).
 func TestAddRefusesSameKeyOnAnotherInstance(t *testing.T) {
 	u := instance(t, "WEB", repoURL)
-	c, _, errb := newCLI(t, lines(u, goodToken, "", "git-tok"))
+	c, _, errb := newCLI(t, lines(u, goodToken, repoURL, "", "git-tok"))
 	saveConfig(t, c, config.Project{Workspace: "default", URL: "https://other.example.com", Key: "WEB", Repository: repoURL})
 	if code := c.Run([]string{"add"}); code != 1 {
 		t.Fatalf("code %d, want 1", code)
@@ -385,7 +393,7 @@ func TestAddRefusesSameKeyOnAnotherInstance(t *testing.T) {
 
 func TestAddRefusesExistingProject(t *testing.T) {
 	u := instance(t, "WEB", repoURL)
-	c, _, errb := newCLI(t, lines(u, goodToken, "", "git-tok"))
+	c, _, errb := newCLI(t, lines(u, goodToken, repoURL, "", "git-tok"))
 	existing := config.Project{Workspace: "default", URL: u, Key: "WEB", Repository: repoURL}
 	saveConfig(t, c, existing)
 	if code := c.Run([]string{"add"}); code != 1 {
@@ -404,7 +412,7 @@ func TestAddCopiesModelCredentials(t *testing.T) {
 	other := config.Project{Workspace: "default", URL: "https://other.example.com", Key: "API", Repository: "https://git.example.com/o/api"}
 	empty := config.Project{Workspace: "default", URL: "https://other.example.com", Key: "DOCS", Repository: "https://git.example.com/o/docs"}
 
-	c, out, errb := newCLI(t, lines(u, goodToken, "", "git-tok", "7", "x", "1"))
+	c, out, errb := newCLI(t, lines(u, goodToken, repoURL, "", "git-tok", "7", "x", "1"))
 	saveConfig(t, c, other, empty)
 	if _, err := c.Secrets.Set(other, secrets.AnthropicCredential, "sk-ant"); err != nil {
 		t.Fatal(err)
@@ -424,7 +432,7 @@ func TestAddCopiesModelCredentials(t *testing.T) {
 		t.Errorf("anthropic credential %q", v)
 	}
 
-	c, out, errb = newCLI(t, lines(u, goodToken, "", "git-tok", "2"))
+	c, out, errb = newCLI(t, lines(u, goodToken, repoURL, "", "git-tok", "2"))
 	saveConfig(t, c, other, empty)
 	if code := c.Run([]string{"add"}); code != 0 {
 		t.Fatalf("code %d, stderr %q", code, errb.String())
@@ -437,7 +445,7 @@ func TestAddCopiesModelCredentials(t *testing.T) {
 	}
 
 	// EOF at the copy question means none; the project stays added.
-	c, _, errb = newCLI(t, lines(u, goodToken, "", "git-tok"))
+	c, _, errb = newCLI(t, lines(u, goodToken, repoURL, "", "git-tok"))
 	saveConfig(t, c, other)
 	if code := c.Run([]string{"add"}); code != 0 {
 		t.Fatalf("code %d, stderr %q", code, errb.String())

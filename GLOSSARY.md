@@ -23,3 +23,7 @@ The runner's domain terms, as code, issues and decisions use them.
 **Standing by**: a runner instance refused with `423`, which starts nothing and polls until it takes over (decision 2026-12-05-one-active-runner).
 
 **Leaving poll**: the last request of a project on a clean stop or `remove`, a poll with only `leaving: true`, which frees the runner token at once (decision 2026-12-05-one-active-runner).
+
+**Forge** (of a project): the kind of git host its repository is on, `github`, `gitlab`, `forgejo` or `bitbucket`: the entry's own `forge` in `config.json`, else told from the repository's host. Only the runner keeps it, and every poll reports it (decision 2026-12-08-runner-owns-repository).
+
+**Forge takeover**: a project without a forge of its own taking, once, the forge Cinderline still names into `config.json`. It replaced the repository pin, the check that refused work when Cinderline named another repository (decision 2026-12-08-runner-owns-repository).

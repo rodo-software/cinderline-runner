@@ -145,7 +145,7 @@ func stepsOf(steps ...string) func(int, string, cinderline.NextRequest) reply {
 var cfg = config.Project{URL: "https://cs.example.com", Key: "CSR", Workspace: config.DefaultWorkspace, Repository: "https://git.example/o/r"}
 
 // proj is the project as the app answers it.
-var proj = cinderline.Project{Key: "CSR", Name: "Runner", RepositoryURL: cfg.Repository, Forge: "forgejo", BaseBranch: "main", Environment: "default", CheckCommand: "make test", IdleMinutes: 20}
+var proj = cinderline.Project{Key: "CSR", Name: "Runner", Forge: "forgejo", BaseBranch: "main", Environment: "default", CheckCommand: "make test", IdleMinutes: 20}
 
 // soloJob is a job of a solo team.
 func soloJob() cinderline.Job {

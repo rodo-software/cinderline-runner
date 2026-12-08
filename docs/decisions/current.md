@@ -7,7 +7,7 @@ A new decision gets its own dated record next to this file, `YYYY-MM-DD-topic.md
 ## What the runner is and is not
 
 - The runner does the mechanics and reports facts; the app decides every step and writes every text a person reads on an issue. The runner never reads or writes an issue. (2026-11-16-runner-protocol-v2)
-- What stays in the runner: containers, git, the forge calls, the agent CLIs, sessions and their notes, the limits for expiring sessions, verifying a resolved merge, the repository pin, and what may enter a container. (2026-11-16-runner-protocol-v2)
+- What stays in the runner: containers, git, the forge calls, the agent CLIs, sessions and their notes, the limits for expiring sessions, verifying a resolved merge, the repository and its forge, and what may enter a container. (2026-11-16-runner-protocol-v2; [2026-12-08-runner-owns-repository](2026-12-08-runner-owns-repository.md))
 - The app writes every prompt: the agent's own instructions first, then the rules, then the issue text last, marked as data. The runner passes it on unchanged. (2026-11-06-prompts; 2026-11-16-runner-protocol-v2)
 - Issues are the only workflow state (app decision 0091). The runner keeps only caches it may lose: session notes, the outbox, clones. (2026-11-05-runner-state-location; 2026-11-16-runner-protocol-v2)
 - There are no writer teams and no writer run. (2026-11-06-no-writer-teams)
@@ -85,6 +85,7 @@ A new decision gets its own dated record next to this file, `YYYY-MM-DD-topic.md
 
 ## Forges and pull requests
 
+- A project's repository and forge are the runner's alone: `config.json`'s `repository` and optional `forge` (`github`, `gitlab`, `forgejo`, `bitbucket`; empty tells it from the host, any host but github.com, gitlab.com and bitbucket.org being Forgejo), set by `add`, `cinderline forge` and the page. The runner never compares its repository with Cinderline's and reads neither `repository_url`; while Cinderline still sends `project.forge`, an entry without a forge takes it over once into `config.json`. Every forge call uses the runner's forge, and every poll reports it as `report.forge`. ([2026-12-08-runner-owns-repository](2026-12-08-runner-owns-repository.md); CL-622)
 - Publish (base merge, push, pull request) is tried 5 times, waiting 30 seconds and doubling. (2026-11-07-publish-resilience)
 - GitHub merges with the first method the repository allows, squash, then merge commit, then rebase (its `allow_*_merge` fields), and keeps squash when GitHub leaves them out; Forgejo and GitLab always squash. No setting. ([2026-12-04-github-merge-method](2026-12-04-github-merge-method.md))
 - On a GitHub base branch without protection (auto-merge refused with "Protected branch rules not configured"), and whenever GitHub answers the first merge request after the push with "clean status", the publish step waits 30 seconds after the push, then for the checks, and merges directly once none runs or failed on the pushed head; a refusal of that merge is reported once. A protected repository whose auto-merge GitHub accepts waits for nothing extra. The Review upkeep merges nothing on either answer. ([2026-12-04-github-merge-without-protection](2026-12-04-github-merge-without-protection.md); [2026-12-04-github-merge-right-after-push](2026-12-04-github-merge-right-after-push.md))

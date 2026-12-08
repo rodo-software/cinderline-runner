@@ -10,6 +10,7 @@ import (
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/config"
+	"github.com/rodo-software/cinderline-runner/internal/forge"
 	"github.com/rodo-software/cinderline-runner/internal/name"
 	"github.com/rodo-software/cinderline-runner/internal/redact"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
@@ -20,10 +21,12 @@ import (
 type NewProject struct {
 	URL         string `json:"url"`
 	RunnerToken string `json:"runner_token"`
-	// "" is the repository the instance names, as an empty answer in add, so
-	// the page adds in one request that sends the token once (Willem, CLR-301).
+	// Repository is typed on this machine only: the instance's is neither
+	// offered nor compared (decision 2026-12-08-runner-owns-repository).
 	Repository string `json:"repository"`
 	GitToken   string `json:"git_token"`
+	// Forge is one of config.ForgeKinds; "": told from the repository's host.
+	Forge string `json:"forge"`
 }
 
 // ErrTokenRejected is the instance refusing the runner token; add asks it again.
@@ -87,25 +90,71 @@ func Entry(cfg *config.Config, url string, proj cinderline.Project) (config.Proj
 	return p, nil
 }
 
-// CheckRepository is the repository v names for proj: "" is the one proj
-// names, and another one is refused.
-func CheckRepository(proj cinderline.Project, v string) (string, error) {
+// CheckRepository refuses a repository the git token may not be sent to.
+func CheckRepository(v string) error {
 	if v == "" {
-		v = proj.RepositoryURL
+		return Refused{errors.New("a repository is needed")}
 	}
 	if err := config.CheckRepositoryURL(v); err != nil {
-		return "", Refused{err}
+		return Refused{err}
 	}
-	if proj.RepositoryURL != "" && !config.SameRepository(v, proj.RepositoryURL) {
-		return "", Refused{fmt.Errorf("%s is not the project's repository, %s", v, proj.RepositoryURL)}
+	return nil
+}
+
+// CheckForge refuses a forge kind config.json does not take, or one the
+// repository cannot be on; "" tells it from the host and is always fine.
+func CheckForge(repository, kind string) error {
+	if kind == "" {
+		return nil
 	}
-	return v, nil
+	if !slices.Contains(config.ForgeKinds, kind) {
+		return Refused{fmt.Errorf("forge %q must be %s, or empty to tell it from the repository's host", kind, strings.Join(config.ForgeKinds, ", "))}
+	}
+	if _, err := forge.New(kind, repository, ""); err != nil {
+		return Refused{err}
+	}
+	return nil
+}
+
+// SetForge sets a project's forge kind, or clears it with "" so it is told
+// from the repository's host (decision 2026-12-08-runner-owns-repository).
+func SetForge(paths config.Paths, project Project, kind string) error {
+	return setForge(paths, project, kind, false)
+}
+
+// TakeForge sets kind, the forge the instance names, as the project's own
+// unless it has one by now: the one-time takeover (decision
+// 2026-12-08-runner-owns-repository), which never replaces one set meanwhile.
+func TakeForge(paths config.Paths, project Project, kind string) error {
+	return setForge(paths, project, kind, true)
+}
+
+func setForge(paths config.Paths, project Project, kind string, keep bool) error {
+	if project.Key == "" {
+		return Refused{errors.New("forge is set for a project; name one")}
+	}
+	cfg, err := Load(paths)
+	if err != nil {
+		return err
+	}
+	p, err := find(cfg, project)
+	if err != nil {
+		return err
+	}
+	if keep && p.Forge != "" {
+		return nil
+	}
+	if err := CheckForge(p.Repository, kind); err != nil {
+		return err
+	}
+	p.Forge = kind
+	return save(paths, cfg)
 }
 
 // AddProject adds the project in, with the checks add makes in its order:
 // the URL before the runner token is sent, the token against the
-// instance, that the project is not added yet, the repository, the git
-// token (stored, not checked against the forge). It stores both tokens in
+// instance, that the project is not added yet, the repository, its forge,
+// the git token (stored, not checked against the forge). It stores both tokens in
 // sec and returns the project and where the runner and the git token went.
 // No error holds a token.
 func AddProject(ctx context.Context, paths config.Paths, sec *secrets.Secrets, version string, in NewProject) (config.Project, [2]secrets.Store, error) {
@@ -122,9 +171,13 @@ func AddProject(ctx context.Context, paths config.Paths, sec *secrets.Secrets, v
 	if err != nil {
 		return config.Project{}, stores, err
 	}
-	if p.Repository, err = CheckRepository(proj, in.Repository); err != nil {
+	if err := CheckRepository(in.Repository); err != nil {
 		return config.Project{}, stores, Field{"repository", err}
 	}
+	if err := CheckForge(in.Repository, in.Forge); err != nil {
+		return config.Project{}, stores, Field{"forge", err}
+	}
+	p.Repository, p.Forge = in.Repository, in.Forge
 	if in.GitToken == "" {
 		return config.Project{}, stores, Field{"git_token", Refused{errors.New("a git token is needed")}}
 	}

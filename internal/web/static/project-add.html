@@ -48,8 +48,18 @@
     <p class="hint" id="runner-hint">The project's runner token from Cinderline. The runner checks it with the instance and stores it; it is never shown again.</p>
   </div>
   <div>
-    <label>Repository <input type="text" name="repository" placeholder="the one Cinderline names" autocomplete="off" aria-describedby="repo-hint"></label>
-    <p class="hint" id="repo-hint">The project's git repository. Left empty, the one Cinderline names for the project.</p>
+    <label>Repository <input type="text" name="repository" placeholder="https://github.com/owner/repo" autocomplete="off" aria-describedby="repo-hint"></label>
+    <p class="hint" id="repo-hint">The project's git repository, an https URL. Only this runner keeps it: Cinderline does not.</p>
+  </div>
+  <div>
+    <label>Forge <select name="forge" aria-describedby="forge-hint">
+      <option value="">From the repository's host</option>
+      <option value="github">GitHub</option>
+      <option value="gitlab">GitLab</option>
+      <option value="forgejo">Forgejo</option>
+      <option value="bitbucket">Bitbucket Cloud</option>
+    </select></label>
+    <p class="hint" id="forge-hint">Where the runner opens pull requests. From the host, github.com is GitHub, gitlab.com GitLab, bitbucket.org Bitbucket and any other host Forgejo: choose GitLab or GitHub for a server of your own.</p>
   </div>
   <div>
     <label>Git token <input type="password" name="git_token" autocomplete="off" aria-describedby="git-hint"></label>

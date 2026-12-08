@@ -287,6 +287,10 @@ type Project struct {
 	// Workspace is the slug of the project's workspace from GET project.
 	Workspace  string `json:"workspace"`
 	Repository string `json:"repository"`
+	// Forge is the kind of forge the repository is on, one of ForgeKinds;
+	// empty tells it from the repository's host. Only this machine sets it,
+	// Cinderline keeps no repository (decision 2026-12-08-runner-owns-repository).
+	Forge string `json:"forge,omitempty"`
 	// OpenAIBaseURL is an OpenAI-compatible base URL for Codex; empty means OpenAI's API.
 	OpenAIBaseURL string `json:"openai_base_url,omitempty"`
 	// GeminiVertex says the Gemini key is a Vertex AI express-mode key; false means the Gemini API.
@@ -649,6 +653,8 @@ func (c *Config) Validate() error {
 			problem = "id must be without whitespace"
 		} else if err := CheckRepositoryURL(p.Repository); err != nil {
 			problem = "repository " + err.Error()
+		} else if p.Forge != "" && !slices.Contains(ForgeKinds, p.Forge) {
+			problem = fmt.Sprintf("forge %q must be %s, or empty to tell it from the repository's host", p.Forge, strings.Join(ForgeKinds, ", "))
 		} else if !workspaceSlug.MatchString(p.Workspace) {
 			problem = "workspace must be letters, digits, - and _"
 		} else if seen[id{p.URL, p.Workspace, p.Key}] {
@@ -842,6 +848,9 @@ func WriteFile(path string, data []byte) (err error) {
 	}
 	return os.Rename(f.Name(), path)
 }
+
+// ForgeKinds are the forges a project's forge may name.
+var ForgeKinds = []string{"github", "gitlab", "forgejo", "bitbucket"}
 
 // SameRepository reports whether a and b are https URLs of the same
 // repository: host and path compared case-insensitively, without a port,

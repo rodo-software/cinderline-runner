@@ -616,6 +616,10 @@ components:
               format: date-time
               maxLength: 40
               description: When `latest_version` was published (RFC 3339); null before its first check.
+        forge:
+          type: [string, 'null']
+          enum: [github, gitlab, forgejo, bitbucket, null]
+          description: The forge kind the runner works with for this project (decision 2026-12-07-runner-owns-repository). The app names it in the prompts and the publish notes, ahead of the project's `forge` and its repository's host. Left out or null, as by a runner before it, the app uses those. Another value is `422`.
 
     ReviewFact:
       type: object
@@ -915,7 +919,7 @@ components:
     Project:
       type: object
       description: The token's project, always whole. The runner refuses to work when `repository_url` is not its configured repository, and reports `repository_mismatch`.
-      required: [key, name, workspace, repository_url, forge, base_branch, environment, compose_file, agent_service, check_command, idle_minutes, linked_projects]
+      required: [key, name, workspace, base_branch, environment, compose_file, agent_service, check_command, idle_minutes, linked_projects]
       properties:
         key:
           type: string
@@ -926,11 +930,11 @@ components:
           description: The slug of the project's workspace; null while the instance has none.
         repository_url:
           type: [string, 'null']
-          description: '`https://host[:port]/path` without a user name or password; the app accepts nothing else. One saved before it did may be in another form, which the runner reports as `repository_mismatch`.'
+          description: 'Still sent, but no longer required: the repository moves to the runner (decision 2026-12-07-runner-owns-repository). `https://host[:port]/path` without a user name or password; the app accepts nothing else. One saved before it did may be in another form, which the runner reports as `repository_mismatch`.'
         forge:
           type: [string, 'null']
           enum: [github, gitlab, forgejo, bitbucket, null]
-          description: Null, the runner tells the forge from the repository's host.
+          description: Null, the runner tells the forge from the repository's host. Still sent, but no longer required: the forge moves to the runner (decision 2026-12-07-runner-owns-repository).
         base_branch:
           type: [string, 'null']
           description: Null, the forge's default branch.
@@ -954,7 +958,7 @@ components:
           description: The projects whose repositories a run gets read-only.
           items:
             type: object
-            required: [key, name, repository_url, base_branch]
+            required: [key, name, base_branch]
             properties:
               key:
                 type: string
@@ -962,6 +966,7 @@ components:
                 type: string
               repository_url:
                 type: string
+                description: Still sent, but no longer required (decision 2026-12-07-runner-owns-repository).
               base_branch:
                 type: [string, 'null']
 

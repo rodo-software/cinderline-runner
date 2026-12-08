@@ -180,6 +180,10 @@ type Project struct {
 	// UpgradeRequired is called on a 426: the runner checks its latest
 	// release at once (decision 2026-12-05-auto-update). Nil: nothing.
 	UpgradeRequired func()
+	// TakeForge saves kind as the project's forge in config.json, unless
+	// it has one by now: the one-time takeover of the forge the app names
+	// (decision 2026-12-08-runner-owns-repository). Nil: not saved.
+	TakeForge func(kind string) error
 	// Update is the report's update, asked at every poll so a changed
 	// setting or a new check is in the next one. Nil: left out.
 	Update func() cinderline.ReportUpdate

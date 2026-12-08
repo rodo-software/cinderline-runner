@@ -10,6 +10,7 @@ import (
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/config"
+	"github.com/rodo-software/cinderline-runner/internal/forge"
 	"github.com/rodo-software/cinderline-runner/internal/manage"
 	"github.com/rodo-software/cinderline-runner/internal/name"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
@@ -92,18 +93,31 @@ func (c *CLI) add(args []string) int {
 		return c.fail(err)
 	}
 
-	prompt := "Repository: "
-	if proj.RepositoryURL != "" {
-		prompt = "Repository [" + proj.RepositoryURL + "]: "
-	}
+	// Typed here only: the instance's repository is neither offered nor
+	// compared (decision 2026-12-08-runner-owns-repository).
 	for in.Repository == "" {
-		v, err := ask(prompt)
+		v, err := ask("Repository: ")
 		if err != nil {
 			return c.fail(err)
 		}
-		if in.Repository, err = manage.CheckRepository(proj, v); err != nil {
+		if err := manage.CheckRepository(v); err != nil {
 			say("%v.", err)
+			continue
 		}
+		in.Repository = v
+	}
+	host, _ := forge.Kind("", in.Repository) // CheckRepository allowed it
+	for {
+		v, err := ask("Forge (" + strings.Join(config.ForgeKinds, ", ") + ") [Enter for " + host + ", from the host]: ")
+		if err != nil {
+			return c.fail(err)
+		}
+		if err := manage.CheckForge(in.Repository, v); err != nil {
+			say("%v.", err)
+			continue
+		}
+		in.Forge = v
+		break
 	}
 
 	// Stored, not validated against the forge.

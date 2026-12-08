@@ -81,12 +81,22 @@
       <p class="hint" id="runner-hint">In Cinderline, open the project's settings and create one under "Runner token". Cinderline shows it only once, so copy it from there. The runner checks it, stores it, and never shows it again.</p>
     </div>
     <div>
-      <label>Git token <input type="password" name="git_token" autocomplete="off" aria-describedby="git-hint"></label>
-      <p class="hint" id="git-hint">A token of your git host, such as GitHub or GitLab, that may push branches and open pull requests on the project's repository. <a href="https://github.com/rodo-software/cinderline-runner#the-git-token" target="_blank" rel="noopener">The permissions it needs, per git host</a>. It is stored, not checked, and never shown again.</p>
+      <label>Repository <input type="text" name="repository" placeholder="https://github.com/owner/repo" autocomplete="off" aria-describedby="repo-hint"></label>
+      <p class="hint" id="repo-hint">The address of the project's git repository, such as https://github.com/owner/repo. Only this runner keeps it: Cinderline does not.</p>
     </div>
     <div>
-      <label>Repository (optional) <input type="text" name="repository" placeholder="the one Cinderline names" autocomplete="off" aria-describedby="repo-hint"></label>
-      <p class="hint" id="repo-hint">Leave this empty to use the repository Cinderline names for the project.</p>
+      <label>Forge <select name="forge" aria-describedby="forge-hint">
+        <option value="">From the repository's host</option>
+        <option value="github">GitHub</option>
+        <option value="gitlab">GitLab</option>
+        <option value="forgejo">Forgejo</option>
+        <option value="bitbucket">Bitbucket Cloud</option>
+      </select></label>
+      <p class="hint" id="forge-hint">Where the runner opens pull requests. From the host, github.com is GitHub, gitlab.com GitLab, bitbucket.org Bitbucket and any other host Forgejo: choose GitLab or GitHub for a server of your own.</p>
+    </div>
+    <div>
+      <label>Git token <input type="password" name="git_token" autocomplete="off" aria-describedby="git-hint"></label>
+      <p class="hint" id="git-hint">A token of your git host, such as GitHub or GitLab, that may push branches and open pull requests on the project's repository. <a href="https://github.com/rodo-software/cinderline-runner#the-git-token" target="_blank" rel="noopener">The permissions it needs, per git host</a>. It is stored, not checked, and never shown again.</p>
     </div>
     <div class="actions"><button type="submit" class="primary">Connect project</button> <a class="btn quiet" href="/projects.html">I'll do this later</a></div>
   </form>

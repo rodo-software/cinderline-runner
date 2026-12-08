@@ -45,6 +45,18 @@
 <section aria-labelledby="h-project">
   <h2 id="h-project">Project</h2>
   <div id="project"></div>
+  <form class="row" id="forge">
+    <label>Forge <select name="value" aria-describedby="forge-hint">
+      <option value="">From the repository's host</option>
+      <option value="github">GitHub</option>
+      <option value="gitlab">GitLab</option>
+      <option value="forgejo">Forgejo</option>
+      <option value="bitbucket">Bitbucket Cloud</option>
+    </select></label>
+    <button type="submit" class="primary">Save</button>
+    <button type="button" data-clear>Use the host's</button>
+  </form>
+  <p class="hint" id="forge-hint">Where the runner opens pull requests, from the project's next run. Choose GitLab or GitHub for a server of your own: from the host, any host other than github.com, gitlab.com and bitbucket.org is Forgejo.</p>
   <p><button type="button" id="rename">Rename</button></p>
 </section>
 

@@ -604,6 +604,9 @@ func (d *daemon) start(p config.Project) (*run.Project, error) {
 	proj.Docker = d.dockerState
 	proj.UpgradeRequired = d.releases.UpgradeRequired
 	proj.Update = d.reportUpdate
+	proj.TakeForge = func(kind string) error {
+		return manage.TakeForge(d.o.Paths, manage.Project{Key: p.Key, URL: p.URL, Workspace: p.Workspace}, kind)
+	}
 	proj.Transcripts, proj.DiscardTranscripts = d.transcript, cfg.TranscriptDaysFor(p) == 0
 	proj.AllowSkills = slices.Concat(cfg.AllowSkills, p.AllowSkills)
 	s := &slot{id: p.ID(), proj: proj, env: env, c: c, token: token, drain: make(chan struct{}), blind: len(proj.Unbuilt) > 0}

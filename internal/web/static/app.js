@@ -263,7 +263,7 @@ const send = async (button, method, url, body) => {
 const addProject = (button) => {
   const f = button.form.elements;
   return send(button, "POST", "/api/projects", {
-    url: f.url.value, runner_token: f.runner_token.value, repository: f.repository.value, git_token: f.git_token.value,
+    url: f.url.value, runner_token: f.runner_token.value, repository: f.repository.value, forge: f.forge.value, git_token: f.git_token.value,
   }).finally(() => { f.runner_token.value = f.git_token.value = ""; });
 };
 

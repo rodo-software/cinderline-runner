@@ -191,15 +191,9 @@ const logBytes = 16 << 10
 // it; "" tells the kind from the repository's host, Forgejo for a host of
 // its own.
 func New(kind, repository, token string) (Forge, error) {
-	if kind == "" {
-		host, _, err := parseRepository(repository)
-		if err != nil {
-			return nil, err
-		}
-		kind = map[string]string{"github.com": "github", "gitlab.com": "gitlab", "bitbucket.org": "bitbucket"}[host]
-		if kind == "" {
-			kind = "forgejo"
-		}
+	kind, err := Kind(kind, repository)
+	if err != nil {
+		return nil, err
 	}
 	switch kind {
 	case "github":
@@ -213,6 +207,20 @@ func New(kind, repository, token string) (Forge, error) {
 	default:
 		return nil, fmt.Errorf("unsupported forge kind %q", kind)
 	}
+}
+
+// Kind is kind, or when it is empty the forge told from the repository's
+// host: github.com, gitlab.com and bitbucket.org are theirs, any other host
+// is forgejo.
+func Kind(kind, repository string) (string, error) {
+	if kind != "" {
+		return kind, nil
+	}
+	host, _, err := parseRepository(repository)
+	if err != nil {
+		return "", err
+	}
+	return cmp.Or(map[string]string{"github.com": "github", "gitlab.com": "gitlab", "bitbucket.org": "bitbucket"}[host], "forgejo"), nil
 }
 
 // readWaits are the waits between the tries of a forge read; a variable so tests need not wait.

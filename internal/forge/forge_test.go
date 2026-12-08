@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/loopback"
 	"github.com/rodo-software/cinderline-runner/internal/text"
 )
@@ -124,6 +125,32 @@ func TestLog(t *testing.T) {
 		}
 		if !reflect.DeepEqual(code, tc.code) {
 			t.Errorf("%s: Log code = %+v, want %+v", tc.name, code, tc.code)
+		}
+	}
+}
+
+// CLR-392: a project's own forge wins; without one the host tells it, and
+// every kind config.json allows is one New builds (Bitbucket on bitbucket.org only).
+func TestKind(t *testing.T) {
+	for _, tt := range []struct{ kind, repository, want string }{
+		{"", "https://github.com/o/r", "github"},
+		{"", "https://GitLab.com/o/r.git", "gitlab"},
+		{"", "https://bitbucket.org/o/r", "bitbucket"},
+		{"", "https://git.example.com/o/r", "forgejo"},
+		{"", "https://github.com:8443/o/r", "forgejo"},
+		{"gitlab", "https://git.example.com/o/r", "gitlab"},
+		{"github", "https://gitlab.com/o/r", "github"},
+	} {
+		if got, err := Kind(tt.kind, tt.repository); err != nil || got != tt.want {
+			t.Errorf("Kind(%q, %q) = %q, %v; want %q", tt.kind, tt.repository, got, err, tt.want)
+		}
+	}
+	if _, err := Kind("", "http://github.com/o/r"); err == nil {
+		t.Error("Kind of an http repository: no error")
+	}
+	for _, k := range config.ForgeKinds {
+		if _, err := New(k, "https://bitbucket.org/o/r", "token"); err != nil {
+			t.Errorf("New(%q): %v", k, err)
 		}
 	}
 }

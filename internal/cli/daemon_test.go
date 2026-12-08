@@ -253,7 +253,7 @@ func newApp(t *testing.T) *app {
 		a.polls++
 		a.report = string(req.Report)
 		a.mu.Unlock()
-		io.WriteString(w, `{"poll_after":30,"review_after":300,"project":{"key":"WEB","name":"Web shop","repository_url":"`+repoURL+`","forge":"forgejo","base_branch":"main","environment":"default","idle_minutes":20,"linked_projects":[]},"job":null,"stop":[]}`)
+		io.WriteString(w, `{"poll_after":30,"review_after":300,"project":{"key":"WEB","name":"Web shop","repository_url":"`+repoURL+`","forge":"gitlab","base_branch":"main","environment":"default","idle_minutes":20,"linked_projects":[]},"job":null,"stop":[]}`)
 	}))
 	t.Cleanup(srv.Close)
 	a.url = srv.URL
@@ -266,7 +266,7 @@ func TestM2AddRunStatus(t *testing.T) {
 	// daemon startup cleanup shells out to docker; empty PATH keeps it off the host's real Docker
 	t.Setenv("PATH", t.TempDir())
 	a := newApp(t)
-	c, out, errb := daemonCLI(t, lines(a.url, goodToken, "", "git-tok"))
+	c, out, errb := daemonCLI(t, lines(a.url, goodToken, repoURL, "", "git-tok"))
 	if code := c.Run([]string{"add"}); code != 0 {
 		t.Fatalf("add: code %d, stderr %q", code, errb.String())
 	}
@@ -284,6 +284,17 @@ func TestM2AddRunStatus(t *testing.T) {
 		t.Errorf("report %s lacks the runner version", a.report)
 	}
 	a.mu.Unlock()
+	// CLR-392: the forge the app names is taken into config.json, and the
+	// report names it.
+	waitFor(t, "the forge taken over", func() bool {
+		ps := projects(t, c)
+		return len(ps) == 1 && ps[0].Forge == "gitlab"
+	})
+	waitFor(t, "a report of the forge", func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return strings.Contains(a.report, `"forge":"gitlab"`)
+	})
 
 	out.Reset()
 	if code := c.Run([]string{"status"}); code != 0 {
@@ -391,7 +402,7 @@ func TestRunVerbose(t *testing.T) {
 	for _, verbose := range []bool{true, false} {
 		t.Run(fmt.Sprint("verbose=", verbose), func(t *testing.T) {
 			a := newApp(t)
-			c, _, errb := daemonCLI(t, lines(a.url, goodToken, "", "git-tok-secret"))
+			c, _, errb := daemonCLI(t, lines(a.url, goodToken, repoURL, "", "git-tok-secret"))
 			if code := c.Run([]string{"add"}); code != 0 {
 				t.Fatalf("add: code %d, stderr %q", code, errb.String())
 			}

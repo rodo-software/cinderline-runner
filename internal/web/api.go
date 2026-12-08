@@ -14,6 +14,7 @@ import (
 
 	"github.com/rodo-software/cinderline-runner/internal/client"
 	"github.com/rodo-software/cinderline-runner/internal/config"
+	"github.com/rodo-software/cinderline-runner/internal/forge"
 	"github.com/rodo-software/cinderline-runner/internal/localapi"
 	"github.com/rodo-software/cinderline-runner/internal/manage"
 	"github.com/rodo-software/cinderline-runner/internal/run"
@@ -82,6 +83,13 @@ func configRoutes(mux *http.ServeMux, h *Handlers) {
 		Value string `json:"value"`
 	}) error {
 		return manage.SetMemory(h.Paths, b.Project, b.Value)
+	})
+	// "" clears it: told from the repository's host (decision 2026-12-08-runner-owns-repository).
+	writeRoute(mux, "PUT /api/settings/forge", h, func(_ *http.Request, b struct {
+		manage.Project
+		Value string `json:"value"`
+	}) error {
+		return manage.SetForge(h.Paths, b.Project, b.Value)
 	})
 	writeRoute(mux, "PUT /api/settings/parallel", h, func(_ *http.Request, b struct {
 		manage.Project
@@ -374,6 +382,9 @@ type projectJSON struct {
 	ID                string     `json:"id"`
 	Label             string     `json:"label"`
 	ExtraRepositories []repoJSON `json:"extra_repositories,omitempty"`
+	// HostForge is the forge told from the repository's host, which
+	// applies while Forge is empty.
+	HostForge string `json:"host_forge"`
 }
 
 type repoJSON struct {
@@ -393,6 +404,7 @@ func withTokens(cfg *config.Config, sec *secrets.Secrets) (configJSON, error) {
 	}
 	for i, p := range cfg.Projects {
 		out.Projects[i].Project, out.Projects[i].ID, out.Projects[i].Label = p, p.ID(), p.Label()
+		out.Projects[i].HostForge, _ = forge.Kind("", p.Repository) // config.Load checked the repository
 		for _, r := range p.ExtraRepositories {
 			_, _, err := sec.Get(p, secrets.ExtraGitToken(r.URL))
 			if err != nil && !errors.Is(err, secrets.ErrNotFound) {

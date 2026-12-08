@@ -100,7 +100,7 @@ func TestIntegrationOneIssueToForgejo(t *testing.T) {
 		Issue: cinderline.JobIssue{Ref: ref, Title: "Add hello.txt", Body: "Add a file."},
 		Team:  cinderline.Team{Name: "Dev", MaxMinutes: 10, MaxTurns: 10, Agents: []cinderline.TeamAgent{{Name: "Coder", Client: "claude"}}},
 	}
-	started, err := p.run(ctx, app.client(t), cinderline.Project{Key: project, RepositoryURL: p.Config.Repository, Forge: "forgejo", IdleMinutes: 20}, jb, 0)
+	started, err := p.run(ctx, app.client(t), cinderline.Project{Key: project, Forge: "forgejo", IdleMinutes: 20}, jb, 0)
 	if !started || err != nil {
 		t.Fatalf("run = %v, %v", started, err)
 	}
@@ -164,7 +164,7 @@ func TestIntegrationEmptyRepository(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 	defer cancel()
 	w := newITWorld(t, ctx, "ITE"+strconv.Itoa(os.Getpid()), false)
-	proj := cinderline.Project{Key: w.project, RepositoryURL: w.p.Config.Repository, Forge: "forgejo", IdleMinutes: 20}
+	proj := cinderline.Project{Key: w.project, Forge: "forgejo", IdleMinutes: 20}
 	type commit struct {
 		SHA    string
 		Commit struct {

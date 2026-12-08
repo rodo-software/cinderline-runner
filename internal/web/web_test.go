@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/rodo-software/cinderline-runner/internal/client"
+	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/manage"
 	"github.com/rodo-software/cinderline-runner/internal/name"
@@ -649,9 +650,18 @@ func TestSetupProjectAndDoneSteps(t *testing.T) {
 	step := section("setup.html", `aria-labelledby="h-project".*?</section>`)
 	form := regexp.MustCompile(`(?s)<form [^>]*id="add".*?</form>`).FindString(step)
 	want := map[string]string{"url": "text", "runner_token": "password", "repository": "text", "git_token": "password"}
-	for what, got := range map[string]map[string]string{"Add project": fields(add), "step 3": fields(form)} {
-		if !maps.Equal(got, want) {
-			t.Errorf("%s has the fields %v, want %v", what, got, want)
+	for what, got := range map[string]string{"Add project": add, "step 3": form} {
+		if f := fields(got); !maps.Equal(f, want) {
+			t.Errorf("%s has the fields %v, want %v", what, f, want)
+		}
+		// CLR-392: the forge, from the host or one of config.ForgeKinds.
+		if !strings.Contains(got, `<select name="forge"`) || !strings.Contains(got, `<option value="">From the repository's host</option>`) {
+			t.Errorf("%s has no forge select", what)
+		}
+		for _, k := range config.ForgeKinds {
+			if !strings.Contains(got, `<option value="`+k+`">`) {
+				t.Errorf("%s's forge select lacks %s", what, k)
+			}
 		}
 	}
 	for _, s := range []string{`method="post"`, `href="/projects.html">I'll do this later</a>`, `#the-git-token"`} {

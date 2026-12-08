@@ -148,6 +148,10 @@ func TestValidate(t *testing.T) {
 		{"allow host bad port", []Project{with(func(p *Project) { p.AllowHosts = []string{"x.example:0"} })}, "project 1 (WEB): allow_hosts"},
 		{"allow host empty host", []Project{with(func(p *Project) { p.AllowHosts = []string{":443"} })}, "project 1 (WEB): allow_hosts"},
 		// CLR-215, decision 2026-11-24-agent-memory-limit: a size of at least 256m, as docker run --memory takes it.
+		// CLR-392: a forge of ForgeKinds, or none.
+		{"forge", []Project{with(func(p *Project) { p.Forge = "gitlab" })}, ""},
+		{"forge unknown", []Project{with(func(p *Project) { p.Forge = "gitea" })}, "project 1 (WEB): forge \"gitea\" must be github, gitlab, forgejo, bitbucket"},
+		{"forge in capitals", []Project{with(func(p *Project) { p.Forge = "GitLab" })}, "project 1 (WEB): forge"},
 		{"memory", []Project{with(func(p *Project) { p.Memory = "8g" })}, ""},
 		{"memory at the minimum", []Project{with(func(p *Project) { p.Memory = "256M" })}, ""},
 		{"memory under the minimum", []Project{with(func(p *Project) { p.Memory = "255m" })}, "project 1 (WEB): memory"},

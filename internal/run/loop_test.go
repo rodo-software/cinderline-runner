@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -293,48 +295,119 @@ func TestNotStartedMessageKeepsTheEnd(t *testing.T) {
 	}
 }
 
-// Another repository than the configured one is reported, and no job is taken.
-func TestARepositoryMismatchTakesNoJob(t *testing.T) {
-	f := newFixture(t)
-	other := proj
-	other.RepositoryURL = "https://evil.example/o/r"
-	app := &fakeApp{}
-	polls := runLoop(t, f, app, nil, nil, stopAt(1, answer(t, other, jobJSON)))
-	errs := polls[1].Report.Errors
-	if len(errs) != 1 || errs[0].Kind != cinderline.KindRepositoryMismatch || polls[1].Idle {
-		t.Errorf("report errors %+v, idle %v", errs, polls[1].Idle)
+// withRepository is proj's answer with repository_url, which the runner
+// never reads, set to url (decision 2026-12-08-runner-owns-repository).
+func withRepository(t *testing.T, project cinderline.Project, url, extra string) reply {
+	t.Helper()
+	r := answer(t, project, extra)
+	r.body = strings.Replace(r.body, `"project":{`, `"project":{"repository_url":`+strconv.Quote(url)+`,`, 1)
+	return r
+}
+
+// runOnce runs the loop with every poll answered by answerOf plus the job,
+// until the job's run has asked for its steps and ended; it returns the
+// polls and the forge kinds the run asked for.
+func runOnce(t *testing.T, f *fixture, answerOf func(n int) reply) ([]cinderline.PollRequest, []string) {
+	t.Helper()
+	var mu sync.Mutex
+	var kinds []string
+	f.p.Forge = func(kind string) (forge.Forge, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		kinds = append(kinds, kind)
+		return f.fg, nil
 	}
-	if len(app.requests()) != 0 {
-		t.Error("a mismatched project ran a job")
+	var nexts atomic.Int32 // not app.requests(): onPoll runs under the app's lock
+	steps := stepsOf(runNew)
+	app := &fakeApp{onNext: func(n int, ref string, req cinderline.NextRequest) reply {
+		nexts.Add(1)
+		return steps(n, ref, req)
+	}}
+	polls := runLoop(t, f, app, nil, nil, func(n int, req cinderline.PollRequest, stop func()) reply {
+		if nexts.Load() >= 2 && !slices.Contains(req.Running, "CSR-1") {
+			stop()
+		}
+		return answerOf(n)
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	return polls, kinds
+}
+
+// CLR-392: the runner no longer compares repositories: a poll that names
+// none, or another, runs its job on config.json's repository, and nothing is
+// reported for it.
+func TestAPollWithoutTheRepositoryRunsTheJob(t *testing.T) {
+	for _, url := range []string{"", "https://evil.example/o/r", "http://git.example/o/r"} {
+		f := newFixture(t)
+		polls, kinds := runOnce(t, f, func(int) reply { return withRepository(t, proj, url, jobJSON) })
+		if len(kinds) == 0 {
+			t.Errorf("repository_url %q: no run asked for the forge", url)
+		}
+		for _, p := range polls {
+			if len(p.Report.Errors) != 0 {
+				t.Errorf("repository_url %q: report errors %+v", url, p.Report.Errors)
+			}
+		}
+	}
+	// No repository_url at all, as from an app past CL-637.
+	f := newFixture(t)
+	if _, kinds := runOnce(t, f, func(int) reply { return answer(t, proj, jobJSON) }); len(kinds) == 0 {
+		t.Error("without repository_url: no run")
 	}
 }
 
-// Each way the repository pin refuses is a repository_mismatch error with
-// its code and values (CL-521), its message unchanged as their fallback.
-func TestARepositoryMismatchHasItsCode(t *testing.T) {
-	tests := []struct {
-		repository, code string
-		values           map[string]any
-		message          string
-	}{
-		{"", "no_repository", map[string]any{"project": "CSR", "url": cfg.Repository},
-			"the project in Cinderline names no repository for CSR; this runner is configured for " + cfg.Repository},
-		{"http://git.example/o/r", "repository_not_https", map[string]any{"repository": "http://git.example/o/r", "url": cfg.Repository},
-			"the project in Cinderline names the repository http://git.example/o/r, which is not an https URL; the runner signs in to git with its token over https only and is configured for " + cfg.Repository},
-		{"https://evil.example/o/r", "repository_mismatch", map[string]any{"repository": "https://evil.example/o/r", "url": cfg.Repository},
-			"the project in Cinderline names the repository https://evil.example/o/r, but this runner is configured for " + cfg.Repository},
-	}
+// CLR-392: a project without a forge of its own takes the one the app names
+// into config.json once, and keeps working with it when the app stops naming
+// it; the report names the forge it works with, told from the host before.
+func TestTheForgeIsTakenOverOnce(t *testing.T) {
 	f := newFixture(t)
-	for _, tt := range tests {
-		pr := proj
-		pr.RepositoryURL = tt.repository
-		e := f.p.pin(pr)
-		if e.Kind != cinderline.KindRepositoryMismatch || e.Message != tt.message || e.MessageCode != tt.code || !maps.Equal(e.MessageValues, tt.values) {
-			t.Errorf("pin(%q) = %+v; want %s with %v and the message %q", tt.repository, e, tt.code, tt.values, tt.message)
-		}
+	var taken []string
+	f.p.TakeForge = func(kind string) error {
+		taken = append(taken, kind)
+		return nil
 	}
-	if e := f.p.pin(proj); e.Message != "" || e.MessageCode != "" {
-		t.Errorf("pin of the configured repository = %+v, want none", e)
+	gitlab, none, github := proj, proj, proj
+	gitlab.Forge, none.Forge, github.Forge = "gitlab", "", "github"
+	polls, kinds := runOnce(t, f, func(n int) reply {
+		switch n {
+		case 0:
+			return answer(t, gitlab, "")
+		case 1:
+			return answer(t, github, "") // taken over already: ignored
+		}
+		return answer(t, none, jobJSON)
+	})
+	if !slices.Equal(taken, []string{"gitlab"}) {
+		t.Errorf("taken over %q, want gitlab once", taken)
+	}
+	if len(kinds) == 0 || slices.ContainsFunc(kinds, func(k string) bool { return k != "gitlab" }) {
+		t.Errorf("the run asked for forges %q, want gitlab", kinds)
+	}
+	// git.example is a host of its own: forgejo until the takeover.
+	if polls[0].Report.Forge != "forgejo" || polls[1].Report.Forge != "gitlab" || polls[len(polls)-1].Report.Forge != "gitlab" {
+		t.Errorf("report forges %q, %q, %q; want forgejo, then gitlab", polls[0].Report.Forge, polls[1].Report.Forge, polls[len(polls)-1].Report.Forge)
+	}
+}
+
+// CLR-392: the project's own forge wins over the app's, which is not taken
+// over, and a failed save keeps the taken one for this process.
+func TestTheProjectsOwnForgeWins(t *testing.T) {
+	f := newFixture(t)
+	f.p.Config.Forge = "github"
+	f.p.TakeForge = func(kind string) error { t.Errorf("took over %q over the project's own", kind); return nil }
+	gitlab := proj
+	gitlab.Forge = "gitlab"
+	polls, kinds := runOnce(t, f, func(int) reply { return answer(t, gitlab, jobJSON) })
+	if len(kinds) == 0 || slices.ContainsFunc(kinds, func(k string) bool { return k != "github" }) || polls[0].Report.Forge != "github" {
+		t.Errorf("forges %q, report %q; want github", kinds, polls[0].Report.Forge)
+	}
+
+	f = newFixture(t)
+	f.p.TakeForge = func(string) error { return errors.New("disk full") }
+	_, kinds = runOnce(t, f, func(int) reply { return answer(t, gitlab, jobJSON) })
+	if len(kinds) == 0 || slices.ContainsFunc(kinds, func(k string) bool { return k != "gitlab" }) {
+		t.Errorf("after a failed save the run asked for %q, want gitlab", kinds)
 	}
 }
 
