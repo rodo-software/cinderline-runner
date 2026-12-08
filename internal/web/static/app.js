@@ -257,7 +257,7 @@ const send = async (button, method, url, body) => {
 };
 
 // addProject sends the add-project form of button, with the fields of
-// `add` (project-add.html's and the setup's), to POST /api/projects as one
+// `add` (project-add.html's), to POST /api/projects as one
 // request, and empties its tokens once answered, refused or not, so they
 // stay nowhere on the page. It resolves as send does.
 const addProject = (button) => {

@@ -511,7 +511,7 @@ func TestHeaders(t *testing.T) {
 	}
 }
 
-// CLR-332: the setup page, its four steps, and the links to it.
+// CLR-332: the setup page, its steps, and the links to it.
 func TestHandlerServesTheSetupPage(t *testing.T) {
 	dir := t.TempDir()
 	tok := token(t, dir)
@@ -539,7 +539,7 @@ func TestSetupPageHasItsSteps(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := string(b)
-	names := []string{"Docker", "Models", "Project", "Done"}
+	names := []string{"Docker", "Models", "Done"} // CLR-395: no Project step
 	marks := regexp.MustCompile(`(?s)<ol class="wizard"[^>]*>(.*?)</ol>`).FindStringSubmatch(page)
 	if marks == nil {
 		t.Fatal("no list of steps")
@@ -567,9 +567,9 @@ func TestSetupPageHasItsSteps(t *testing.T) {
 			t.Errorf("setup.js uses %s: the setup stores no progress", s)
 		}
 	}
-	// CLR-336, CLR-337: its writes are a key and a project, the runner's real state.
+	// CLR-336, CLR-395: its one write is a key, the runner's real state.
 	if sends := regexp.MustCompile(`send\([^)]*`).FindAllString(string(js), -1); len(sends) != 1 || !strings.Contains(sends[0], `"PUT", "/api/keys/" + c`) {
-		t.Errorf("setup.js sends %q, want only the PUT of a runner's key, and addProject", sends)
+		t.Errorf("setup.js sends %q, want only the PUT of a runner's key", sends)
 	}
 	for _, f := range []string{"index.html", "settings.html"} {
 		b, err := fs.ReadFile(static, f)
@@ -620,12 +620,14 @@ func TestSetupModelsStep(t *testing.T) {
 	}
 }
 
-// CLR-337: step 3 has the fields of Projects' Add project, sent by the one
-// addProject both pages call, with secret tokens that a submit before the
-// scripts ran never puts in a URL, and "I'll do this later" to the Projects
-// page; Done draws the real state into its lists and links to the Overview.
-// The README sections both steps link to exist.
-func TestSetupProjectAndDoneSteps(t *testing.T) {
+// CLR-337, CLR-395: Add project has the fields of `add`, sent by
+// addProject, with secret tokens that a submit before the scripts ran never
+// puts in a URL, the new-user hint on the git token and `add`'s CI-secrets
+// reminder. The setup adds no project: Done draws the real state into its
+// lists, links to the Overview, and setup.js points to Add project while
+// there is none (decision 2026-12-08-setup-without-project). The README
+// sections both pages link to exist.
+func TestSetupDoneStepAndAddProject(t *testing.T) {
 	section := func(page, re string) string {
 		t.Helper()
 		b, err := fs.ReadFile(static, page)
@@ -639,55 +641,55 @@ func TestSetupProjectAndDoneSteps(t *testing.T) {
 		return string(m)
 	}
 	field := regexp.MustCompile(`<input type="(\w+)" name="(\w+)"`)
-	fields := func(form string) map[string]string {
-		got := map[string]string{}
-		for _, m := range field.FindAllStringSubmatch(form, -1) {
-			got[m[2]] = m[1]
-		}
-		return got
-	}
+	got := map[string]string{}
 	add := section("project-add.html", `<form [^>]*id="add".*?</form>`)
-	step := section("setup.html", `aria-labelledby="h-project".*?</section>`)
-	form := regexp.MustCompile(`(?s)<form [^>]*id="add".*?</form>`).FindString(step)
-	want := map[string]string{"url": "text", "runner_token": "password", "repository": "text", "git_token": "password"}
-	for what, got := range map[string]string{"Add project": add, "step 3": form} {
-		if f := fields(got); !maps.Equal(f, want) {
-			t.Errorf("%s has the fields %v, want %v", what, f, want)
-		}
-		// CLR-392: the forge, from the host or one of config.ForgeKinds.
-		if !strings.Contains(got, `<select name="forge"`) || !strings.Contains(got, `<option value="">From the repository's host</option>`) {
-			t.Errorf("%s has no forge select", what)
-		}
-		for _, k := range config.ForgeKinds {
-			if !strings.Contains(got, `<option value="`+k+`">`) {
-				t.Errorf("%s's forge select lacks %s", what, k)
-			}
+	for _, m := range field.FindAllStringSubmatch(add, -1) {
+		got[m[2]] = m[1]
+	}
+	if want := map[string]string{"url": "text", "runner_token": "password", "repository": "text", "git_token": "password"}; !maps.Equal(got, want) {
+		t.Errorf("Add project has the fields %v, want %v", got, want)
+	}
+	// CLR-392: the forge, from the host or one of config.ForgeKinds.
+	if !strings.Contains(add, `<select name="forge"`) || !strings.Contains(add, `<option value="">From the repository's host</option>`) {
+		t.Error("Add project has no forge select")
+	}
+	for _, k := range config.ForgeKinds {
+		if !strings.Contains(add, `<option value="`+k+`">`) {
+			t.Errorf("Add project's forge select lacks %s", k)
 		}
 	}
-	for _, s := range []string{`method="post"`, `href="/projects.html">I'll do this later</a>`, `#the-git-token"`} {
-		if !strings.Contains(form, s) {
-			t.Errorf("step 3's form has no %s", s)
+	for _, s := range []string{`method="post"`, `#the-git-token"`} {
+		if !strings.Contains(add, s) {
+			t.Errorf("Add project's form has no %s", s)
 		}
 	}
-	for _, s := range []string{`id="project-has"`, `href="/project-add.html"`} {
-		if !strings.Contains(step, s) {
-			t.Errorf("step 3 has no %s", s)
-		}
+	if !strings.Contains(section("project-add.html", `</form>.*`), `#ci-secrets"`) {
+		t.Error("Add project does not remind of CI secrets")
 	}
-	done := section("setup.html", `aria-labelledby="h-done".*?</section>`)
-	for _, s := range []string{`id="ci-reminder"`, `#ci-secrets"`, `id="done-set"`, `id="done-missing"`, `To do`, `href="/"`} {
-		if !strings.Contains(done, s) {
-			t.Errorf("Done has no %s", s)
-		}
-	}
-	for _, f := range []string{"setup.js", "project-add.js"} {
-		if js, err := fs.ReadFile(static, f); err != nil || !strings.Contains(string(js), "addProject(e.submitter)") {
-			t.Errorf("%s does not add with addProject: %v", f, err)
-		}
+	if js, err := fs.ReadFile(static, "project-add.js"); err != nil || !strings.Contains(string(js), "addProject(e.submitter)") {
+		t.Errorf("project-add.js does not add with addProject: %v", err)
 	}
 	js, err := fs.ReadFile(static, "app.js")
 	if err != nil || !strings.Contains(string(js), `send(button, "POST", "/api/projects", {`) {
 		t.Errorf("app.js's addProject does not send to POST /api/projects: %v", err)
+	}
+
+	page := section("setup.html", `.*`)
+	if strings.Contains(page, "<form") || strings.Contains(page, `name="runner_token"`) {
+		t.Error("setup.html has a form for a project: the setup adds none")
+	}
+	done := section("setup.html", `aria-labelledby="h-done".*?</section>`)
+	for _, s := range []string{`id="done-set"`, `id="done-missing"`, `To do`, `href="/"`} {
+		if !strings.Contains(done, s) {
+			t.Errorf("Done has no %s", s)
+		}
+	}
+	setup, err := fs.ReadFile(static, "setup.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(setup), "addProject") || !strings.Contains(string(setup), `"/project-add.html", "Add your first project"`) {
+		t.Error("setup.js adds a project, or does not point to Add project for the first one")
 	}
 	readme, err := os.ReadFile("../../README.md")
 	if err != nil {
@@ -695,7 +697,7 @@ func TestSetupProjectAndDoneSteps(t *testing.T) {
 	}
 	for _, h := range []string{"### The git token", "## CI secrets"} {
 		if !regexp.MustCompile(`(?m)^` + h + `$`).Match(readme) {
-			t.Errorf("README.md has no heading %q, which the setup links to", h)
+			t.Errorf("README.md has no heading %q, which Add project links to", h)
 		}
 	}
 }

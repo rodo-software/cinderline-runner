@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-11-30
-- **Source:** Willem's specs on CLR-327 and question 4, answer A (feature "First-run setup on macOS"); built in CLR-332; step 2 in CLR-336; steps 3 and 4 in CLR-337, from Willem on CLR-327, question 4, answer A. The later setup tickets add to this record.
+- **Source:** Willem's specs on CLR-327 and question 4, answer A (feature "First-run setup on macOS"); built in CLR-332; step 2 in CLR-336; steps 3 and 4 in CLR-337, from Willem on CLR-327, question 4, answer A. The later setup tickets add to this record. Points 2, 7 and 8 are amended by [2026-12-08-setup-without-project](2026-12-08-setup-without-project.md) (CLR-395): three steps, no Project step, Done points to Add project.
 
 ## Decision
 

@@ -1,9 +1,10 @@
 <!doctype html>
-<!-- The setup: four steps for a new user, one shown at a time (decision
-     2026-11-30-setup-wizard). setup.js walks them, fills the Docker step
-     from /api/status/stream, the Models step from /api/keys and
-     /api/signins, the Project step and Done from all three; nothing of the
-     setup's own is stored. -->
+<!-- The setup: three steps for a new user, one shown at a time (decisions
+     2026-11-30-setup-wizard and 2026-12-08-setup-without-project). setup.js
+     walks them, fills the Docker step from /api/status/stream, the Models
+     step from /api/keys and /api/signins, and Done from all three; nothing
+     of the setup's own is stored. The first project is added on
+     project-add.html, which Done points to. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -36,25 +37,24 @@
 <main id="main">
 <header class="page-head">
   <h1>Setup</h1>
-  <p class="lead">Four short steps to get the runner working. You can skip any of them and come back later.</p>
+  <p class="lead">Three short steps to get the runner working. You can skip any of them and come back later.</p>
 </header>
 
 <ol class="wizard" aria-label="Steps">
   <li>Docker</li>
   <li>Models</li>
-  <li>Project</li>
   <li>Done</li>
 </ol>
 
 <section data-step aria-labelledby="h-docker">
-  <h2 id="h-docker" tabindex="-1">Step 1 of 4: Docker</h2>
+  <h2 id="h-docker" tabindex="-1">Step 1 of 3: Docker</h2>
   <p>The runner does each piece of work inside Docker, a free app that keeps that work apart from the rest of your computer.</p>
   <!-- A live region in place before it says anything: one inserted with its text is not announced everywhere. -->
   <div id="docker" aria-live="polite"><p><span class="status">Checking Docker…</span></p></div>
 </section>
 
 <section data-step aria-labelledby="h-models" hidden>
-  <h2 id="h-models" tabindex="-1">Step 2 of 4: Models</h2>
+  <h2 id="h-models" tabindex="-1">Step 2 of 3: Models</h2>
   <p>The runner does its work with AI coding tools. Each tool needs either an API key or a sign-in with your subscription. One tool is enough to start, and you can change all of this later in <a href="/settings.html#keys">Settings, under Model keys</a>.</p>
   <!-- setup.js fills a card per tool from /api/keys and /api/signins. -->
   <ul class="cards" id="clients" aria-label="AI coding tools"></ul>
@@ -63,52 +63,8 @@
   <div id="models-none" aria-live="polite"></div>
 </section>
 
-<section data-step aria-labelledby="h-project" hidden>
-  <h2 id="h-project" tabindex="-1">Step 3 of 4: Project</h2>
-  <p>The runner works on the issues of a project in Cinderline. Connect it to one now.</p>
-  <!-- setup.js shows this or the form, from the projects in /api/status/stream. -->
-  <p id="project-has" hidden>The runner already works on <strong id="project-names"></strong>. To add another project, go to <a href="/project-add.html">Projects, under Add project</a>.</p>
-  <!-- The fields of project-add.html, sent by addProject in app.js. method
-       post: a submit before the scripts run never puts a token in the URL.
-       novalidate: the daemon checks the values, the browser only sends them. -->
-  <form class="stack" id="add" method="post" novalidate hidden>
-    <div>
-      <label>Cinderline URL <input type="text" name="url" placeholder="https://cinderline.example.com" autocomplete="off" aria-describedby="url-hint"></label>
-      <p class="hint" id="url-hint">The address of your Cinderline, as in your browser's address bar.</p>
-    </div>
-    <div>
-      <label>Runner token <input type="password" name="runner_token" autocomplete="off" aria-describedby="runner-hint"></label>
-      <p class="hint" id="runner-hint">In Cinderline, open the project's settings and create one under "Runner token". Cinderline shows it only once, so copy it from there. The runner checks it, stores it, and never shows it again.</p>
-    </div>
-    <div>
-      <label>Repository <input type="text" name="repository" placeholder="https://github.com/owner/repo" autocomplete="off" aria-describedby="repo-hint"></label>
-      <p class="hint" id="repo-hint">The address of the project's git repository, such as https://github.com/owner/repo. Only this runner keeps it: Cinderline does not.</p>
-    </div>
-    <div>
-      <label>Forge <select name="forge" aria-describedby="forge-hint">
-        <option value="">From the repository's host</option>
-        <option value="github">GitHub</option>
-        <option value="gitlab">GitLab</option>
-        <option value="forgejo">Forgejo</option>
-        <option value="bitbucket">Bitbucket Cloud</option>
-      </select></label>
-      <p class="hint" id="forge-hint">Where the runner opens pull requests. From the host, github.com is GitHub, gitlab.com GitLab, bitbucket.org Bitbucket and any other host Forgejo: choose GitLab or GitHub for a server of your own.</p>
-    </div>
-    <div>
-      <label>Git token <input type="password" name="git_token" autocomplete="off" aria-describedby="git-hint"></label>
-      <p class="hint" id="git-hint">A token of your git host, such as GitHub or GitLab, that may push branches and open pull requests on the project's repository. <a href="https://github.com/rodo-software/cinderline-runner#the-git-token" target="_blank" rel="noopener">The permissions it needs, per git host</a>. It is stored, not checked, and never shown again.</p>
-    </div>
-    <div class="actions"><button type="submit" class="primary">Connect project</button> <a class="btn quiet" href="/projects.html">I'll do this later</a></div>
-  </form>
-</section>
-
 <section data-step aria-labelledby="h-done" hidden>
-  <h2 id="h-done" tabindex="-1">Step 4 of 4: Done</h2>
-  <!-- Shown once a project was added in step 3: the reminder `add` gives. -->
-  <div class="attention warn" id="ci-reminder" hidden>
-    <p class="what">Check that your repository's CI cannot read secrets from the runner's branches.</p>
-    <p class="muted">The runner's agents push their work to branches of their own, and CI runs it. <a href="https://github.com/rodo-software/cinderline-runner#ci-secrets" target="_blank" rel="noopener">How to check, per git host</a>.</p>
-  </div>
+  <h2 id="h-done" tabindex="-1">Step 3 of 3: Done</h2>
   <!-- setup.js fills both from the runner's real state. -->
   <h3>Set up</h3>
   <ul class="items" id="done-set"></ul>
@@ -119,6 +75,7 @@
 <div class="wizard-nav">
   <button type="button" id="back">Back</button>
   <button type="button" class="primary" id="next">Continue</button>
+  <!-- setup.js points this to Add project while the runner has no project. -->
   <a class="btn primary" id="finish" href="/" hidden>Go to the Overview</a>
 </div>
 </main>

@@ -8,7 +8,7 @@ The runner's domain terms, as code, issues and decisions use them.
 
 **Values** (of a runner message): the named parts of its code's sentence, strings and numbers, such as the branch and git's own words of a failed push (decision 2026-12-01-runner-text-codes).
 
-**Setup**: the page's four steps for a new user: Docker, Models, Project, Done (decision 2026-11-30-setup-wizard).
+**Setup**: the page's three steps for a new user: Docker, Models, Done, which points to Add project for the first project (decisions 2026-11-30-setup-wizard and 2026-12-08-setup-without-project).
 
 **Welcome**: the Overview's panel while there is no project, with a button to the Setup (decision 2026-11-30-setup-wizard).
 

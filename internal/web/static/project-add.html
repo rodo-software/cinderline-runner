@@ -1,6 +1,9 @@
 <!doctype html>
 <!-- Add a project: project-add.js sends the form to POST /api/projects. Its
-     fields are those of `add`, in its order, labelled with its questions. -->
+     fields are those of `add`, in its order, labelled with its questions.
+     The setup's Done sends a new user here for the first project, so the
+     hints are written for one and the page gives `add`'s reminder about CI
+     secrets (decision 2026-12-08-setup-without-project). -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -41,15 +44,15 @@
 <form class="stack" id="add" method="post" novalidate>
   <div>
     <label>URL of the Cinderline instance <input type="text" name="url" placeholder="https://cinderline.example.com" autocomplete="off" aria-describedby="url-hint"></label>
-    <p class="hint" id="url-hint">Where the project lives in Cinderline. https, or plain http on localhost only.</p>
+    <p class="hint" id="url-hint">The address of your Cinderline, as in your browser's address bar: https, or plain http on localhost only.</p>
   </div>
   <div>
     <label>Runner token <input type="password" name="runner_token" autocomplete="off" aria-describedby="runner-hint"></label>
-    <p class="hint" id="runner-hint">The project's runner token from Cinderline. The runner checks it with the instance and stores it; it is never shown again.</p>
+    <p class="hint" id="runner-hint">In Cinderline, open the project's settings and create one under "Runner token". Cinderline shows it only once, so copy it from there. The runner checks it, stores it, and never shows it again.</p>
   </div>
   <div>
     <label>Repository <input type="text" name="repository" placeholder="https://github.com/owner/repo" autocomplete="off" aria-describedby="repo-hint"></label>
-    <p class="hint" id="repo-hint">The project's git repository, an https URL. Only this runner keeps it: Cinderline does not.</p>
+    <p class="hint" id="repo-hint">The address of the project's git repository, an https URL such as https://github.com/owner/repo. Only this runner keeps it: Cinderline does not.</p>
   </div>
   <div>
     <label>Forge <select name="forge" aria-describedby="forge-hint">
@@ -63,10 +66,15 @@
   </div>
   <div>
     <label>Git token <input type="password" name="git_token" autocomplete="off" aria-describedby="git-hint"></label>
-    <p class="hint" id="git-hint">A token that can push branches to the repository and open pull requests. It is stored, not checked, and never shown again.</p>
+    <p class="hint" id="git-hint">A token of your git host, such as GitHub or GitLab, that may push branches and open pull requests on the project's repository. <a href="https://github.com/rodo-software/cinderline-runner#the-git-token" target="_blank" rel="noopener">The permissions it needs, per git host</a>. It is stored, not checked, and never shown again.</p>
   </div>
   <div class="actions"><button type="submit" class="primary">Add project</button> <a class="btn quiet" href="/projects.html">Cancel</a></div>
 </form>
+<!-- The reminder `add` gives. -->
+<div class="attention warn">
+  <p class="what">Check that your repository's CI cannot read secrets from the runner's branches.</p>
+  <p class="muted">The runner's agents push their work to branches of their own, and CI runs it. <a href="https://github.com/rodo-software/cinderline-runner#ci-secrets" target="_blank" rel="noopener">How to check, per git host</a>.</p>
+</div>
 <p class="hint">Model keys and a client's login are set on the project's page once it is added.</p>
 </main>
 </body>
