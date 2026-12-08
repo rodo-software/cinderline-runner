@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "f992f621502a69f6162bb00dbbcfda251e0f1a1826c365c5fae2dce3abb5571d"
+const contractSHA256 = "2155ed26c4826047f653018235780272f0d3a6b796e6c8c25351e35919376e47"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -108,6 +108,10 @@ type Report struct {
 	// StrictHosts says the runner ignores the allow_hosts of a step, so the
 	// app does not ask a person to open a host (decision 2026-11-17-hosts-from-cinderline).
 	StrictHosts bool `json:"strict_hosts"`
+	// HostPolicy is config's host policy, log, consent or strict, which
+	// the app reads ahead of StrictHosts (decision 2026-12-08-host-policy,
+	// CL-646); "": left out, read by the app as consent.
+	HostPolicy string `json:"host_policy,omitempty"`
 	// Update is the auto-update setting and the latest release the runner
 	// saw, facts only: whether it is behind is the app's to say (decision
 	// 2026-12-05-auto-update; app decision 2026-12-05-runner-update-report).
@@ -494,6 +498,11 @@ type LastStep struct {
 	// there (app decision 2026-11-25-blocked-host-urls). Untrusted: the
 	// agent chose them.
 	Refused []RefusedHost `json:"refused,omitempty"`
+	// Opened are the hosts on no allowlist the proxy let the agent reach
+	// during a run, resolve or check step under the log host policy, each a
+	// host:port in lower case (decision 2026-12-08-host-policy). Untrusted:
+	// the agent chose them.
+	Opened []string `json:"opened,omitempty"`
 	// Time is how long the step took; nil on a fact that is no step of its
 	// own, as the base merge of the run's first request.
 	Time *StepTime `json:"time,omitempty"`

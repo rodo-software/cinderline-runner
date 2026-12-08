@@ -246,6 +246,32 @@ func TestNextRefusedFit(t *testing.T) {
 	}
 }
 
+// CLR-398: a step's opened hosts are cut to the app's limits: the first
+// MaxOpened, a host that is too long or holds a secret left out. None
+// leaves the key out.
+func TestNextOpenedFit(t *testing.T) {
+	redact.Add("test secret", "secret-value-1234567890")
+	s := &server{status: []int{200, 200}, body: `{"state":"x","step":{"kind":"done"}}`}
+	c := s.client(t)
+	hosts := []string{strings.Repeat("a", 259) + ":1", "secret-value-1234567890.evil.example:443"}
+	for i := range 25 {
+		hosts = append(hosts, fmt.Sprintf("h%d.example:443", i))
+	}
+	for _, last := range []*LastStep{{Step: "run", Opened: hosts}, {Step: "run"}} {
+		if _, err := c.Next(context.Background(), "CSR-1", NextRequest{ID: "id", Last: last}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var next NextRequest
+	_ = json.Unmarshal([]byte(s.bodies[0]), &next)
+	if got := next.Last.Opened; len(got) != MaxOpened || got[0] != "h0.example:443" || got[19] != "h19.example:443" {
+		t.Errorf("sent %q", got)
+	}
+	if strings.Contains(s.bodies[1], "opened") {
+		t.Errorf("sent %s, want no opened", s.bodies[1])
+	}
+}
+
 // CLR-257, CLR-347: the states of the skill packages and of the library
 // skills are cut to the app's limits, the first 10 with names of at most 64
 // characters; none leaves the key out.

@@ -606,7 +606,7 @@ func (d *daemon) start(p config.Project) (*run.Project, error) {
 		log.Error("project not started", "project", p.Key, "err", err)
 		return nil, err
 	}
-	proj.KeepFor, proj.MinFree, proj.Others, proj.Models, proj.StrictHosts, proj.Budget, proj.Turns = cfg.KeepSessions(), cfg.MinFree(), cfg.Projects, d.models, cfg.Hosts() == config.HostsStrict, d.budget, d.turns
+	proj.KeepFor, proj.MinFree, proj.Others, proj.Models, proj.HostPolicy, proj.Budget, proj.Turns = cfg.KeepSessions(), cfg.MinFree(), cfg.Projects, d.models, cfg.Hosts(), d.budget, d.turns
 	proj.MaxParallelRuns = cfg.MaxParallelRuns
 	proj.Subscriptions = d.subs
 	proj.Docker = d.dockerState

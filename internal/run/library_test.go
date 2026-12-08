@@ -103,7 +103,7 @@ func TestWriteLibrarySkills(t *testing.T) {
 // once the run ends.
 func TestRunLoadsLibrarySkills(t *testing.T) {
 	f := newFixture(t)
-	f.p.StrictHosts = true
+	f.p.HostPolicy = config.HostsStrict
 	f.p.AllowSkills = []config.AllowedSkill{{Name: "ponytail", URL: "https://github.com/o/ponytail"}}
 	f.p.fillSkill = (&fills{}).fill
 	f.cl.Runs = []client.RunReply{ok("s1", "Planned."), ok("w1", "Part done.")}

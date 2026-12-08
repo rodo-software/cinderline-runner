@@ -96,6 +96,9 @@ const MaxChecks = 20
 // MaxRefused is the most refused hosts of a step (last.refused).
 const MaxRefused = 20
 
+// MaxOpened is the most opened hosts of a step (last.opened).
+const MaxOpened = 20
+
 // modelID is a model id the app accepts (AgentClient::MODEL_ID); any other
 // id is left out.
 // aURL is a URL in a text: a scheme, ://, and what follows up to a space,
@@ -256,6 +259,22 @@ func refused(rs []RefusedHost) []RefusedHost {
 			r.Method, r.URL = nil, nil
 		}
 		out = append(out, r)
+	}
+	return out
+}
+
+// opened is the first MaxOpened opened hosts that fit the app's limits; nil
+// stays nil. A host that is too long or holds a secret is left out, as
+// refused leaves one out.
+func opened(hs []string) []string {
+	if hs == nil {
+		return nil
+	}
+	out := make([]string, 0, min(len(hs), MaxOpened))
+	for _, h := range hs {
+		if len(out) < MaxOpened && utf8.RuneCountInString(h) <= maxHostPort && redact.String(h) == h {
+			out = append(out, h)
+		}
 	}
 	return out
 }

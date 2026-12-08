@@ -303,8 +303,12 @@ func (p *Project) step(ctx context.Context, c *cinderline.Client, j *job, h *hel
 					j.tstep.Refused(r.Host, r.Reason, deref(r.Method), deref(r.URL))
 				}
 			}
-			for _, h := range p.takeOpened(j.ref) {
+			opened := p.takeOpened(j.ref)
+			for _, h := range opened {
 				j.tstep.Opened(h)
+			}
+			if last != nil {
+				last.Opened = opened
 			}
 		}()
 	}

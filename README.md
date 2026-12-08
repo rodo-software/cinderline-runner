@@ -283,7 +283,7 @@ The host policy, for every project of the runner, sets what agents may reach bes
 
 - `consent`, the default: as above, a person opens a refused host for one issue's runs in Cinderline.
 - `strict` (`cinderline host-policy strict`): the runner ignores every host Cinderline allows and tells Cinderline so, which then does not ask: the agent goes on without the host.
-- `log` (`cinderline host-policy log`): agents reach any host at a public address. The runner's own machine and private, loopback and link-local addresses stay refused. The run's log and its page name each host on no allowlist that the proxy let through, up to 20 per step, by host and port only: the proxy does not read that traffic. This removes the egress boundary: an agent misled by text it read can send its model key, its scoped Cinderline token and the code to any host. Use it only on projects whose issues, comments and repositories you trust.
+- `log` (`cinderline host-policy log`): agents reach any host at a public address. The runner's own machine and private, loopback and link-local addresses stay refused. The run's log and its page name each host on no allowlist that the proxy let through, up to 20 per step, by host and port only: the proxy does not read that traffic. After each turn and each check the runner also tells Cinderline those hosts, which names the new ones on the issue without asking anyone, and every poll tells Cinderline the host policy, whose Runners pages then warn that the runner has no egress boundary. This removes the egress boundary: an agent misled by text it read can send its model key, its scoped Cinderline token and the code to any host. Use it only on projects whose issues, comments and repositories you trust.
 
 ### The runner's CA
 

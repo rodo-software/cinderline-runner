@@ -189,7 +189,10 @@ func TestSkillStrict(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			fl := &fills{}
-			f.p.fillSkill, f.p.StrictHosts = fl.fill, tc.strict
+			f.p.fillSkill = fl.fill
+			if tc.strict {
+				f.p.HostPolicy = config.HostsStrict
+			}
 			f.p.AllowSkills = []config.AllowedSkill{{Name: "ponytail", URL: "https://github.com/o/ponytail"}, {Name: "moved", URL: "https://github.com/o/moved"}, {Name: "engine", URL: "https://github.com/o/engine"}}
 			_, states := f.p.skillPackages(context.Background(), "CSR-1", skills)
 			var got []string
@@ -207,7 +210,7 @@ func TestSkillStrict(t *testing.T) {
 // names none leaves workspace.skills out.
 func TestRunReportsSkillStates(t *testing.T) {
 	f := newFixture(t)
-	f.p.StrictHosts = true
+	f.p.HostPolicy = config.HostsStrict
 	f.p.AllowSkills = []config.AllowedSkill{{Name: "ponytail", URL: "https://github.com/o/ponytail"}}
 	pony := tools.SkillContents{Skills: []string{"ponytail-help"}, Extension: true}
 	f.p.fillSkill = (&fills{contents: map[string]tools.SkillContents{"https://github.com/o/ponytail": pony}}).fill

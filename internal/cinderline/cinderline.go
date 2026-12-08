@@ -267,7 +267,7 @@ func redacted(r NextRequest) NextRequest {
 			}
 			l.CIFiles = files
 		}
-		l.Refused = refused(l.Refused)
+		l.Refused, l.Opened = refused(l.Refused), opened(l.Opened)
 		l.Issue, l.Agent = clip(l.Issue, maxIssue), text(l.Agent, maxName)
 		if u := l.Usage; u != nil {
 			v := *u

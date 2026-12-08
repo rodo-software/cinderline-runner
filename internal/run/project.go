@@ -172,9 +172,10 @@ type Project struct {
 	// Config's own wins over (decision 2026-11-25-parallel-runs-default).
 	MaxParallelRuns int
 
-	// StrictHosts is config's strict host policy: a step's allow_hosts are ignored,
-	// and so are a job's skill packages that AllowSkills leaves out.
-	StrictHosts bool
+	// HostPolicy is config's host policy (config.Hosts). Under strict, a
+	// step's allow_hosts are ignored, and so are a job's skill packages
+	// that AllowSkills leaves out.
+	HostPolicy string
 	// AllowSkills are config's runner-wide and the project's allow_skills.
 	AllowSkills []config.AllowedSkill
 
@@ -548,14 +549,17 @@ func (p *Project) AddRefused(ref string, r environment.Refusal) {
 	}
 }
 
+// strictHosts says the host policy is strict.
+func (p *Project) strictHosts() bool { return p.HostPolicy == config.HostsStrict }
+
 // AddOpened keeps a host on no allowlist that the log-only host policy let
 // run ref reach (CLR-341), as AddRefused keeps a refused one: the first
-// MaxRefused, each once, in lower case, and only a well-formed one.
+// MaxOpened, each once, in lower case, and only a well-formed one.
 func (p *Project) AddOpened(ref, host string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	hp := strings.ToLower(host)
-	if !config.ValidHostPort(hp) || len(p.opened[ref]) >= cinderline.MaxRefused || slices.Contains(p.opened[ref], hp) {
+	if !config.ValidHostPort(hp) || len(p.opened[ref]) >= cinderline.MaxOpened || slices.Contains(p.opened[ref], hp) {
 		return
 	}
 	if p.opened == nil {
@@ -587,7 +591,7 @@ func (p *Project) takeRefused(ref string, allowHosts []string) []cinderline.Refu
 	for i, h := range hosts {
 		if h.Reason == cinderline.RefusedNotAllowed && slices.ContainsFunc(allowHosts, func(a string) bool { return strings.EqualFold(a, h.Host) }) {
 			hosts[i].Reason = cinderline.RefusedPrivateAddress
-			if p.StrictHosts {
+			if p.strictHosts() {
 				hosts[i].Reason = cinderline.RefusedStrict
 			}
 		}
@@ -603,7 +607,7 @@ func (p *Project) allowHosts(issue string, hosts []string) []string {
 		return nil
 	}
 	log := p.Log.With("project", p.Config.Key, "issue", issue)
-	if p.StrictHosts {
+	if p.strictHosts() {
 		log.Info("hosts allowed in Cinderline ignored: the host policy is strict", "hosts", hosts)
 		return nil
 	}

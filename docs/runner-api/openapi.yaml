@@ -530,8 +530,8 @@ components:
             properties:
               kind:
                 type: string
-                enum: [repository_mismatch, not_started, docker]
-                description: '`repository_mismatch`: the project''s `repository_url` is not the runner''s repository, so it does no work. `not_started`: a run could not start, with its `issue`. `docker`: the runner''s Docker is not fine, so it offers no slot and takes no work; without `issue`, on every project''s poll of the machine. The app pushes to the workspace''s admins when a report starts holding it. A runner sends it only to an app that knows it (CL-590): an older app answers 422.'
+                enum: [not_started, docker]
+                description: '`not_started`: a run could not start, with its `issue`. `docker`: the runner''s Docker is not fine, so it offers no slot and takes no work; without `issue`, on every project''s poll of the machine. The app pushes to the workspace''s admins when a report starts holding it. A runner sends it only to an app that knows it (CL-590): an older app answers 422.'
               issue:
                 type: string
                 maxLength: 50
@@ -550,7 +550,21 @@ components:
           description: The connections the runner's egress proxy refused.
         strict_hosts:
           type: boolean
-          description: The runner has strict host blocking on, so it ignores a step's `allow_hosts` (decision 2026-11-17-blocked-hosts). The app then names a blocked host on the issue without asking a person about it; only the runner's local config opens one, with `cinderline allow-host add HOST:PORT [--project KEY]`. Left out, false.
+          description: The runner has strict host blocking on, so it ignores a step's `allow_hosts` (decision 2026-11-17-blocked-hosts). The app then names a blocked host on the issue without asking a person about it; only the runner's local config opens one, with `cinderline allow-host add HOST:PORT [--project KEY]`. Left out, false. True for `host_policy` `strict` only; kept for apps before `host_policy`.
+        host_policy:
+          type: string
+          enum: [log, consent, strict]
+          description: |
+            The runner's host policy (runner decision 2026-12-08-host-policy,
+            CL-646): what its egress proxy does with a host on no allowlist.
+            `consent`: refuses it, and the app may ask a person to allow it
+            for one issue (`allow_hosts`). `strict`: refuses it and ignores
+            `allow_hosts`, as `strict_hosts`. `log`: lets the agent reach
+            any host at a public address and reports each one in a step's
+            `last.opened`; the Runners pages warn that the runner has no
+            egress boundary. Left out: `consent`, or `strict` when
+            `strict_hosts` is true. Wins over `strict_hosts` when both are
+            sent. Another value is `422`.
         model_providers:
           type: array
           maxItems: 50
@@ -619,7 +633,7 @@ components:
         forge:
           type: [string, 'null']
           enum: [github, gitlab, forgejo, bitbucket, null]
-          description: The forge kind the runner works with for this project (decision 2026-12-07-runner-owns-repository). The app names it in the prompts and the publish notes, ahead of the project's `forge` and its repository's host. Left out or null, as by a runner before it, the app uses those. Another value is `422`.
+          description: The forge kind the runner works with for this project (decision 2026-12-07-runner-owns-repository). The app names it in the prompts and the publish notes. Left out or null, the app knows no forge and says "the forge". Another value is `422`.
 
     ReviewFact:
       type: object
@@ -785,10 +799,12 @@ components:
           maxLength: 50
           description: |
             Why the proxy refused the host. `not_allowed`: not on any
-            allowlist. `private_address`: allowed from Cinderline, but it
-            resolves to a private or loopback address, which only the
-            runner's local `allow-host` can open (runner decision
-            2026-11-19-app-host-addresses). `strict`: allowed from
+            allowlist. `private_address`: allowed from Cinderline, or
+            opened by the runner's `log` host policy, but it resolves to a
+            private or loopback address, which only the runner's local
+            `allow-host` can open (runner decision
+            2026-11-19-app-host-addresses). The app never asks a person
+            about it, as an app approval of it would be dropped. `strict`: allowed from
             Cinderline, but the runner has strict host blocking on.
             `runner_machine`: `localhost`, `127.*`, `[::1]` or
             `host.docker.internal`. The app reads a value it does not know as
@@ -918,7 +934,7 @@ components:
 
     Project:
       type: object
-      description: The token's project, always whole. The runner refuses to work when `repository_url` is not its configured repository, and reports `repository_mismatch`.
+      description: The token's project, always whole. The repository and the forge are the runner's own, set at `cinderline add` (decision 2026-12-07-runner-owns-repository): the poll names neither.
       required: [key, name, workspace, base_branch, environment, compose_file, agent_service, check_command, idle_minutes, linked_projects]
       properties:
         key:
@@ -928,13 +944,6 @@ components:
         workspace:
           type: [string, 'null']
           description: The slug of the project's workspace; null while the instance has none.
-        repository_url:
-          type: [string, 'null']
-          description: 'Still sent, but no longer required: the repository moves to the runner (decision 2026-12-07-runner-owns-repository). `https://host[:port]/path` without a user name or password; the app accepts nothing else. One saved before it did may be in another form, which the runner reports as `repository_mismatch`.'
-        forge:
-          type: [string, 'null']
-          enum: [github, gitlab, forgejo, bitbucket, null]
-          description: Null, the runner tells the forge from the repository's host. Still sent, but no longer required: the forge moves to the runner (decision 2026-12-07-runner-owns-repository).
         base_branch:
           type: [string, 'null']
           description: Null, the forge's default branch.
@@ -955,7 +964,7 @@ components:
           description: Minutes without output after which the runner stops a turn, with the outcome `idle`.
         linked_projects:
           type: array
-          description: The projects whose repositories a run gets read-only.
+          description: Every active project linked to it. A run gets read-only the repositories of those added on this runner, from its own config.
           items:
             type: object
             required: [key, name, base_branch]
@@ -964,9 +973,6 @@ components:
                 type: string
               name:
                 type: string
-              repository_url:
-                type: string
-                description: Still sent, but no longer required (decision 2026-12-07-runner-owns-repository).
               base_branch:
                 type: [string, 'null']
 
@@ -1459,7 +1465,7 @@ components:
             proxy refused, one entry per `host:port` (decisions
             2026-11-17-blocked-hosts, 2026-11-25-blocked-host-urls). The app
             names the ones new to the issue in a comment and, unless the
-            report said `strict_hosts`, asks a person whether the agent may
+            report's host policy is `strict`, asks a person whether the agent may
             reach them, which moves the issue to Blocked. Nothing in the app
             opens a host for every run: only the runner's local config does,
             with `cinderline allow-host add HOST:PORT [--project KEY]`. An
@@ -1467,6 +1473,20 @@ components:
             empty, none. Replaces `refused_hosts`.
           items:
             $ref: '#/components/schemas/RefusedHost'
+        opened:
+          type: [array, 'null']
+          maxItems: 20
+          description: |
+            With `run`, `resolve` and `check`: the hosts on no allowlist
+            that the step's egress proxy let the agent reach because the
+            runner's host policy is `log` (CL-646), one per `host:port`, the
+            host in lower case. No method or URL: the proxy never reads that
+            traffic. The app names the ones new to the issue in a comment and
+            never asks a person about them, as nothing was refused. An entry
+            that is not a `host:port` is ignored. Left out or null, none.
+          items:
+            type: string
+            maxLength: 260
         time:
           oneOf:
             - $ref: '#/components/schemas/StepTime'
@@ -1860,9 +1880,6 @@ components:
 
         | Code | Values | English sentence |
         | --- | --- | --- |
-        | `no_repository` | `project`, `url` | The project in Cinderline names no repository for :project; this runner is configured for :url |
-        | `repository_not_https` | `repository`, `url` | The project in Cinderline names the repository :repository, which is not an https URL; the runner signs in to git with its token over https only and is configured for :url |
-        | `repository_mismatch` | `repository`, `url` | The project in Cinderline names the repository :repository, but this runner is configured for :url |
         | `not_started` | `error` | The run could not start: :error |
         | `docker_not_installed` | none | Docker is not installed, or not on PATH: install it from https://docs.docker.com/get-docker/ |
         | `docker_desktop_not_running` | none | Docker Desktop is not running: start it and wait until it says it is running |

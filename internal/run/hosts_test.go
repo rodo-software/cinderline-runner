@@ -87,7 +87,9 @@ func TestAStepOpensTheHostsAPersonAllowed(t *testing.T) {
 		f := newFixture(t)
 		var logs bytes.Buffer
 		f.p.Log = slog.New(slog.NewTextHandler(&logs, nil))
-		f.p.StrictHosts = strict
+		if strict {
+			f.p.HostPolicy = config.HostsStrict
+		}
 		f.cl.Runs = []client.RunReply{ok("s", "Done.")}
 		f.env.Runs = []environment.RunReply{{}}
 		run := strings.Replace(runNew, `"prompt"`, allow+`"prompt"`, 1)
@@ -175,7 +177,9 @@ func TestAStepReportsWhyItDroppedAnAllowedHost(t *testing.T) {
 	allow := `"allow_hosts":["PyPI.org:443","10.0.0.5:443","localhost:8080"],`
 	for _, strict := range []bool{false, true} {
 		f := newFixture(t)
-		f.p.StrictHosts = strict
+		if strict {
+			f.p.HostPolicy = config.HostsStrict
+		}
 		f.cl.Runs = []client.RunReply{ok("s", "Done.")}
 		f.p.Clients["claude"] = refusingClient{f.cl, func() {
 			f.p.AddRefused("CSR-1", notAllowed("pypi.org:443"))
@@ -197,6 +201,36 @@ func TestAStepReportsWhyItDroppedAnAllowedHost(t *testing.T) {
 		if !slices.Equal(got, want) {
 			t.Errorf("strict %v: refused %q, want %q", strict, got, want)
 		}
+	}
+}
+
+// CLR-398: a step reports the hosts the log host policy opened during it
+// as last.opened, once each in lower case; an earlier step's are not its
+// own, and a step that opened none reports none.
+func TestAStepReportsTheHostsItOpened(t *testing.T) {
+	f := newFixture(t)
+	f.cl.Runs = []client.RunReply{ok("s", "Done."), ok("s", "Done.")}
+	f.p.AddOpened("CSR-1", "before.example:443")
+	first := true
+	f.p.Clients["claude"] = refusingClient{f.cl, func() {
+		if first {
+			for _, hp := range []string{"Any.Example:443", "any.example:443", "other.example:8080"} {
+				f.p.AddOpened("CSR-1", hp)
+			}
+		}
+		first = false
+	}}
+	resume := strings.Replace(runNew, `"session":"new"`, `"session":"resume"`, 1)
+	app := &fakeApp{onNext: stepsOf(runNew, resume)}
+	if _, err := f.run(t, app); err != nil {
+		t.Fatal(err)
+	}
+	lasts := app.lasts()
+	if want := []string{"any.example:443", "other.example:8080"}; !slices.Equal(lasts[0].Opened, want) {
+		t.Errorf("first step opened %q, want %q", lasts[0].Opened, want)
+	}
+	if lasts[1].Opened != nil {
+		t.Errorf("second step opened %q, want none", lasts[1].Opened)
 	}
 }
 
