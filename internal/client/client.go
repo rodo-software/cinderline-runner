@@ -153,7 +153,8 @@ type Result struct {
 	RateLimit *RateLimit
 }
 
-// Windows are a Claude subscription's 5-hour and weekly usage windows.
+// Windows are a subscription's 5-hour and weekly usage windows: a Claude
+// turn's, or a Codex sign-in's as Models reads them.
 type Windows struct {
 	FiveHour *Window `json:"five_hour,omitempty"`
 	SevenDay *Window `json:"seven_day,omitempty"`

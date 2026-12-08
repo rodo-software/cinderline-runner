@@ -31,27 +31,38 @@ var (
 const maxListBody = 4 << 20
 
 // askScript is node's part in a listing: it starts the CLI (its argv), writes
-// the request lines of $REQ to it and prints the CLI's first JSON line that
-// answers the request: a control_response to "models" or the JSON-RPC answer
-// with id 1. The CLI is stopped then; it runs no turn. The child gets no
-// LD_LIBRARY_PATH: on musl, the tools' libraries are node's only.
+// the request lines of $REQ to it and prints the CLI's JSON lines that
+// answer them: a control_response to "models", or the JSON-RPC answer to
+// each request of $REQ with an id above 0, in the order they come. The CLI
+// is stopped then; it runs no turn. Once a line is printed, a time-out or
+// an early exit of the CLI is no failure: a missing rate-limit answer must
+// not fail the model list; nor is a CLI that ends before reading the
+// requests, whose close says the rest. The child gets no LD_LIBRARY_PATH:
+// on musl, the tools' libraries are node's only.
 const askScript = `const env={...process.env};delete env.LD_LIBRARY_PATH;delete env.REQ;
+const want=new Set(process.env.REQ.split('\n').filter(l=>l).map(l=>JSON.parse(l).id).filter(id=>id>0));
 const c=require('child_process').spawn(process.argv[1],process.argv.slice(2),{env,stdio:['pipe','pipe','inherit']});
-setTimeout(()=>{c.kill();process.exit(2)},60000);
+let n=0;
+setTimeout(()=>{c.kill();process.exit(n?0:2)},60000);
 let buf='';
 c.stdout.on('data',d=>{buf+=d;let i;while((i=buf.indexOf('\n'))>=0){const l=buf.slice(0,i);buf=buf.slice(i+1);let o;try{o=JSON.parse(l)}catch{continue}
-if(o.id===1||o.response&&o.response.request_id==='models'){console.log(l);c.kill();process.exit(0)}}});
-c.on('close',()=>process.exit(3));
+const models=o.response&&o.response.request_id==='models';
+if(models||want.delete(o.id)){console.log(l);n++;if(models||!want.size){c.kill();process.exit(0)}}}});
+c.on('close',()=>process.exit(n?0:3));
+c.stdin.on('error',()=>{});
 c.stdin.write(process.env.REQ);`
 
 // The requests of a listing: Claude Code's initialize control request, as
 // the Agent SDK's supportedModels sends it, and Codex app-server's
-// initialize and model/list.
+// initialize and model/list. A ChatGPT sign-in also asks its usage windows,
+// without params, which every app-server from 0.100.0 to 0.174.0 takes
+// (decision 2026-12-08-codex-usage-limits).
 const (
 	claudeAsk = `{"type":"control_request","request_id":"models","request":{"subtype":"initialize"}}` + "\n"
 	codexAsk  = `{"id":0,"method":"initialize","params":{"clientInfo":{"name":"runner","version":"1"}}}` + "\n" +
 		`{"method":"initialized"}` + "\n" +
 		`{"id":1,"method":"model/list","params":{"limit":500}}` + "\n"
+	codexLimitsAsk = `{"id":2,"method":"account/rateLimits/read"}` + "\n"
 )
 
 // Models are the models the CLI can run with its credential, its default
@@ -64,9 +75,10 @@ const (
 // catalog Vibe fetches with the key, asked directly. For Antigravity CLI it
 // is `agy models` for its sign-in, in the order it prints. OpenCode has none: nil,
 // nil, as its models are its providers'. c.Tools must be set.
-func (c *CLI) Models(ctx context.Context, image string) ([]string, error) {
-	var ids []string
-	var err error
+//
+// w is a Codex ChatGPT sign-in's usage windows, read in the same container
+// (parseCodexWindows); nil for every other client, and for a Codex key.
+func (c *CLI) Models(ctx context.Context, image string) (ids []string, w *Windows, err error) {
 	switch c.Name {
 	case "claude":
 		var out string
@@ -83,9 +95,16 @@ func (c *CLI) Models(ctx context.Context, image string) ([]string, error) {
 		if c.BaseURL != "" {
 			argv = append(argv, "-c", "openai_base_url="+strconv.Quote(c.BaseURL))
 		}
+		ask := codexAsk
+		if c.Credential == "" {
+			ask += codexLimitsAsk
+		}
 		var out string
-		if out, err = c.list(ctx, image, append(argv, "app-server"), codexAsk); err == nil {
+		if out, err = c.list(ctx, image, append(argv, "app-server"), ask); err == nil {
 			ids, err = parseCodexModels(out)
+		}
+		if err == nil && c.Credential == "" {
+			w = parseCodexWindows(out)
 		}
 	case "gemini":
 		var out string
@@ -106,12 +125,12 @@ func (c *CLI) Models(ctx context.Context, image string) ([]string, error) {
 			ids, err = parseAgyModels(out)
 		}
 	default:
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%s models: %w", c.Name, err)
+		return nil, nil, fmt.Errorf("%s models: %w", c.Name, err)
 	}
-	return ids, nil
+	return ids, w, nil
 }
 
 // claudeListArgs start Claude Code to answer control requests on stdin.
@@ -232,6 +251,55 @@ func parseCodexModels(out string) ([]string, error) {
 		return defaultFirst(def, ids), nil
 	}
 	return nil, errors.New("no answer to model/list")
+}
+
+// parseCodexWindows reads Codex app-server's answer to account/rateLimits/read
+// (id 2): the 5-hour and weekly windows of its codex bucket, rateLimits.
+// A window is told by its length, within 5% as Codex's /status tells it,
+// not by being primary or secondary; one of another length, or without a
+// length or reset, is left out. Nil: no answer; both windows nil: an answer
+// without them, an error included, which holds nothing back (decision
+// 2026-12-08-codex-usage-limits).
+func parseCodexWindows(out string) *Windows {
+	for _, line := range jsonLines(out) {
+		var r struct {
+			ID     *int            `json:"id"`
+			Result json.RawMessage `json:"result"`
+		}
+		if json.Unmarshal([]byte(line), &r) != nil || r.ID == nil || *r.ID != 2 {
+			continue
+		}
+		var res struct {
+			RateLimits struct {
+				Primary, Secondary *codexWindow
+			} `json:"rateLimits"`
+		}
+		w := &Windows{}
+		if json.Unmarshal(r.Result, &res) != nil {
+			return w
+		}
+		for _, cw := range []*codexWindow{res.RateLimits.Primary, res.RateLimits.Secondary} {
+			if cw == nil || cw.UsedPercent == nil || cw.Minutes == nil || cw.ResetsAt == nil {
+				continue
+			}
+			win := &Window{Utilization: *cw.UsedPercent / 100, ResetsAt: time.Unix(*cw.ResetsAt, 0)}
+			switch m := *cw.Minutes; {
+			case m*100 >= 95*300 && m*100 <= 105*300:
+				w.FiveHour = win
+			case m*100 >= 95*10080 && m*100 <= 105*10080:
+				w.SevenDay = win
+			}
+		}
+		return w
+	}
+	return nil
+}
+
+// codexWindow is one window of Codex app-server's rateLimits.
+type codexWindow struct {
+	UsedPercent *float64 `json:"usedPercent"` // an integer in 0.167.0; a float is read too
+	Minutes     *int64   `json:"windowDurationMins"`
+	ResetsAt    *int64   `json:"resetsAt"` // Unix seconds
 }
 
 // parseGeminiModels reads `gemini models list --output-format json`: a JSON

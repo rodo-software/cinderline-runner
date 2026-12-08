@@ -99,7 +99,7 @@ type loop struct {
 	teamWaits, managerWaits bool            // the team's or the manager's run did not fit in the memory budget at its last offer
 	full                    map[string]bool // by provider: the last poll that offered a slot had no free place on it
 	managerFirst            bool            // the manager's slot reserves first at the next poll that offers both
-	claudeHeld              bool            // the last report had claude usage_held (CLR-362)
+	held                    map[string]bool // by client: the last report had it usage_held (CLR-362)
 }
 
 // startHold is a slot's wait after a run that did not start.
@@ -450,7 +450,7 @@ func (l *loop) report() cinderline.Report {
 			free = append(free, pr.Name)
 		}
 	}
-	l.holdClaude(clients)
+	l.hold(clients)
 	errs := []cinderline.ReportError{}
 	if !l.dockerOK && l.dockerWhy != nil {
 		c := text.Of(l.dockerWhy)
@@ -471,30 +471,36 @@ func (l *loop) report() cinderline.Report {
 	return r
 }
 
-// holdClaude makes a ready claude client of clients usage_held while its
+// hold makes each ready client of clients usage_held while its
 // subscription's window is at or over its limit, so the app offers no issue
-// with a Claude agent and runs the others (decision
-// 2026-12-05-claude-usage-limits, option C); runs already going carry on.
-// It logs once when the hold starts and once when it ends.
-func (l *loop) holdClaude(clients []cinderline.ReportClient) {
+// with an agent of that client and runs the others (decisions
+// 2026-12-05-claude-usage-limits, option C, and
+// 2026-12-08-codex-usage-limits); runs already going carry on. It logs
+// once when a client's hold starts and once when it ends.
+func (l *loop) hold(clients []cinderline.ReportClient) {
 	p := l.p
-	i := slices.IndexFunc(clients, func(c cinderline.ReportClient) bool { return c.Name == "claude" && c.State == "ready" })
-	var h Hold
-	held := false
-	if i >= 0 && p.Subscription != nil && p.claudeAccount != "" {
-		h, held = p.Subscription.held(p.claudeAccount, time.Now())
+	if l.held == nil {
+		l.held = map[string]bool{}
 	}
-	if held {
-		clients[i].State = "usage_held"
-		clients[i].Held = &cinderline.ClientHeld{Window: h.Name, Utilization: min(int(math.Round(h.Utilization*100)), 100), Limit: h.Limit, ResetsAt: h.ResetsAt.UTC().Format(time.RFC3339)}
+	for name, s := range p.Subscriptions {
+		i := slices.IndexFunc(clients, func(c cinderline.ReportClient) bool { return c.Name == name && c.State == "ready" })
+		var h Hold
+		held := false
+		if account := p.accounts[name]; i >= 0 && account != "" {
+			h, held = s.held(account, time.Now())
+		}
+		if held {
+			clients[i].State = "usage_held"
+			clients[i].Held = &cinderline.ClientHeld{Window: h.Name, Utilization: min(int(math.Round(h.Utilization*100)), 100), Limit: h.Limit, ResetsAt: h.ResetsAt.UTC().Format(time.RFC3339)}
+		}
+		switch {
+		case held && !l.held[name]:
+			p.Log.Info("no new runs of a client: a subscription window is at its limit", "project", p.Config.Key, "client", name, "window", h.Name, "utilization", clients[i].Held.Utilization, "limit", h.Limit, "resets_at", h.ResetsAt)
+		case !held && l.held[name]:
+			p.Log.Info("runs of a client start again: no subscription window is at its limit", "project", p.Config.Key, "client", name)
+		}
+		l.held[name] = held
 	}
-	switch {
-	case held && !l.claudeHeld:
-		p.Log.Info("no new Claude runs: a subscription window is at its limit", "project", p.Config.Key, "window", h.Name, "utilization", clients[i].Held.Utilization, "limit", h.Limit, "resets_at", h.ResetsAt)
-	case !held && l.claudeHeld:
-		p.Log.Info("Claude runs start again: no subscription window is at its limit", "project", p.Config.Key)
-	}
-	l.claudeHeld = held
 }
 
 // runningRefs are the runs in flight and the runs whose report waits in the

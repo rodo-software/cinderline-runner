@@ -256,7 +256,7 @@ func testLoginRunner(t *testing.T, cl string) {
 					t.Fatal(err)
 				}
 			}
-			windows := filepath.Join(c.Paths.State, run.SubscriptionFile)
+			windows := filepath.Join(c.Paths.State, run.WindowsFile(cl))
 			b, _ := json.Marshal(map[string]run.Seen{"runner": {Label: "runner"}, "project WEB": {Label: "WEB"}})
 			if err := config.WriteFile(windows, b); err != nil {
 				t.Fatal(err)
@@ -307,12 +307,13 @@ func testLoginRunner(t *testing.T, cl string) {
 					t.Errorf("project's key %q: a runner's login leaves it", got)
 				}
 			}
-			// CLR-384: a new Claude sign-in of the runner forgets its windows alone.
+			// CLR-384: a new Claude or Codex sign-in of the runner forgets its
+			// windows alone (decision 2026-12-08-codex-usage-limits).
 			wantSeen := 2
-			if cl == "claude" && tc.code == 0 {
+			if slices.Contains(config.LimitClients, cl) && tc.code == 0 {
 				wantSeen = 1
 			}
-			if _, _, seen := run.NewSubscription(windows, slog.New(slog.DiscardHandler)).Status(); len(seen) != wantSeen || seen[0].Label != "WEB" {
+			if _, _, seen := run.NewSubscription(c.Paths.State, cl, slog.New(slog.DiscardHandler)).Status(); len(seen) != wantSeen || seen[0].Label != "WEB" {
 				t.Errorf("windows of %+v, want %d with WEB's", seen, wantSeen)
 			}
 		})

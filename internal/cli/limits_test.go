@@ -7,10 +7,17 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/config"
 )
 
-// CLR-362: claude-limits shows, sets and turns off each runner-wide limit
-// through manage, refuses values outside 1 to 100, and reloads the runner
-// after a change.
-func TestClaudeLimits(t *testing.T) {
+// CLR-362, decision 2026-12-08-codex-usage-limits: claude-limits and
+// codex-limits show, set and turn off each runner-wide limit of their
+// client through manage, refuse values outside 1 to 100, and reload the
+// runner after a change.
+func TestLimits(t *testing.T) {
+	for _, client := range config.LimitClients {
+		t.Run(client, func(t *testing.T) { testLimits(t, client) })
+	}
+}
+
+func testLimits(t *testing.T, client string) {
 	c, out, _ := reloadCLI(t, "")
 	errb := &strings.Builder{}
 	c.Stderr = errb
@@ -28,7 +35,7 @@ func TestClaudeLimits(t *testing.T) {
 		t.Helper()
 		out.Reset()
 		errb.Reset()
-		return c.Run(append([]string{"claude-limits"}, args...))
+		return c.Run(append([]string{client + "-limits"}, args...))
 	}
 	limits := func() (int, int) {
 		t.Helper()
@@ -36,7 +43,8 @@ func TestClaudeLimits(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return cfg.ClaudeFiveHourLimit, cfg.ClaudeWeekLimit
+		fiveHour, week := cfg.Limits(client)
+		return *fiveHour, *week
 	}
 
 	if code := run(); code != 0 || reloaded() || !strings.Contains(out.String(), "no limit of the 5-hour window and no limit of the weekly") {

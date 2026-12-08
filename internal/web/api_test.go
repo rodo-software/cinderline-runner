@@ -395,6 +395,32 @@ func TestAPIConfig(t *testing.T) {
 	}
 }
 
+// CLR-362, decision 2026-12-08-codex-usage-limits: GET /api/config says
+// what was last seen of each client's sign-ins, null for nothing.
+func TestAPIConfigSeen(t *testing.T) {
+	dir := t.TempDir()
+	paths := config.Paths{Dir: dir, File: filepath.Join(dir, "config.json"), State: dir}
+	if err := (&config.Config{}).Save(paths.File); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(map[string]run.Seen{"runner": {Label: "runner"}})
+	if err := config.WriteFile(filepath.Join(dir, run.WindowsFile("codex")), b); err != nil {
+		t.Fatal(err)
+	}
+	keyring.MockInit()
+	log := slog.New(slog.DiscardHandler)
+	subs := map[string]*run.Subscription{"claude": run.NewSubscription(dir, "claude", log), "codex": run.NewSubscription(dir, "codex", log)}
+	h := Handler(dir, port, Handlers{Paths: paths, Secrets: secrets.New(dir), Log: log, Subscriptions: subs})
+	var got struct {
+		Claude []run.Seen `json:"claude_seen"`
+		Codex  []run.Seen `json:"codex_seen"`
+	}
+	getJSON(t, h, token(t, dir), "/api/config", &got)
+	if got.Claude != nil || len(got.Codex) != 1 || got.Codex[0].Label != "runner" {
+		t.Errorf("claude_seen %+v, codex_seen %+v", got.Claude, got.Codex)
+	}
+}
+
 // The PUT writes config.json, then reloads the daemon.
 // CLR-341: one of the three host policies, none other.
 func TestAPIHostPolicy(t *testing.T) {
@@ -1335,6 +1361,11 @@ func TestAPIProjectSettings(t *testing.T) {
 			func(c *config.Config) bool { return c.ClaudeFiveHourLimit == 80 && c.ClaudeWeekLimit == 100 }},
 		{"/api/settings/claude-limits", `{"five_hour": null, "week": 1}`, `{"five_hour": 101, "week": null}`, "1 to 100",
 			func(c *config.Config) bool { return c.ClaudeFiveHourLimit == 0 && c.ClaudeWeekLimit == 1 }},
+		// Decision 2026-12-08-codex-usage-limits: Codex's own pair.
+		{"/api/settings/codex-limits", `{"five_hour": 70, "week": null}`, `{"five_hour": null, "week": 101}`, "codex_week_limit",
+			func(c *config.Config) bool {
+				return c.CodexFiveHourLimit == 70 && c.CodexWeekLimit == 0 && c.ClaudeWeekLimit == 1
+			}},
 	} {
 		if w := put(t, h, tok, tc.path, tc.good); w.Code != http.StatusNoContent {
 			t.Fatalf("PUT %s %s = %d %s, want 204", tc.path, tc.good, w.Code, w.Body)
@@ -1347,8 +1378,8 @@ func TestAPIProjectSettings(t *testing.T) {
 			t.Errorf("after PUT %s %s: config %+v, %v", tc.path, tc.good, cfg, err)
 		}
 	}
-	if *reloads != 11 {
-		t.Errorf("%d reloads, want 11", *reloads)
+	if *reloads != 12 {
+		t.Errorf("%d reloads, want 12", *reloads)
 	}
 }
 

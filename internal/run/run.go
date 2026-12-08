@@ -598,7 +598,7 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 	}()
 	stopped := end()
 	if agent.Client == "claude" {
-		p.sawWindows(res.Windows)
+		p.sawWindows("claude", res.Windows)
 	}
 	j.clock.commandSeconds = res.CommandSeconds
 	for _, cm := range res.Commands {
@@ -640,7 +640,7 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 		last.Outcome = "usage_limit"
 		if res.RateLimit != nil {
 			// "": an API key; it has no sign-in of its own (claudeAccount).
-			p.Log.Info("turn stopped at a usage limit", "project", p.Config.Key, "issue", issue, "sign_in", cmp.Or(p.claudeAccount, "api key"), "rate_limit", res.RateLimit)
+			p.Log.Info("turn stopped at a usage limit", "project", p.Config.Key, "issue", issue, "sign_in", cmp.Or(p.accounts["claude"], "api key"), "rate_limit", res.RateLimit)
 		}
 		if !res.ResetsAt.IsZero() {
 			last.ResetsAt = ptr(res.ResetsAt.UTC().Format(time.RFC3339))

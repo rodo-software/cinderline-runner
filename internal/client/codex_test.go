@@ -272,7 +272,7 @@ func TestCodexRunnerLogin(t *testing.T) {
 		}
 		x := &listExec{out: `{"id":1,"result":{"data":[]}}`}
 		c.Exec = x.exec
-		if _, err := c.Models(context.Background(), "img:1"); err != nil {
+		if _, _, err := c.Models(context.Background(), "img:1"); err != nil {
 			t.Fatal(err)
 		}
 		argv := strings.Join(x.argv, " ")

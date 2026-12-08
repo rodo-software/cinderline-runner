@@ -5,9 +5,13 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/tools"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
@@ -56,7 +60,7 @@ var listMount = tools.Mount{Args: []string{"-v", "tools:" + tools.Path + ":ro"},
 func TestClaudeListsItsOwnModels(t *testing.T) {
 	x := &listExec{out: claudeInit}
 	c := &CLI{Name: "claude", Project: "WEB", Exec: x.exec, Tools: listMount}
-	got, err := c.Models(context.Background(), "img:1")
+	got, _, err := c.Models(context.Background(), "img:1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +83,7 @@ func TestClaudeWithASetupTokenListsTheCLIsModels(t *testing.T) {
 	seen := vendor(t, 200, `{"data":[{"id":"claude-3-haiku"}]}`, &anthropicModels)
 	x := &listExec{out: claudeInit}
 	c := &CLI{Name: "claude", Project: "WEB", Exec: x.exec, Credential: "sk-ant-oat01-x"}
-	got, err := c.Models(context.Background(), "img:1")
+	got, _, err := c.Models(context.Background(), "img:1")
 	if err != nil || len(got) != 4 || *seen != nil {
 		t.Errorf("models = %q, %v; Anthropic asked: %v", got, err, *seen != nil)
 	}
@@ -93,7 +97,7 @@ func TestClaudeWithASetupTokenListsTheCLIsModels(t *testing.T) {
 func TestClaudeWithAnAPIKeyListsAnthropicsModels(t *testing.T) {
 	seen := vendor(t, 200, `{"data":[{"id":"claude-sonnet-5-5"},{"id":"claude-opus-5-5"},{"id":"claude-3-haiku"}],"has_more":false}`, &anthropicModels)
 	c := &CLI{Name: "claude", Project: "WEB", Exec: (&listExec{out: claudeInit}).exec, Credential: "sk-ant-api03-x"}
-	got, err := c.Models(context.Background(), "img:1")
+	got, _, err := c.Models(context.Background(), "img:1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +108,7 @@ func TestClaudeWithAnAPIKeyListsAnthropicsModels(t *testing.T) {
 		t.Errorf("asked with headers %v", h)
 	}
 	vendor(t, 401, `{}`, &anthropicModels)
-	if got, err := c.Models(context.Background(), "img:1"); err == nil {
+	if got, _, err := c.Models(context.Background(), "img:1"); err == nil {
 		t.Errorf("a refused key listed %q", got)
 	}
 }
@@ -115,7 +119,7 @@ func TestCodexListsItsOwnModels(t *testing.T) {
 {"method":"account/updated","params":{}}
 {"id":1,"result":{"data":[{"id":"gpt-6-astra","model":"gpt-6-astra","isDefault":false},{"id":"gpt-6.1-sol","model":"gpt-6.1-sol","isDefault":true},{"id":"codex-auto-review","model":"codex-auto-review","hidden":true},{"id":"gpt-6-luna","model":"gpt-6-luna"}],"nextCursor":null}}`}
 	c := &CLI{Name: "codex", Project: "WEB", Exec: x.exec, Credential: "sk-proj", BaseURL: "https://gw.example/v1"}
-	got, err := c.Models(context.Background(), "img:1")
+	got, _, err := c.Models(context.Background(), "img:1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,8 +131,98 @@ func TestCodexListsItsOwnModels(t *testing.T) {
 		t.Errorf("argv %q, env %q", argv, x.env)
 	}
 	x.out = `{"id":1,"error":{"code":-32600,"message":"not signed in"}}`
-	if _, err := c.Models(context.Background(), "img:1"); err == nil || !strings.Contains(err.Error(), "not signed in") {
+	if _, _, err := c.Models(context.Background(), "img:1"); err == nil || !strings.Contains(err.Error(), "not signed in") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// Decision 2026-12-08-codex-usage-limits: a ChatGPT sign-in's model list
+// also asks account/rateLimits/read and reads its windows by their length,
+// whatever answer comes first; an API key never asks.
+func TestCodexSignInReadsItsWindows(t *testing.T) {
+	x := &listExec{out: `{"id":0,"result":{"userAgent":"codex"}}
+{"id":2,"result":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":82,"windowDurationMins":10080,"resetsAt":1765700000},"secondary":{"usedPercent":12,"windowDurationMins":300,"resetsAt":1765200000}},"rateLimitsByLimitId":{"codex_other":{"primary":{"usedPercent":99,"windowDurationMins":300,"resetsAt":1}}},"accountId":"acc"}}
+{"id":1,"result":{"data":[{"id":"gpt-6-luna","model":"gpt-6-luna","isDefault":true}]}}`}
+	c := &CLI{Name: "codex", Project: "WEB", Exec: x.exec}
+	ids, w, err := c.Models(context.Background(), "img:1")
+	if err != nil || !slices.Equal(ids, []string{"gpt-6-luna"}) {
+		t.Fatalf("models %q, %v", ids, err)
+	}
+	want := &Windows{
+		FiveHour: &Window{Utilization: 0.12, ResetsAt: time.Unix(1765200000, 0)},
+		SevenDay: &Window{Utilization: 0.82, ResetsAt: time.Unix(1765700000, 0)},
+	}
+	if !reflect.DeepEqual(w, want) {
+		t.Errorf("windows %+v, %+v; want %+v, %+v", w.FiveHour, w.SevenDay, want.FiveHour, want.SevenDay)
+	}
+	if req := strings.Join(x.env, "\n"); !strings.Contains(req, `{"id":2,"method":"account/rateLimits/read"}`) {
+		t.Errorf("not asked: %q", req)
+	}
+
+	c.Credential = "sk-proj"
+	if _, w, err := c.Models(context.Background(), "img:1"); err != nil || w != nil || strings.Contains(strings.Join(x.env, "\n"), "rateLimits") {
+		t.Errorf("an API key: windows %+v, err %v, env %q", w, err, x.env)
+	}
+}
+
+// Decision 2026-12-08-codex-usage-limits: an answer Codex did not give in
+// 0.167.0 holds nothing back: unknown windows, or nil without an answer.
+func TestParseCodexWindowsFailsSafe(t *testing.T) {
+	for _, tc := range []struct{ name, out string }{
+		{"an error", `{"id":2,"error":{"code":-32600,"message":"chatgpt authentication required to read rate limits"}}`},
+		{"no rateLimits", `{"id":2,"result":{}}`},
+		{"another shape", `{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":"high"}}}}`},
+		{"other lengths, no reset", `{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":25,"windowDurationMins":15,"resetsAt":1},"secondary":{"usedPercent":25,"windowDurationMins":10080,"resetsAt":null}}}}`},
+	} {
+		if w := parseCodexWindows(tc.out); w == nil || w.FiveHour != nil || w.SevenDay != nil {
+			t.Errorf("%s: %+v, want both unknown", tc.name, w)
+		}
+	}
+	if w := parseCodexWindows(`{"id":1,"result":{"data":[]}}`); w != nil {
+		t.Errorf("no answer: %+v", w)
+	}
+	// Within 5%, and a fractional percent.
+	w := parseCodexWindows(`{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":40.5,"windowDurationMins":290,"resetsAt":5}}}}`)
+	if w == nil || w.FiveHour == nil || w.FiveHour.Utilization != 0.405 || w.SevenDay != nil {
+		t.Errorf("290 minutes: %+v", w)
+	}
+}
+
+// askScript prints every answer it asked for, in the order they come, and
+// stops the CLI once it has them all, or a Claude Code answer; a CLI that
+// ends after some answers is no failure, one that ends before any is
+// (decision 2026-12-08-codex-usage-limits). It runs node, so it is skipped
+// where node is not installed.
+func TestAskScript(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no node")
+	}
+	ask := func(req, cli string) (string, error) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), node, "-e", askScript, "sh", "-c", cli)
+		cmd.Env = append(os.Environ(), "REQ="+req)
+		out, err := cmd.Output()
+		return string(out), err
+	}
+	// The fake CLI answers out of order and waits to be stopped: exec, so
+	// the stop ends the process that holds stdout.
+	const answers = `cat >/dev/null & echo '{"id":0,"result":{}}'; echo '{"method":"account/updated"}'; echo '{"id":2,"result":{"rateLimits":{}}}'; echo '{"id":1,"result":{"data":[]}}'; exec sleep 30`
+	out, err := ask(codexAsk+codexLimitsAsk, answers)
+	if want := "{\"id\":2,\"result\":{\"rateLimits\":{}}}\n{\"id\":1,\"result\":{\"data\":[]}}\n"; err != nil || out != want {
+		t.Errorf("both: %q, %v; want %q", out, err, want)
+	}
+	if out, err := ask(codexAsk, answers); err != nil || out != "{\"id\":1,\"result\":{\"data\":[]}}\n" {
+		t.Errorf("model/list alone: %q, %v; want its answer alone", out, err)
+	}
+	if out, err := ask(codexAsk+codexLimitsAsk, `cat >/dev/null & echo '{"id":1,"result":{"data":[]}}'`); err != nil || !strings.Contains(out, `"id":1`) {
+		t.Errorf("no rate-limit answer: %q, %v; want the model list and no failure", out, err)
+	}
+	if out, err := ask(codexAsk+codexLimitsAsk, `cat >/dev/null & echo '{"id":0,"result":{}}'`); err == nil {
+		t.Errorf("no answer: %q, want a failure", out)
+	}
+	if out, err := ask(claudeAsk, `cat >/dev/null & echo '{"type":"control_response","response":{"request_id":"models"}}'; exec sleep 30`); err != nil || !strings.Contains(out, "control_response") {
+		t.Errorf("claude: %q, %v", out, err)
 	}
 }
 
@@ -155,7 +249,7 @@ func TestGeminiWithAVertexKeyListsTheCLIsModels(t *testing.T) {
 	seen := vendor(t, 200, `{"models":[]}`, &googleModels)
 	x := &listExec{out: geminiList}
 	c := &CLI{Name: "gemini", Project: "WEB", Exec: x.exec, Credential: "AIza-v", Vertex: true}
-	got, err := c.Models(context.Background(), "img:1")
+	got, _, err := c.Models(context.Background(), "img:1")
 	if err != nil || *seen != nil {
 		t.Fatalf("models %q, %v; Google asked: %v", got, err, *seen != nil)
 	}
@@ -175,7 +269,7 @@ func TestGeminiWithAVertexKeyListsTheCLIsModels(t *testing.T) {
 func TestGeminiWithAnAPIKeyAddsGooglesModels(t *testing.T) {
 	seen := vendor(t, 200, `{"models":[{"name":"models/gemini-2.5-pro","supportedGenerationMethods":["generateContent","countTokens"]},{"name":"models/gemini-4-hydrogen","supportedGenerationMethods":["generateContent"]},{"name":"models/text-embedding-004","supportedGenerationMethods":["embedContent"]}]}`, &googleModels)
 	c := &CLI{Name: "gemini", Project: "WEB", Exec: (&listExec{out: geminiList}).exec, Credential: "AIza-x"}
-	got, err := c.Models(context.Background(), "img:1")
+	got, _, err := c.Models(context.Background(), "img:1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +281,7 @@ func TestGeminiWithAnAPIKeyAddsGooglesModels(t *testing.T) {
 	}
 	*seen = nil
 	c.Vertex = true
-	if got, err := c.Models(context.Background(), "img:1"); err != nil || len(got) != 3 || *seen != nil {
+	if got, _, err := c.Models(context.Background(), "img:1"); err != nil || len(got) != 3 || *seen != nil {
 		t.Errorf("vertex: %q, %v; Google asked: %v", got, err, *seen != nil)
 	}
 }
@@ -195,7 +289,7 @@ func TestGeminiWithAnAPIKeyAddsGooglesModels(t *testing.T) {
 // OpenCode has no list of its own; a CLI that fails or prints no answer has
 // no list, an error.
 func TestModelsWithoutAnAnswer(t *testing.T) {
-	if got, err := (&CLI{Name: "opencode"}).Models(context.Background(), "img:1"); got != nil || err != nil {
+	if got, _, err := (&CLI{Name: "opencode"}).Models(context.Background(), "img:1"); got != nil || err != nil {
 		t.Errorf("opencode: %q, %v", got, err)
 	}
 	for name, x := range map[string]*listExec{
@@ -203,16 +297,16 @@ func TestModelsWithoutAnAnswer(t *testing.T) {
 		"no answer": {out: "Invalid API key"},
 		"refused":   {out: `{"type":"control_response","response":{"subtype":"error","request_id":"models","error":"not logged in"}}`},
 	} {
-		if got, err := (&CLI{Name: "claude", Project: "WEB", Exec: x.exec}).Models(context.Background(), "img:1"); err == nil {
+		if got, _, err := (&CLI{Name: "claude", Project: "WEB", Exec: x.exec}).Models(context.Background(), "img:1"); err == nil {
 			t.Errorf("%s: models %q", name, got)
 		}
 	}
 	for _, out := range []string{"", "[not json", `{"models":[]}`} {
-		if got, err := (&CLI{Name: "gemini", Project: "WEB", Exec: (&listExec{out: out}).exec}).Models(context.Background(), "img:1"); err == nil {
+		if got, _, err := (&CLI{Name: "gemini", Project: "WEB", Exec: (&listExec{out: out}).exec}).Models(context.Background(), "img:1"); err == nil {
 			t.Errorf("gemini %q: models %q", out, got)
 		}
 	}
-	if got, err := (&CLI{Name: "codex", Project: "WEB", Exec: (&listExec{out: `{"id":1,"result":{"data":[]}}`}).exec}).Models(context.Background(), "img:1"); err != nil || got == nil || len(got) != 0 {
+	if got, _, err := (&CLI{Name: "codex", Project: "WEB", Exec: (&listExec{out: `{"id":1,"result":{"data":[]}}`}).exec}).Models(context.Background(), "img:1"); err != nil || got == nil || len(got) != 0 {
 		t.Errorf("codex with no models: %q, %v, want an empty list", got, err)
 	}
 }

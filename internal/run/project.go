@@ -87,14 +87,28 @@ func claudeAccount(sec *secrets.Secrets, p config.Project, cred string, runnerLo
 		own = err == nil
 	}
 	if own {
-		return claudeSlot(p)
+		return signInSlot(p)
 	}
-	return claudeSlot(config.Project{})
+	return signInSlot(config.Project{})
 }
 
-// claudeSlot is the account of p's own Claude sign-in or token, or with
-// the zero p the runner's, as claudeAccount names it.
-func claudeSlot(p config.Project) string {
+// codexAccount is the ChatGPT sign-in a project's Codex agents use with
+// cred, as modelCredential found it: named as claudeAccount names them, ""
+// for an API key, which has no subscription windows (decision
+// 2026-12-08-codex-usage-limits).
+func codexAccount(p config.Project, cred string, runnerLogin bool) string {
+	switch {
+	case cred != "":
+		return ""
+	case runnerLogin:
+		return signInSlot(config.Project{})
+	}
+	return signInSlot(p)
+}
+
+// signInSlot is the account of p's own sign-in or token, or with the zero
+// p the runner's, as claudeAccount and codexAccount name it.
+func signInSlot(p config.Project) string {
 	if p.Key == "" {
 		return "runner"
 	}
@@ -170,10 +184,11 @@ type Project struct {
 	// Turns are the agent turns in flight on each of the runner's providers,
 	// which every project's runs share, for their max_agents (CLR-243); nil: no limit.
 	Turns *ProviderTurns
-	// Subscription keeps what the Claude turns saw of each subscription's
-	// windows, and the limits that hold back runs with a Claude agent,
-	// which every project shares (CLR-362); nil: none.
-	Subscription *Subscription
+	// Subscriptions keep, by client, what was seen of each subscription's
+	// windows, and the limits that hold back runs with an agent of that
+	// client, which every project shares: Claude's (CLR-362) and Codex's
+	// (decision 2026-12-08-codex-usage-limits); nil: none.
+	Subscriptions map[string]*Subscription
 	// Transcripts keeps each run's steps on disk (decision
 	// 2026-11-26-local-web-page); nil: none.
 	Transcripts *transcript.Store
@@ -205,9 +220,10 @@ type Project struct {
 	detect        func(ctx context.Context) (clients []cinderline.ReportClient, openRouter bool)
 	listModels    func(ctx context.Context, clients []string) map[string][]string                // each client's models; none for one that failed
 	checkTools    func(ctx context.Context, v tools.Versions, listed []string) ([]string, error) // as checkTools, in the default image
-	// claudeAccount is the Claude subscription of the project's Claude
-	// turns (claudeAccount); "": none, so nothing is held back for it.
-	claudeAccount string
+	// accounts are, by client, the subscription sign-in of the project's
+	// agents (claudeAccount, codexAccount); "" or none: nothing is held
+	// back for it.
+	accounts map[string]string
 	// reviewChecks are, by Review issue ref, the failed checks of its pull
 	// request's head, read once per head; only upkeep passes touch it, one at a time.
 	reviewChecks map[string]headChecks
@@ -252,6 +268,7 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 	ws := &workspace.Docker{Project: cfg.ID(), Repository: cfg.Repository, Token: gitToken, Exec: exec, Logger: log}
 	p := &Project{
 		detected:  make(chan struct{}),
+		accounts:  map[string]string{},
 		Config:    cfg,
 		Providers: providers,
 		Secrets:   sec,
@@ -288,8 +305,11 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 		if cred == "" && (name == "opencode" && len(providers) == 0 || name == "vibe" || name == "gemini") {
 			continue
 		}
-		if name == "claude" {
-			p.claudeAccount = claudeAccount(sec, cfg, cred, runnerLogin)
+		switch name {
+		case "claude":
+			p.accounts[name] = claudeAccount(sec, cfg, cred, runnerLogin)
+		case "codex":
+			p.accounts[name] = codexAccount(cfg, cred, runnerLogin)
 		}
 		cl := &client.CLI{Name: name, Project: cfg.ID(), Env: env, Exec: exec, Credential: cred, RunnerLogin: runnerLogin, BaseURL: cfg.OpenAIBaseURL, Vertex: cfg.GeminiVertex, MCPURL: mcpURL}
 		if name == "opencode" {
@@ -376,12 +396,15 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 			// A new CLI with the mount, not a copy: a CLI holds locks.
 			c := client.CLI{Name: cl.Name, Project: cl.Project, Env: cl.Env, Exec: cl.Exec, Credential: cl.Credential, RunnerLogin: cl.RunnerLogin, BaseURL: cl.BaseURL, Vertex: cl.Vertex, Tools: mount}
 			wg.Go(func() {
-				ids, err := c.Models(ctx, image)
+				ids, w, err := c.Models(ctx, image)
 				if err != nil {
 					if ctx.Err() == nil {
 						p.Log.Info("models of a client not listed", "project", cfg.Key, "client", c.Name, "err", err)
 					}
 					return
+				}
+				if w != nil {
+					p.sawWindows(c.Name, w)
 				}
 				mu.Lock()
 				got[c.Name] = ids

@@ -125,18 +125,18 @@ type daemon struct {
 	log        *slog.Logger
 	o          Options
 	cfg        *config.Config
-	models     *run.Models        // one fetch of the providers' models for this config's projects
-	stopModels context.CancelFunc // ends the fetch for the config before
-	stopTools  context.CancelFunc // ends the agent CLI updates for the config before
-	ended      chan *slot         // a slot's loop has ended
-	budget     *run.Budget        // the memory every project's runs share, one for the process
-	turns      *run.ProviderTurns // the turns in flight on each provider, over every project and config, one for the process
-	claude     *run.Subscription  // the Claude subscription windows seen and their limits, one for the process
-	web        *http.Server       // serves the local web page; nil while it does not
-	webAddr    string             // the address the config asks the page on, "" for off
-	transcript *transcript.Store  // every project's transcripts
-	dockerOK   bool               // Docker is fine: agent CLI updates may run
-	releases   *releases          // the runner's latest release, one check for the process
+	models     *run.Models                  // one fetch of the providers' models for this config's projects
+	stopModels context.CancelFunc           // ends the fetch for the config before
+	stopTools  context.CancelFunc           // ends the agent CLI updates for the config before
+	ended      chan *slot                   // a slot's loop has ended
+	budget     *run.Budget                  // the memory every project's runs share, one for the process
+	turns      *run.ProviderTurns           // the turns in flight on each provider, over every project and config, one for the process
+	subs       map[string]*run.Subscription // by client, the subscription windows seen and their limits, one each for the process
+	web        *http.Server                 // serves the local web page; nil while it does not
+	webAddr    string                       // the address the config asks the page on, "" for off
+	transcript *transcript.Store            // every project's transcripts
+	dockerOK   bool                         // Docker is fine: agent CLI updates may run
+	releases   *releases                    // the runner's latest release, one check for the process
 	// instance names this process to the app on every project's requests:
 	// made at each start and never written, as an id per install is copied
 	// with a cloned VM or a home folder (decision 2026-12-05-one-active-runner).
@@ -179,7 +179,10 @@ func Run(ctx context.Context, o Options) error {
 	d := &daemon{ctx: ctx, log: log, o: o, slots: map[string]*slot{}, ended: make(chan *slot), stopModels: func() {}, stopTools: func() {}, budget: run.NewBudget(dockerMemory), turns: &run.ProviderTurns{},
 		docker: localapi.Docker{State: "checking"}, instance: rand.Text()}
 	d.transcript = &transcript.Store{Dir: filepath.Join(o.Paths.State, "transcripts"), Log: log}
-	d.claude = run.NewSubscription(filepath.Join(o.Paths.State, run.SubscriptionFile), log)
+	d.subs = map[string]*run.Subscription{}
+	for _, client := range config.LimitClients {
+		d.subs[client] = run.NewSubscription(o.Paths.State, client, log)
+	}
 	d.releases = newReleases(o.Version, log)
 	go d.releases.Run(ctx)
 	defer func() {
@@ -379,7 +382,10 @@ func (d *daemon) apply(cfg *config.Config) {
 	}
 	d.shown.Store(cfg)
 	// At once, not after the loops drain: a limit holds back only starts (CLR-362).
-	d.claude.SetLimits(cfg.ClaudeFiveHourLimit, cfg.ClaudeWeekLimit)
+	for client, sub := range d.subs {
+		fiveHour, week := cfg.Limits(client)
+		sub.SetLimits(*fiveHour, *week)
+	}
 	d.serveWeb(cfg)
 	d.cfg = cfg
 	d.startTools()
@@ -523,7 +529,7 @@ func (d *daemon) serveWeb(cfg *config.Config) {
 		return
 	}
 	d.web = &http.Server{Handler: web.Handler(d.o.Paths.State, ln.Addr().(*net.TCPAddr).Port, web.Handlers{Status: d.snapshot, Follow: d.follow,
-		Transcripts: *d.transcript, Config: d.shown.Load, Stats: d.stats, Paths: d.o.Paths, Reload: d.reload, Claude: d.claude,
+		Transcripts: *d.transcript, Config: d.shown.Load, Stats: d.stats, Paths: d.o.Paths, Reload: d.reload, Subscriptions: d.subs,
 		Secrets: secrets.New(d.o.Paths.State), Exec: webExec, Log: d.log, Version: d.o.Version,
 		Stop: d.stop, Drain: d.drain, Update: func() bool { return d.startUpdate("") }, ServiceInstalled: manage.ServiceInstalled})}
 	go d.web.Serve(ln)
@@ -602,7 +608,7 @@ func (d *daemon) start(p config.Project) (*run.Project, error) {
 	}
 	proj.KeepFor, proj.MinFree, proj.Others, proj.Models, proj.StrictHosts, proj.Budget, proj.Turns = cfg.KeepSessions(), cfg.MinFree(), cfg.Projects, d.models, cfg.Hosts() == config.HostsStrict, d.budget, d.turns
 	proj.MaxParallelRuns = cfg.MaxParallelRuns
-	proj.Subscription = d.claude
+	proj.Subscriptions = d.subs
 	proj.Docker = d.dockerState
 	proj.UpgradeRequired = d.releases.UpgradeRequired
 	proj.Update = d.reportUpdate

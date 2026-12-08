@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
@@ -141,15 +142,16 @@ func DeleteKey(paths config.Paths, sec *secrets.Secrets, p config.Project, kind 
 	return sec.Delete(owner, k)
 }
 
-// NewCredential forgets the Claude subscription windows last seen for p's
-// sign-in, or with the zero p the runner's, when client is claude: its new
-// key or sign-in, or none, may be another subscription (CLR-384).
+// NewCredential forgets the subscription windows last seen for p's
+// sign-in, or with the zero p the runner's, when client has limits
+// (config.LimitClients): its new key or sign-in, or none, may be another
+// subscription (CLR-384).
 func NewCredential(paths config.Paths, p config.Project, client string) error {
-	if client != "claude" {
+	if !slices.Contains(config.LimitClients, client) {
 		return nil
 	}
-	if err := run.ForgetClaudeWindows(paths.State, p); err != nil {
-		return fmt.Errorf("the Claude subscription windows last seen were not forgotten: %w", err)
+	if err := run.ForgetWindows(paths.State, client, p); err != nil {
+		return fmt.Errorf("the subscription windows last seen were not forgotten: %w", err)
 	}
 	return nil
 }

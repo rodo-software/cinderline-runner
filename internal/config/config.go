@@ -61,6 +61,10 @@ type Config struct {
 	// used to this percent, 1 to 100; 0 is no limit (CLR-362).
 	ClaudeFiveHourLimit int `json:"claude_five_hour_limit,omitempty"`
 	ClaudeWeekLimit     int `json:"claude_week_limit,omitempty"`
+	// CodexFiveHourLimit and CodexWeekLimit do the same for runs with Codex
+	// agents on a ChatGPT sign-in (decision 2026-12-08-codex-usage-limits).
+	CodexFiveHourLimit int `json:"codex_five_hour_limit,omitempty"`
+	CodexWeekLimit     int `json:"codex_week_limit,omitempty"`
 	// Pinned holds agent CLIs at a version, by client, for a vendor's
 	// broken release; a client left out follows its vendor's latest (CLR-317).
 	// The runner checks each pin when it resolves it.
@@ -128,6 +132,22 @@ func (c *Config) Hosts() string { return cmp.Or(c.HostPolicy, HostsConsent) }
 
 // AutoUpdateOn says whether the runner may update itself.
 func (c *Config) AutoUpdateOn() bool { return c.AutoUpdate != "off" }
+
+// LimitClients are the clients whose subscription windows have limits
+// (CLR-362; decision 2026-12-08-codex-usage-limits).
+var LimitClients = []string{"claude", "codex"}
+
+// Limits are client's 5-hour and weekly limit fields, to read or set; nil
+// for a client of none of LimitClients.
+func (c *Config) Limits(client string) (fiveHour, week *int) {
+	switch client {
+	case "claude":
+		return &c.ClaudeFiveHourLimit, &c.ClaudeWeekLimit
+	case "codex":
+		return &c.CodexFiveHourLimit, &c.CodexWeekLimit
+	}
+	return nil, nil
+}
 
 // WebAddr is the address the page listens on: loopback only.
 func (c *Config) WebAddr() string {
@@ -637,9 +657,12 @@ func (c *Config) Validate() error {
 	if problem := checkAllowSkills(c.AllowSkills); problem != "" {
 		return errors.New(problem)
 	}
-	for field, n := range map[string]int{"claude_five_hour_limit": c.ClaudeFiveHourLimit, "claude_week_limit": c.ClaudeWeekLimit} {
-		if n < 0 || n > 100 {
-			return fmt.Errorf("%s %d must be 1 to 100", field, n)
+	for _, client := range LimitClients {
+		fiveHour, week := c.Limits(client)
+		for field, n := range map[string]int{client + "_five_hour_limit": *fiveHour, client + "_week_limit": *week} {
+			if n < 0 || n > 100 {
+				return fmt.Errorf("%s %d must be 1 to 100", field, n)
+			}
 		}
 	}
 	if problem := checkTranscriptDays(c.TranscriptDays); problem != "" {

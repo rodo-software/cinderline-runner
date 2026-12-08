@@ -32,9 +32,10 @@ type Handlers struct {
 
 	Transcripts transcript.Store
 	Config      func() *config.Config // the config now, safe from any goroutine
-	// Claude is what the runner's Claude turns last saw of the subscription
-	// windows, shown next to their limits (CLR-362); nil: nothing seen.
-	Claude *run.Subscription
+	// Subscriptions are, by client, what the runner last saw of each
+	// sign-in's subscription windows, shown next to their limits (CLR-362;
+	// decision 2026-12-08-codex-usage-limits); none: nothing seen.
+	Subscriptions map[string]*run.Subscription
 
 	// Paths are where the config API reads and writes config.json, and
 	// Reload makes the daemon take a write (localapi.Handlers.Reload).

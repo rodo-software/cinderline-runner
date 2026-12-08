@@ -276,33 +276,48 @@ func TestSetTranscriptDays(t *testing.T) {
 	}
 }
 
-// CLR-362: SetClaudeLimits sets both runner-wide limits, 1 to 100 each,
+// CLR-362: SetLimits sets both runner-wide limits, 1 to 100 each,
 // refuses others at their field, and clears one with nil.
 func TestSetClaudeLimits(t *testing.T) {
 	p := twoWEBs(t)
 	n := func(v int) *int { return &v }
-	if err := SetClaudeLimits(p, n(80), n(100)); err != nil {
+	if err := SetLimits(p, "claude", n(80), n(100)); err != nil {
 		t.Fatal(err)
 	}
 	if cfg := load(t, p); cfg.ClaudeFiveHourLimit != 80 || cfg.ClaudeWeekLimit != 100 {
 		t.Errorf("limits %d, %d; want 80, 100", cfg.ClaudeFiveHourLimit, cfg.ClaudeWeekLimit)
 	}
 	for _, bad := range []int{0, -1, 101} {
-		err := SetClaudeLimits(p, n(bad), nil)
+		err := SetLimits(p, "claude", n(bad), nil)
 		refused(t, "five hour", err, "must be 1 to 100")
 		var f Field
 		if !errors.As(err, &f) || f.Name != "five_hour" {
 			t.Errorf("five hour %d: %v, want field five_hour", bad, err)
 		}
-		refused(t, "week", SetClaudeLimits(p, nil, n(bad)), "must be 1 to 100")
+		refused(t, "week", SetLimits(p, "claude", nil, n(bad)), "must be 1 to 100")
 	}
 	if cfg := load(t, p); cfg.ClaudeFiveHourLimit != 80 || cfg.ClaudeWeekLimit != 100 {
 		t.Errorf("a refusal changed the limits: %d, %d", cfg.ClaudeFiveHourLimit, cfg.ClaudeWeekLimit)
 	}
-	if err := SetClaudeLimits(p, nil, n(50)); err != nil {
+	if err := SetLimits(p, "claude", nil, n(50)); err != nil {
 		t.Fatal(err)
 	}
 	if cfg := load(t, p); cfg.ClaudeFiveHourLimit != 0 || cfg.ClaudeWeekLimit != 50 {
 		t.Errorf("limits %d, %d after clear; want 0, 50", cfg.ClaudeFiveHourLimit, cfg.ClaudeWeekLimit)
 	}
+}
+
+// Decision 2026-12-08-codex-usage-limits: Codex's limits are its own pair,
+// and a client without limits is refused.
+func TestSetCodexLimits(t *testing.T) {
+	p := twoWEBs(t)
+	n := func(v int) *int { return &v }
+	if err := SetLimits(p, "codex", n(70), nil); err != nil {
+		t.Fatal(err)
+	}
+	if cfg := load(t, p); cfg.CodexFiveHourLimit != 70 || cfg.CodexWeekLimit != 0 || cfg.ClaudeFiveHourLimit != 0 {
+		t.Errorf("limits %+v", cfg)
+	}
+	refused(t, "codex week", SetLimits(p, "codex", nil, n(101)), "codex_week_limit 101 must be 1 to 100")
+	refused(t, "gemini", SetLimits(p, "gemini", n(50), nil), "no subscription limits")
 }

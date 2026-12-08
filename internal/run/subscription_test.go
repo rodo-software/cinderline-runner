@@ -3,7 +3,6 @@ package run
 import (
 	"bytes"
 	"log/slog"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -20,11 +19,11 @@ import (
 // never without a limit or for another sign-in, and what was seen outlives
 // a restart. Windows that could not be read hold nothing and warn once.
 func TestSubscription(t *testing.T) {
-	file := filepath.Join(t.TempDir(), SubscriptionFile)
+	state := t.TempDir()
 	var logs bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&logs, nil))
 	now := time.Now()
-	s := NewSubscription(file, log)
+	s := NewSubscription(state, "claude", log)
 	s.saw("runner", "runner", &client.Windows{
 		FiveHour: &client.Window{Utilization: 0.29, ResetsAt: now.Add(time.Hour)},
 		SevenDay: &client.Window{Utilization: 0.9, ResetsAt: now.Add(-time.Minute)}, // reset passed: 0
@@ -49,7 +48,7 @@ func TestSubscription(t *testing.T) {
 		t.Error("another sign-in held")
 	}
 
-	again := NewSubscription(file, log)
+	again := NewSubscription(state, "claude", log)
 	again.SetLimits(29, 0)
 	if _, held := again.held("runner", now); !held {
 		t.Error("a restart forgot what was seen")
@@ -96,62 +95,93 @@ func TestClaudeAccount(t *testing.T) {
 	}
 }
 
-// CLR-362, CL-604: while the project's sign-in is at a limit, the report
-// has claude usage_held with its window, and ready again once the window
-// resets; the hold starts and ends with one log line each. Other clients
-// and a project on an API key are never held.
-func TestTheReportHoldsClaudeAtItsLimit(t *testing.T) {
-	f := newFixture(t)
-	var logs bytes.Buffer
-	f.p.Log = slog.New(slog.NewTextHandler(&logs, nil))
-	f.p.clients = []cinderline.ReportClient{{Name: "claude", State: "ready"}, {Name: "codex", State: "ready"}}
-	f.p.Subscription = NewSubscription(filepath.Join(t.TempDir(), SubscriptionFile), f.p.Log)
-	f.p.Subscription.SetLimits(80, 0)
-	f.p.claudeAccount = "runner"
-	reset := time.Now().Add(time.Second).Truncate(time.Second)
-	f.p.Subscription.saw("runner", "runner", &client.Windows{FiveHour: &client.Window{Utilization: 0.82, ResetsAt: reset}})
-	l := &loop{p: f.p, c: cinderline.New("http://x", "t", "0")}
+// CLR-362, CL-604, decision 2026-12-08-codex-usage-limits: while the
+// project's sign-in of a client is at that client's limit, the report has
+// the client usage_held with its window, and ready again once the window
+// resets; the hold starts and ends with one log line each. Other clients,
+// another client's limit and a project on an API key are never held.
+func TestTheReportHoldsAClientAtItsLimit(t *testing.T) {
+	for _, held := range []string{"claude", "codex"} {
+		other := map[string]string{"claude": "codex", "codex": "claude"}[held]
+		f := newFixture(t)
+		var logs bytes.Buffer
+		f.p.Log = slog.New(slog.NewTextHandler(&logs, nil))
+		f.p.clients = []cinderline.ReportClient{{Name: held, State: "ready"}, {Name: other, State: "ready"}, {Name: "gemini", State: "ready"}}
+		state := t.TempDir()
+		f.p.Subscriptions = map[string]*Subscription{held: NewSubscription(state, held, f.p.Log), other: NewSubscription(state, other, f.p.Log)}
+		f.p.Subscriptions[held].SetLimits(80, 0)
+		f.p.Subscriptions[other].SetLimits(0, 0)
+		f.p.accounts = map[string]string{held: "runner", other: "runner"}
+		reset := time.Now().Add(time.Second).Truncate(time.Second)
+		full := &client.Windows{FiveHour: &client.Window{Utilization: 0.82, ResetsAt: reset}}
+		f.p.sawWindows(held, full)
+		f.p.sawWindows(other, full) // seen, but no limit
+		l := &loop{p: f.p, c: cinderline.New("http://x", "t", "0")}
 
-	for range 2 {
-		c := l.report().Clients
-		want := &cinderline.ClientHeld{Window: "five_hour", Utilization: 82, Limit: 80, ResetsAt: reset.UTC().Format(time.RFC3339)}
-		if c[0].State != "usage_held" || !reflect.DeepEqual(c[0].Held, want) || c[1].State != "ready" || c[1].Held != nil {
-			t.Fatalf("clients %+v, held %+v", c, c[0].Held)
+		for range 2 {
+			c := l.report().Clients
+			want := &cinderline.ClientHeld{Window: "five_hour", Utilization: 82, Limit: 80, ResetsAt: reset.UTC().Format(time.RFC3339)}
+			if c[0].State != "usage_held" || !reflect.DeepEqual(c[0].Held, want) || c[1].State != "ready" || c[1].Held != nil || c[2].State != "ready" {
+				t.Fatalf("%s: clients %+v, held %+v", held, c, c[0].Held)
+			}
+		}
+		if f.p.clients[0].State != "ready" {
+			t.Errorf("%s: the hold changed the detected state", held)
+		}
+		f.p.accounts[held] = "" // an API key
+		if c := l.report().Clients; c[0].State != "ready" {
+			t.Errorf("%s: an API key held: %+v", held, c[0])
+		}
+		f.p.accounts[held] = "runner"
+		l.report()
+		time.Sleep(time.Until(reset) + 10*time.Millisecond)
+		if c := l.report().Clients; c[0].State != "ready" || c[0].Held != nil {
+			t.Errorf("%s: held after the reset: %+v", held, c[0])
+		}
+		if s, e := strings.Count(logs.String(), "no new runs of a client"), strings.Count(logs.String(), "start again"); s != 2 || e != 2 || strings.Count(logs.String(), "client="+held) != 4 {
+			t.Errorf("%s: %d start and %d end lines, want 2 each (the API key let go once), all of it:\n%s", held, s, e, logs.String())
 		}
 	}
-	if f.p.clients[0].State != "ready" {
-		t.Error("the hold changed the detected state")
-	}
-	f.p.claudeAccount = "" // an API key
-	if c := l.report().Clients; c[0].State != "ready" {
-		t.Errorf("an API key held: %+v", c[0])
-	}
-	f.p.claudeAccount = "runner"
-	l.report()
-	time.Sleep(time.Until(reset) + 10*time.Millisecond)
-	if c := l.report().Clients; c[0].State != "ready" || c[0].Held != nil {
-		t.Errorf("held after the reset: %+v", c[0])
-	}
-	if s, e := strings.Count(logs.String(), "no new Claude runs"), strings.Count(logs.String(), "Claude runs start again"); s != 2 || e != 2 {
-		t.Errorf("%d start and %d end lines, want 2 each (the API key let go once):\n%s", s, e, logs.String())
+}
+
+// Decision 2026-12-08-codex-usage-limits: a project's Codex agents use the
+// runner's ChatGPT sign-in, the project's own, or none on an API key.
+func TestCodexAccount(t *testing.T) {
+	for _, tc := range []struct {
+		name, cred  string
+		runnerLogin bool
+		want        string
+	}{
+		{"runner's sign-in", "", true, "runner"},
+		{"project's sign-in", "", false, "project " + testCfg.ID()},
+		{"API key", "sk-proj-x", false, ""},
+	} {
+		if got := codexAccount(testCfg, tc.cred, tc.runnerLogin); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
 
 // CLR-384: a new sign-in or key forgets its windows at once in a running
-// runner and in the file, and no other sign-in's.
-func TestForgetClaudeWindows(t *testing.T) {
+// runner and in the file, and no other sign-in's nor another client's.
+func TestForgetWindows(t *testing.T) {
 	state := t.TempDir()
-	s := NewSubscription(filepath.Join(state, SubscriptionFile), slog.New(slog.DiscardHandler))
+	s := NewSubscription(state, "claude", slog.New(slog.DiscardHandler))
+	codex := NewSubscription(state, "codex", slog.New(slog.DiscardHandler))
 	s.SetLimits(0, 80)
 	now := time.Now()
 	full := &client.Windows{SevenDay: &client.Window{Utilization: 0.9, ResetsAt: now.Add(72 * time.Hour)}}
 	s.saw("runner", "runner", full)
 	s.saw("project WEB", "WEB", full)
+	codex.saw("runner", "runner", full)
 
 	for _, p := range []config.Project{{}, testCfg} { // the runner's, then a project's without windows
-		if err := ForgetClaudeWindows(state, p); err != nil {
+		if err := ForgetWindows(state, "claude", p); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if _, _, seen := codex.Status(); len(seen) != 1 {
+		t.Errorf("Codex's windows forgotten with Claude's: %+v", seen)
 	}
 	if _, held := s.held("runner", now); held {
 		t.Error("the runner's sign-in still held")
@@ -159,10 +189,10 @@ func TestForgetClaudeWindows(t *testing.T) {
 	if _, held := s.held("project WEB", now); !held {
 		t.Error("another sign-in's windows forgotten")
 	}
-	if _, _, seen := NewSubscription(s.file, s.log).Status(); len(seen) != 1 || seen[0].Label != "WEB" {
+	if _, _, seen := NewSubscription(state, "claude", s.log).Status(); len(seen) != 1 || seen[0].Label != "WEB" {
 		t.Errorf("file holds %+v, want WEB's alone", seen)
 	}
-	if err := ForgetClaudeWindows(state, config.Project{Key: "WEB", Workspace: config.DefaultWorkspace}); err != nil {
+	if err := ForgetWindows(state, "claude", config.Project{Key: "WEB", Workspace: config.DefaultWorkspace}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, seen := s.Status(); len(seen) != 0 {

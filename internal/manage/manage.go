@@ -258,20 +258,25 @@ func SetTranscriptDays(paths config.Paths, project Project, days *int) error {
 	return save(paths, cfg)
 }
 
-// SetClaudeLimits sets the runner-wide percents of a Claude subscription's
-// 5-hour and weekly windows at which no run with a Claude agent starts,
-// each 1 to 100; nil clears it: no limit (CLR-362). A refusal names the
-// page's field, five_hour or week.
-func SetClaudeLimits(paths config.Paths, fiveHour, week *int) error {
+// SetLimits sets the runner-wide percents of a client's subscription
+// 5-hour and weekly windows at which no run with an agent of that client
+// starts, each 1 to 100; nil clears it: no limit. The client is one of
+// config.LimitClients (CLR-362; decision 2026-12-08-codex-usage-limits). A
+// refusal names the page's field, five_hour or week.
+func SetLimits(paths config.Paths, client string, fiveHour, week *int) error {
 	cfg, err := Load(paths)
 	if err != nil {
 		return err
+	}
+	toFiveHour, toWeek := cfg.Limits(client)
+	if toFiveHour == nil {
+		return Refused{fmt.Errorf("%q has no subscription limits", client)}
 	}
 	for _, l := range []struct {
 		field, key string
 		n          *int
 		to         *int
-	}{{"five_hour", "claude_five_hour_limit", fiveHour, &cfg.ClaudeFiveHourLimit}, {"week", "claude_week_limit", week, &cfg.ClaudeWeekLimit}} {
+	}{{"five_hour", client + "_five_hour_limit", fiveHour, toFiveHour}, {"week", client + "_week_limit", week, toWeek}} {
 		*l.to = 0
 		if l.n == nil {
 			continue

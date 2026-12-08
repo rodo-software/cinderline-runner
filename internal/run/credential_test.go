@@ -266,6 +266,20 @@ func TestNewProjectCredentialOrder(t *testing.T) {
 				if cl.Credential != want {
 					t.Errorf("%s credential %q, want %q", name, cl.Credential, want)
 				}
+				// Decision 2026-12-08-codex-usage-limits: a Codex sign-in's windows are its slot's.
+				if name == "codex" {
+					wantAccount := ""
+					switch {
+					case want != "":
+					case c.wantFor(name) == "runner sign-in":
+						wantAccount = "runner"
+					default:
+						wantAccount = "project " + testCfg.ID()
+					}
+					if got := p.accounts[name]; got != wantAccount {
+						t.Errorf("codex account %q, want %q", got, wantAccount)
+					}
+				}
 				if runner := c.wantFor(name) == "runner sign-in"; cl.RunnerLogin != runner {
 					t.Errorf("%s runner's sign-in %v, want %v", name, cl.RunnerLogin, runner)
 				}

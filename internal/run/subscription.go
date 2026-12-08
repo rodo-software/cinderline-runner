@@ -17,22 +17,25 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/config"
 )
 
-// SubscriptionFile is the file of the Claude subscription windows last seen,
-// next to the session notes in the host state folder.
-const SubscriptionFile = "claude-windows.json"
+// WindowsFile is the file of client's subscription windows last seen, such
+// as claude-windows.json, next to the session notes in the host state folder.
+func WindowsFile(client string) string { return client + "-windows.json" }
 
-// Subscription is what the runner's Claude turns last saw of each sign-in's
-// 5-hour and weekly windows, and the runner-wide limits at which no run
-// with a Claude agent starts (CLR-362). It is a cache on disk, like the
-// session notes: lost, starts are not held back until the next turn. It is
-// safe for concurrent use: every project's runs report to it.
+// Subscription is what the runner last saw of each sign-in's 5-hour and
+// weekly windows of one client, and the runner-wide limits at which no run
+// with an agent of that client starts: Claude's from its turns (CLR-362),
+// Codex's from its model lists (decision 2026-12-08-codex-usage-limits).
+// It is a cache on disk, like the session notes: lost, starts are not held
+// back until the next sight. It is safe for concurrent use: every
+// project's runs report to it.
 //
 // What was seen is read from the file at each use, not kept: the CLI and
 // the page forget a sign-in's entry there when its credential changes
-// (ForgetClaudeWindows), and a running runner takes that at once (CLR-384).
+// (ForgetWindows), and a running runner takes that at once (CLR-384).
 type Subscription struct {
-	file string
-	log  *slog.Logger
+	file   string
+	client string
+	log    *slog.Logger
 
 	mu       sync.Mutex
 	fiveHour int // percent; 0: no limit
@@ -40,27 +43,28 @@ type Subscription struct {
 	warned   bool // the windows' absence was logged
 }
 
-// fileMu serialises this process's changes of the file: a page's
-// ForgetClaudeWindows and the runs' saw.
+// fileMu serialises this process's changes of the files: a page's
+// ForgetWindows and the runs' saw.
 var fileMu sync.Mutex
 
 // Seen is the windows a sign-in's last turn reported.
 type Seen struct {
 	Label string `json:"label"` // "runner", or the project's label
 	client.Windows
-	// Unknown says the last turn's rate-limit event had no windows: Claude
-	// Code no longer prints them, so nothing is held back.
+	// Unknown says the windows could not be read: Claude Code's last
+	// rate-limit event had none, or Codex's answer had neither, so nothing
+	// is held back.
 	Unknown bool      `json:"unknown,omitempty"`
 	At      time.Time `json:"at"`
 }
 
-// NewSubscription keeps what the turns see in file, which an earlier
-// process may have written.
-func NewSubscription(file string, log *slog.Logger) *Subscription {
-	return &Subscription{file: file, log: log}
+// NewSubscription keeps what is seen of client's sign-ins in its
+// WindowsFile in state, which an earlier process may have written.
+func NewSubscription(state, client string, log *slog.Logger) *Subscription {
+	return &Subscription{file: filepath.Join(state, WindowsFile(client)), client: client, log: log}
 }
 
-// readSeen is what file holds, by account (Project.claudeAccount): empty
+// readSeen is what file holds, by account (Project.accounts): empty
 // when there is none, or with the error when it cannot be read.
 func readSeen(file string) (map[string]Seen, error) {
 	seen := map[string]Seen{}
@@ -81,41 +85,41 @@ func readSeen(file string) (map[string]Seen, error) {
 func (s *Subscription) seen() map[string]Seen {
 	seen, err := readSeen(s.file)
 	if err != nil {
-		s.log.Warn("Claude subscription windows not read", "err", err)
+		s.log.Warn("subscription windows not read", "client", s.client, "err", err)
 	}
 	return seen
 }
 
-// ForgetClaudeWindows forgets the windows last seen for p's own Claude
-// sign-in or token, or with the zero p the runner's, in the state folder:
-// a new one, or none, may be another subscription (CLR-384). A file that
-// cannot be read holds nothing back, so it is left as it is.
+// ForgetWindows forgets the windows last seen for p's own sign-in or token
+// of client, or with the zero p the runner's, in the state folder: a new
+// one, or none, may be another subscription (CLR-384). A file that cannot
+// be read holds nothing back, so it is left as it is.
 //
 // shortcut: a turn of a run started on the old key that ends after this
 // records the old subscription's windows again; stamp the forget and the
 // turn's start if a hold comes back after a key change.
-func ForgetClaudeWindows(state string, p config.Project) error {
-	file := filepath.Join(state, SubscriptionFile)
+func ForgetWindows(state, client string, p config.Project) error {
+	file := filepath.Join(state, WindowsFile(client))
 	fileMu.Lock()
 	defer fileMu.Unlock()
 	seen, err := readSeen(file)
-	if _, ok := seen[claudeSlot(p)]; !ok || err != nil {
+	if _, ok := seen[signInSlot(p)]; !ok || err != nil {
 		return nil
 	}
-	delete(seen, claudeSlot(p))
+	delete(seen, signInSlot(p))
 	b, _ := json.Marshal(seen)
 	return config.WriteFile(file, b)
 }
 
 // SetLimits sets the percents of the 5-hour and weekly windows at which no
-// run with a Claude agent starts; 0 is no limit. A config's, at once.
+// run with an agent of the client starts; 0 is no limit. A config's, at once.
 func (s *Subscription) SetLimits(fiveHour, week int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.fiveHour, s.week = fiveHour, week
 }
 
-// saw records the windows a turn of account reported, w nil being none.
+// saw records the windows seen of account, w nil being none.
 func (s *Subscription) saw(account, label string, w *client.Windows) {
 	if w == nil {
 		return
@@ -124,7 +128,7 @@ func (s *Subscription) saw(account, label string, w *client.Windows) {
 	defer s.mu.Unlock()
 	unknown := w.FiveHour == nil && w.SevenDay == nil
 	if unknown && !s.warned {
-		s.log.Warn("the Claude subscription limits could not be read: Claude Code's rate-limit event has no unifiedWindows, so no start is held back for them", "label", label)
+		s.log.Warn("the subscription windows could not be read, so no start is held back for them", "client", s.client, "label", label)
 	}
 	s.warned = s.warned || unknown
 	fileMu.Lock()
@@ -133,7 +137,7 @@ func (s *Subscription) saw(account, label string, w *client.Windows) {
 	seen[account] = Seen{Label: label, Windows: *w, Unknown: unknown, At: time.Now()}
 	b, _ := json.Marshal(seen)
 	if err := config.WriteFile(s.file, b); err != nil {
-		s.log.Warn("Claude subscription windows not written", "err", err)
+		s.log.Warn("subscription windows not written", "client", s.client, "err", err)
 	}
 }
 
@@ -168,14 +172,15 @@ func (s *Subscription) Status() (fiveHour, week int, seen []Seen) {
 	return s.fiveHour, s.week, seen
 }
 
-// sawWindows records the windows a Claude turn of the project reported.
-func (p *Project) sawWindows(w *client.Windows) {
-	if p.Subscription == nil || p.claudeAccount == "" {
+// sawWindows records the windows seen of the project's sign-in of name.
+func (p *Project) sawWindows(name string, w *client.Windows) {
+	s, account := p.Subscriptions[name], p.accounts[name]
+	if s == nil || account == "" {
 		return
 	}
 	label := "runner"
-	if p.claudeAccount != label {
+	if account != label {
 		label = p.Config.Label()
 	}
-	p.Subscription.saw(p.claudeAccount, label, w)
+	s.saw(account, label, w)
 }

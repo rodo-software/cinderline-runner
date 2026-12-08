@@ -231,7 +231,7 @@ func TestClaudeRunnerLoginMount(t *testing.T) {
 		}
 		x := &listExec{out: claudeInit}
 		c.Exec = x.exec
-		if _, err := c.Models(context.Background(), "img:1"); err != nil {
+		if _, _, err := c.Models(context.Background(), "img:1"); err != nil {
 			t.Fatal(err)
 		}
 		if got := strings.Contains(strings.Join(x.argv, " "), "--mount "+signIn+" "); got != runner {

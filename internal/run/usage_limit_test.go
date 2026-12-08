@@ -84,7 +84,7 @@ func TestUsageLimitLogsTheRateLimit(t *testing.T) {
 		f := newFixture(t)
 		var logs bytes.Buffer
 		f.p.Log = slog.New(slog.NewTextHandler(&logs, nil))
-		f.p.claudeAccount = "runner"
+		f.p.accounts = map[string]string{"claude": "runner"}
 		res := client.Result{SessionID: "s1", Report: "done"}
 		var err error
 		if hit {

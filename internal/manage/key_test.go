@@ -267,12 +267,12 @@ func TestRunnerModelKeys(t *testing.T) {
 // runner; other keys and other sign-ins' windows are left.
 func TestClaudeKeyForgetsWindows(t *testing.T) {
 	p, sec, _ := keySetup(t, "https://a.example.com")
-	file := filepath.Join(p.State, run.SubscriptionFile)
+	file := filepath.Join(p.State, run.WindowsFile("claude"))
 	b, _ := json.Marshal(map[string]run.Seen{"runner": {Label: "runner"}, "project WEB": {Label: "WEB"}})
 	if err := config.WriteFile(file, b); err != nil {
 		t.Fatal(err)
 	}
-	s := run.NewSubscription(file, slog.New(slog.DiscardHandler))
+	s := run.NewSubscription(p.State, "claude", slog.New(slog.DiscardHandler))
 	labels := func() (l []string) {
 		_, _, seen := s.Status()
 		for _, x := range seen {

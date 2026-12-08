@@ -42,13 +42,9 @@ func configRoutes(mux *http.ServeMux, h *Handlers) {
 			writeError(w, err)
 			return
 		}
-		var seen []run.Seen
-		if h.Claude != nil {
-			_, _, seen = h.Claude.Status()
-		}
-		writeJSON(w, map[string]any{
+		// claude_seen and codex_seen; null: no window seen yet.
+		answer := map[string]any{
 			"config":      c,
-			"claude_seen": seen, // null: no turn has reported the windows yet
 			"web_on":      cfg.WebOn(),
 			"web_addr":    cfg.WebAddr(),
 			"auto_update": cfg.AutoUpdateOn(),
@@ -60,7 +56,15 @@ func configRoutes(mux *http.ServeMux, h *Handlers) {
 				"keep_sessions_for":   config.DefaultKeepSessionsFor,
 				"min_free_disk":       config.DefaultMinFreeDisk,
 			},
-		})
+		}
+		for _, client := range config.LimitClients {
+			var seen []run.Seen
+			if sub := h.Subscriptions[client]; sub != nil {
+				_, _, seen = sub.Status()
+			}
+			answer[client+"_seen"] = seen
+		}
+		writeJSON(w, answer)
 	})
 	writeRoute(mux, "PUT /api/settings/host-policy", h, func(_ *http.Request, b struct {
 		Policy string `json:"policy"`
@@ -95,12 +99,14 @@ func configRoutes(mux *http.ServeMux, h *Handlers) {
 		return manage.SetParallel(h.Paths, b.Project, b.Value)
 	})
 	// Each limit 1 to 100; null clears it (CLR-362).
-	writeRoute(mux, "PUT /api/settings/claude-limits", h, func(_ *http.Request, b struct {
-		FiveHour *int `json:"five_hour"`
-		Week     *int `json:"week"`
-	}) error {
-		return manage.SetClaudeLimits(h.Paths, b.FiveHour, b.Week)
-	})
+	for _, client := range config.LimitClients {
+		writeRoute(mux, "PUT /api/settings/"+client+"-limits", h, func(_ *http.Request, b struct {
+			FiveHour *int `json:"five_hour"`
+			Week     *int `json:"week"`
+		}) error {
+			return manage.SetLimits(h.Paths, client, b.FiveHour, b.Week)
+		})
+	}
 	writeRoute(mux, "PUT /api/settings/transcript-days", h, func(_ *http.Request, b struct {
 		manage.Project
 		Value *int `json:"value"`

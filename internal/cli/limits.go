@@ -7,13 +7,18 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/manage"
 )
 
-const claudeLimitsUsage = "[5h|week N|off]"
+const limitsUsage = "[5h|week N|off]"
 
-// claudeLimits shows the runner-wide Claude subscription limits, or sets or
+// claudeLimits and codexLimits are limits of Claude's (CLR-362) and of
+// Codex's ChatGPT sign-ins (decision 2026-12-08-codex-usage-limits).
+func (c *CLI) claudeLimits(args []string) int { return c.limits("claude", "Claude", args) }
+func (c *CLI) codexLimits(args []string) int  { return c.limits("codex", "Codex", args) }
+
+// limits shows the runner-wide subscription limits of client, or sets or
 // clears one, through manage as the page does, and reloads a running runner,
-// which takes them at once (CLR-362).
-func (c *CLI) claudeLimits(args []string) int {
-	f := c.flags("claude-limits", claudeLimitsUsage)
+// which takes them at once.
+func (c *CLI) limits(client, label string, args []string) int {
+	f := c.flags(client+"-limits", limitsUsage)
 	if err := f.Parse(args); err != nil {
 		return 2
 	}
@@ -25,7 +30,8 @@ func (c *CLI) claudeLimits(args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	fiveHour, week := orNil(cfg.ClaudeFiveHourLimit), orNil(cfg.ClaudeWeekLimit)
+	setFiveHour, setWeek := cfg.Limits(client)
+	fiveHour, week := orNil(*setFiveHour), orNil(*setWeek)
 	if f.NArg() == 2 {
 		value := &fiveHour
 		if f.Arg(0) == "week" {
@@ -39,12 +45,12 @@ func (c *CLI) claudeLimits(args []string) int {
 			}
 			*value = &n // manage refuses one outside 1 to 100
 		}
-		if err := manage.SetClaudeLimits(c.Paths, fiveHour, week); err != nil {
+		if err := manage.SetLimits(c.Paths, client, fiveHour, week); err != nil {
 			return c.fail(err)
 		}
 		defer c.reload()
 	}
-	fmt.Fprintf(c.Stdout, "No new Claude runs at %s of the 5-hour window and %s of the weekly window of a subscription\n", percent(fiveHour), percent(week))
+	fmt.Fprintf(c.Stdout, "No new %s runs at %s of the 5-hour window and %s of the weekly window of a subscription\n", label, percent(fiveHour), percent(week))
 	return 0
 }
 
