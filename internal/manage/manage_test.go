@@ -15,24 +15,29 @@ func paths(t *testing.T) config.Paths {
 	return config.Paths{Dir: dir, File: filepath.Join(dir, "config.json")}
 }
 
-// CLR-294: SetStrictHosts turns strict hosts on and off and keeps the rest
-// of a valid config.
-func TestSetStrictHosts(t *testing.T) {
+// CLR-341: SetHostPolicy sets the host policy, keeps the rest of a valid
+// config, and refuses an unknown policy.
+func TestSetHostPolicy(t *testing.T) {
 	p := paths(t)
 	web := config.Project{Workspace: "default", URL: "https://a.example.com", Key: "WEB", Repository: "https://git.example.com/o/web"}
 	if err := (&config.Config{Projects: []config.Project{web}, AllowHosts: []string{"x.example.com:443"}}).Save(p.File); err != nil {
 		t.Fatal(err)
 	}
-	for _, on := range []bool{true, false} {
-		if err := SetStrictHosts(p, on); err != nil {
+	for _, on := range []string{config.HostsStrict, config.HostsLog, config.HostsConsent} {
+		if err := SetHostPolicy(p, on); err != nil {
 			t.Fatal(err)
 		}
 		cfg, err := config.Load(p.File) // Load validates
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cfg.StrictHosts != on || len(cfg.Projects) != 1 || len(cfg.AllowHosts) != 1 {
-			t.Errorf("on %v: strict %v, %d projects, allow_hosts %q", on, cfg.StrictHosts, len(cfg.Projects), cfg.AllowHosts)
+		if cfg.Hosts() != on || len(cfg.Projects) != 1 || len(cfg.AllowHosts) != 1 {
+			t.Errorf("%s: policy %q, %d projects, allow_hosts %q", on, cfg.HostPolicy, len(cfg.Projects), cfg.AllowHosts)
+		}
+	}
+	for _, bad := range []string{"open", ""} {
+		if err := SetHostPolicy(p, bad); !errors.As(err, &Refused{}) {
+			t.Errorf("%q = %v, want Refused", bad, err)
 		}
 	}
 }
@@ -60,13 +65,13 @@ func TestSetAutoUpdate(t *testing.T) {
 	}
 }
 
-// SetStrictHosts writes a new config when there is none yet, as the CLI did.
-func TestSetStrictHostsWithoutAConfig(t *testing.T) {
+// SetHostPolicy writes a new config when there is none yet, as the CLI did.
+func TestSetHostPolicyWithoutAConfig(t *testing.T) {
 	p := paths(t)
-	if err := SetStrictHosts(p, true); err != nil {
+	if err := SetHostPolicy(p, config.HostsStrict); err != nil {
 		t.Fatal(err)
 	}
-	if cfg, err := config.Load(p.File); err != nil || !cfg.StrictHosts {
+	if cfg, err := config.Load(p.File); err != nil || cfg.Hosts() != config.HostsStrict {
 		t.Errorf("Load = %+v, %v; want strict hosts on", cfg, err)
 	}
 }

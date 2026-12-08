@@ -396,20 +396,29 @@ func TestAPIConfig(t *testing.T) {
 }
 
 // The PUT writes config.json, then reloads the daemon.
-func TestAPIStrictHosts(t *testing.T) {
+// CLR-341: one of the three host policies, none other.
+func TestAPIHostPolicy(t *testing.T) {
 	h, tok, paths, reloads := configHandler(t, nil)
-	for _, on := range []bool{true, false} {
-		w := put(t, h, tok, "/api/settings/strict-hosts", fmt.Sprintf(`{"on": %v}`, on))
+	for _, p := range []string{config.HostsLog, config.HostsStrict, config.HostsConsent} {
+		w := put(t, h, tok, "/api/settings/host-policy", fmt.Sprintf(`{"policy": %q}`, p))
 		if w.Code != http.StatusNoContent {
-			t.Fatalf("PUT on %v = %d %s, want 204", on, w.Code, w.Body)
+			t.Fatalf("PUT %s = %d %s, want 204", p, w.Code, w.Body)
 		}
 		cfg, err := config.Load(paths.File)
-		if err != nil || cfg.StrictHosts != on || len(cfg.Projects) != 1 {
-			t.Errorf("on %v: config %+v, %v", on, cfg, err)
+		if err != nil || cfg.Hosts() != p || len(cfg.Projects) != 1 {
+			t.Errorf("%s: config %+v, %v", p, cfg, err)
 		}
 	}
-	if *reloads != 2 {
-		t.Errorf("%d reloads, want 2", *reloads)
+	if *reloads != 3 {
+		t.Errorf("%d reloads, want 3", *reloads)
+	}
+	for _, body := range []string{`{"policy": "open"}`, `{"policy": ""}`, `{}`} {
+		if w := put(t, h, tok, "/api/settings/host-policy", body); w.Code != http.StatusBadRequest {
+			t.Errorf("%s = %d %s, want 400", body, w.Code, w.Body)
+		}
+	}
+	if *reloads != 3 {
+		t.Errorf("%d reloads, want 3 after refusals", *reloads)
 	}
 }
 
@@ -467,13 +476,13 @@ func TestAPIWriteRefusesABadBody(t *testing.T) {
 		"two values":       `{"on": true} {"on": true}`,
 		"wrong type of on": `{"on": "yes"}`,
 	} {
-		w := put(t, h, tok, "/api/settings/strict-hosts", body)
+		w := put(t, h, tok, "/api/settings/auto-update", body)
 		var e struct{ Error string }
 		if json.Unmarshal(w.Body.Bytes(), &e); w.Code != http.StatusBadRequest || e.Error == "" || w.Header().Get("Content-Type") != "application/json" {
 			t.Errorf("%s: %d %s, want 400 with an error", what, w.Code, w.Body)
 		}
 	}
-	if cfg, err := config.Load(paths.File); err != nil || cfg.StrictHosts || *reloads != 0 {
+	if cfg, err := config.Load(paths.File); err != nil || !cfg.AutoUpdateOn() || *reloads != 0 {
 		t.Errorf("config %+v, %v, %d reloads; want it unchanged", cfg, err, *reloads)
 	}
 }
@@ -481,12 +490,12 @@ func TestAPIWriteRefusesABadBody(t *testing.T) {
 // A failed reload is answered as an error, after the write.
 func TestAPIWriteReloadFails(t *testing.T) {
 	h, tok, paths, _ := configHandler(t, errors.New("the daemon is stopping"))
-	w := put(t, h, tok, "/api/settings/strict-hosts", `{"on": true}`)
+	w := put(t, h, tok, "/api/settings/host-policy", `{"policy": "strict"}`)
 	var e struct{ Error string }
 	if json.Unmarshal(w.Body.Bytes(), &e); w.Code != http.StatusInternalServerError || !strings.Contains(e.Error, "stopping") {
 		t.Errorf("PUT = %d %s, want 500 with the reload's error", w.Code, w.Body)
 	}
-	if cfg, err := config.Load(paths.File); err != nil || !cfg.StrictHosts {
+	if cfg, err := config.Load(paths.File); err != nil || cfg.Hosts() != config.HostsStrict {
 		t.Errorf("config %+v, %v; want it written", cfg, err)
 	}
 }

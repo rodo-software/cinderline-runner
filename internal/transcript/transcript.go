@@ -170,6 +170,10 @@ func (s *Step) Refused(host, reason, method, url string) {
 	s.write(false, "refused", "host", host, "reason", reason, "method", method, "url", url)
 }
 
+// Opened writes a host on no allowlist the log-only host policy let the
+// run's proxy reach (CLR-341).
+func (s *Step) Opened(host string) { s.write(false, "opened", "host", host) }
+
 // End writes the step's last line, outcome a short word such as ok, failed
 // or stopped, and closes its file. more are further key, value pairs of the
 // line: "time", the step's time as its report has it.

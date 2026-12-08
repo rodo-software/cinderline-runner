@@ -214,16 +214,20 @@ func TestACheckStepHoldsItsOutput(t *testing.T) {
 
 // CLR-281: a step writes each host the proxy refused during it, as it
 // reports them to the app, just before its end; a step without any writes
-// none.
+// none. CLR-341: so does each host log mode opened, once, after them.
 func TestAStepHoldsItsRefusedHostsBeforeItsEnd(t *testing.T) {
 	f := newFixture(t)
 	s := withTranscripts(t, f)
 	f.cl.Runs = []client.RunReply{ok("s", "Done."), ok("s", "Done.")}
+	f.p.AddOpened("CSR-1", "before.example:443") // not the step's own
 	first := true
 	f.p.Clients["claude"] = refusingClient{f.cl, func() {
 		if first {
 			f.p.AddRefused("CSR-1", environment.Refusal{Host: "pypi.org:443", Reason: cinderline.RefusedNotAllowed, Method: "GET", URL: "https://pypi.org/simple/"})
 			f.p.AddRefused("CSR-1", environment.Refusal{Host: "localhost:8080", Reason: cinderline.RefusedRunnerMachine})
+			for _, hp := range []string{"Any.Example:443", "any.example:443", "garbage:"} {
+				f.p.AddOpened("CSR-1", hp)
+			}
 		}
 		first = false
 	}}
@@ -242,14 +246,15 @@ func TestAStepHoldsItsRefusedHostsBeforeItsEnd(t *testing.T) {
 	want := []string{
 		`{"host":"pypi.org:443","method":"GET","reason":"not_allowed","type":"refused","url":"https://pypi.org/simple/"}`,
 		`{"host":"localhost:8080","method":"","reason":"runner_machine","type":"refused","url":""}`,
+		`{"host":"any.example:443","type":"opened"}`,
 		`{"error":"","outcome":"ok","type":"end"}`,
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("first step = %v, want %v", got, want)
 	}
 	for _, l := range lines[1] {
-		if l["type"] == "refused" {
-			t.Errorf("second step = %v, want no refused line", lines[1])
+		if l["type"] == "refused" || l["type"] == "opened" {
+			t.Errorf("second step = %v, want no refused or opened line", lines[1])
 		}
 	}
 }

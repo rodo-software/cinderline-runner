@@ -63,7 +63,7 @@
   </form>
 
   <h3>Skill packages</h3>
-  <p class="muted">The skill packages runs may load with strict hosts on.</p>
+  <p class="muted">The skill packages runs may load under the strict host policy.</p>
   <div id="skills"></div>
   <form class="row" id="add-skill">
     <label>Name <input type="text" name="name" size="12" autocomplete="off"></label>
@@ -71,10 +71,14 @@
     <button type="submit">Add skill</button>
   </form>
 
-  <h3>Strict host blocking</h3>
-  <p class="muted" id="strict-hint">When on, a person's answer in Cinderline cannot open a host the egress proxy refused: only the hosts allowed here, for all projects, or on a project's page can. When off, a person can open a host for one issue's runs in Cinderline.</p>
-  <form id="strict">
-    <label class="switch"><input type="checkbox" role="switch" name="on" aria-describedby="strict-hint"> Strict host blocking</label>
+  <h3>Host policy</h3>
+  <p class="muted" id="policy-hint">What agents may reach besides the hosts allowed here, for all projects, or on a project's page. Log only: any public host, and each one is logged; this lets an agent send its model key, its Cinderline token and the code anywhere. Consent: a person can open a host the egress proxy refused for one issue's runs in Cinderline. Strict: nothing else, and Cinderline cannot open a host.</p>
+  <form class="row" id="policy">
+    <label>Host policy <select name="value" aria-describedby="policy-hint">
+      <option value="log">Log only</option>
+      <option value="consent">Consent</option>
+      <option value="strict">Strict</option>
+    </select></label>
   </form>
 </section>
 

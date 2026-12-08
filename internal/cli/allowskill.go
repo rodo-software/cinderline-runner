@@ -17,7 +17,7 @@ const allowSkillUsage = "add NAME URL|list|remove NAME [" + projectUsage + "]"
 // allowSkill adds, lists or removes allow_skills entries, either for one
 // project (--project) or for all current and future projects of this
 // runner, through manage (CLR-296), and reloads a running runner. With
-// strict host blocking on, a run loads only the skill packages an entry
+// the strict host policy, a run loads only the skill packages an entry
 // allows, by name and URL, so a catalog entry that later points elsewhere
 // is refused again (CLR-257).
 func (c *CLI) allowSkill(args []string) int {
@@ -113,7 +113,7 @@ func (c *CLI) allowSkill(args []string) int {
 	case was != "":
 		fmt.Fprintf(c.Stdout, "%s now allows %s from %s only, no longer from %s; runs started from now on load it from there\n", scope, skill.Name, skill.URL, was)
 	default:
-		fmt.Fprintf(c.Stdout, "Added %s from %s to %s; runs started from now on load it, even with strict host blocking on\n", skill.Name, skill.URL, scope)
+		fmt.Fprintf(c.Stdout, "Added %s from %s to %s; runs started from now on load it, even under the strict host policy\n", skill.Name, skill.URL, scope)
 	}
 	c.reload()
 	return 0

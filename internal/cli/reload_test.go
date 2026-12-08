@@ -89,7 +89,7 @@ func reloadCLI(t *testing.T, stdin string) (c *CLI, out *strings.Builder, starte
 func TestReloadWithoutRunsInFlight(t *testing.T) {
 	c, out, started := reloadCLI(t, "")
 	f := serveFakeRunner(t, c, "", false)
-	if code := c.Run([]string{"strict-hosts", "on"}); code != 0 {
+	if code := c.Run([]string{"host-policy", "strict"}); code != 0 {
 		t.Fatalf("code %d, stderr %q", code, c.Stderr)
 	}
 	if drained, stopped, reloaded := f.state(); !reloaded || drained || stopped {

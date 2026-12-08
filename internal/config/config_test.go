@@ -674,17 +674,40 @@ func TestAllowedHost(t *testing.T) {
 	}
 }
 
-// CLR-193: strict_hosts is runner-wide, off unless set.
-func TestStrictHostsRoundTrip(t *testing.T) {
+// CLR-341: host_policy is runner-wide, consent unless set; an older
+// runner's strict_hosts true is read as strict and written as host_policy.
+func TestHostPolicy(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
-	if err := (&Config{StrictHosts: true}).Save(path); err != nil {
-		t.Fatal(err)
+	for _, p := range []string{HostsLog, HostsConsent, HostsStrict} {
+		if err := (&Config{HostPolicy: p}).Save(path); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := Load(path); err != nil || got.Hosts() != p {
+			t.Errorf("host_policy %s = %v, %v", p, got, err)
+		}
 	}
-	if got, err := Load(path); err != nil || !got.StrictHosts {
-		t.Errorf("strict_hosts = %v, %v; want true", got, err)
+	if got, err := Load(writeFile(t, `{"version": 1, "projects": []}`)); err != nil || got.Hosts() != HostsConsent {
+		t.Errorf("host_policy unset = %v, %v; want consent", got, err)
 	}
-	if got, err := Load(writeFile(t, `{"version": 1, "projects": []}`)); err != nil || got.StrictHosts {
-		t.Errorf("strict_hosts unset = %v, %v; want false", got, err)
+	if _, err := Load(writeFile(t, `{"version": 1, "host_policy": "open", "projects": []}`)); err == nil {
+		t.Error("host_policy open loaded")
+	}
+	for body, want := range map[string]string{
+		`{"version": 1, "strict_hosts": true, "projects": []}`:                       HostsStrict,
+		`{"version": 1, "strict_hosts": false, "projects": []}`:                      HostsConsent,
+		`{"version": 1, "strict_hosts": true, "host_policy": "log", "projects": []}`: HostsLog,
+	} {
+		got, err := Load(writeFile(t, body))
+		if err != nil || got.Hosts() != want || len(got.Dropped) > 0 {
+			t.Errorf("%s = %v, %v; want %s and nothing dropped", body, got, err, want)
+			continue
+		}
+		if err := got.Save(path); err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(path); strings.Contains(string(b), "strict_hosts") {
+			t.Errorf("saved %s", b)
+		}
 	}
 }
 

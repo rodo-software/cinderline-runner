@@ -591,6 +591,8 @@ func (d *daemon) start(p config.Project) (*run.Project, error) {
 		Project: p.ID(), Log: log, Exec: projectExec, Memory: p.MemoryLimit(),
 		Allow:     environment.ProjectHosts(p.URL, slices.Concat(cfg.AllowHosts, p.AllowHosts)),
 		OnRefused: func(issue string, r environment.Refusal) { proj.AddRefused(issue, r) },
+		OpenHosts: cfg.Hosts() == config.HostsLog,
+		OnOpened:  func(issue, host string) { proj.AddOpened(issue, host) },
 		CA:        ca.Dir(d.o.Paths.State),
 	}
 	proj, err = run.NewProject(p, cfg.Providers, sec, d.o.Paths.State, env, log)
@@ -598,7 +600,7 @@ func (d *daemon) start(p config.Project) (*run.Project, error) {
 		log.Error("project not started", "project", p.Key, "err", err)
 		return nil, err
 	}
-	proj.KeepFor, proj.MinFree, proj.Others, proj.Models, proj.StrictHosts, proj.Budget, proj.Turns = cfg.KeepSessions(), cfg.MinFree(), cfg.Projects, d.models, cfg.StrictHosts, d.budget, d.turns
+	proj.KeepFor, proj.MinFree, proj.Others, proj.Models, proj.StrictHosts, proj.Budget, proj.Turns = cfg.KeepSessions(), cfg.MinFree(), cfg.Projects, d.models, cfg.Hosts() == config.HostsStrict, d.budget, d.turns
 	proj.MaxParallelRuns = cfg.MaxParallelRuns
 	proj.Subscription = d.claude
 	proj.Docker = d.dockerState

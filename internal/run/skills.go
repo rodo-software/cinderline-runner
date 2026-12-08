@@ -90,11 +90,11 @@ func (p *Project) skillPackages(ctx context.Context, ref string, skills []cinder
 			log.Warn("skill package not loaded: an earlier package of the job has its name", "skill", s.Name)
 		case p.StrictHosts && !p.skillAllowed(s):
 			state = cinderline.SkillRefusedStrict
-			log.Info("skill package refused: strict host blocking is on and `"+name.Name+" allow-skill` does not allow it with this URL", "skill", s.Name, "url", s.URL)
+			log.Info("skill package refused: the host policy is strict and `"+name.Name+" allow-skill` does not allow it with this URL", "skill", s.Name, "url", s.URL)
 		case p.StrictHosts && len(s.Downloads) > 0:
 			// The allowance names the package's URL only, not the URLs of its downloads.
 			state = cinderline.SkillRefusedStrict
-			log.Info("skill package refused: strict host blocking is on and it has downloads, which `"+name.Name+" allow-skill` cannot allow", "skill", s.Name)
+			log.Info("skill package refused: the host policy is strict and it has downloads, which `"+name.Name+" allow-skill` cannot allow", "skill", s.Name)
 		case p.fillSkill == nil:
 			log.Warn("skill package not loaded: this runner cannot fetch it", "skill", s.Name)
 		default:

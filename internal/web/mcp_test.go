@@ -261,6 +261,7 @@ func debugHandler(t *testing.T) (tok string, h http.Handler) {
 		`{"t":"`+at(635)+`","type":"start","kind":"check"}`,
 		`{"t":"`+at(640)+`","type":"out","line":"go vet ./..."}`,
 		`{"t":"`+at(740)+`","type":"out","line":"FAIL"}`,
+		`{"t":"`+at(745)+`","type":"opened","host":"any.example:443"}`,
 		`{"t":"`+at(755)+`","type":"end","outcome":"failed","error":"exit status 1","time":{"seconds":120,"setup_seconds":5}}`)
 	step("CLR", "CLR-1", 3600, "01-publish.ndjson",
 		`{"t":"`+at(3610)+`","type":"start","kind":"publish"}`,
@@ -455,8 +456,13 @@ func TestDebugGetStep(t *testing.T) {
 
 	// A check's lines are raw: the silence after each is its time.
 	tool(t, h, tok, "get_step", arg(2, `,"min_seconds":60`), &out)
-	if out.Lines != 4 || out.Matched != 1 || out.Events[0].Kind != "raw" || out.Events[0].Text != "go vet ./..." || out.Events[0].Seconds != 100 || len(out.ByTool) != 0 {
+	if out.Lines != 5 || out.Matched != 1 || out.Events[0].Kind != "raw" || out.Events[0].Text != "go vet ./..." || out.Events[0].Seconds != 100 || len(out.ByTool) != 0 {
 		t.Errorf("check = %+v, want the line the command was silent after", out)
+	}
+	// CLR-341: a host the log-only policy opened is its own event.
+	tool(t, h, tok, "get_step", arg(2, ""), &out)
+	if e := out.Events[3]; e.Kind != "opened" || e.Text != "any.example:443" {
+		t.Errorf("event 3 = %+v, want any.example:443 opened", e)
 	}
 
 	for _, bad := range []string{arg(3, ""), arg(1, `,"limit":501`), arg(1, `,"offset":-1`), arg(1, `,"min_seconds":-1`)} {

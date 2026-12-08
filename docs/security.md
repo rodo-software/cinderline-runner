@@ -23,9 +23,9 @@ It reaches nothing the agent cannot. No other secret enters the container: no fo
 ### What keeps it in check
 
 - **Pinned commit.** The app resolves a package's tag or branch to a commit once, and the runner fetches exactly that commit and refuses any other (2026-11-26-skill-package-fetch). A moved tag or a force-push upstream cannot change what runs. A new commit needs an admin's refresh in Cinderline, which the app logs.
-- **Strict runners.** With `strict_hosts` on, a runner loads only the packages its owner allowed with `cinderline allow-skill`, by name and URL. A catalog entry that later points elsewhere is refused again.
+- **Strict runners.** Under the `strict` host policy, a runner loads only the packages its owner allowed with `cinderline allow-skill`, by name and URL. A catalog entry that later points elsewhere is refused again.
 - **Read-only, never in the clone.** A package cannot change itself between turns, cannot change another issue's copy, and never ends up in the pull request. Loading it needs no install step and no network.
-- **The proxy.** Nothing is added to the allowlist for a package. A host it tries is refused and reported to Cinderline as a refused host. On a strict runner nobody can open it from Cinderline, and otherwise a person decides.
+- **The proxy.** Nothing is added to the allowlist for a package. A host it tries is refused and reported to Cinderline as a refused host. On a strict runner nobody can open it from Cinderline, and under the default `consent` policy a person decides. Under the `log` policy (CLR-341) it is let through and only named in the run's log and page: that runner has no egress boundary, for packages or anything else.
 - **Its own MCP servers stay off.** Claude Code runs with `--strict-mcp-config`, and Codex with `features.plugins=false`, so Codex runs no package hooks at all.
 - **The container's limits.** The container runs with no capabilities, `no-new-privileges` and a memory limit without swap, and mounts only its own issue's clone.
 

@@ -295,12 +295,16 @@ func (p *Project) step(ctx context.Context, c *cinderline.Client, j *job, h *hel
 	}
 	if step.Kind == "run" || step.Kind == "resolve" || step.Kind == "check" {
 		p.takeRefused(j.ref, nil) // what an earlier step left is not this one's
+		p.takeOpened(j.ref)
 		defer func() {
 			if last != nil {
 				last.Refused = p.takeRefused(j.ref, step.AllowHosts)
 				for _, r := range last.Refused {
 					j.tstep.Refused(r.Host, r.Reason, deref(r.Method), deref(r.URL))
 				}
+			}
+			for _, h := range p.takeOpened(j.ref) {
+				j.tstep.Opened(h)
 			}
 		}()
 	}

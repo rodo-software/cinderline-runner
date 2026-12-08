@@ -43,15 +43,15 @@ type Config struct {
 	// every project; their optional keys are runner-wide secrets (decision
 	// 2026-11-17-local-model-providers).
 	Providers []Provider `json:"providers,omitempty"`
-	// StrictHosts keeps Cinderline from opening hosts: the allow_hosts of
-	// a step are ignored, and every poll says so. Runner-wide, off by
-	// default (decision 2026-11-17-hosts-from-cinderline).
-	StrictHosts bool `json:"strict_hosts,omitempty"`
+	// HostPolicy is what agents may reach besides the allowlists, for
+	// every project: HostsLog, HostsConsent ("" too) or HostsStrict (see
+	// Hosts; CLR-341).
+	HostPolicy string `json:"host_policy,omitempty"`
 	// AllowHosts are extra host:port pairs runs of every current and future
 	// project on this runner may reach (CLR-212).
 	AllowHosts []string `json:"allow_hosts,omitempty"`
 	// AllowSkills are the skill packages runs of every current and future
-	// project may load on a runner with strict_hosts on (CLR-257).
+	// project may load on a runner with host_policy strict (CLR-257).
 	AllowSkills []AllowedSkill `json:"allow_skills,omitempty"`
 	// MaxParallelRuns is every project's max_parallel_runs unless it sets
 	// its own, 1 to MaxParallel; 0 is 1 (decision 2026-11-25-parallel-runs-default).
@@ -109,6 +109,22 @@ func (c *Config) WebOn() bool {
 	}
 	return c.Web == "on"
 }
+
+// The host policies (CLR-341, decision 2026-12-08-host-policy).
+const (
+	// HostsLog lets agents reach any public host; each one on no allowlist
+	// is logged.
+	HostsLog = "log"
+	// HostsConsent opens a host on no allowlist only when a person allowed
+	// it in Cinderline for the issue (decision 2026-11-17-hosts-from-cinderline).
+	HostsConsent = "consent"
+	// HostsStrict ignores the hosts Cinderline allows: only the allowlists
+	// in config.json open a host, and every poll says so.
+	HostsStrict = "strict"
+)
+
+// Hosts is the host policy, HostsConsent when unset.
+func (c *Config) Hosts() string { return cmp.Or(c.HostPolicy, HostsConsent) }
 
 // AutoUpdateOn says whether the runner may update itself.
 func (c *Config) AutoUpdateOn() bool { return c.AutoUpdate != "off" }
@@ -300,7 +316,7 @@ type Project struct {
 	// for an issue's runs (decision 2026-11-17-hosts-from-cinderline).
 	AllowHosts []string `json:"allow_hosts,omitempty"`
 	// AllowSkills are the skill packages this project's runs may load on a
-	// runner with strict_hosts on (CLR-257).
+	// runner with host_policy strict (CLR-257).
 	AllowSkills []AllowedSkill `json:"allow_skills,omitempty"`
 	// Memory is the memory limit of the project's agent containers, also
 	// their swap limit, such as "8g" or "512m"; empty is DefaultMemory. A
@@ -543,6 +559,9 @@ func Load(path string) (*Config, error) {
 	cfg := old.Config
 	cfg.Projects = make([]Project, len(old.Projects))
 	cfg.Dropped = old.dropped()
+	if old.StrictHosts && cfg.HostPolicy == "" {
+		cfg.HostPolicy = HostsStrict
+	}
 	for i, op := range old.Projects {
 		cfg.Projects[i] = op.Project
 		if op.NamesByKey && op.LocalID == "" {
@@ -566,7 +585,9 @@ type oldConfig struct {
 	Config
 	MergePollSeconds json.RawMessage `json:"merge_poll_seconds"`
 	BuildImage       json.RawMessage `json:"build_image"`
-	Projects         []oldProject    `json:"projects"`
+	// StrictHosts is read as host_policy strict (CLR-341), not dropped.
+	StrictHosts bool         `json:"strict_hosts"`
+	Projects    []oldProject `json:"projects"`
 }
 
 type oldProject struct {
@@ -609,6 +630,9 @@ func (c *Config) Validate() error {
 	}
 	if problem := checkParallel(c.MaxParallelRuns); problem != "" {
 		return errors.New(problem)
+	}
+	if !slices.Contains([]string{"", HostsLog, HostsConsent, HostsStrict}, c.HostPolicy) {
+		return fmt.Errorf("host_policy %q must be %s, %s or %s", c.HostPolicy, HostsLog, HostsConsent, HostsStrict)
 	}
 	if problem := checkAllowSkills(c.AllowSkills); problem != "" {
 		return errors.New(problem)
@@ -691,7 +715,7 @@ func checkAllowHosts(allowHosts []string) string {
 	return ""
 }
 
-// AllowedSkill is a skill package a runner with strict_hosts on may load:
+// AllowedSkill is a skill package a runner with host_policy strict may load:
 // by its name and its repository's URL, so a catalog entry that later points
 // elsewhere is refused again (decision 2026-11-26-skill-packages).
 type AllowedSkill struct {

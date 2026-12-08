@@ -158,7 +158,7 @@ type Project struct {
 	// Config's own wins over (decision 2026-11-25-parallel-runs-default).
 	MaxParallelRuns int
 
-	// StrictHosts is config's strict_hosts: a step's allow_hosts are ignored,
+	// StrictHosts is config's strict host policy: a step's allow_hosts are ignored,
 	// and so are a job's skill packages that AllowSkills leaves out.
 	StrictHosts bool
 	// AllowSkills are config's runner-wide and the project's allow_skills.
@@ -223,6 +223,7 @@ type Project struct {
 	clients   []cinderline.ReportClient           // the last detection; nil before the first
 	refused   int                                 // connections the egress proxy refused since start
 	hosts     map[string][]cinderline.RefusedHost // by run's issue ref: the hosts it refused since takeRefused, as AddRefused keeps them
+	opened    map[string][]string                 // by run's issue ref: the hosts log mode let it reach since takeOpened, as AddOpened keeps them
 	status    localapi.ProjectStatus
 	upkeeping bool                               // an upkeep pass is in flight, which status does not show
 	stopRuns  map[string]context.CancelCauseFunc // by run's issue ref: ends its step in flight
@@ -524,6 +525,32 @@ func (p *Project) AddRefused(ref string, r environment.Refusal) {
 	}
 }
 
+// AddOpened keeps a host on no allowlist that the log-only host policy let
+// run ref reach (CLR-341), as AddRefused keeps a refused one: the first
+// MaxRefused, each once, in lower case, and only a well-formed one.
+func (p *Project) AddOpened(ref, host string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	hp := strings.ToLower(host)
+	if !config.ValidHostPort(hp) || len(p.opened[ref]) >= cinderline.MaxRefused || slices.Contains(p.opened[ref], hp) {
+		return
+	}
+	if p.opened == nil {
+		p.opened = map[string][]string{}
+	}
+	p.opened[ref] = append(p.opened[ref], hp)
+}
+
+// takeOpened returns the hosts run ref was let reach since its last call
+// and forgets them.
+func (p *Project) takeOpened(ref string) []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	hosts := p.opened[ref]
+	delete(p.opened, ref)
+	return hosts
+}
+
 // takeRefused returns the hosts run ref refused since its last call and
 // forgets them. A host the step's allowHosts named that the proxy found on
 // no allowlist was dropped by the runner: on a strict runner as strict,
@@ -554,7 +581,7 @@ func (p *Project) allowHosts(issue string, hosts []string) []string {
 	}
 	log := p.Log.With("project", p.Config.Key, "issue", issue)
 	if p.StrictHosts {
-		log.Info("hosts allowed in Cinderline ignored: strict host blocking is on", "hosts", hosts)
+		log.Info("hosts allowed in Cinderline ignored: the host policy is strict", "hosts", hosts)
 		return nil
 	}
 	var out []string

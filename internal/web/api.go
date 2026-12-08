@@ -62,13 +62,10 @@ func configRoutes(mux *http.ServeMux, h *Handlers) {
 			},
 		})
 	})
-	writeRoute(mux, "PUT /api/settings/strict-hosts", h, func(_ *http.Request, b struct {
-		On *bool `json:"on"`
+	writeRoute(mux, "PUT /api/settings/host-policy", h, func(_ *http.Request, b struct {
+		Policy string `json:"policy"`
 	}) error {
-		if b.On == nil {
-			return manage.Refused{Err: errors.New("on must be true or false")}
-		}
-		return manage.SetStrictHosts(h.Paths, *b.On)
+		return manage.SetHostPolicy(h.Paths, b.Policy)
 	})
 	writeRoute(mux, "PUT /api/settings/auto-update", h, func(_ *http.Request, b struct {
 		On *bool `json:"on"`

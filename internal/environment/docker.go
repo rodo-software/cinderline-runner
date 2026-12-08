@@ -110,6 +110,12 @@ type Docker struct {
 	// OnRefused is called with each connection the run's proxy refused,
 	// and the run's issue; nil: none.
 	OnRefused func(issue string, r Refusal)
+	// OpenHosts is the log-only host policy: the run's proxy lets the agent
+	// reach any public host (CLR-341). OnOpened is called with each host on
+	// no allowlist it let through, as host:port, and the run's issue; nil:
+	// none.
+	OpenHosts bool
+	OnOpened  func(issue, host string)
 	// OnFetch is called before the default image is pulled or built, a slow
 	// first-time step; nil: none.
 	OnFetch func()
@@ -330,7 +336,8 @@ type Refusal struct {
 // refused logs each host the run's proxy refused, by name and reason, and
 // hands it to OnRefused for the runner report: a blocked host fails
 // visibly, and a model that probes once in many turns still shows up. The
-// URL is the agent's text, so only the report carries it.
+// URL is the agent's text, so only the report carries it. Each host log
+// mode opened goes to OnOpened the same way.
 func (d *Docker) refused(ctx context.Context, issue string) {
 	log := d.log().With("project", d.Project, "issue", issue)
 	out, err := d.exec(ctx, "docker", "logs", d.network(issue)+"-proxy")
@@ -340,7 +347,14 @@ func (d *Docker) refused(ctx context.Context, issue string) {
 	}
 	for _, line := range strings.Split(out, "\n") {
 		var e struct{ Time, Msg, Host, Port, Reason, Method, URL string }
-		if json.Unmarshal([]byte(line), &e) != nil || e.Msg != "refused" {
+		if json.Unmarshal([]byte(line), &e) != nil || e.Msg != "refused" && e.Msg != "opened" {
+			continue
+		}
+		if e.Msg == "opened" {
+			log.Info("host opened", "host", e.Host+":"+e.Port, "at", e.Time)
+			if d.OnOpened != nil {
+				d.OnOpened(issue, e.Host+":"+e.Port)
+			}
 			continue
 		}
 		r := Refusal{Host: e.Host + ":" + e.Port, Reason: e.Reason, Method: e.Method, URL: e.URL}
@@ -571,6 +585,9 @@ func (d *Docker) up(ctx context.Context, issue, proxyImage string, allow []strin
 	}
 	// The proxy's 403 names the egress block; its source cannot import the name.
 	proxy = append(proxy, "-e", "PROXY_NAME="+name.Name)
+	if d.OpenHosts {
+		proxy = append(proxy, "-e", "PROXY_OPEN=1")
+	}
 	var env []string
 	if intermediate != nil {
 		proxy, env = append(proxy, "-e", "PROXY_CA"), []string{"PROXY_CA=" + string(intermediate)}

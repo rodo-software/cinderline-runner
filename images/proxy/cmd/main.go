@@ -12,6 +12,11 @@
 // intermediate of the runner's CA in $PROXY_CA; without one it is refused
 // with 403 as before. The runner's own machine is never intercepted.
 //
+// With PROXY_OPEN=1, the runner's log-only host policy (CLR-341), it also
+// lets the agent reach any host on no allowlist but the runner's own
+// machine, at public addresses only as for an app approval, and logs each
+// such host:port once as "opened".
+//
 // It is built from this one file with the standard library only
 // (images/proxy/Dockerfile), so it holds everything it needs.
 package main
@@ -58,8 +63,9 @@ func main() {
 		os.Exit(2)
 	}
 	os.Unsetenv("PROXY_CA")
-	slog.New(slog.NewJSONHandler(os.Stdout, nil)).Info("listening", "addr", ":3128", "allowed", len(allow), "intercepts", iss != nil)
-	srv := &http.Server{Addr: ":3128", Handler: newProxy(allow, iss, os.Getenv("PROXY_NAME"), os.Stdout), ReadHeaderTimeout: 30 * time.Second}
+	open := os.Getenv("PROXY_OPEN") == "1"
+	slog.New(slog.NewJSONHandler(os.Stdout, nil)).Info("listening", "addr", ":3128", "allowed", len(allow), "intercepts", iss != nil, "open", open)
+	srv := &http.Server{Addr: ":3128", Handler: newProxy(allow, open, iss, os.Getenv("PROXY_NAME"), os.Stdout), ReadHeaderTimeout: 30 * time.Second}
 	if err := srv.ListenAndServe(); err != nil {
 		fmt.Fprintln(os.Stderr, "proxy:", err)
 		os.Exit(1)
@@ -138,17 +144,24 @@ var dialPublic = func(ctx context.Context, network, target string, control func(
 
 type proxy struct {
 	allow   map[string]bool
+	open    bool    // log mode: any host but the runner's machine, at public addresses
 	issuer  *issuer // nil: refused CONNECTs are not intercepted
 	block   string  // the body of a 403
 	log     *slog.Logger
 	forward *httputil.ReverseProxy
+
+	mu     sync.Mutex
+	opened map[string]bool // the host:port pairs logged as opened
 }
 
-// newProxy serves allow; iss, if set, signs the certificates of refused
-// HTTPS hosts; product names the egress block in a 403's body.
-func newProxy(allow map[string]bool, iss *issuer, product string, out io.Writer) http.Handler {
+// newProxy serves allow, and with open any public host too (log mode);
+// iss, if set, signs the certificates of refused HTTPS hosts; product
+// names the egress block in a 403's body.
+func newProxy(allow map[string]bool, open bool, iss *issuer, product string, out io.Writer) http.Handler {
 	p := &proxy{
 		allow:  allow,
+		open:   open,
+		opened: map[string]bool{},
 		issuer: iss,
 		block:  "Blocked by " + cmp.Or(product, "the runner") + "'s egress proxy: this host is not allowed for this run.",
 		log:    slog.New(slog.NewJSONHandler(out, nil)),
@@ -163,10 +176,17 @@ func newProxy(allow map[string]bool, iss *issuer, product string, out io.Writer)
 	return p
 }
 
+// allowed says host:port may be dialed, and whether a local entry trusts
+// it with private addresses.
+func (p *proxy) allowed(host, port string) (trusted, ok bool) {
+	trusted, ok = p.allow[host+":"+port]
+	return trusted, ok || p.open && !runnersMachine(host)
+}
+
 func (p *proxy) dial(ctx context.Context, network, target string) (net.Conn, error) {
 	host, port, ok := hostPort(target)
-	trusted, listed := p.allow[host+":"+port]
-	if !ok || !listed {
+	trusted, allowed := p.allowed(host, port)
+	if !ok || !allowed {
 		return nil, errors.New("host not allowed")
 	}
 	if trusted {
@@ -184,14 +204,34 @@ func (p *proxy) dial(ctx context.Context, network, target string) (net.Conn, err
 		// Dial may return another address's error; the refusal is what counts.
 		return nil, errPrivateAddress
 	}
+	if _, listed := p.allow[host+":"+port]; err == nil && !listed {
+		p.logOpened(host, port)
+	}
 	return c, err
+}
+
+// maxOpened bounds the hosts logged as opened: the runner reports far
+// fewer, and an agent that tries endless hosts gets no endless log.
+const maxOpened = 1000
+
+// logOpened logs a host on no allowlist that log mode let through, once.
+func (p *proxy) logOpened(host, port string) {
+	p.mu.Lock()
+	first := !p.opened[host+":"+port] && len(p.opened) < maxOpened
+	if first {
+		p.opened[host+":"+port] = true
+	}
+	p.mu.Unlock()
+	if first {
+		p.log.Info("opened", "host", host, "port", port)
+	}
 }
 
 // The reasons a host is refused, as the runner reports them (app decision
 // 2026-11-25-blocked-host-urls). The runner adds strict, which only it knows.
 const (
 	notAllowed     = "not_allowed"     // on no allowlist
-	privateAddress = "private_address" // allowed from Cinderline, but resolves to a private address
+	privateAddress = "private_address" // allowed from Cinderline or by log mode, but resolves to a private address
 	runnerMachine  = "runner_machine"  // the runner's own machine, never intercepted
 )
 
@@ -238,7 +278,7 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, p.block, http.StatusForbidden)
 		return
 	}
-	if _, listed := p.allow[host+":"+port]; !listed {
+	if _, allowed := p.allowed(host, port); !allowed {
 		reason := notAllowed
 		if runnersMachine(host) {
 			reason = runnerMachine
@@ -268,7 +308,7 @@ func (p *proxy) tunnel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, p.block, http.StatusForbidden)
 		return
 	}
-	if _, listed := p.allow[host+":"+port]; !listed {
+	if _, allowed := p.allowed(host, port); !allowed {
 		if runnersMachine(host) {
 			p.refuse(host, port, runnerMachine, "", "")
 			http.Error(w, p.block, http.StatusForbidden)

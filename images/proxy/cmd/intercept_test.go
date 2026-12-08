@@ -47,7 +47,7 @@ func interceptingProxy(t *testing.T, allow ...string) (string, *syncBuffer, *x50
 		t.Fatal(err)
 	}
 	log := &syncBuffer{}
-	srv := httptest.NewServer(newProxy(set, iss, "cinderline", log))
+	srv := httptest.NewServer(newProxy(set, false, iss, "cinderline", log))
 	t.Cleanup(srv.Close)
 	pool := x509.NewCertPool()
 	pool.AddCert(c.Cert)

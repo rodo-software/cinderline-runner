@@ -405,7 +405,7 @@ func TestEveryProjectReportsTheRunnersProviders(t *testing.T) {
 	// The daemon fetches the provider's models: a loopback provider (CLR-202).
 	lan := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, `{"data":[]}`) }))
 	t.Cleanup(lan.Close)
-	cfg := &config.Config{Projects: []config.Project{pa, pb}, Providers: []config.Provider{{Name: "lan", BaseURL: lan.URL + "/v1"}}, StrictHosts: true}
+	cfg := &config.Config{Projects: []config.Project{pa, pb}, Providers: []config.Provider{{Name: "lan", BaseURL: lan.URL + "/v1"}}, HostPolicy: config.HostsStrict}
 	if err := cfg.Save(p.File); err != nil {
 		t.Fatal(err)
 	}

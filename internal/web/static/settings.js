@@ -113,7 +113,7 @@
     const d = cfg.defaults;
     $("panels").hidden = false;
 
-    $("strict").elements.on.checked = !!c.strict_hosts;
+    fill($("policy").elements.value, c.host_policy || "consent");
     $("auto-update").elements.on.checked = cfg.auto_update;
     $("hosts").replaceChildren(items(c.allow_hosts || [], (h) => el("code", "", h), (h) => h,
       (b, h) => act(b, "DELETE", "/api/hosts", { project: "", host: h })));
@@ -173,9 +173,11 @@
     then(e.submitter, e.currentTarget.elements);
   });
 
-  $("strict").elements.on.addEventListener("change", (e) => {
+  $("policy").elements.value.addEventListener("change", async (e) => {
     const s = e.currentTarget;
-    act(s, "PUT", "/api/settings/strict-hosts", { on: s.checked }).then((ok) => { if (!ok) s.checked = !s.checked; });
+    const ok = (s.value !== "log" || await confirmed("Let agents reach any public host? A prompt-injected agent could then send its model key, its Cinderline token and the code anywhere.", "Log only")) &&
+      await act(s, "PUT", "/api/settings/host-policy", { policy: s.value });
+    if (!ok) s.value = s.dataset.was;
   });
   $("auto-update").elements.on.addEventListener("change", (e) => {
     const s = e.currentTarget;

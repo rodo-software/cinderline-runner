@@ -57,15 +57,21 @@ func save(paths config.Paths, cfg *config.Config) error {
 	return cfg.Save(paths.File)
 }
 
-// SetStrictHosts turns strict host blocking on or off for the whole runner:
-// when on, Cinderline cannot open a host for an issue's runs (decision
-// 2026-11-17-hosts-from-cinderline).
-func SetStrictHosts(paths config.Paths, on bool) error {
+// SetHostPolicy sets the host policy of the whole runner, one of the
+// config.Hosts* policies (CLR-341). Consent, the default, is written as no
+// field.
+func SetHostPolicy(paths config.Paths, policy string) error {
+	if !slices.Contains([]string{config.HostsLog, config.HostsConsent, config.HostsStrict}, policy) {
+		return Refused{fmt.Errorf("host policy %q must be %s, %s or %s", policy, config.HostsLog, config.HostsConsent, config.HostsStrict)}
+	}
 	cfg, err := Load(paths)
 	if err != nil {
 		return err
 	}
-	cfg.StrictHosts = on
+	cfg.HostPolicy = policy
+	if policy == config.HostsConsent {
+		cfg.HostPolicy = ""
+	}
 	return save(paths, cfg)
 }
 

@@ -10,7 +10,7 @@ import (
 
 // The functions here manage allow_skills, of the project with ID project
 // or, for an empty one, of all current and future projects of this runner.
-// With strict host blocking on, a run loads only the skill packages an
+// Under the strict host policy, a run loads only the skill packages an
 // entry allows, by name and URL (CLR-257). A name has one URL: adding a
 // new one replaces the old.
 

@@ -70,8 +70,8 @@
     const scroll = el("div", "scroll", el("table", "rows", el("thead", "", el("tr", "", ...cols)), hosts));
     scroll.tabIndex = 0;
     scroll.setAttribute("role", "region");
-    scroll.setAttribute("aria-label", "Hosts refused");
-    const refused = el("div", "", el("h3", "", "Hosts refused"), scroll);
+    scroll.setAttribute("aria-label", "Hosts refused or opened");
+    const refused = el("div", "", el("h3", "", "Hosts refused or opened"), scroll);
     const earlier = el("p", "muted small");
     const out = el("pre", "box");
     out.setAttribute("role", "region");
@@ -354,8 +354,10 @@
     if (ev.type === "prompt") {
       v.text.textContent = ev.text ?? "";
       v.prompt.hidden = false;
-    } else if (ev.type === "refused") {
-      v.hosts.append(el("tr", "", ...[ev.host, ev.reason, ev.method, ev.url].map((s) => el("td", "", s ?? ""))));
+    } else if (ev.type === "refused" || ev.type === "opened") {
+      // An opened host is one the log-only host policy let through (CLR-341).
+      const reason = ev.type === "opened" ? "opened (log only)" : ev.reason;
+      v.hosts.append(el("tr", "", ...[ev.host, reason, ev.method, ev.url].map((s) => el("td", "", s ?? ""))));
       v.refused.hidden = false;
     } else if (ev.type === "out") {
       // A hidden tab draws no frames: drop the oldest half once twice the kept lines wait.

@@ -141,6 +141,19 @@ func TestUp(t *testing.T) {
 	}
 }
 
+// CLR-341: in log mode the proxy gets PROXY_OPEN=1, by value in its argv as
+// it is no secret.
+func TestUpInLogMode(t *testing.T) {
+	d, calls := scripted(nil, nil)
+	d.OpenHosts = true
+	if err := d.up(context.Background(), "CSR-31", "cinderline-proxy:abc", nil, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if argv := strings.Join((*calls)[1].Argv, " "); !strings.Contains(argv, "-e PROXY_NAME=cinderline -e PROXY_OPEN=1 ") {
+		t.Errorf("proxy argv = %s, want PROXY_OPEN=1", argv)
+	}
+}
+
 func TestUpFailureLeavesNothing(t *testing.T) {
 	boom := errors.New("boom")
 	d, calls := scripted(nil, map[int]error{1: boom})
@@ -455,19 +468,28 @@ func TestRunLogsAndCountsRefusedHosts(t *testing.T) {
 			return `{"time":"2026-11-09T12:00:00Z","level":"WARN","msg":"refused","host":"evil.example","port":"443","reason":"not_allowed","method":"GET","url":"https://evil.example/path-marker"}` + "\n" +
 				`{"time":"2026-11-09T12:00:01Z","level":"INFO","msg":"listening","addr":":3128"}` + "\n" +
 				"not json\n" +
-				`{"time":"2026-11-09T12:00:02Z","level":"WARN","msg":"refused","host":"probe.example","port":"80","reason":"private_address"}` + "\n", nil
+				`{"time":"2026-11-09T12:00:02Z","level":"WARN","msg":"refused","host":"probe.example","port":"80","reason":"private_address"}` + "\n" +
+				`{"time":"2026-11-09T12:00:03Z","level":"INFO","msg":"opened","host":"open.example","port":"443"}` + "\n", nil
 		}
 		return record(ctx, env, argv...)
 	}
-	var refused []string
+	var refused, opened []string
 	d.OnRefused = func(issue string, r Refusal) {
 		refused = append(refused, issue+" "+r.Host+" "+r.Reason+" "+r.Method+" "+r.URL)
 	}
+	d.OnOpened = func(issue, host string) { opened = append(opened, issue+" "+host) }
 	if _, err := d.Run(context.Background(), turn); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{"CSR-31 evil.example:443 not_allowed GET https://evil.example/path-marker", "CSR-31 probe.example:80 private_address  "}; !reflect.DeepEqual(refused, want) {
 		t.Errorf("OnRefused got %q, want %q", refused, want)
+	}
+	// CLR-341: a host log mode let through is logged and handed to OnOpened.
+	if want := []string{"CSR-31 open.example:443"}; !reflect.DeepEqual(opened, want) {
+		t.Errorf("OnOpened got %q, want %q", opened, want)
+	}
+	if !strings.Contains(logs.String(), `msg="host opened" project=CSR issue=CSR-31 host=open.example:443`) {
+		t.Errorf("run log lacks the host opened line:\n%s", logs)
 	}
 	if strings.Contains(logs.String(), "path-marker") {
 		t.Errorf("the run log holds the URL:\n%s", logs)

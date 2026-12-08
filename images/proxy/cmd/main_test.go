@@ -235,12 +235,23 @@ func (s *syncBuffer) String() string {
 // and its log.
 func startProxy(t *testing.T, allow ...string) (string, *syncBuffer) {
 	t.Helper()
+	return serveProxy(t, false, allow)
+}
+
+// startOpenProxy is startProxy in log mode (CLR-341).
+func startOpenProxy(t *testing.T, allow ...string) (string, *syncBuffer) {
+	t.Helper()
+	return serveProxy(t, true, allow)
+}
+
+func serveProxy(t *testing.T, open bool, allow []string) (string, *syncBuffer) {
+	t.Helper()
 	set, err := parseAllow(allow)
 	if err != nil {
 		t.Fatal(err)
 	}
 	log := &syncBuffer{}
-	srv := httptest.NewServer(newProxy(set, nil, "cinderline", log))
+	srv := httptest.NewServer(newProxy(set, open, nil, "cinderline", log))
 	t.Cleanup(srv.Close)
 	return srv.Listener.Addr().String(), log
 }
