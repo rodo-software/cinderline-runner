@@ -317,7 +317,7 @@ func TestBitbucketPagesBuildStatuses(t *testing.T) {
 func TestBitbucketSkipsForkPullRequest(t *testing.T) {
 	const fork = `{"id":9,"state":"DECLINED","source":{"branch":{"name":"cinderline/EMB-3"},"repository":{"full_name":"someone/repo"}},` +
 		`"destination":{"repository":{"full_name":"ws/repo"}},"links":{"html":{"href":"fork"}}}`
-	const own = `{"id":8,"state":"MERGED","source":{"branch":{"name":"cinderline/EMB-3"},"repository":{"full_name":"ws/repo"}},` +
+	const own = `{"id":8,"state":"MERGED","source":{"branch":{"name":"cinderline/EMB-3"},"commit":{"hash":"abc123def456"},"repository":{"full_name":"ws/repo"}},` +
 		`"destination":{"repository":{"full_name":"ws/repo"}},"links":{"html":{"href":"own"}}}`
 	ctx := context.Background()
 
@@ -330,8 +330,8 @@ func TestBitbucketSkipsForkPullRequest(t *testing.T) {
 	}
 
 	b, _ = recordedBitbucket(t, reply{200, `{"values":[` + fork + `,` + own + `]}`}, reply{200, `{"values":[` + fork + `]}`})
-	if s, err := b.MergeState(ctx, "cinderline/EMB-3"); s.State != MergeMerged || err != nil {
-		t.Errorf("MergeState = %q, %v; want the repository's own merged, not the fork's declined", s.State, err)
+	if s, err := b.MergeState(ctx, "cinderline/EMB-3"); s.State != MergeMerged || s.Head != "abc123def456" || s.URL != "own" || err != nil {
+		t.Errorf("MergeState = %+v, %v; want the repository's own merged, with its head and page, not the fork's declined", s, err)
 	}
 	if s, err := b.MergeState(ctx, "cinderline/EMB-3"); s.State != "" || err != nil {
 		t.Errorf("MergeState with only a fork's = %q, %v; want none", s.State, err)

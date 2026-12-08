@@ -139,7 +139,7 @@ func (f *Forgejo) MergeState(ctx context.Context, branch string) (PullState, err
 	case pr.Head.Label == "": // none found
 		return PullState{}, nil
 	case pr.Merged:
-		return PullState{State: MergeMerged, Head: pr.Head.SHA}, nil
+		return PullState{State: MergeMerged, Head: pr.Head.SHA, URL: pr.HTMLURL}, nil
 	case pr.State == "closed":
 		return PullState{State: MergeClosed, Head: pr.Head.SHA}, nil
 	}

@@ -57,6 +57,7 @@ func NewGitLab(repository, token string) (*GitLab, error) {
 type gitlabMR struct {
 	IID          int    `json:"iid"`
 	WebURL       string `json:"web_url"`
+	SHA          string `json:"sha"` // the head
 	State        string `json:"state"`
 	SourceBranch string `json:"source_branch"`
 	// A merge request from a fork has its own source project; its branch
@@ -133,7 +134,7 @@ func (g *GitLab) MergeState(ctx context.Context, branch string) (PullState, erro
 	mr := mrs[i]
 	switch mr.State {
 	case "merged":
-		return PullState{State: MergeMerged}, nil
+		return PullState{State: MergeMerged, Head: mr.SHA, URL: mr.WebURL}, nil
 	case "closed":
 		return PullState{State: MergeClosed}, nil
 	}

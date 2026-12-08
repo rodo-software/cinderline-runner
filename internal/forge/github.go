@@ -201,7 +201,7 @@ func (g *GitHub) MergeState(ctx context.Context, branch string) (PullState, erro
 	pr := prs[0] // the newest: GitHub lists by creation, newest first
 	switch {
 	case pr.MergedAt != "":
-		return PullState{State: MergeMerged, Head: pr.Head.SHA}, nil
+		return PullState{State: MergeMerged, Head: pr.Head.SHA, URL: pr.HTMLURL}, nil
 	case pr.State == "closed":
 		return PullState{State: MergeClosed, Head: pr.Head.SHA}, nil
 	}

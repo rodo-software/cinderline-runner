@@ -49,6 +49,7 @@ type FindReply struct {
 type MergeStateReply struct {
 	State           MergeState
 	Head            string
+	URL             string
 	Running         bool
 	Failed          []Check
 	Unscheduled     string
@@ -145,7 +146,7 @@ func (f *Fake) MergeState(_ context.Context, branch string) (PullState, error) {
 	}
 	r := f.MergeStates[0]
 	f.MergeStates = f.MergeStates[1:]
-	return PullState{State: r.State, Head: r.Head, Running: r.Running, Failed: r.Failed, Unscheduled: r.Unscheduled, UnscheduledCode: r.UnscheduledCode}, r.Err
+	return PullState{State: r.State, Head: r.Head, URL: r.URL, Running: r.Running, Failed: r.Failed, Unscheduled: r.Unscheduled, UnscheduledCode: r.UnscheduledCode}, r.Err
 }
 
 func (f *Fake) CheckLog(_ context.Context, c Check) (string, error) {

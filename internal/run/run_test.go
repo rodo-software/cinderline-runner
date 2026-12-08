@@ -831,7 +831,7 @@ func TestTheMergeWaitEndsAtItsLimit(t *testing.T) {
 		f := newFixture(t)
 		f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{URL: "u"}}}
 		f.fg.Merges = []error{nil}
-		f.fg.MergeStates = fill(polls, forge.MergeStateReply{State: forge.MergeFailed, Head: tc.head, Running: true, Failed: []forge.Check{{Name: "test"}}})
+		f.fg.MergeStates = append([]forge.MergeStateReply{noPull}, fill(polls, forge.MergeStateReply{State: forge.MergeFailed, Head: tc.head, Running: true, Failed: []forge.Check{{Name: "test"}}})...)
 		f.fg.CheckLogs = []forge.CheckLogReply{{Log: "FAIL"}}
 		app := &fakeApp{onNext: stepsOf(`{"kind":"publish","merge":true}`)}
 		if _, err := f.run(t, app); err != nil {

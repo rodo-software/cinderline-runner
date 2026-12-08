@@ -90,7 +90,7 @@ func TestStepsReportTheirTimes(t *testing.T) {
 	f.p.Env = &timedEnv{clk: clk, setup: 3 * time.Second, ran: 20 * time.Second}
 	f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{Number: 4, URL: "https://git.example/o/r/pulls/4"}}}
 	f.fg.Merges = []error{nil}
-	f.fg.MergeStates = []forge.MergeStateReply{{State: forge.MergePending}, {State: forge.MergePending}, {State: forge.MergeMerged}}
+	f.fg.MergeStates = []forge.MergeStateReply{noPull, {State: forge.MergePending}, {State: forge.MergePending}, {State: forge.MergeMerged}}
 	old := sleep
 	sleep = func(ctx context.Context, d time.Duration) error { clk.add(d); return ctx.Err() }
 	t.Cleanup(func() { sleep = old })

@@ -71,6 +71,10 @@ func sinceMerge(log []string) []string {
 
 const noAutoMerge = "GitHub has no auto-merge enabled on it"
 
+// noPull is the forge's answer to the publish's first look at the
+// branch's pull request, before it merges the base in: none yet (CLR-393).
+var noPull = forge.MergeStateReply{}
+
 // CLR-355: on a GitHub repository without branch protection the runner
 // waits unprotectedWait before its first look, then waits for the checks as
 // always and, once they passed on the pushed head, asks again, which merges
@@ -83,7 +87,7 @@ func TestAMergeWithoutProtectionWaitsThenMergesDirectly(t *testing.T) {
 	last := publishOnce(t, `{"kind":"publish","merge":true}`, func(f *fixture) {
 		log, fg = waits(t, f), f.fg
 		f.fg.Merges = []error{forge.ErrNoAutoMerge, nil}
-		f.fg.MergeStates = []forge.MergeStateReply{
+		f.fg.MergeStates = []forge.MergeStateReply{noPull,
 			{State: forge.MergePending, Head: "abc123", Running: true},
 			{State: forge.MergePending, Head: "abc123", Unscheduled: noAutoMerge},
 			{State: forge.MergeMerged, Head: "abc123"},
@@ -110,7 +114,7 @@ func TestAMergeWithoutProtectionReportsAFailedCheck(t *testing.T) {
 	last := publishOnce(t, `{"kind":"publish","merge":true}`, func(f *fixture) {
 		fg = f.fg
 		f.fg.Merges = []error{forge.ErrNoAutoMerge}
-		f.fg.MergeStates = []forge.MergeStateReply{
+		f.fg.MergeStates = []forge.MergeStateReply{noPull,
 			{State: forge.MergePending, Head: "abc123", Running: true},
 			{State: forge.MergeFailed, Head: "abc123", Failed: []forge.Check{{Name: "test"}}},
 		}
@@ -119,7 +123,7 @@ func TestAMergeWithoutProtectionReportsAFailedCheck(t *testing.T) {
 	if deref(last.Merge) != "failed" || len(last.Checks) != 1 || last.Checks[0].Name != "test" || last.Reason != nil {
 		t.Errorf("last = %s; want failed with the check", show(last))
 	}
-	if got := mergeCalls(fg); !slices.Equal(got, []string{"RequestMerge", "MergeState", "MergeState"}) {
+	if got := mergeCalls(fg); !slices.Equal(got, []string{"MergeState", "RequestMerge", "MergeState", "MergeState"}) {
 		t.Errorf("merge calls = %q; want no second RequestMerge", got)
 	}
 }
@@ -131,12 +135,12 @@ func TestAMergeWithoutProtectionReportsARefusalOnce(t *testing.T) {
 	last := publishOnce(t, `{"kind":"publish","merge":true}`, func(f *fixture) {
 		fg = f.fg
 		f.fg.Merges = []error{forge.ErrNoAutoMerge, forge.RefusedError("GitHub", 409, "Head branch was modified. Review and try the merge again.")}
-		f.fg.MergeStates = fill(3, forge.MergeStateReply{State: forge.MergePending, Head: "abc123", Unscheduled: noAutoMerge})
+		f.fg.MergeStates = append([]forge.MergeStateReply{noPull}, fill(3, forge.MergeStateReply{State: forge.MergePending, Head: "abc123", Unscheduled: noAutoMerge})...)
 	})
 	if deref(last.Merge) != "failed" || last.ReasonCode != "merge_refused" || last.ErrorCode != "merge_request_failed" {
 		t.Errorf("last = %s; want failed with merge_refused", show(last))
 	}
-	if got := mergeCalls(fg); !slices.Equal(got, []string{"RequestMerge", "MergeState", "RequestMerge"}) {
+	if got := mergeCalls(fg); !slices.Equal(got, []string{"MergeState", "RequestMerge", "MergeState", "RequestMerge"}) {
 		t.Errorf("merge calls = %q; want one direct merge", got)
 	}
 	if got := mergeNows(fg); !slices.Equal(got, []bool{false, true}) {
@@ -150,7 +154,7 @@ func TestAMergeWithoutProtectionReportsARefusalOnce(t *testing.T) {
 func TestAMergeWithoutProtectionAsksAgainUntilItMerges(t *testing.T) {
 	last := publishOnce(t, `{"kind":"publish","merge":true}`, func(f *fixture) {
 		f.fg.Merges = []error{forge.ErrNoAutoMerge, forge.ErrNoAutoMerge, nil}
-		f.fg.MergeStates = []forge.MergeStateReply{
+		f.fg.MergeStates = []forge.MergeStateReply{noPull,
 			{State: forge.MergePending, Head: "abc123", Unscheduled: noAutoMerge},
 			{State: forge.MergePending, Head: "abc123", Unscheduled: noAutoMerge},
 			{State: forge.MergeMerged, Head: "abc123"},
@@ -168,12 +172,12 @@ func TestAMergeWithoutProtectionWaitsForThePushedHead(t *testing.T) {
 	last := publishOnce(t, `{"kind":"publish","merge":true}`, func(f *fixture) {
 		fg = f.fg
 		f.fg.Merges = []error{forge.ErrNoAutoMerge}
-		f.fg.MergeStates = fill(int(mergeLimit/mergeEvery)+1, forge.MergeStateReply{State: forge.MergePending, Head: "old", Unscheduled: noAutoMerge})
+		f.fg.MergeStates = append([]forge.MergeStateReply{noPull}, fill(int(mergeLimit/mergeEvery)+1, forge.MergeStateReply{State: forge.MergePending, Head: "old", Unscheduled: noAutoMerge})...)
 	})
 	if deref(last.Merge) != "pending" {
 		t.Errorf("last = %s; want pending", show(last))
 	}
-	if slices.Contains(mergeCalls(fg)[1:], "RequestMerge") {
+	if slices.Contains(mergeCalls(fg)[2:], "RequestMerge") {
 		t.Errorf("a second RequestMerge on another head")
 	}
 }
@@ -186,7 +190,7 @@ func TestAMergeWithProtectionIsUnchanged(t *testing.T) {
 	last := publishOnce(t, `{"kind":"publish","merge":true}`, func(f *fixture) {
 		log, fg = waits(t, f), f.fg
 		f.fg.Merges = []error{nil}
-		f.fg.MergeStates = []forge.MergeStateReply{
+		f.fg.MergeStates = []forge.MergeStateReply{noPull,
 			{State: forge.MergePending, Head: "abc123", Unscheduled: noAutoMerge},
 			{State: forge.MergeMerged, Head: "abc123"},
 		}
@@ -211,14 +215,14 @@ func TestAnUnreadableMergeStatusEndsTheWaitAtOnce(t *testing.T) {
 	last := publishOnce(t, `{"kind":"publish","merge":true}`, func(f *fixture) {
 		fg = f.fg
 		f.fg.Merges = []error{nil}
-		f.fg.MergeStates = fill(3, forge.MergeStateReply{Err: forge.RefusedError("GitHub", 403, "Resource not accessible by personal access token")})
+		f.fg.MergeStates = append([]forge.MergeStateReply{noPull}, fill(3, forge.MergeStateReply{Err: forge.RefusedError("GitHub", 403, "Resource not accessible by personal access token")})...)
 	})
 	if deref(last.Merge) != "pending" || last.Reason != nil || last.ErrorCode != "merge_status_unreadable" || fmt.Sprint(last.ErrorValues["status"]) != "403" ||
 		deref(last.Error) != "The runner cannot read the pull request's merge status: GitHub answered 403: Resource not accessible by personal access token" {
 		t.Errorf("last = %s; want pending with merge_status_unreadable and no reason", show(last))
 	}
-	if got := mergeCalls(fg); !slices.Equal(got, []string{"RequestMerge", "MergeState"}) {
-		t.Errorf("merge calls = %q; want one MergeState", got)
+	if got := mergeCalls(fg); !slices.Equal(got, []string{"MergeState", "RequestMerge", "MergeState"}) {
+		t.Errorf("merge calls = %q; want one MergeState in the wait", got)
 	}
 }
 
@@ -226,7 +230,7 @@ func TestAnUnreadableMergeStatusEndsTheWaitAtOnce(t *testing.T) {
 func TestAServerErrorOnTheMergeStatusIsTriedAgain(t *testing.T) {
 	last := publishOnce(t, `{"kind":"publish","merge":true}`, func(f *fixture) {
 		f.fg.Merges = []error{nil}
-		f.fg.MergeStates = []forge.MergeStateReply{
+		f.fg.MergeStates = []forge.MergeStateReply{noPull,
 			{Err: forge.RefusedError("GitHub", 500, "oops")},
 			{State: forge.MergeMerged, Head: "abc123"},
 		}
@@ -257,20 +261,68 @@ func TestAnUnreadableReviewIssueIsWarnedAboutOnce(t *testing.T) {
 
 // CLR-367: after a squash merge the branch's head is not in the base, but
 // its files are: the publish, compared after its commit and base merge, is unchanged,
-// with no push and no pull request.
+// with no push and no pull request. CLR-393: also when the branch has no
+// pull request, the forge's answer to the publish's first look.
 func TestAPublishWithTheBasesFilesIsUnchanged(t *testing.T) {
 	var f *fixture
 	last := publishOnce(t, `{"kind":"publish","merge":true}`, func(fx *fixture) {
 		f = fx
 		f.ws.Trees = []workspace.BoolReply{{Yes: true}}
+		f.fg.MergeStates = []forge.MergeStateReply{noPull}
 	})
 	if last.Outcome != "unchanged" || last.PullRequest != nil {
 		t.Errorf("last = %s; want unchanged", show(last))
 	}
-	if got := methods(f.ws); slices.Contains(got, "Push") || !slices.Equal(got[len(got)-4:], []string{"Commit", "MergeBase", "SameTree", "Head"}) {
+	if got := methods(f.ws); slices.Contains(got, "Push") || !slices.Equal(got[len(got)-5:], []string{"Commit", "Head", "MergeBase", "SameTree", "Head"}) {
 		t.Errorf("workspace calls %q; want the publish's SameTree after its commit and base merge, and no push", got)
 	}
-	if got := f.fg.Calls(); len(got) != 0 {
-		t.Errorf("forge calls %v; want none", got)
+	if got := mergeCalls(f.fg); len(f.fg.Calls()) != 1 || !slices.Equal(got, []string{"MergeState"}) {
+		t.Errorf("forge calls %v; want the first look only", f.fg.Calls())
+	}
+}
+
+// CLR-393: the push before the check let the forge squash-merge the pull
+// request on green CI while the check ran. The publish finds it merged with
+// the clone's head as its own and reports it as published and merged, or
+// with merge null when the step did not ask for the merge, without
+// merging the base in, pushing or asking for a merge.
+func TestAPullRequestMergedDuringTheRunIsPublished(t *testing.T) {
+	const url = "https://git.example/r/pulls/318"
+	for _, tc := range []struct{ step, merge string }{
+		{`{"kind":"publish","merge":true,"resolve_conflicts":true}`, "merged"},
+		{`{"kind":"publish"}`, ""},
+	} {
+		var f *fixture
+		last := publishOnce(t, tc.step, func(fx *fixture) {
+			f = fx
+			f.fg.MergeStates = []forge.MergeStateReply{{State: forge.MergeMerged, Head: "abc123", URL: url}}
+		})
+		if last.Outcome != "published" || deref(last.PullRequest) != url || deref(last.Merge) != tc.merge || deref(last.Commit) != "abc123" {
+			t.Errorf("%s: last = %s; want published, %s, merge %q", tc.step, show(last), url, tc.merge)
+		}
+		got := methods(f.ws)
+		if slices.Contains(got, "Push") || !slices.Equal(got[len(got)-2:], []string{"Commit", "Head"}) {
+			t.Errorf("%s: workspace calls %q; want the publish's commit and head, no base merge or push", tc.step, got)
+		}
+		if got := f.fg.Calls(); len(got) != 1 || got[0].Method != "MergeState" {
+			t.Errorf("%s: forge calls %v; want the first look only", tc.step, got)
+		}
+	}
+}
+
+// CLR-393: a merged pull request whose head is not the clone's, such as
+// an earlier run's, does not hold the clone's work: the publish goes on as
+// always and opens a pull request for it.
+func TestAMergedPullRequestOfAnotherHeadIsPublishedAgain(t *testing.T) {
+	var f *fixture
+	last := publishOnce(t, `{"kind":"publish"}`, func(fx *fixture) {
+		f = fx
+		f.fg.MergeStates = []forge.MergeStateReply{{State: forge.MergeMerged, Head: "old", URL: "https://git.example/r/pulls/3"}}
+	})
+	if last.Outcome != "published" || deref(last.PullRequest) != "https://git.example/r/pulls/7" || last.Merge != nil {
+		t.Errorf("last = %s; want published as the new pull request 7", show(last))
+	}
+	if got := methods(f.ws); !slices.Contains(got, "Push") {
+		t.Errorf("workspace calls %q; want a push", got)
 	}
 }

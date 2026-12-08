@@ -84,6 +84,7 @@ const (
 type PullState struct {
 	State MergeState
 	Head  string // its head commit; Bitbucket names it by a short hash
+	URL   string // with MergeMerged: the pull request's page
 	// With MergeFailed: Running says a check of the head has not finished,
 	// and Failed are the head's failed checks, without their logs.
 	Running bool

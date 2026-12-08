@@ -114,7 +114,7 @@ func TestADroppedMergeHasAReasonAtTheLimit(t *testing.T) {
 	} {
 		last := publishOnce(t, `{"kind":"publish","merge":true}`, func(f *fixture) {
 			f.fg.Merges = []error{nil}
-			f.fg.MergeStates = fill(polls, forge.MergeStateReply{State: forge.MergePending, Head: "abc123", Unscheduled: tc.unscheduled})
+			f.fg.MergeStates = append([]forge.MergeStateReply{noPull}, fill(polls, forge.MergeStateReply{State: forge.MergePending, Head: "abc123", Unscheduled: tc.unscheduled})...)
 		})
 		if deref(last.Merge) != "pending" || deref(last.Reason) != tc.want {
 			t.Errorf("unscheduled %q: merge %q, reason %q; want pending, %q", tc.unscheduled, deref(last.Merge), deref(last.Reason), tc.want)
@@ -160,7 +160,7 @@ func TestUpkeepReportsARefusedMerge(t *testing.T) {
 func TestFailedChecksHaveNoReason(t *testing.T) {
 	last := publishOnce(t, `{"kind":"publish","merge":true}`, func(f *fixture) {
 		f.fg.Merges = []error{nil}
-		f.fg.MergeStates = []forge.MergeStateReply{{State: forge.MergeFailed, Head: "abc123", Failed: []forge.Check{{Name: "combined status", Description: "The head's combined commit status is failure without a failed status."}}}}
+		f.fg.MergeStates = []forge.MergeStateReply{noPull, {State: forge.MergeFailed, Head: "abc123", Failed: []forge.Check{{Name: "combined status", Description: "The head's combined commit status is failure without a failed status."}}}}
 		f.fg.CheckLogs = []forge.CheckLogReply{{}, {}}
 	})
 	if deref(last.Merge) != "failed" || len(last.Checks) != 1 || last.Reason != nil {

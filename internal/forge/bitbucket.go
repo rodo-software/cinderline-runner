@@ -130,7 +130,7 @@ func (b *Bitbucket) MergeState(ctx context.Context, branch string) (PullState, e
 	case pr.Source.Branch.Name == "": // none found
 		return PullState{}, nil
 	case pr.State == "MERGED":
-		return PullState{State: MergeMerged, Head: head}, nil
+		return PullState{State: MergeMerged, Head: head, URL: pr.pullRequest().URL}, nil
 	case pr.State == "DECLINED" || pr.State == "SUPERSEDED":
 		return PullState{State: MergeClosed, Head: head}, nil
 	}

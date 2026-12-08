@@ -314,10 +314,10 @@ func TestForgejoMergeStateAfterBranchDeletion(t *testing.T) {
 	f, reqs, _ := recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git",
 		reply{200, `[{"number":54,"head":{"label":"cinderline/EMBER-116","ref":"cinderline/EMBER-116","sha":"y"},"state":"open"}]`},
 		reply{200, `[{"number":54,"head":{"label":"cinderline/EMBER-116","ref":"cinderline/EMBER-116","sha":"y"},"state":"open"},` +
-			`{"number":53,"head":{"label":"cinderline/EMBER-115","ref":"refs/pull/53/head","sha":"x"},"merged":true,"state":"closed"}]`})
+			`{"number":53,"html_url":"https://git.rodo.nl/willem/cinderline/pulls/53","head":{"label":"cinderline/EMBER-115","ref":"refs/pull/53/head","sha":"x"},"merged":true,"state":"closed"}]`})
 	s, err := f.MergeState(context.Background(), "cinderline/EMBER-115")
-	if s.State != MergeMerged || err != nil {
-		t.Errorf("MergeState = %q, %v; want merged", s.State, err)
+	if s.State != MergeMerged || s.Head != "x" || s.URL != "https://git.rodo.nl/willem/cinderline/pulls/53" || err != nil {
+		t.Errorf("MergeState = %+v, %v; want merged, with its head and page (CLR-393)", s, err)
 	}
 	wantURLs(t, *reqs, "GET "+pulls+"?state=open&sort=recentupdate&limit=50&page=1", "GET "+pulls+"?state=all&sort=recentupdate&limit=50&page=1")
 }

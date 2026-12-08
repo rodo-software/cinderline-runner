@@ -31,7 +31,9 @@ const (
 )
 
 // publishStep commits, merges the base in, pushes, opens or finds the pull
-// request and, when asked, asks the forge to merge it and waits. With
+// request and, when asked, asks the forge to merge it and waits. A pull
+// request the forge already merged with the clone's head is reported as
+// published and merged, without a base merge or push (CLR-393). With
 // resolve_conflicts a conflicting base merge is reported as a merge step
 // first. The base merge, push and pull request are tried publishAttempts
 // times. A stop from the poll at any time during the step lets the push and
@@ -44,6 +46,16 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 	title := pullRequestTitle(j.ref, j.title)
 	if _, err := p.Workspace.Commit(ctx, j.dir, author, title); err != nil {
 		return nil, err
+	}
+	if url, head := p.mergedPullRequest(ctx, j); url != "" {
+		// Merged during the run, such as on the push before the check: a base
+		// merge would only add a commit the branch does not need (CLR-393).
+		log.Info("pull request merged already, nothing to publish", "pull_request", url)
+		last := &cinderline.LastStep{Step: "publish", Issue: j.ref, Outcome: "published", PullRequest: &url, Commit: &head}
+		if step.Merge {
+			last.Merge = ptr(string(forge.MergeMerged)) // else null: the contract's "not asked"
+		}
+		return last, nil
 	}
 	if step.ResolveConflicts {
 		cf, err := updateBranch(ctx, p.Workspace, j.ref, j.dir, j.base, author)
@@ -165,6 +177,26 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 		last.ReasonCode, last.ReasonValues = state.UnscheduledCode.Code, state.UnscheduledCode.Values
 	}
 	return last, nil
+}
+
+// mergedPullRequest is the page of the branch's newest pull request, and
+// the clone's head, when the forge merged that pull request with the
+// clone's head as its own, so it holds all of the clone's work; "" when
+// not, or when either cannot be read, which leaves the publish as before.
+func (p *Project) mergedPullRequest(ctx context.Context, j *job) (url, head string) {
+	head, err := p.Workspace.Head(ctx, j.dir)
+	if err != nil {
+		return "", ""
+	}
+	s, err := j.fg.MergeState(ctx, j.branch)
+	if err != nil {
+		p.Log.Warn("merge status not read before the publish", "project", p.Config.Key, "issue", j.ref, "err", err)
+		return "", ""
+	}
+	if s.State != forge.MergeMerged || s.Head == "" || !sameCommit(s.Head, head) {
+		return "", ""
+	}
+	return s.URL, head
 }
 
 // attempt is one try of the publish: the base merge, the check whether the

@@ -507,10 +507,10 @@ func TestGitHubMergeStateError(t *testing.T) {
 // the merge status poll sees the merge.
 func TestGitHubMergeStateAfterBranchDeletion(t *testing.T) {
 	g, reqs := recorded(t, "https://github.com/willem/cinderline.git",
-		reply{200, `[{"number":53,"head":{"ref":"cinderline/EMBER-1","sha":"abc"},"merged_at":"2026-11-07T09:47:00Z","state":"closed"}]`})
+		reply{200, `[{"number":53,"html_url":"https://github.com/willem/cinderline/pull/53","head":{"ref":"cinderline/EMBER-1","sha":"abc"},"merged_at":"2026-11-07T09:47:00Z","state":"closed"}]`})
 	s, err := g.MergeState(context.Background(), "cinderline/EMBER-1")
-	if s.State != MergeMerged || err != nil {
-		t.Errorf("MergeState = %q, %v; want merged", s.State, err)
+	if s.State != MergeMerged || s.Head != "abc" || s.URL != "https://github.com/willem/cinderline/pull/53" || err != nil {
+		t.Errorf("MergeState = %+v, %v; want merged, with its head and page (CLR-393)", s, err)
 	}
 	wantURLs(t, *reqs, "GET https://api.github.com/repos/willem/cinderline/pulls?state=all&head=willem%3Acinderline%2FEMBER-1")
 }

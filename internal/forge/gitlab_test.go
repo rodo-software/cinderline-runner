@@ -299,7 +299,7 @@ func TestGitLabFailedChecks(t *testing.T) {
 // first as the newest, is never found, merged or read as the state.
 func TestGitLabSkipsForkMergeRequest(t *testing.T) {
 	const fork = `{"iid":7,"web_url":"fork","state":"closed","source_branch":"cinderline/EMB-3","source_project_id":99,"target_project_id":1}`
-	const own = `{"iid":5,"web_url":"own","state":"merged","source_branch":"cinderline/EMB-3","source_project_id":1,"target_project_id":1}`
+	const own = `{"iid":5,"web_url":"own","sha":"abc","state":"merged","source_branch":"cinderline/EMB-3","source_project_id":1,"target_project_id":1}`
 	ctx := context.Background()
 
 	g, reqs := recordedGitLab(t, "https://gitlab.com/group/sub/repo.git",
@@ -319,8 +319,8 @@ func TestGitLabSkipsForkMergeRequest(t *testing.T) {
 	}
 
 	g, _ = recordedGitLab(t, "https://gitlab.com/group/sub/repo.git", reply{200, `[` + fork + `,` + own + `]`})
-	if s, err := g.MergeState(ctx, "cinderline/EMB-3"); s.State != MergeMerged || err != nil {
-		t.Errorf("MergeState = %q, %v; want the project's own merged, not the fork's closed", s.State, err)
+	if s, err := g.MergeState(ctx, "cinderline/EMB-3"); s.State != MergeMerged || s.Head != "abc" || s.URL != "own" || err != nil {
+		t.Errorf("MergeState = %+v, %v; want the project's own merged, with its head and page, not the fork's closed", s, err)
 	}
 
 	g, _ = recordedGitLab(t, "https://gitlab.com/group/sub/repo.git", reply{200, `[` + fork + `]`})
