@@ -1,9 +1,11 @@
 package run
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -868,6 +870,31 @@ func TestAFreshCloneKeepsTheWorkOfTheOldOne(t *testing.T) {
 		}
 		if pushErr != nil && (started || err == nil || !strings.Contains(err.Error(), "kept") || prepared) {
 			t.Errorf("run = %v, %v, prepared %v; want the clone kept and no run", started, err, prepared)
+		}
+	}
+}
+
+// A finished turn without usage is logged, as the app then records no cost
+// for it (CLR-399); one with usage is not.
+func TestAFinishedTurnWithoutUsageIsLogged(t *testing.T) {
+	for _, withUsage := range []bool{false, true} {
+		f := newFixture(t)
+		var logs bytes.Buffer
+		f.p.Log = slog.New(slog.NewTextHandler(&logs, nil))
+		reply := ok("s", "Done.")
+		if !withUsage {
+			reply.Result.Usage = nil
+		}
+		f.cl.Runs = []client.RunReply{reply}
+		app := &fakeApp{onNext: stepsOf(runNew)}
+		if _, err := f.run(t, app); err != nil {
+			t.Fatal(err)
+		}
+		if lasts := app.lasts(); len(lasts) != 1 || lasts[0].Outcome != "finished" {
+			t.Fatalf("lasts = %+v", lasts)
+		}
+		if got := strings.Contains(logs.String(), `level=WARN msg="turn finished without usage"`); got == withUsage {
+			t.Errorf("usage %v: warned %v; log:\n%s", withUsage, got, logs.String())
 		}
 	}
 }

@@ -137,6 +137,24 @@ func TestParseClaudeUsage(t *testing.T) {
 	}
 }
 
+// A JSON line after the result event, from a hook or an MCP server on
+// stderr, leaves the result its report, usage and limits (CLR-399).
+func TestParseClaudeResultBeforeLaterJSON(t *testing.T) {
+	out := strings.Join([]string{
+		`{"type":"system","subtype":"init","session_id":"s1"}`,
+		`{"type":"result","subtype":"error_max_turns","api_error":"usage_limit_reached","result":"Done.","session_id":"s1","total_cost_usd":1.5,"usage":{"input_tokens":7}}`,
+		`{"level":"info","msg":"mcp server shut down","result":"ignored","usage":{"input_tokens":99}}`,
+	}, "\n")
+	got := parseClaude(out)
+	cost := 1.5
+	if want := (&Usage{InputTokens: 7, CostUSD: &cost}); !reflect.DeepEqual(got.Usage, want) {
+		t.Errorf("usage = %+v, want %+v", got.Usage, want)
+	}
+	if got.Report != "Done." || !got.HitTurnLimit || !got.HitUsageLimit || got.SessionID != "s1" {
+		t.Errorf("parseClaude = %+v", got)
+	}
+}
+
 // A real 2.1.316 result line (an API error, recorded on 2026-11-06), trimmed
 // of fields the runner ignores: is_error does not make it a turn limit.
 func TestParseClaudeRecordedError(t *testing.T) {

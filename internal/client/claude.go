@@ -115,22 +115,22 @@ func claudeEnv(credential string, t Turn) []string {
 // subscription's OAuth token; anything else is an API key.
 func ClaudeOAuth(credential string) bool { return strings.HasPrefix(credential, "sk-ant-oat") }
 
-// parseClaude reads Claude Code's JSON result: the last line of the output
-// that parses as JSON, as stdout and stderr are mixed. With stream-json that
-// is the result event, or the last message of a stopped turn, which carries
-// only the session (decision 2026-11-14-run-failsafes). The latest rate-limit
+// parseClaude reads Claude Code's JSON result: the last result event, as a
+// hook or MCP server may print a JSON line after it on the mixed stdout and
+// stderr (CLR-399); without one, the last line that parses as JSON, such as
+// the last message of a stopped turn, which carries only the session
+// (decision 2026-11-14-run-failsafes). The latest rate-limit
 // event supplies the usage-limit status (rejected, unless on overage) and
 // reset, and its unifiedWindows the subscription's windows (Windows); session
 // IDs survive events that omit them. The tool calls are the tool_use blocks
 // of the assistant messages, a subagent's included.
 func parseClaude(out string) Result {
 	var r struct {
-		Subtype   string   `json:"subtype"`
-		APIError  string   `json:"api_error"`
-		Result    string   `json:"result"`
-		SessionID string   `json:"session_id"`
-		Cost      *float64 `json:"total_cost_usd"`
-		Usage     *struct {
+		Subtype  string   `json:"subtype"`
+		APIError string   `json:"api_error"`
+		Result   string   `json:"result"`
+		Cost     *float64 `json:"total_cost_usd"`
+		Usage    *struct {
 			Input      int `json:"input_tokens"`
 			Output     int `json:"output_tokens"`
 			CacheRead  int `json:"cache_read_input_tokens"`
@@ -138,11 +138,9 @@ func parseClaude(out string) Result {
 		} `json:"usage"`
 	}
 	lines := jsonLines(out)
-	if len(lines) > 0 {
-		_ = json.Unmarshal([]byte(lines[len(lines)-1]), &r) // a field of another type stays empty
-	}
-	res := Result{SessionID: r.SessionID, Report: strings.TrimSpace(r.Result), HitTurnLimit: r.Subtype == "error_max_turns", HitUsageLimit: r.APIError == "usage_limit_reached"}
+	var res Result
 	var info RateLimit
+	result := ""
 	for _, line := range lines {
 		var e struct {
 			Type      string `json:"type"`
@@ -157,6 +155,8 @@ func parseClaude(out string) Result {
 			res.SessionID = e.SessionID
 		}
 		switch e.Type {
+		case "result":
+			result = line
 		case "rate_limit_event":
 			info = e.RateLimitInfo
 			res.Windows = &Windows{}
@@ -171,6 +171,11 @@ func parseClaude(out string) Result {
 			}
 		}
 	}
+	if result == "" && len(lines) > 0 {
+		result = lines[len(lines)-1]
+	}
+	_ = json.Unmarshal([]byte(result), &r) // a field of another type stays empty
+	res.Report, res.HitTurnLimit, res.HitUsageLimit = strings.TrimSpace(r.Result), r.Subtype == "error_max_turns", r.APIError == "usage_limit_reached"
 	info.UsageLimitReached = res.HitUsageLimit
 	// Rejected and on overage is served (decision 2026-12-07-claude-overage).
 	res.HitUsageLimit = res.HitUsageLimit || info.Status == "rejected" && (info.UsingOverage == nil || !*info.UsingOverage)

@@ -635,6 +635,10 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 	case err == nil:
 		last.Outcome = "finished"
 		p.Log.Info("turn finished", "project", p.Config.Key, "issue", issue, "session", res.SessionID)
+		if last.Usage == nil {
+			// Every client reports usage on a finished turn: without it the app records no cost (CLR-399).
+			p.Log.Warn("turn finished without usage", "project", p.Config.Key, "issue", issue, "agent", agent.Name, "client", agent.Client, "has_report", res.Report != "")
+		}
 		return last, nil
 	case stopped:
 		last.Outcome = "stopped"
