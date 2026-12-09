@@ -303,7 +303,7 @@ Under the `strict` host policy, the runner loads only the packages you allow by 
 
 ## Environments
 
-A project runs in the default environment unless an admin sets its environment to `docker` in Cinderline: the default image (PHP 8.4 with gd and no command-line `memory_limit`, Composer, Node 22, git, procps, a headless Chromium at `/usr/bin/chromium` that Puppeteer and Playwright use instead of downloading one) on the network above, with no other service and no database. With `docker`, each turn runs in the project's own compose file, read from the base branch only (`.cinderline/compose.yml` by default, path and agent service set in Cinderline), so a pull request cannot change what runs for its own issue. The agent runs in the agent service's image (`agent` by default), pulled or built, with that service's environment, hardened as in the default environment; the other services start beside it with `docker compose up --wait` on the run's internal network, behind the same egress proxy, and everything is removed after the turn. The agent service's own command, entrypoint, user and mounts are not used. This needs `docker compose`; it runs with only the variables the docker CLI needs, so the file cannot read the runner's environment.
+A project runs in the default environment unless an admin sets its environment to `docker` in Cinderline: the default image (PHP 8.4 with gd and no command-line `memory_limit`, Composer, Node 22, git, procps, a headless Chromium at `/usr/bin/chromium` that Puppeteer and Playwright use instead of downloading one) on the network above, with no other service and no database. With `docker`, each turn runs in the project's own compose file, read from the base branch only (`.cinderline/compose.yml` by default, path and agent service set in Cinderline), so a pull request cannot change what runs for its own issue. The agent runs in the agent service's image (`agent` by default), pulled or built, with that service's environment, hardened as in the default environment; the other services start beside it with `docker compose up --wait` on the run's internal network, behind the same egress proxy, and every container is removed after the turn. The services' named volumes stay for the issue's next turns, its check and its follow-ups, also across a restart of the runner, and are removed with the issue's clone; a service that keeps its state elsewhere starts empty every turn. The agent service's own command, entrypoint, user and mounts are not used. This needs `docker compose`; it runs with only the variables the docker CLI needs, so the file cannot read the runner's environment.
 
 Each agent turn and each check runs in a container limited to 4 GiB of memory, without swap, so a turn that needs more is killed rather than taking memory from other runs or the machine. `cinderline memory set 8g --project KEY` sets another limit for one project (`m` or `g`, 1024-based as in `docker run --memory`, at least `256m`), `cinderline memory show --project KEY` shows it and `cinderline memory clear --project KEY` returns to the default. A `mem_limit` on the agent service of a project's compose file wins over both. The other services of the file keep their own `mem_limit`, or none. The egress proxy is limited to 64 MiB.
 
@@ -329,11 +329,16 @@ services:
       MYSQL_USER: laravel
       MYSQL_PASSWORD: laravel
       MYSQL_ROOT_PASSWORD: root
+    volumes: ["mysql:/var/lib/mysql"]
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "--host=127.0.0.1", "--user=laravel", "--password=laravel"]
       interval: 2s
       retries: 30
+volumes:
+  mysql: {}
 ```
+
+The `mysql` volume keeps the databases, users and grants the agent's setup made for the issue's later turns; without it each turn starts with a new server.
 
 The agent's image here is the default image. For another toolchain, see "A project's own toolchain" below.
 

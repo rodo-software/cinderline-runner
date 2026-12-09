@@ -145,9 +145,10 @@ func (p *Project) tidy(ctx context.Context, proj cinderline.Project, asked []str
 	}
 }
 
-// removeClone deletes the manager run's clone and its attachments folder at
-// the run's end: the clone is read-only and its work never moves, so nothing
-// is kept (CLR-194). A failure only logs.
+// removeClone deletes the manager run's clone, its attachments folder and
+// its compose volumes at the run's end: the clone is read-only and its work
+// never moves, so nothing is kept (CLR-194). A failure only logs; tidy drops
+// the volumes again with the manager's note.
 func (p *Project) removeClone(ctx context.Context, j *job) {
 	if p.Workspace == nil {
 		return
@@ -159,6 +160,9 @@ func (p *Project) removeClone(ctx context.Context, j *job) {
 	}
 	if err := p.dropAttachments(j.ref); err != nil {
 		p.Log.Warn("manager attachments not removed", "project", p.Config.Key, "issue", j.ref, "err", err)
+	}
+	if err := p.Env.Drop(ctx, j.ref); err != nil {
+		p.Log.Warn("manager compose volumes not removed", "project", p.Config.Key, "issue", j.ref, "err", err)
 	}
 }
 
@@ -175,6 +179,12 @@ func (p *Project) remove(ctx context.Context, ref string, n Note, why, base stri
 				log.Warn("clone not deleted", "err", err)
 				return
 			}
+		}
+		// The issue's service state goes with its clone (decision 2026-12-09-compose-volumes-per-issue);
+		// recovery does not remove it, so a failure keeps both for the next tidy.
+		if err := p.Env.Drop(ctx, ref); err != nil {
+			log.Warn("clone not deleted: its compose volumes were not removed", "err", err)
+			return
 		}
 		if err := p.Workspace.Remove(ctx, n.Dir); err != nil {
 			log.Warn("clone not deleted", "err", err)

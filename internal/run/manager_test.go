@@ -167,6 +167,9 @@ func TestAManagerJobStartsWhileATeamRunIsGoing(t *testing.T) {
 	if got := callsOn(f.ws, "/runs/CSR-2"); !slices.Equal(got, []string{"Remove"}) {
 		t.Errorf("calls on the manager's clone = %v, want only Remove", got)
 	}
+	if got := drops(f.env); !slices.Equal(got, []string{"CSR-2"}) {
+		t.Errorf("compose volumes dropped for %v, want the manager's only", got)
+	}
 	if n, ok := f.p.readNote("CSR-2"); !ok || !n.Manager || n.Session != "s-CSR-2" || n.Origin != "kept" {
 		t.Errorf("manager note = %+v, %v", n, ok)
 	}

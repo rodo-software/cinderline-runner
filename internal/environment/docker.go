@@ -150,7 +150,7 @@ func streamCommand(ctx context.Context, env []string, stdin string, out io.Write
 // one; a run killed at that limit returns an *OutOfMemoryError. Its output
 // goes to the log line by line as it comes, then the hosts the proxy
 // refused. All are removed afterwards, also after a failure or a stop of the
-// runner.
+// runner, except the services' named volumes, which Drop removes.
 func (d *Docker) Run(ctx context.Context, s Spec) (string, error) {
 	if !workspace.IssueRef.MatchString(s.Issue) || len(s.Cmd) == 0 {
 		return "", fmt.Errorf("run: issue %q, command %q", s.Issue, s.Cmd)
@@ -616,15 +616,25 @@ func (d *Docker) down(ctx context.Context, issue string) error {
 
 // Cleanup removes the project's containers and networks a previous process
 // left, so Docker's address pools do not run out (review item 9). It runs
-// in recovery at start, when none of them is in use. Volumes stay, they hold
-// the clones of paused runs, except those of compose projects.
+// in recovery at start, when none of them is in use. Volumes stay: they hold
+// the clones of paused runs and the issues' compose volumes, which Drop
+// removes (decision 2026-12-09-compose-volumes-per-issue).
 func (d *Docker) Cleanup(ctx context.Context) error {
 	filter := []string{"--filter", "label=" + workspace.ProjectLabel(d.Project)}
 	return errors.Join(
 		d.remove(ctx, append([]string{"docker", "ps", "--all", "--quiet"}, filter...), "docker", "rm", "--force", "--volumes"),
 		d.remove(ctx, append([]string{"docker", "network", "ls", "--quiet"}, filter...), "docker", "network", "rm"),
-		d.remove(ctx, []string{"docker", "volume", "ls", "--quiet", "--filter", "label=" + composeLabel(d.Project)}, "docker", "volume", "rm", "--force"),
 	)
+}
+
+// Drop removes the issue's compose volumes, found by the labels the
+// override gives them. Only they carry the issue's label among volumes.
+func (d *Docker) Drop(ctx context.Context, issue string) error {
+	if !workspace.IssueRef.MatchString(issue) {
+		return fmt.Errorf("drop: issue %q", issue)
+	}
+	l := workspace.Labels(d.Project, issue)
+	return d.remove(ctx, []string{"docker", "volume", "ls", "--quiet", "--filter", "label=" + l[1], "--filter", "label=" + l[3]}, "docker", "volume", "rm", "--force")
 }
 
 // remove runs rm with the IDs list prints, if there are any.

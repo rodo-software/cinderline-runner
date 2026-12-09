@@ -292,7 +292,8 @@ func composeRunner(t *testing.T, config string) (*Docker, func() []execCall, *st
 // A project with environment docker runs its turn in its own compose file's
 // agent service: the other services started on the run's internal
 // network, the agent hardened as ever in the service's image with its
-// environment, and everything removed after.
+// environment, and every container removed after. The named volumes stay
+// for the issue's next turn (decision 2026-12-09-compose-volumes-per-issue).
 func TestRunInCompose(t *testing.T) {
 	d, calls, override := composeRunner(t, `{
 		"services": {
@@ -343,8 +344,10 @@ func TestRunInCompose(t *testing.T) {
 			agent = c.Argv
 		case strings.Contains(a, " up --detach --wait"):
 			up = c.Argv
-		case strings.Contains(a, " down --volumes"):
+		case strings.Contains(a, " rm --stop --force --volumes"):
 			down = c.Argv
+		case slices.Contains(c.Argv, "down"):
+			t.Errorf("%q: down removes the named volumes too", c.Argv)
 		}
 		steps = append(steps, strings.Join(c.Argv[1:3], " "))
 	}
@@ -399,7 +402,10 @@ func TestRunInCompose(t *testing.T) {
 	if s := o.Services["db"]; s.Labels["cinderline.project"] != "CSR" || s.Labels["cinderline.issue"] != "CSR-31" {
 		t.Errorf("db labels = %v", s.Labels)
 	}
-	if o.Services["agent"].Image != "cinderline-csr-agent" || o.Volumes["data"].Labels["cinderline.compose.CSR"] != "1" {
+	if v := o.Volumes["data"]; v.Labels["cinderline.project"] != "CSR" || v.Labels["cinderline.issue"] != "CSR-31" {
+		t.Errorf("data volume labels = %v, want the project and the issue for Drop", v.Labels)
+	}
+	if o.Services["agent"].Image != "cinderline-csr-agent" {
 		t.Errorf("override = %s", *override)
 	}
 }

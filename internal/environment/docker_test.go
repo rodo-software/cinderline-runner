@@ -206,22 +206,40 @@ func TestCleanupRemovesStaleContainersAndNetworks(t *testing.T) {
 		{nil, []string{"docker", "rm", "--force", "--volumes", "c1", "c2"}},
 		{nil, []string{"docker", "network", "ls", "--quiet", "--filter", "label=cinderline.project=CSR"}},
 		{nil, []string{"docker", "network", "rm", "n1"}},
-		{nil, []string{"docker", "volume", "ls", "--quiet", "--filter", "label=cinderline.compose.CSR"}},
 	}
 	if !reflect.DeepEqual(*calls, want) {
 		t.Errorf("calls =\n%q\nwant\n%q", *calls, want)
 	}
 }
 
-// Volumes are left alone, they hold the clones of paused runs and
-// sessions, except those of compose projects.
+// Volumes are left alone: they hold the clones of paused runs and
+// sessions, and the issues' compose volumes, which Drop removes (decision
+// 2026-12-09-compose-volumes-per-issue).
 func TestCleanupWithNothingStale(t *testing.T) {
 	d, calls := scripted(nil, nil)
 	if err := d.Cleanup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(*calls) != 3 {
-		t.Errorf("calls = %q, want only the three lists", *calls)
+	if len(*calls) != 2 {
+		t.Errorf("calls = %q, want only the two lists", *calls)
+	}
+}
+
+// Drop removes the compose volumes of one issue, found by its labels.
+func TestDrop(t *testing.T) {
+	d, calls := scripted([]string{"v1\nv2\n"}, nil)
+	if err := d.Drop(context.Background(), "CSR-31"); err != nil {
+		t.Fatal(err)
+	}
+	want := []execCall{
+		{nil, []string{"docker", "volume", "ls", "--quiet", "--filter", "label=cinderline.project=CSR", "--filter", "label=cinderline.issue=CSR-31"}},
+		{nil, []string{"docker", "volume", "rm", "--force", "v1", "v2"}},
+	}
+	if !reflect.DeepEqual(*calls, want) {
+		t.Errorf("calls =\n%q\nwant\n%q", *calls, want)
+	}
+	if err := d.Drop(context.Background(), "--all"); err == nil || len(*calls) != 2 {
+		t.Errorf("Drop(--all) = %v after %d calls, want refused before docker", err, len(*calls))
 	}
 }
 
@@ -231,8 +249,8 @@ func TestCleanupReportsAFailedList(t *testing.T) {
 	if err := d.Cleanup(context.Background()); !errors.Is(err, boom) {
 		t.Errorf("Cleanup = %v, want boom", err)
 	}
-	if len(*calls) != 3 {
-		t.Errorf("calls = %q, want the networks and volumes still listed", *calls)
+	if len(*calls) != 2 {
+		t.Errorf("calls = %q, want the networks still listed", *calls)
 	}
 }
 

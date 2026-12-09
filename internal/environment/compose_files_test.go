@@ -169,8 +169,8 @@ func TestComposeUsesFrozenFile(t *testing.T) {
 				if slices.Contains(argv, "up") {
 					stages = append(stages, "up")
 				}
-				if slices.Contains(argv, "down") {
-					stages = append(stages, "down")
+				if slices.Contains(argv, "rm") {
+					stages = append(stages, "rm")
 				}
 				return "", nil
 			}
@@ -198,7 +198,7 @@ func TestComposeUsesFrozenFile(t *testing.T) {
 			if err := d.composeDown(t.Context(), p); err != nil {
 				t.Fatal(err)
 			}
-			if want := []string{"flatten", "check paths", "resolve env", "up", "down"}; !slices.Equal(stages, want) {
+			if want := []string{"flatten", "check paths", "resolve env", "up", "rm"}; !slices.Equal(stages, want) {
 				t.Fatalf("stages = %v, want %v", stages, want)
 			}
 		})

@@ -12,7 +12,8 @@ import (
 // Environment runs agent turns, each in a fresh container with its own
 // private services, so nothing one turn started outlives it (Willem's
 // decision on CSR-31: a process left behind could read a later turn's
-// token).
+// token). Only data carries over: the issue's clone, and its services'
+// named volumes until Drop (decision 2026-12-09-compose-volumes-per-issue).
 type Environment interface {
 	// Run runs s.Cmd and returns its whole output, standard output and error
 	// interleaved. A command that ran and failed returns an error with an
@@ -22,6 +23,9 @@ type Environment interface {
 	// Cleanup removes what an earlier process left, at start, while no run
 	// is in progress.
 	Cleanup(ctx context.Context) error
+	// Drop removes what the issue's turns kept for its next ones: its
+	// services' named volumes. It is called when its clone is removed.
+	Drop(ctx context.Context, issue string) error
 }
 
 // ErrTimeout is a run stopped at its Timeout, the team's max_minutes.

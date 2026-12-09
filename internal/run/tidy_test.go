@@ -98,6 +98,35 @@ func TestTidy(t *testing.T) {
 	}
 }
 
+// An issue's compose volumes go with its clone (decision
+// 2026-12-09-compose-volumes-per-issue). While they cannot be removed, the
+// clone and the note stay for the next tidy, so no volume is left behind
+// once recovery no longer removes them.
+func TestTidyDropsComposeVolumes(t *testing.T) {
+	f := newFixture(t)
+	p := f.p
+	p.deleteSession = func(context.Context, string, string) error { return nil }
+	writeNote(t, p, "CSR-9", Note{Dir: "/runs/CSR-9", Session: "s9", Client: "claude", Origin: "kept"}, time.Now())
+	writeNote(t, p, "CSR-10", Note{Dir: "/runs/CSR-10", Session: "s10", Client: "claude", Origin: "kept"}, time.Now())
+	f.ws.Removes = fill(2, error(nil))
+	f.env.Drops = []error{nil, errors.New("volume is in use")}
+
+	p.tidy(context.Background(), proj, []string{"CSR-9", "CSR-10"}, []cinderline.HeldItem{{Ref: "CSR-9", Session: "drop"}, {Ref: "CSR-10", Session: "drop"}}, nil)
+
+	if got := drops(f.env); !slices.Equal(got, []string{"CSR-9", "CSR-10"}) {
+		t.Errorf("dropped %v", got)
+	}
+	if got := callsOn(f.ws, "/runs/CSR-10"); slices.Contains(got, "Remove") {
+		t.Errorf("CSR-10's clone removed though its volumes stayed: %v", got)
+	}
+	if _, ok := p.readNote("CSR-10"); !ok {
+		t.Error("CSR-10 lost its note though its volumes stayed")
+	}
+	if _, ok := p.readNote("CSR-9"); ok {
+		t.Error("CSR-9 kept its note")
+	}
+}
+
 // One upkeep pass: a stranded clone is pushed and gets its pull request, a
 // branch behind the base is updated and its merge asked for again, a
 // conflict is recorded without a push, and every item's pull request state

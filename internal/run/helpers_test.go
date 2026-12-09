@@ -248,6 +248,17 @@ func methods(ws *workspace.Fake) []string {
 	return out
 }
 
+// drops are the issues whose compose volumes were dropped, in order.
+func drops(env *environment.Fake) []string {
+	var out []string
+	for _, c := range env.Calls() {
+		if c.Method == "Drop" {
+			out = append(out, c.Args[0].(string))
+		}
+	}
+	return out
+}
+
 func turns(cl *client.Fake) []client.Turn {
 	var out []client.Turn
 	for _, c := range cl.Calls() {

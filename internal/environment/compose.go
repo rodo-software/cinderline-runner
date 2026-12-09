@@ -210,7 +210,7 @@ func (d *Docker) composeProject(ctx context.Context, issue string, c *Compose) (
 	if len(cfg.Volumes) > 0 {
 		vols := map[string]any{}
 		for v := range cfg.Volumes {
-			vols[v] = map[string]any{"labels": map[string]string{composeLabel(d.Project): "1"}}
+			vols[v] = map[string]any{"labels": labels} // for Drop, and the project's removal
 		}
 		override["volumes"] = vols
 	}
@@ -251,25 +251,25 @@ func (d *Docker) composeProject(ctx context.Context, issue string, c *Compose) (
 }
 
 // composeUp starts the services besides the agent's on the issue's
-// network, waiting until they run or are healthy.
+// network, waiting until they run or are healthy. It removes the containers
+// of services no longer in the file, which teardown's rm does not.
 func (d *Docker) composeUp(ctx context.Context, p *composed) error {
 	if len(p.services) == 0 {
 		return nil
 	}
-	_, err := d.composeExec(ctx, append(append(slices.Clip(p.args), "up", "--detach", "--wait"), p.services...)...)
+	_, err := d.composeExec(ctx, append(append(slices.Clip(p.args), "up", "--detach", "--wait", "--remove-orphans"), p.services...)...)
 	return err
 }
 
-// composeDown removes the project's containers and volumes; the network is
-// the runner's and down removes it.
+// composeDown removes the project's containers with their anonymous
+// volumes. Not down --volumes: the named volumes keep the services' state
+// for the issue's next turn until Drop (decision
+// 2026-12-09-compose-volumes-per-issue). The network is the runner's and
+// down removes it.
 func (d *Docker) composeDown(ctx context.Context, p *composed) error {
-	_, err := d.composeExec(ctx, append(slices.Clip(p.args), "down", "--volumes", "--remove-orphans")...)
+	_, err := d.composeExec(ctx, append(slices.Clip(p.args), "rm", "--stop", "--force", "--volumes")...)
 	return err
 }
-
-// composeLabel marks the volumes of compose projects, which Cleanup removes;
-// the clone and state volumes carry only the project label.
-func composeLabel(project string) string { return name.Name + ".compose." + project }
 
 // composeConfig is the part of `docker compose config --format json` the
 // runner checks and uses.

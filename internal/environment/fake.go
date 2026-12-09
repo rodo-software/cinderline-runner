@@ -31,6 +31,7 @@ type RunReply struct {
 type Fake struct {
 	Runs     []RunReply
 	Cleanups []error // replies to Cleanup
+	Drops    []error // replies to Drop; an empty queue answers nil, as most tests drop no volume they look at
 
 	mu    sync.Mutex
 	calls []Call
@@ -80,5 +81,17 @@ func (f *Fake) Cleanup(context.Context) error {
 	}
 	err := f.Cleanups[0]
 	f.Cleanups = f.Cleanups[1:]
+	return err
+}
+
+func (f *Fake) Drop(_ context.Context, issue string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, Call{"Drop", []any{issue}})
+	if len(f.Drops) == 0 {
+		return nil
+	}
+	err := f.Drops[0]
+	f.Drops = f.Drops[1:]
 	return err
 }
