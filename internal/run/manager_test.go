@@ -20,7 +20,8 @@ import (
 
 // CLR-194: a Project Manager run (decision 2026-11-17-project-manager in
 // the app repository) goes in its own slot next to the team's run, reads a
-// fresh clone of the base and never commits or pushes.
+// clone of the base, refreshed in place when it has one (CLR-411), and
+// never commits or pushes.
 
 const managerJobJSON = `"manager_job":{"issue":{"ref":"CSR-2","title":"Plan","body":"Plan it."},"team":{"name":"Project Manager","max_minutes":10,"max_turns":50,"agents":[{"name":"Project Manager","client":"claude"}]}}`
 
@@ -117,7 +118,8 @@ func lastsOf(app *fakeApp, ref string) []cinderline.LastStep {
 
 // A manager job starts while a team run is going: the poll says the slot
 // is free, the manager's ref joins running, the status names both runs,
-// and the manager's clone is removed at its end without a commit or push.
+// and the manager's clone is kept at its end, with its session, without a
+// commit or push.
 func TestAManagerJobStartsWhileATeamRunIsGoing(t *testing.T) {
 	f := newFixture(t)
 	f.ws.Prepares = []workspace.PrepareReply{{Dir: "/runs/CSR-1"}, {Dir: "/runs/CSR-2"}}
@@ -164,8 +166,8 @@ func TestAManagerJobStartsWhileATeamRunIsGoing(t *testing.T) {
 	if l := lastsOf(app, "CSR-2"); len(l) != 1 || l[0].Outcome != "finished" || l[0].Issue != "CSR-2" {
 		t.Errorf("manager lasts = %+v", l)
 	}
-	if got := callsOn(f.ws, "/runs/CSR-2"); !slices.Equal(got, []string{"Remove"}) {
-		t.Errorf("calls on the manager's clone = %v, want only Remove", got)
+	if got := callsOn(f.ws, "/runs/CSR-2"); len(got) != 0 {
+		t.Errorf("calls on the manager's clone = %v, want none", got)
 	}
 	if got := drops(f.env); !slices.Equal(got, []string{"CSR-2"}) {
 		t.Errorf("compose volumes dropped for %v, want the manager's only", got)
@@ -269,8 +271,8 @@ func TestAnAnswerWithoutManagerJobRunsTheJobAlone(t *testing.T) {
 }
 
 // A manager run's stop does not commit or push, even when the agent changed
-// files: it reports not_pushed. Its run starts from a fresh clone, without
-// keeping earlier work or merging the base, and removes it at the end.
+// files: it reports not_pushed. Its run refreshes its clone, without keeping
+// earlier work or merging the base, and keeps it with the session.
 func TestAManagerRunsStopDoesNotPush(t *testing.T) {
 	f := newFixture(t)
 	f.ws.Prepares = []workspace.PrepareReply{{Dir: "/runs/CSR-2"}}
@@ -290,10 +292,10 @@ func TestAManagerRunsStopDoesNotPush(t *testing.T) {
 	if stop.Step != "stop" || stop.Issue != "CSR-2" || stop.Outcome != "not_pushed" || stop.Commit != nil || stop.Secrets != nil {
 		t.Errorf("stop facts = %+v", stop)
 	}
-	if got := methods(f.ws); !slices.Equal(got, []string{"InitBase", "Prepare", "Remove"}) {
-		t.Errorf("workspace calls = %v, want InitBase, Prepare and Remove only", got)
+	if got := methods(f.ws); !slices.Equal(got, []string{"InitBase", "Refresh"}) {
+		t.Errorf("workspace calls = %v, want InitBase and Refresh only", got)
 	}
-	if c := f.ws.Calls(); c[0].Args[0] != "main" || c[1].Args[0] != "cinderline/CSR-2" || c[1].Args[1] != "main" || c[2].Args[0] != "/runs/CSR-2" {
+	if c := f.ws.Calls(); c[0].Args[0] != "main" || c[1].Args[0] != "cinderline/CSR-2" || c[1].Args[1] != "main" {
 		t.Errorf("workspace calls = %+v", c)
 	}
 	if tr := turns(f.cl); len(tr) != 1 || tr[0].Dir != "/runs/CSR-2" || tr[0].Token != "manager-token-1234567890" || tr[0].Attachments != attachmentsDir(f.p.State, cfg, "CSR-2") {
@@ -323,7 +325,8 @@ func TestAManagerRunRefusesCheckPublishAndResolve(t *testing.T) {
 		if len(l) != 1 || l[0].Step != "stop" || l[0].Outcome != "not_pushed" || !strings.Contains(deref(l[0].Error), "Project Manager") {
 			t.Errorf("%s: lasts = %+v", step, l)
 		}
-		if got := methods(f.ws); !slices.Equal(got, []string{"InitBase", "Prepare", "Remove"}) {
+		// No turn ran, so no session keeps the clone: it goes, as before CLR-411.
+		if got := methods(f.ws); !slices.Equal(got, []string{"InitBase", "Refresh", "Remove"}) {
 			t.Errorf("%s: workspace calls = %v", step, got)
 		}
 		if len(f.cl.Calls()) != 0 {
@@ -332,8 +335,8 @@ func TestAManagerRunRefusesCheckPublishAndResolve(t *testing.T) {
 	}
 }
 
-// A follow-up resumes the manager's kept session in a fresh clone of the
-// base: the old clone need not be there, and nothing is fast-forwarded.
+// A follow-up resumes the manager's kept session in its clone refreshed to
+// the base: the old clone need not be there, and nothing is fast-forwarded.
 func TestAManagerRunResumesItsSessionInAFreshClone(t *testing.T) {
 	f := newFixture(t)
 	f.p.saveNote("CSR-2", Note{Dir: "/runs/CSR-2", Session: "s-1", Client: "claude", Origin: "kept", Manager: true})
@@ -355,8 +358,8 @@ func TestAManagerRunResumesItsSessionInAFreshClone(t *testing.T) {
 	if l := app.lasts(); len(l) != 1 || l[0].Outcome != "finished" {
 		t.Errorf("lasts = %+v", l)
 	}
-	if got := methods(f.ws); !slices.Equal(got, []string{"InitBase", "Prepare", "Remove"}) {
-		t.Errorf("workspace calls = %v, want InitBase, Prepare and Remove only", got)
+	if got := methods(f.ws); !slices.Equal(got, []string{"InitBase", "Refresh"}) {
+		t.Errorf("workspace calls = %v, want InitBase and Refresh only", got)
 	}
 	if n, ok := f.p.readNote("CSR-2"); !ok || !n.Manager || n.Session != "s-1" || n.Origin != "kept" {
 		t.Errorf("note = %+v, %v", n, ok)

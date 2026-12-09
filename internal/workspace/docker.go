@@ -484,37 +484,111 @@ func checkDir(dir string) error {
 // does with old worktrees; a paused run keeps its clone by not preparing, and
 // callers commit and push what the old clone holds first (CSR-180).
 func (d *Docker) Prepare(ctx context.Context, branch, base string) (string, error) {
+	dir, err := d.fetchFor(ctx, branch)
+	if err == nil {
+		err = d.clone(ctx, dir, branch, base)
+	}
+	if err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+// Refresh fetches, then brings the clone left from before to where Prepare's
+// fresh clone would be, in one container: on the same start, without
+// untracked or ignored files and without other branches, tags or stash. A
+// clone that is missing, not a git repository, or fails to refresh for any
+// reason is replaced by a fresh one, as Prepare does. Only for a clone that
+// is only read (CLR-411): what it holds is discarded.
+func (d *Docker) Refresh(ctx context.Context, branch, base string) (string, error) {
+	dir, err := d.fetchFor(ctx, branch)
+	if err != nil {
+		return "", err
+	}
+	if err := d.refresh(ctx, dir, branch, base); err != nil {
+		cmp.Or(d.Logger, slog.Default()).Info("clone not refreshed, cloning afresh", "project", d.Project, "issue", path.Base(dir), "err", err)
+		if err := d.clone(ctx, dir, branch, base); err != nil {
+			return "", err
+		}
+	}
+	return dir, nil
+}
+
+// fetchFor checks branch, fetches and makes the runs volume, and returns
+// the dir of branch's clone.
+func (d *Docker) fetchFor(ctx context.Context, branch string) (string, error) {
 	ref, ok := strings.CutPrefix(branch, name.Name+"/")
 	if !ok || !IssueRef.MatchString(ref) {
 		return "", fmt.Errorf("prepare: %q is not a branch %s/<REF>", branch, name.Name)
 	}
-	dir := RunsPath + "/" + ref
 	if err := d.Fetch(ctx); err != nil {
 		return "", err
 	}
 	if err := d.runsVolume(ctx); err != nil {
 		return "", err
 	}
+	return RunsPath + "/" + ref, nil
+}
+
+// clone replaces dir with a fresh clone on branch: the remote branch if a
+// run pushed one, else base.
+func (d *Docker) clone(ctx context.Context, dir, branch, base string) error {
 	// The volume's root belongs to root, so root makes the clone's dir.
-	argv := append(append([]string{"docker", "run", "--rm"}, d.labels(ref)...),
+	argv := append(append([]string{"docker", "run", "--rm"}, d.labels(path.Base(dir))...),
 		"--network", "none", "-v", d.volume("runs")+":"+RunsPath, "--entrypoint", "sh", GitImage,
 		"-c", `rm -rf -- "$1" && mkdir -- "$1" && chown `+AgentUser+` -- "$1"`, "sh", dir)
 	if err := d.run(ctx, nil, argv...); err != nil {
-		return "", err
+		return err
 	}
 	if _, err := d.git(ctx, dir, "clone", "--quiet", "--shared", "--no-checkout", RepoPath, "."); err != nil {
-		return "", err
+		return err
 	}
 	start := "origin/" + branch
 	if ok, err := d.succeeds(ctx, dir, "rev-parse", "--verify", "--quiet", "refs/remotes/"+start); err != nil {
-		return "", err
+		return err
 	} else if !ok {
 		start = "origin/" + base
 	}
 	if _, err := d.git(ctx, dir, "checkout", "--quiet", "--no-track", "-B", branch, start); err != nil {
-		return "", fmt.Errorf("prepare %s from %s: %w", branch, start, err)
+		return fmt.Errorf("prepare %s from %s: %w", branch, start, err)
 	}
-	return dir, nil
+	return nil
+}
+
+// refreshScript brings the clone in the working directory to $1, started
+// as clone does: from origin/$1 if the remote has it, else origin/$2. The
+// last line deletes every branch but $1, every tag and the stash.
+const refreshScript = `git fetch --quiet --prune --no-tags ` + RepoPath + ` '+refs/heads/*:refs/remotes/origin/*' &&
+start="origin/$1" && { git rev-parse --verify --quiet "refs/remotes/$start" >/dev/null || start="origin/$2"; } &&
+git checkout --quiet --force --no-track -B "$1" "$start" &&
+git reset --quiet --hard &&
+git clean -ffdxq &&
+git for-each-ref --format='delete %(refname)' refs/heads refs/tags refs/stash | grep -vxF "delete refs/heads/$1" | git update-ref --stdin`
+
+// refresh runs refreshScript as the agent's user, without token or
+// network, with only the clone's own folder of the runs volume, as an
+// agent's container has: config the agent wrote in the clone (a
+// core.worktree, say) can then reach no other issue's clone.
+func (d *Docker) refresh(ctx context.Context, dir, branch, base string) error {
+	mounts, err := CloneMounts(d.Project, dir)
+	if err != nil {
+		return err
+	}
+	argv := append([]string{"docker", "run", "--rm"}, d.labels(path.Base(dir))...)
+	argv = append(argv, "--network", "none", "--user", AgentUser)
+	argv = append(append(append(argv, gitConfigEnv()...), mounts...),
+		"-w", dir, "--entrypoint", "sh", GitImage, "-c", refreshScript, "sh", branch, base)
+	return d.run(ctx, nil, argv...)
+}
+
+// gitConfigEnv is gitConfig as environment flags for a container that runs
+// git from a script, with the image's system and global config ignored.
+func gitConfigEnv() []string {
+	env := []string{"-e", "GIT_CONFIG_NOSYSTEM=1", "-e", "GIT_CONFIG_GLOBAL=/dev/null", "-e", "GIT_CONFIG_COUNT=" + strconv.Itoa(len(gitConfig))}
+	for i, kv := range gitConfig {
+		env = append(env, "-e", "GIT_CONFIG_KEY_"+strconv.Itoa(i)+"="+kv[0], "-e", "GIT_CONFIG_VALUE_"+strconv.Itoa(i)+"="+kv[1])
+	}
+	return env
 }
 
 // Identity is the git environment that makes author the author and
@@ -699,13 +773,8 @@ func (d *Docker) Stranded(ctx context.Context) ([]Clone, error) {
   printf '%s\t%s\n' "${d%/}" "$branch"
 done`
 	argv := append([]string{"docker", "run", "--rm"}, d.labels("")...)
-	argv = append(argv, "--network", "none", "--user", AgentUser,
-		"-e", "GIT_CONFIG_NOSYSTEM=1", "-e", "GIT_CONFIG_GLOBAL=/dev/null",
-		"-e", "GIT_CONFIG_COUNT="+strconv.Itoa(len(gitConfig)))
-	for i, kv := range gitConfig {
-		argv = append(argv, "-e", "GIT_CONFIG_KEY_"+strconv.Itoa(i)+"="+kv[0], "-e", "GIT_CONFIG_VALUE_"+strconv.Itoa(i)+"="+kv[1])
-	}
-	argv = append(argv,
+	argv = append(argv, "--network", "none", "--user", AgentUser)
+	argv = append(append(argv, gitConfigEnv()...),
 		"-v", d.volume("repo")+":"+RepoPath+":ro", "-v", d.volume("runs")+":"+RunsPath,
 		"--entrypoint", "sh", GitImage, "-c", script)
 	out, err := d.Exec(ctx, nil, argv...)

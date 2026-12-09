@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -381,6 +382,146 @@ func TestDockerPrepareRefusesBadBranch(t *testing.T) {
 			t.Errorf("Prepare(%q) ran %q", branch, *calls)
 		}
 	}
+}
+
+// CLR-411: Refresh fetches, then brings the clone up in one container as the
+// agent's user, without token or network, with only the clone's own folder
+// of the runs volume: three containers fewer than Prepare's fresh clone.
+func TestDockerRefresh(t *testing.T) {
+	d, calls := scripted(nil, nil)
+	got, err := d.Refresh(context.Background(), "cinderline/CSR-30", "main")
+	if err != nil || got != dir {
+		t.Fatalf("Refresh = %q, %v; want %q", got, err, dir)
+	}
+	refresh := slices.Concat([]string{"docker", "run", "--rm", "--label", "cinderline.project=CSR", "--label", "cinderline.issue=CSR-30",
+		"--network", "none", "--user", "1000:1000"}, gitConfigEnv(),
+		[]string{"-v", "cinderline-CSR-repo:/repo:ro", "--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-30,volume-subpath=CSR-30",
+			"-w", dir, "--entrypoint", "sh", GitImage, "-c", refreshScript, "sh", "cinderline/CSR-30", "main"})
+	want := append(fetchCalls(),
+		execCall{nil, []string{"docker", "volume", "create", "--label", "cinderline.project=CSR", "cinderline-CSR-runs"}},
+		execCall{nil, refresh},
+	)
+	checkCalls(t, *calls, want)
+	for _, bad := range []string{"CSR-30", "cinderline/../repo"} {
+		if _, err := d.Refresh(context.Background(), bad, "main"); err == nil {
+			t.Errorf("Refresh(%q) = nil error", bad)
+		}
+	}
+}
+
+// dockerRuns counts the containers w's Docker starts.
+func dockerRuns(w *gitWorld) *int {
+	n, x := new(int), w.d.Exec
+	w.d.Exec = func(ctx context.Context, env []string, argv ...string) (string, error) {
+		if argv[1] == "run" {
+			*n++
+		}
+		return x(ctx, env, argv...)
+	}
+	return n
+}
+
+// refreshed calls Refresh on w's clone and returns the containers it started.
+func refreshed(t *testing.T, w *gitWorld, runs *int) int {
+	t.Helper()
+	*runs = 0
+	if got, err := w.d.Refresh(context.Background(), w.branch, "main"); err != nil || got != w.dir {
+		t.Fatalf("Refresh = %q, %v", got, err)
+	}
+	return *runs
+}
+
+// fresh fails t unless w's clone is as a fresh one at the forge's main:
+// on w.branch at its head, nothing untracked, ignored or changed, no tag or
+// stash, and no other branch than one where the remote's is (as the one a
+// fresh clone makes for the repository's HEAD).
+func fresh(t *testing.T, w *gitWorld) {
+	t.Helper()
+	if head, want := repoGit(t, w.clone, "rev-parse", "HEAD"), repoGit(t, w.other, "rev-parse", "origin/main"); head != want {
+		t.Errorf("head = %s, want main's %s", head, want)
+	}
+	if b := repoGit(t, w.clone, "symbolic-ref", "--short", "HEAD"); b != w.branch {
+		t.Errorf("branch = %s, want %s", b, w.branch)
+	}
+	if st := repoGit(t, w.clone, "status", "--porcelain", "--ignored"); st != "" {
+		t.Errorf("status = %q, want nothing", st)
+	}
+	for _, ref := range strings.Fields(repoGit(t, w.clone, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/tags", "refs/stash")) {
+		b, ok := strings.CutPrefix(ref, "refs/heads/")
+		if ok && (b == w.branch || repoGit(t, w.clone, "rev-parse", ref) == repoGit(t, w.clone, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+b+"^{commit}")) {
+			continue
+		}
+		t.Errorf("stale ref %s", ref)
+	}
+}
+
+// CLR-411: the second Refresh of a manager's clone reuses it, starting
+// fewer containers than the first, which found none and cloned afresh;
+// what an earlier turn left behind is gone, and the base's new head is in.
+func TestDockerRefreshReusesAHealthyClone(t *testing.T) {
+	w := newGitWorld(t)
+	runs := dockerRuns(w)
+	if err := os.RemoveAll(w.clone); err != nil {
+		t.Fatal(err)
+	}
+	first := refreshed(t, w, runs)
+	fresh(t, w)
+	keep := filepath.Join(w.clone, ".git", "kept") // only a reused clone still has it
+	if err := os.WriteFile(keep, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// An earlier turn left a commit, a stash, a branch, a tag and files:
+	// changed, untracked, ignored and a nested repository.
+	commitFiles(t, w.clone, map[string]string{"local": "l"})
+	if err := os.WriteFile(filepath.Join(w.clone, "README"), []byte("stashed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	repoGit(t, w.clone, "stash")
+	repoGit(t, w.clone, "branch", "stale")
+	repoGit(t, w.clone, "tag", "v1")
+	repoGit(t, w.clone, "init", "--quiet", "nested")
+	for p, content := range map[string]string{"README": "changed", "untracked": "u", ".gitignore": "build/\n", "build/out": "o"} {
+		full := filepath.Join(w.clone, p)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The base moves on.
+	commitFiles(t, w.other, map[string]string{"new": "n"})
+	repoGit(t, w.other, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+	repoGit(t, w.other, "fetch", "--quiet")
+
+	second := refreshed(t, w, runs)
+	if second >= first {
+		t.Errorf("containers: %d on the second run, %d on the first; want fewer", second, first)
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Errorf("clone not reused: %v", err)
+	}
+	fresh(t, w)
+}
+
+// CLR-411: a clone that is not a git repository is replaced by a fresh one.
+func TestDockerRefreshClonesAfreshABrokenClone(t *testing.T) {
+	w := newGitWorld(t)
+	if err := os.WriteFile(filepath.Join(w.clone, "junk"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(w.clone, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	repoGit(t, w.other, "fetch", "--quiet")
+	if got, err := w.d.Refresh(context.Background(), w.branch, "main"); err != nil || got != w.dir {
+		t.Fatalf("Refresh = %q, %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(w.clone, "junk")); !os.IsNotExist(err) {
+		t.Errorf("junk kept: %v", err)
+	}
+	fresh(t, w)
 }
 
 func TestDockerCommit(t *testing.T) {

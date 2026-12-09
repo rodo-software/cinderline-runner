@@ -79,7 +79,7 @@ type LogReply struct {
 // the next reply in order and is recorded. An empty queue returns the zero
 // value and ErrNotScripted.
 type Fake struct {
-	Prepares     []PrepareReply
+	Prepares     []PrepareReply // replies to Prepare and Refresh
 	Commits      []CommitReply
 	MergeBases   []MergeBaseReply
 	Ancestors    []IsAncestorReply
@@ -139,6 +139,11 @@ func (f *Fake) InitBase(_ context.Context, base string) (bool, error) {
 
 func (f *Fake) Prepare(_ context.Context, branch, base string) (string, error) {
 	r, err := pop(f, &f.Prepares, "Prepare", branch, base)
+	return r.Dir, cmp.Or(err, r.Err)
+}
+
+func (f *Fake) Refresh(_ context.Context, branch, base string) (string, error) {
+	r, err := pop(f, &f.Prepares, "Refresh", branch, base)
 	return r.Dir, cmp.Or(err, r.Err)
 }
 

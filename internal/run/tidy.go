@@ -145,15 +145,18 @@ func (p *Project) tidy(ctx context.Context, proj cinderline.Project, asked []str
 	}
 }
 
-// removeClone deletes the manager run's clone, its attachments folder and
-// its compose volumes at the run's end: the clone is read-only and its work
-// never moves, so nothing is kept (CLR-194). A failure only logs; tidy drops
-// the volumes again with the manager's note.
+// removeClone deletes the manager run's attachments folder and compose
+// volumes at the run's end, and its clone unless the manager's note keeps a
+// session: the next run of the conversation refreshes that clone in place
+// (CLR-411, decision 2026-12-09-manager-clone-per-conversation), and tidy
+// deletes it with the note. Without such a note the clone goes, as tidy
+// would take it for a team's and push what it holds (CLR-194). A failure
+// only logs; tidy drops the volumes again with the manager's note.
 func (p *Project) removeClone(ctx context.Context, j *job) {
 	if p.Workspace == nil {
 		return
 	}
-	if j.dir != "" {
+	if n, _ := p.readNote(j.ref); j.dir != "" && (!n.Manager || n.Session == "") {
 		if err := p.Workspace.Remove(ctx, j.dir); err != nil {
 			p.Log.Warn("manager clone not removed", "project", p.Config.Key, "issue", j.ref, "err", err)
 		}

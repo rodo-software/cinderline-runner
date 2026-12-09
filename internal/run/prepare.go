@@ -170,9 +170,10 @@ func runWorkspace(branch, base string, extras []config.ExtraRepository, links []
 
 // prepareRun prepares the run's environment and clone. What it could not
 // prepare but the run can do without goes into the workspace's notes; an
-// error means the run did not start. A manager run (CLR-194) reads a fresh
-// clone of the base: it does not keep an earlier clone's work, resume its
-// clone or merge the base into it, though it may resume its session.
+// error means the run did not start. A manager run (CLR-194) reads a clone
+// of the base, its earlier one refreshed in place (CLR-411): it does not
+// keep an earlier clone's work or merge the base into it, though it may
+// resume its session.
 func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb cinderline.Job, slot int) (*job, *conflict, *held, error) {
 	ref, team, manager := jb.Issue.Ref, jb.Team, slot == managerSlot
 	// The ref becomes a branch, a folder and a file name.
@@ -226,15 +227,15 @@ func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb ci
 	h := &held{reports: map[string]string{}, agents: map[string]string{}}
 	h.lead = session{issue: ref, agent: lead.Name}
 	if manager {
-		// The manager's clone is read-only and replaced fresh on every run:
-		// only its session may be resumed, in a fresh clone of the base.
+		// The manager's clone is read-only and brought to the base on every
+		// run: only its session may be resumed, never what the clone holds.
 		if n, ok := p.managerResume(j, lead.Client); ok {
 			h.lead.id, h.lead.origin, h.lead.total = n.Session, n.Origin, n.Total
 		}
 		if err := p.resetAttachments(ref); err != nil {
 			return nil, nil, nil, err
 		}
-		if j.dir, err = p.Workspace.Prepare(ctx, j.branch, base); err != nil {
+		if j.dir, err = p.Workspace.Refresh(ctx, j.branch, base); err != nil {
 			return nil, nil, nil, err
 		}
 		// Noted at once, so tidying never pushes the clone, even after a crash.
@@ -281,7 +282,7 @@ func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb ci
 
 // managerResume returns the note of the manager's kept session, if it can
 // be resumed: a session of this client. The clone it named need not be
-// there and is never continued: the run reads a fresh clone of the base.
+// there and is never continued: the run reads its clone refreshed to the base.
 func (p *Project) managerResume(j *job, cl string) (Note, bool) {
 	n, ok := p.readNote(j.ref)
 	if !ok || n.Pruned != "" || n.Session == "" || n.Client != cl || !n.Manager {

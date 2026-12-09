@@ -16,6 +16,10 @@ type Workspace interface {
 	// Prepare makes or reuses the clone for branch, starting from base when
 	// the branch is new, and returns its dir.
 	Prepare(ctx context.Context, branch, base string) (string, error)
+	// Refresh is Prepare for a clone that is only read: it brings the clone
+	// left from before to where a fresh one would be, in place, discarding
+	// what it holds, and makes a fresh one when that fails.
+	Refresh(ctx context.Context, branch, base string) (string, error)
 	// Commit commits everything left in dir, with author ("<team> / <agent>")
 	// as author and committer, and reports whether there was anything to
 	// commit.
