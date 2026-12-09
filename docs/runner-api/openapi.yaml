@@ -7,10 +7,12 @@ info:
     identifier: FSL-1.1-ALv2
   description: |
     The REST API between a Cinderline instance and the runner of one project
-    (decision 2026-11-16-runner-protocol-v2). It has three requests. The app
+    (decision 2026-11-16-runner-protocol-v2). It has four requests. The app
     decides; the runner does the mechanics (containers, git, the forge, the
-    agent CLIs) and reports facts. The runner never reads or writes an issue:
-    the app writes everything a person reads.
+    agent CLIs) and reports facts. The runner never reads or writes an issue's
+    text: the app writes everything a person reads. It only moves files: it
+    downloads an issue's attachments for a run and attaches the files a run
+    left (decision 2026-12-09-runs-attach-files).
 
     This file is authored in the app repository, where a test checks it
     against the routes, and copied to the runner repository.
@@ -199,6 +201,63 @@ paths:
               schema:
                 type: string
                 format: binary
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '423':
+          $ref: '#/components/responses/AnotherInstance'
+        '426':
+          $ref: '#/components/responses/UpgradeRequired'
+
+  /issues/{ref}/attachments:
+    post:
+      operationId: addAttachments
+      summary: Attach the files an agent left in its container's outbox to the `run` step's issue.
+      description: |
+        CL-648, decision 2026-12-09-runs-attach-files. The agent containers
+        of a `run` step mount a writable folder at `/outbox`, emptied before
+        the step. When the agent's turn ends, before the next `next` request,
+        the runner sends the regular files directly in it, if any, in one
+        request to the step's `issue`, then empties the folder. The prompt
+        tells the agent about the folder and the limits.
+
+        The app checks the same rules and limits as a person's upload in the
+        web app: at most 5 files and 10 MB in total per issue, its current
+        files included. Over either, or for an issue the runner may not add
+        files to (archived), the whole request is refused (`422` or `403`)
+        and nothing is attached; the runner logs `message` and does not try
+        again. Each file is stored under its part's file name and type.
+      parameters:
+        - $ref: '#/components/parameters/RunnerVersion'
+        - $ref: '#/components/parameters/RunnerInstance'
+        - $ref: '#/components/parameters/Ref'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [files]
+              properties:
+                files:
+                  type: array
+                  minItems: 1
+                  maxItems: 5
+                  description: The files, each a part named `files[]` with its file name and `Content-Type`.
+                  items:
+                    type: string
+                    format: binary
+      responses:
+        '201':
+          description: The files are attached to the issue. No body.
+          headers:
+            Cinderline-Api-Version:
+              $ref: '#/components/headers/ApiVersion'
         '401':
           $ref: '#/components/responses/Error'
         '403':

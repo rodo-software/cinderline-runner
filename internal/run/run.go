@@ -476,6 +476,11 @@ func (p *Project) runStep(ctx context.Context, c *cinderline.Client, j *job, h *
 	}
 	issue := step.Issue.Ref
 	last, err := p.agentTurn(ctx, c, j, h, step, issue)
+	// Before the next request, so the app hears of the step and of the files
+	// the agent left it with together (CL-648).
+	if err == nil && last.Outcome != "not_started" {
+		p.sendOutbox(ctx, c, j.ref, issue)
+	}
 	if err != nil || issue == j.ref || last.Outcome == "not_started" || j.manager {
 		return last, err
 	}
@@ -568,6 +573,16 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 		if err != nil {
 			return notStarted(err)
 		}
+	}
+	// A run step's turn gets a writable outbox, empty so what a last turn
+	// left is not sent twice (CL-648); a resolve step has no files to send.
+	// A failed emptying only logs: what stays is in a folder the agent made
+	// as another uid, and only files directly in the outbox are ever sent.
+	if step.Kind == "run" {
+		if err := p.resetOutbox(j.ref); err != nil {
+			p.Log.Warn("outbox not emptied", "project", p.Config.Key, "issue", issue, "err", err)
+		}
+		turn.Outbox = outboxDir(p.State, p.Config, j.ref)
 	}
 
 	turn.OnLine = j.tstep.Out

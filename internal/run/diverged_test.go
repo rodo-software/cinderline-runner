@@ -227,6 +227,9 @@ func TestACombineConflictGoesToTheResolveStep(t *testing.T) {
 	if deref(lasts[0].Merged) != "cinderline/CSR-1" {
 		t.Errorf("merged %v, want the forge's branch, for the resolve prompt", lasts[0].Merged)
 	}
+	if o := turns(f.cl)[0].Outbox; o != "" {
+		t.Errorf("resolve turn mounts outbox %q; only run steps get one (CL-648)", o)
+	}
 	if slices.Contains(methods(f.ws), "Prepare") || slices.Contains(methods(f.ws), "PushTo") {
 		t.Errorf("calls %v; want the clone kept and nothing pushed before the resolve", methods(f.ws))
 	}

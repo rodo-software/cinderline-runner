@@ -132,6 +132,10 @@ func (c *CLI) Run(ctx context.Context, t Turn) (Result, error) {
 	if t.Attachments != "" {
 		mounts = append(mounts, "-v", t.Attachments+":"+workspace.AttachmentsPath+":ro")
 	}
+	if t.Outbox != "" {
+		// Writable: the agent's files go to the app after the turn (CL-648).
+		mounts = append(mounts, "-v", t.Outbox+":"+workspace.OutboxPath)
+	}
 	for _, s := range t.Skills {
 		mounts = append(mounts, s.mount(workspace.SkillRepo, workspace.SkillsPath+"/"+s.Name)...)
 	}

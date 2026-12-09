@@ -41,6 +41,19 @@ type reply struct {
 	body   string
 }
 
+// upload is one addAttachments request: its issue, its parts and how many
+// next requests came before it.
+type upload struct {
+	ref        string
+	parts      []uploadPart
+	afterNexts int
+}
+
+// uploadPart is one part of an upload.
+type uploadPart struct {
+	field, name, typ, body string
+}
+
 type nextCall struct {
 	ref string
 	req cinderline.NextRequest
@@ -57,6 +70,10 @@ type fakeApp struct {
 	onNext func(n int, ref string, req cinderline.NextRequest) reply
 	files  map[string]string
 	onFile func() // called as a file is served
+	// uploads are the addAttachments requests, answered with onUpload's
+	// status, or 201 without one.
+	uploads  []upload
+	onUpload func(n int) reply
 	// instances are the Cinderline-Runner-Instance headers of every request.
 	instances []string
 }
@@ -84,6 +101,19 @@ func (a *fakeApp) client(t *testing.T) *cinderline.Client {
 			if a.onNext != nil {
 				rep = a.onNext(len(a.nexts)-1, ref, req)
 			}
+		case r.Method == "POST" && strings.HasPrefix(path, "/issues/") && strings.HasSuffix(path, "/attachments"):
+			u := upload{ref: strings.TrimSuffix(strings.TrimPrefix(path, "/issues/"), "/attachments"), afterNexts: len(a.nexts)}
+			if mr, err := r.MultipartReader(); err == nil {
+				for p, err := mr.NextPart(); err == nil; p, err = mr.NextPart() {
+					b, _ := io.ReadAll(p)
+					u.parts = append(u.parts, uploadPart{p.FormName(), p.FileName(), p.Header.Get("Content-Type"), string(b)})
+				}
+			}
+			a.uploads = append(a.uploads, u)
+			rep = reply{201, ""}
+			if a.onUpload != nil {
+				rep = a.onUpload(len(a.uploads) - 1)
+			}
 		case r.Method == "GET" && strings.HasPrefix(path, "/issues/"):
 			parts := strings.Split(strings.TrimPrefix(path, "/issues/"), "/attachments/")
 			if body, ok := a.files[strings.Join(parts, "/")]; ok {
@@ -101,6 +131,13 @@ func (a *fakeApp) client(t *testing.T) *cinderline.Client {
 	c := cinderline.New(srv.URL, "runner-token", "0.0.0-test")
 	c.HTTP, c.Log = srv.Client(), discard()
 	return c
+}
+
+// uploadsSoFar returns the addAttachments requests so far.
+func (a *fakeApp) uploadsSoFar() []upload {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]upload{}, a.uploads...)
 }
 
 // requests returns the next requests so far.

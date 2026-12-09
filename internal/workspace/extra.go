@@ -16,11 +16,13 @@ import (
 // repository in it (CLR-258). LibrarySkillsPath is where they see the run's
 // library skills, read-only, as skills/<name>/SKILL.md (CLR-347): its
 // underscore is in no package's name, so neither the folder nor the plugin
-// name Claude Code gives it can be a package's.
+// name Claude Code gives it can be a package's. OutboxPath is where a run
+// step's agent leaves files to attach to the step's issue (CL-648).
 const (
 	ExtraPath         = "/extra"
 	LinkedPath        = "/linked"
 	AttachmentsPath   = "/attachments"
+	OutboxPath        = "/outbox"
 	SkillsPath        = "/skills"
 	LibrarySkillsPath = "/library_skills"
 )

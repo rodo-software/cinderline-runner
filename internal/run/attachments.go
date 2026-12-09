@@ -1,11 +1,13 @@
 package run
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 
+	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/config"
 )
 
@@ -27,10 +29,85 @@ func (p *Project) resetAttachments(ref string) error {
 	return os.MkdirAll(dir, 0o755) // read by the container's agent user
 }
 
-// dropAttachments deletes ref's attachments folder, once its run's clone is
-// gone (CLR-194): a removed run's files must not linger.
+// dropAttachments deletes ref's attachments and outbox folders, once its
+// run's clone is gone (CLR-194): a removed run's files must not linger.
 func (p *Project) dropAttachments(ref string) error {
-	return os.RemoveAll(attachmentsDir(p.State, p.Config, ref))
+	var err error // the first one
+	for _, dir := range []string{attachmentsDir(p.State, p.Config, ref), outboxDir(p.State, p.Config, ref)} {
+		if rerr := os.RemoveAll(dir); err == nil {
+			err = rerr
+		}
+	}
+	return err
+}
+
+// outboxDir is the host folder the agent containers of the run on ref mount
+// writable at workspace.OutboxPath (CL-648): the regular files they leave
+// directly in it go to the step's issue. One per run, as ref is the run's
+// top-level issue and the project may run two issues at once (CLR-194).
+func outboxDir(state string, p config.Project, ref string) string {
+	return filepath.Join(state, "agent-outbox", p.ID(), ref)
+}
+
+// resetOutbox empties ref's outbox folder; it stays, so a bind mount never
+// makes it as root.
+func (p *Project) resetOutbox(ref string) error {
+	dir := outboxDir(p.State, p.Config, ref)
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil { // MkdirAll obeys the umask
+		return err
+	}
+	// The state folder is the user's own, so no other user reaches it: give
+	// the container's agent user, uid 1000, the write bits the umask took.
+	return os.Chmod(dir, 0o777)
+}
+
+// sendOutbox sends the regular files the agent of ref's run left directly in
+// its outbox to issue, in one request, and empties the folder. It only logs:
+// a failed upload never fails the run (CL-648).
+func (p *Project) sendOutbox(ctx context.Context, c *cinderline.Client, ref, issue string) {
+	log := p.Log.With("project", p.Config.Key, "issue", issue)
+	dir := outboxDir(p.State, p.Config, ref)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		log.Warn("outbox not read", "err", err)
+	}
+	var files []cinderline.Upload
+	var total int64
+	for i, e := range entries {
+		if !e.Type().IsRegular() {
+			continue // a folder or a symlink: what it holds or points at is not the agent's to send
+		}
+		fi, ferr := e.Info()
+		if ferr != nil {
+			continue
+		}
+		total += fi.Size()
+		files = append(files, cinderline.Upload{Name: fileName(i, e.Name()), Path: filepath.Join(dir, e.Name())})
+	}
+	n := len(files)
+	switch {
+	case n > cinderline.MaxUploadFiles || total > cinderline.MaxUploadBytes:
+		// The app would refuse the whole request, so the files are not read.
+		log.Warn("outbox not attached: over the app's limits", "files", n, "bytes", total)
+	case n > 0:
+		for i := 0; ; i++ {
+			err = c.AddAttachments(ctx, issue, files)
+			if err == nil || i == len(nextWaits) || !cinderline.Unavailable(err) || sleep(ctx, nextWaits[i]) != nil {
+				break
+			}
+		}
+		if err == nil {
+			log.Info("outbox attached", "files", n, "bytes", total)
+		} else {
+			log.Warn("outbox not attached", "err", err)
+		}
+	}
+	if err := p.resetOutbox(ref); err != nil {
+		log.Warn("outbox not emptied", "err", err)
+	}
 }
 
 // fileName is an attachment's untrusted name made safe as one file name on every host

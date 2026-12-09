@@ -1,7 +1,7 @@
 // Package cinderline is the runner's client for the app's runner API
 // (docs/runner-api/openapi.yaml, decision 2026-11-16-runner-protocol-v2):
-// Poll, Next and DownloadAttachment, and the outbox of Next requests that
-// could not be delivered.
+// Poll, Next, DownloadAttachment and AddAttachments, and the outbox of Next
+// requests that could not be delivered.
 //
 // The runner token and agent tokens never appear in its logs or errors: it
 // logs only method, path and status, and errors carry only the operation,
@@ -16,9 +16,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -361,6 +365,70 @@ func (c *Client) DownloadAttachment(ctx context.Context, ref string, id int, pat
 	return err
 }
 
+// Upload is one file for AddAttachments: its part's file name, which the
+// caller made safe, and the host file it reads.
+type Upload struct {
+	Name, Path string
+}
+
+// MaxUploadFiles and MaxUploadBytes are the app's limits on one issue's files
+// (its AttachmentRules): over either it refuses the whole request.
+const (
+	MaxUploadFiles = 5
+	MaxUploadBytes = 10 << 20
+)
+
+// AddAttachments attaches the files to issue ref in one multipart/form-data
+// request (CL-648): each file a part named files[] with its name and type,
+// 201 with no body being success. The body is built in full before the
+// request, so a file that cannot be read sends nothing. One try, and no
+// check of the app's limits (MaxUploadFiles, MaxUploadBytes): the caller
+// decides on both.
+func (c *Client) AddAttachments(ctx context.Context, ref string, files []Upload) error {
+	if err := c.pause(ctx); err != nil {
+		return fmt.Errorf("addAttachments: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
+	defer cancel()
+	buf := &bytes.Buffer{}
+	w := multipart.NewWriter(buf)
+	for _, f := range files {
+		ctype := mime.TypeByExtension(filepath.Ext(f.Name))
+		if ctype == "" {
+			ctype = "application/octet-stream"
+		}
+		part, err := w.CreatePart(textproto.MIMEHeader{
+			"Content-Disposition": {multipart.FileContentDisposition("files[]", f.Name)},
+			"Content-Type":        {ctype},
+		})
+		if err != nil {
+			return fmt.Errorf("addAttachments: %w", err)
+		}
+		src, err := os.Open(f.Path)
+		if err != nil {
+			return fmt.Errorf("addAttachments: %w", err)
+		}
+		_, err = io.Copy(part, src)
+		if cerr := src.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			return fmt.Errorf("addAttachments: %w", err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		return fmt.Errorf("addAttachments: %w", err)
+	}
+	req, err := c.request(ctx, "addAttachments", "POST", "/issues/"+url.PathEscape(ref)+"/attachments", nil)
+	if err != nil {
+		return err
+	}
+	req.Body = io.NopCloser(bytes.NewReader(buf.Bytes()))
+	req.ContentLength = int64(buf.Len())
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	return c.send(req, "addAttachments", nil)
+}
+
 // capped writes to w and refuses to write more than n bytes in total.
 type capped struct {
 	w io.Writer
@@ -446,8 +514,9 @@ func (c *Client) request(ctx context.Context, op, method, path string, in any) (
 }
 
 // send does req and decodes a 200 into out: JSON, or the bytes when out is
-// an io.Writer. Any other status becomes a typed error. Bodies are never put
-// in errors or logs, only the server's message.
+// an io.Writer. A nil out reads none: any 2xx is then success. Any other
+// status becomes a typed error. Bodies are never put in errors or logs, only
+// the server's message.
 func (c *Client) send(req *http.Request, op string, out any) error {
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
@@ -455,6 +524,10 @@ func (c *Client) send(req *http.Request, op string, out any) error {
 	}
 	defer resp.Body.Close()
 	c.Log.Debug("runner api request", "method", req.Method, "path", req.URL.Path, "status", resp.StatusCode, "api_version", resp.Header.Get(apiVersionHeader))
+
+	if out == nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return nil // no body to read, as for addAttachments' 201
+	}
 
 	if resp.StatusCode == http.StatusOK {
 		if w, ok := out.(io.Writer); ok {
