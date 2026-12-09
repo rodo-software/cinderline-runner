@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -53,13 +54,28 @@ func TestBudget(t *testing.T) {
 	if size, r := b.Status(); size != 6<<30 || r != 5<<30 {
 		t.Errorf("status = %d, %d; want 6 GiB, 5 GiB", size, r)
 	}
+	if n, _ := b.room(ctx, 1<<30); n != 1 {
+		t.Errorf("room for 1 GiB runs next to 5 GiB of 6 = %d, want 1", n)
+	}
+	if size, r := b.Status(); r != 5<<30 || size != 6<<30 {
+		t.Errorf("room held memory: %d, %d", size, r)
+	}
 	b.release("A")
 	b.release("B")
+	if n, _ := b.room(ctx, 9<<30); n != 1 {
+		t.Errorf("room for a run larger than the empty budget = %d, want 1: it runs alone", n)
+	}
+	if n, _ := b.room(ctx, 2<<30); n != 3 {
+		t.Errorf("room for 2 GiB runs in 6 = %d, want 3", n)
+	}
 	if ok, _ := b.reserve(ctx, "big", 9<<30); !ok {
 		t.Error("a run larger than the budget does not run alone")
 	}
 	if ok, _ := b.reserve(ctx, "small", 1<<20); ok {
 		t.Error("a run started next to one larger than the budget")
+	}
+	if n, _ := b.room(ctx, 1<<20); n != 0 {
+		t.Errorf("room next to a run larger than the budget = %d, want 0", n)
 	}
 
 	// Docker not up yet: nothing is held, and the next reservation reads again.
@@ -136,7 +152,7 @@ func TestTwoProjectsThatDoNotBothFitRunOneAtATime(t *testing.T) {
 				return answer(t, proj, job)
 			case phase == 1 && ga.isStarted(dir):
 				csrWhile = append(csrWhile, req)
-			case phase == 3:
+			case phase == 3 && gw.isStarted("/runs/CSR-1"): // its memory is reserved from its start
 				csrWhile = append(csrWhile, req)
 			}
 			return answer(t, proj, "")
@@ -203,10 +219,10 @@ func TestTwoProjectsThatDoNotBothFitRunOneAtATime(t *testing.T) {
 	}
 }
 
-// A slot reserves its run's memory when it is offered and frees it when the
-// answer brings no job. Where only one run fits, the team's and the
-// manager's slots take turns at being offered.
-func TestReservationReleasedWhenNoJobComes(t *testing.T) {
+// A poll holds no memory while it is out, only its runs do (decision
+// 2026-12-09-memory-reserved-at-start). Where only one run fits, the team's
+// and the manager's slots take turns at being offered.
+func TestAPollHoldsNoMemory(t *testing.T) {
 	b := budgetOf(6 << 30)
 	f := budgetProject(t, "CSR", b)
 	var during []int64
@@ -218,8 +234,8 @@ func TestReservationReleasedWhenNoJobComes(t *testing.T) {
 		return answer(t, proj, "")
 	})
 	for i, r := range during {
-		if r != 4<<30 {
-			t.Errorf("poll %d: reserved %d, want one slot's 4 GiB", i, r)
+		if r != 0 {
+			t.Errorf("poll %d: reserved %d while it was out, want 0", i, r)
 		}
 	}
 	var offered [][2]bool
@@ -289,10 +305,9 @@ func TestOversizedRunStartsAlone(t *testing.T) {
 	}
 	logMu.Lock()
 	defer logMu.Unlock()
-	// The team's slot starts to wait once; the manager's may start again
-	// when the run takes the memory, after a poll where it only had its turn.
-	if s := logs.String(); !strings.Contains(s, "runs alone") || strings.Count(s, `msg="waits for memory" project=CSR manager=false`) != 1 ||
-		!slices.Contains([]int{1, 2}, strings.Count(s, `msg="waits for memory" project=CSR manager=true`)) {
+	// It starts to wait twice: next to the other memory, and with its
+	// manager's slot free next to its own run.
+	if s := logs.String(); !strings.Contains(s, "runs alone") || strings.Count(s, `msg="waits for memory" project=CSR`) != 2 {
 		t.Errorf("log = %s, want one warning that the run runs alone and a line each time a slot starts to wait", s)
 	}
 }
@@ -364,4 +379,129 @@ func (l *lockedWriter) Write(b []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.w.Write(b)
+}
+
+// CLR-414: an idle project's poll that is out while another project polls
+// holds no memory, so the other gets a job at its first poll. Before, the
+// idle poll held a run's memory for each of its free slots until its answer
+// came, and the other, always polling while it was out, never got one.
+func TestAnIdlePollShutsOutNoOtherProject(t *testing.T) {
+	b := budgetOf(8 << 30)
+	a, w := budgetProject(t, "CSR", b), budgetProject(t, "WEB", b)
+	a.p.Config.MaxParallelRuns = 2 // two team slots and the manager's: more than the budget
+	gw := newGate("/runs/CSR-1")
+	w.p.Clients["claude"] = gw
+
+	// Each of CSR's polls is out until WEB has polled, and each of WEB's
+	// polls starts while one of CSR's is out: WEB always polls behind it.
+	ctx, cancel := context.WithCancel(context.Background())
+	out, polled := make(chan struct{}), make(chan struct{})
+	appA := &fakeApp{onPoll: func(int, cinderline.PollRequest) reply {
+		select {
+		case out <- struct{}{}:
+			select {
+			case <-polled:
+			case <-ctx.Done():
+			}
+		case <-ctx.Done():
+		}
+		return answer(t, proj, "")
+	}}
+	w.p.Docker = func() (bool, error) {
+		select {
+		case <-out:
+		case <-ctx.Done():
+		}
+		return true, nil
+	}
+	var webPolls []cinderline.PollRequest // under appW.mu
+	appW := &fakeApp{onNext: perRef(map[string][]string{"CSR-1": {runNew}})}
+	appW.onPoll = func(_ int, req cinderline.PollRequest) reply {
+		defer func() {
+			select {
+			case polled <- struct{}{}:
+			case <-ctx.Done():
+			}
+		}()
+		webPolls = append(webPolls, req)
+		if req.Idle && !gw.isStarted("/runs/CSR-1") && len(appW.nexts) == 0 {
+			return answer(t, proj, jobJSON)
+		}
+		return answer(t, proj, "")
+	}
+	doneA, doneW := loopIn(ctx, t, a, appA), loopIn(ctx, t, w, appW)
+	until(t, "WEB's run or five polls", func() bool { return gw.isStarted("/runs/CSR-1") || len(appW.pollsSoFar()) >= 5 })
+	cancel()
+	<-doneA
+	<-doneW
+	polls := appW.pollsSoFar()
+	if !polls[0].Idle {
+		t.Errorf("WEB's first poll, while CSR's was out: not idle, with no run using the 8 GiB")
+	}
+	if !gw.isStarted("/runs/CSR-1") {
+		t.Errorf("WEB's job never started in %d polls", len(polls))
+	}
+}
+
+// A job whose memory another run took between the poll and its answer is
+// left for a later poll: it is not started, claims nothing and holds no slot.
+func TestJobLeftWhenItsMemoryWasTakenSinceThePoll(t *testing.T) {
+	b := budgetOf(6 << 30)
+	f := budgetProject(t, "CSR", b)
+	app := &fakeApp{onNext: perRef(map[string][]string{"CSR-1": {runNew}})}
+	var after []cinderline.PollRequest
+	phase := 0
+	runLoop(t, f, app, nil, nil, func(n int, req cinderline.PollRequest, stop func()) reply {
+		switch {
+		case phase == 0 && req.Idle:
+			phase = 1
+			if ok, _ := b.reserve(context.Background(), "other", 4<<30); !ok {
+				t.Error("other not reserved")
+			}
+			return answer(t, proj, jobJSON)
+		case phase == 1:
+			if after = append(after, req); len(after) == 2 {
+				stop()
+			}
+		}
+		return answer(t, proj, "")
+	})
+	if len(app.requests()) != 0 {
+		t.Errorf("the left job called next %d times", len(app.requests()))
+	}
+	for _, req := range after {
+		if req.Idle || len(req.Running) != 0 || len(req.Report.Errors) != 0 {
+			t.Errorf("poll after the left job: idle %v, running %v, errors %v; want none", req.Idle, req.Running, req.Report.Errors)
+		}
+	}
+	if got := reserved(b); got != 4<<30 {
+		t.Errorf("reserved = %d, want only the other run's 4 GiB", got)
+	}
+}
+
+// The status shows a wait for memory only while the last poll had a free
+// slot whose run did not fit: a poll that has none to offer ends it.
+func TestWaitsForMemoryOnlyWhileARunCouldStart(t *testing.T) {
+	b := budgetOf(6 << 30)
+	f := budgetProject(t, "CSR", b)
+	if ok, _ := b.reserve(context.Background(), "other", 4<<30); !ok {
+		t.Fatal("other not reserved")
+	}
+	var fine atomic.Bool
+	fine.Store(true)
+	f.p.Docker = func() (bool, error) { return fine.Load(), nil }
+	var waits []bool
+	runLoop(t, f, &fakeApp{}, nil, nil, func(n int, req cinderline.PollRequest, stop func()) reply {
+		waits = append(waits, f.p.Status().WaitsForMemory)
+		switch n {
+		case 1:
+			fine.Store(false) // no slot to offer at the next poll
+		case 2:
+			stop()
+		}
+		return answer(t, proj, "")
+	})
+	if want := []bool{true, true, false}; !slices.Equal(waits, want) {
+		t.Errorf("waits for memory per poll = %v, want %v", waits, want)
+	}
 }

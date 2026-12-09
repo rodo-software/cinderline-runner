@@ -219,14 +219,14 @@ func TestAnOldAppsJobRunsOneAtATime(t *testing.T) {
 	}
 }
 
-// Each slot reserves a run's memory: where only one run fits, one job
-// starts and the other is left.
+// Each run reserves its memory as it starts, none while the poll is out:
+// where only one run fits, one job starts and the other is left.
 func TestOnlyTheSlotsThatFitTakeAJob(t *testing.T) {
 	b := budgetOf(6 << 30)
 	f, g := laneFixture(t, 2, "CSR-1", "CSR-3")
 	f.p.Budget = b
 	app := &fakeApp{onNext: perRef(map[string][]string{"CSR-1": {runOn("CSR-1")}, "CSR-3": {runOn("CSR-3")}})}
-	var offeredAt int64
+	var offeredAt, running int64
 	phase, while := 0, 0
 	runLoop(t, f, app, nil, nil, func(n int, req cinderline.PollRequest, stop func()) reply {
 		switch {
@@ -237,6 +237,7 @@ func TestOnlyTheSlotsThatFitTakeAJob(t *testing.T) {
 			if req.Idle {
 				t.Errorf("poll offered the slot that does not fit")
 			}
+			running = reserved(b)
 			if while++; while == 3 {
 				phase = 2
 				close(g.release["/runs/CSR-1"])
@@ -249,8 +250,8 @@ func TestOnlyTheSlotsThatFitTakeAJob(t *testing.T) {
 	if phase != 2 {
 		t.Fatalf("stopped in phase %d", phase)
 	}
-	if offeredAt != 4<<30 {
-		t.Errorf("reserved when offered = %d, want one run's 4 GiB", offeredAt)
+	if offeredAt != 0 || running != 4<<30 {
+		t.Errorf("reserved when offered = %d, while the run goes = %d; want 0 and one run's 4 GiB", offeredAt, running)
 	}
 	if got := nextRefs(app); !slices.Equal(got, []string{"CSR-1"}) {
 		t.Errorf("runs = %v, want CSR-1 only", got)

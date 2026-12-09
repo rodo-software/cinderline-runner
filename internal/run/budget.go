@@ -12,8 +12,10 @@ const headroom = 1 << 30
 // Budget is the memory the runs of the whole runner share: Docker's total
 // memory less headroom (decision 2026-11-24-agent-memory-limit). Each slot
 // (a project's team run or its Project Manager run) reserves its run's
-// memory while it offers to take a job and while its run goes on. It is safe
-// for concurrent use: every project's loop runs in its own goroutine.
+// memory from its run's start to its end; a poll offers the slots whose
+// runs fit in what is left, but holds nothing while it is out (decision
+// 2026-12-09-memory-reserved-at-start). It is safe for concurrent use:
+// every project's loop runs in its own goroutine.
 type Budget struct {
 	total func(ctx context.Context) (int64, error) // Docker's memory
 
@@ -34,15 +36,8 @@ func NewBudget(total func(ctx context.Context) (int64, error)) *Budget {
 // run larger than the whole budget runs alone. It says whether they were
 // held; err says why the budget is not known.
 func (b *Budget) reserve(ctx context.Context, slot string, n int64) (bool, error) {
-	if b.Size() == 0 {
-		// Read without the lock, so a slow Docker holds up no other slot and no status.
-		total, err := b.total(ctx)
-		if err != nil {
-			return false, err
-		}
-		b.mu.Lock()
-		b.size = max(total-headroom, 1) // a Docker smaller than the headroom: every run runs alone
-		b.mu.Unlock()
+	if err := b.read(ctx); err != nil {
+		return false, err
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -58,6 +53,37 @@ func (b *Budget) reserve(ctx context.Context, slot string, n int64) (bool, error
 	}
 	b.held[slot] = n
 	return true, nil
+}
+
+// room is how many runs of n bytes fit next to what is held now, one when
+// nothing is held: a run larger than the whole budget runs alone. It holds
+// nothing, so another slot may take the room first; err says why the budget
+// is not known.
+func (b *Budget) room(ctx context.Context, n int64) (int, error) {
+	if err := b.read(ctx); err != nil {
+		return 0, err
+	}
+	size, reserved := b.Status()
+	if reserved == 0 {
+		return max(int(size/n), 1), nil
+	}
+	return int(max(size-reserved, 0) / n), nil
+}
+
+// read reads Docker's memory, until it once answers.
+func (b *Budget) read(ctx context.Context) error {
+	if b.Size() != 0 {
+		return nil
+	}
+	// Read without the lock, so a slow Docker holds up no other slot and no status.
+	total, err := b.total(ctx)
+	if err != nil {
+		return err
+	}
+	b.mu.Lock()
+	b.size = max(total-headroom, 1) // a Docker smaller than the headroom: every run runs alone
+	b.mu.Unlock()
+	return nil
 }
 
 // release frees what slot holds.

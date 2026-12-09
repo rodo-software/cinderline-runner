@@ -96,10 +96,10 @@ type loop struct {
 	// so a manager run that does not start holds off no team run.
 	teamHold, managerHold startHold
 
-	teamWaits, managerWaits bool            // the team's or the manager's run did not fit in the memory budget at its last offer
-	full                    map[string]bool // by provider: the last poll that offered a slot had no free place on it
-	managerFirst            bool            // the manager's slot reserves first at the next poll that offers both
-	held                    map[string]bool // by client: the last report had it usage_held (CLR-362)
+	waits        bool            // the last poll had a free slot but no room in the memory budget for its run
+	full         map[string]bool // by provider: the last poll that offered a slot had no free place on it
+	managerFirst bool            // the manager's slot is offered first at the next poll that has both free
+	held         map[string]bool // by client: the last report had it usage_held (CLR-362)
 }
 
 // startHold is a slot's wait after a run that did not start.
@@ -196,44 +196,35 @@ func (l *loop) poll() (wait time.Duration) {
 	idle := l.idle()
 	managerIdle := l.managerIdle()
 	review := !l.upkeep && !l.draining && l.dockerOK && time.Since(l.lastUpkeep) >= l.review
-	// A slot is offered only with its run's memory reserved, so no other
-	// project's loop can offer the same memory; a slot that gets no job
-	// frees it again (decision 2026-11-24-agent-memory-limit).
 	req := cinderline.PollRequest{Report: l.report(), Running: l.runningRefs(), Waiting: p.waitingRuns(), Diverged: p.divergedFacts()}
 	if len(l.running) > 1 {
 		req.MaxParallel = len(l.running) // decision 2026-11-30-one-queue in the app repository
 	}
 	team, mgr := idle, managerIdle
-	var offered []int // the team slots reserved for this poll
-	reserveTeam := func(turn bool) {
-		for i, ref := range l.running {
-			if ref != "" {
-				continue
-			}
-			// Every run takes the same memory: once one does not fit, none does.
-			if !l.reserve(i, turn || len(offered) > 0) {
-				break
-			}
+	// A slot is offered only while its run fits next to the runs going, but
+	// its memory is reserved only when a job starts in it: a poll that is
+	// out holds none, so an idle project cannot shut out another's run
+	// (decision 2026-12-09-memory-reserved-at-start, CLR-414).
+	room := l.room(team || mgr)
+	if team && mgr && l.managerFirst && room > 0 {
+		req.ManagerIdle, room = true, room-1
+	}
+	var offered []int // the team slots offered
+	for i, ref := range l.running {
+		if team && ref == "" && len(offered) < room {
 			offered = append(offered, i)
 		}
 	}
-	if team && mgr && l.managerFirst {
-		req.ManagerIdle = l.reserve(managerSlot, false)
-		reserveTeam(req.ManagerIdle)
-	} else {
-		if team {
-			reserveTeam(false)
-		}
-		req.ManagerIdle = mgr && l.reserve(managerSlot, len(offered) > 0)
-	}
+	room -= len(offered)
+	req.ManagerIdle = req.ManagerIdle || mgr && room > 0
 	req.Idle = len(offered) > 0
 	if team && mgr {
 		// Both free: the slots take turns at going first, so where only one
 		// run fits the team's offer does not shut out the manager's for good.
 		l.managerFirst = !l.managerFirst
 	}
-	// The places on the limited providers are reserved as the memory is, so
-	// no other project's poll offers the same place; a job that names one
+	// The places on the limited providers are reserved for the poll, so no
+	// other project's poll offers the same place; a job that names one
 	// puts its run in play, and the rest are given back once the answer is
 	// handled (decision 2026-11-25-provider-places in the app repository).
 	if p.Turns != nil && (req.Idle || req.ManagerIdle) {
@@ -241,14 +232,6 @@ func (l *loop) poll() (wait time.Duration) {
 		l.logFull(req.ProviderPlaces)
 	}
 	defer func() {
-		for _, i := range offered {
-			if l.running[i] == "" {
-				p.release(i)
-			}
-		}
-		if req.ManagerIdle && l.manager == "" {
-			p.release(managerSlot)
-		}
 		if req.ProviderPlaces != nil {
 			p.Turns.unreserve(p.Config.ID())
 		}
@@ -352,13 +335,17 @@ func (l *loop) poll() (wait time.Duration) {
 			if len(free) == 0 {
 				break
 			}
-			if !l.holds(jb.Issue.Ref) {
-				l.start(proj, jb, free[0], req.ProviderPlaces)
-				free = free[1:]
+			if l.holds(jb.Issue.Ref) {
+				continue
 			}
+			if !l.reserve(free[0], jb.Issue.Ref) {
+				break // every run takes the same memory: once one does not fit, none does
+			}
+			l.start(proj, jb, free[0], req.ProviderPlaces)
+			free = free[1:]
 		}
 	}
-	if ans.ManagerJob != nil && req.ManagerIdle && !l.draining && !l.holds(ans.ManagerJob.Issue.Ref) {
+	if ans.ManagerJob != nil && req.ManagerIdle && !l.draining && !l.holds(ans.ManagerJob.Issue.Ref) && l.reserve(managerSlot, ans.ManagerJob.Issue.Ref) {
 		l.start(proj, *ans.ManagerJob, managerSlot, req.ProviderPlaces)
 	}
 
@@ -544,37 +531,48 @@ func (l *loop) managerIdle() bool {
 	return l.manager == "" && !l.draining && l.dockerOK && l.p.hasClients() && !time.Now().Before(l.managerHold.at)
 }
 
-// reserve holds the slot's run's memory in the budget and says whether it
-// did. A slot whose run does not fit is logged once, when it starts to
-// wait, and shown in the status; turn says another slot of the project has
-// just reserved for this poll, so a slot that does not fit next to it only
-// waits its turn, and its state stays as it was.
-func (l *loop) reserve(slot int, turn bool) bool {
+// room is how many of the project's runs fit in the memory budget now, for
+// a poll with a free slot when free. Without a budget there is no limit. A
+// poll with a free slot and no room waits for memory: it is logged once,
+// when it starts to wait, and shown in the status until a poll has room or
+// no free slot.
+func (l *loop) room(free bool) int {
+	p := l.p
+	if p.Budget == nil {
+		return math.MaxInt
+	}
+	memory := p.runMemory()
+	room, err := 0, error(nil)
+	if free {
+		room, err = p.Budget.room(l.ctx, memory)
+	}
+	waits := free && room == 0
+	if waits && !l.waits {
+		size, reserved := p.Budget.Status()
+		switch {
+		case err != nil:
+			p.Log.Warn("waits for memory: Docker's memory is not known", "project", p.Config.Key, "err", err)
+		default:
+			p.Log.Info("waits for memory", "project", p.Config.Key, "run", config.GiB(memory), "budget", config.GiB(size), "reserved", config.GiB(reserved))
+		}
+	}
+	l.waits = waits
+	p.setStatus(func(s *localapi.ProjectStatus) { s.RunMemory, s.WaitsForMemory = memory, waits })
+	return room
+}
+
+// reserve holds the memory of the run of ref in the slot as its job starts,
+// and says whether it fits: another slot may have taken the room since the
+// poll, and then the job is left for a later poll.
+func (l *loop) reserve(slot int, ref string) bool {
 	p := l.p
 	if p.Budget == nil {
 		return true
 	}
-	manager := slot == managerSlot
-	memory := p.runMemory()
-	ok, err := p.Budget.reserve(l.ctx, p.slot(slot), memory)
-	waits := &l.teamWaits
-	if manager {
-		waits = &l.managerWaits
+	ok, _ := p.Budget.reserve(l.ctx, p.slot(slot), p.runMemory())
+	if !ok {
+		p.Log.Info("job left for a later poll: another run took the memory since the poll", "project", p.Config.Key, "issue", ref, "manager", slot == managerSlot)
 	}
-	if !ok && turn {
-		return false
-	}
-	if !ok && !*waits {
-		size, reserved := p.Budget.Status()
-		switch {
-		case err != nil:
-			p.Log.Warn("waits for memory: Docker's memory is not known", "project", p.Config.Key, "manager", manager, "err", err)
-		default:
-			p.Log.Info("waits for memory", "project", p.Config.Key, "manager", manager, "run", config.GiB(memory), "budget", config.GiB(size), "reserved", config.GiB(reserved))
-		}
-	}
-	*waits = !ok
-	p.setStatus(func(s *localapi.ProjectStatus) { s.RunMemory, s.WaitsForMemory = memory, l.teamWaits || l.managerWaits })
 	return ok
 }
 
