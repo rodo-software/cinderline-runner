@@ -11,6 +11,7 @@ import (
 	"github.com/zalando/go-keyring"
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
+	"github.com/rodo-software/cinderline-runner/internal/client"
 	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/run"
@@ -26,6 +27,7 @@ type fakeLoops struct {
 	skills map[string][]config.AllowedSkill // by project key: the last loop's allow_skills
 	held   map[string]chan struct{}         // by project key: the next loop's run ends when it is closed
 	drop   map[string]bool                  // by project key: the last loop's DiscardTranscripts
+	proj   map[string]*run.Project          // by project key: the last loop's project, whose Current is its newest version
 	cut    []string                         // the projects whose run a stop cut
 	keyOf  map[*cinderline.Client]string    // each loop's client, by its project key
 	left   []string                         // the projects that sent a leaving poll, in order
@@ -33,7 +35,7 @@ type fakeLoops struct {
 
 func useFakeLoops(t *testing.T) *fakeLoops {
 	t.Helper()
-	f := &fakeLoops{starts: map[string][][]string{}, skills: map[string][]config.AllowedSkill{}, drop: map[string]bool{}, held: map[string]chan struct{}{}, keyOf: map[*cinderline.Client]string{}}
+	f := &fakeLoops{starts: map[string][][]string{}, skills: map[string][]config.AllowedSkill{}, drop: map[string]bool{}, proj: map[string]*run.Project{}, held: map[string]chan struct{}{}, keyOf: map[*cinderline.Client]string{}}
 	old, oldLeave := runLoop, leavePoll
 	leavePoll = func(c *cinderline.Client, _ context.Context) error {
 		f.mu.Lock()
@@ -48,6 +50,7 @@ func useFakeLoops(t *testing.T) *fakeLoops {
 		f.starts[key] = append(f.starts[key], p.Env.(*environment.Docker).Allow)
 		f.skills[key] = p.AllowSkills
 		f.drop[key] = p.DiscardTranscripts
+		f.proj[key] = p
 		release := f.held[key]
 		delete(f.held, key)
 		f.mu.Unlock()
@@ -84,6 +87,18 @@ func (f *fakeLoops) of(key string) [][]string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.starts[key])
+}
+
+// current is the newest version of project key's last loop's project (run.Project.Renew).
+func (f *fakeLoops) current(key string) *run.Project {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.proj[key].Current()
+}
+
+// allow is the environment allowlist of the newest version of key's last loop's project.
+func (f *fakeLoops) allow(key string) []string {
+	return f.current(key).Env.(*environment.Docker).Allow
 }
 
 func (f *fakeLoops) cuts() []string {
@@ -123,11 +138,12 @@ func rolling(t *testing.T, keys ...string) (*fakeLoops, config.Paths, []config.P
 
 func last(l [][]string) []string { return l[len(l)-1] }
 
-// CLR-213: a reload restarts an idle project at once with the new config,
-// lets a busy one finish its run uncut and then restarts it, starts an
-// added one, and the process keeps running.
-func TestRollingReload(t *testing.T) {
+// Decision 2026-12-09-reload-in-place: a reload that changes no project's
+// loop restarts none, busy or idle, and gives each the new config; an added
+// project starts, and the process keeps running.
+func TestReloadInPlace(t *testing.T) {
 	f, p, pr, release := rolling(t, "A", "B", "C")
+	defer close(release)
 	saveConfig(t, p, nil, pr[0], pr[1])
 	c, done := start(t, p)
 	waitFor(t, "A and B to start", func() bool { return len(f.of("A")) == 1 && len(f.of("B")) == 1 })
@@ -137,29 +153,26 @@ func TestRollingReload(t *testing.T) {
 	if err := c.Reload(ctxT(t)); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "B to restart and C to start", func() bool { return len(f.of("B")) == 2 && len(f.of("C")) == 1 })
-	for _, k := range []string{"B", "C"} {
-		if got := last(f.of(k)); !slices.Contains(got, host) {
+	waitFor(t, "C to start", func() bool { return len(f.of("C")) == 1 })
+	for _, k := range []string{"A", "B", "C"} {
+		if got := f.allow(k); !slices.Contains(got, host) {
 			t.Errorf("%s's allowlist %q, want %s", k, got, host)
 		}
 	}
-	m := status(t, c)
-	if !m["A"].Draining || m["B"].Draining || m["C"].Draining {
-		t.Errorf("status %+v, want only A draining", m)
+	// The run in flight keeps the version it started with.
+	if got := last(f.of("A")); slices.Contains(got, host) {
+		t.Errorf("A's first version's allowlist %q changed", got)
 	}
-	if n := len(f.of("A")); n != 1 {
-		t.Fatalf("A started %d times while its run was in flight, want 1", n)
+	if m := status(t, c); m["A"].Draining || m["B"].Draining || m["C"].Draining {
+		t.Errorf("status %+v, want none draining", m)
 	}
-
-	close(release)
-	waitFor(t, "A to restart", func() bool { return len(f.of("A")) == 2 })
-	if got := last(f.of("A")); !slices.Contains(got, host) {
-		t.Errorf("A's allowlist after its run %q, want %s", got, host)
+	time.Sleep(50 * time.Millisecond) // a restart would show by now
+	if a, b := len(f.of("A")), len(f.of("B")); a != 1 || b != 1 {
+		t.Errorf("A started %d and B %d times, want once each", a, b)
 	}
 	if cut := f.cuts(); len(cut) != 0 {
 		t.Errorf("runs cut: %v", cut)
 	}
-	waitFor(t, "A not draining", func() bool { return !status(t, c)["A"].Draining })
 	select {
 	case err := <-done:
 		t.Fatalf("Run returned %v after a reload", err)
@@ -171,7 +184,71 @@ func TestRollingReload(t *testing.T) {
 	}
 }
 
-// CLR-213: two reloads during one run restart the project once, with the newer config.
+// Decision 2026-12-09-reload-in-place: a change of one project's repository
+// drains that project's loop only: it starts again with the new repository
+// once its run has finished, and the others keep their loops and take jobs.
+func TestRepositoryChangeDrainsOnlyThatProject(t *testing.T) {
+	f, p, pr, release := rolling(t, "A", "B")
+	saveConfig(t, p, nil, pr...)
+	c, _ := start(t, p)
+	waitFor(t, "A and B to start", func() bool { return len(f.of("A")) == 1 && len(f.of("B")) == 1 })
+	moved := pr[0]
+	moved.Repository = "https://git.example.com/moved"
+	saveConfig(t, p, nil, moved, pr[1])
+	if err := c.Reload(ctxT(t)); err != nil {
+		t.Fatal(err)
+	}
+	if m := status(t, c); !m["A"].Draining || m["B"].Draining {
+		t.Errorf("status %+v, want only A draining", m)
+	}
+	close(release)
+	waitFor(t, "A to restart", func() bool { return len(f.of("A")) == 2 })
+	if got := f.current("A").Config.Repository; got != moved.Repository {
+		t.Errorf("A's repository after its restart %q, want %q", got, moved.Repository)
+	}
+	waitFor(t, "A not draining", func() bool { return !status(t, c)["A"].Draining })
+	if n := len(f.of("B")); n != 1 {
+		t.Errorf("B started %d times, want once", n)
+	}
+	if cut := f.cuts(); len(cut) != 0 {
+		t.Errorf("runs cut: %v", cut)
+	}
+}
+
+// Decision 2026-12-09-reload-in-place: a run in flight keeps the memory and
+// endpoint of the version it started with; the loop's next runs take the
+// new ones, the endpoint with the client that holds it.
+func TestRunInFlightKeepsMemoryAndEndpoint(t *testing.T) {
+	f, p, pr, release := rolling(t, "A")
+	defer close(release)
+	if _, err := secrets.New(p.State).Set(pr[0], secrets.OpenAIKey, "sk-test-key-of-some-length"); err != nil {
+		t.Fatal(err)
+	}
+	saveConfig(t, p, nil, pr...)
+	c, _ := start(t, p)
+	waitFor(t, "A to start", func() bool { return len(f.of("A")) == 1 })
+	first := f.current("A")
+	changed := pr[0]
+	changed.Memory, changed.OpenAIBaseURL = "8g", "https://llm.example.com/v1"
+	saveConfig(t, p, nil, changed)
+	if err := c.Reload(ctxT(t)); err != nil {
+		t.Fatal(err)
+	}
+	next := f.current("A")
+	if next == first || len(f.of("A")) != 1 || status(t, c)["A"].Draining {
+		t.Fatalf("A not renewed in place: %d loops, draining %v", len(f.of("A")), status(t, c)["A"].Draining)
+	}
+	memory := func(p *run.Project) int64 { return p.Env.(*environment.Docker).Memory }
+	baseURL := func(p *run.Project) string { return p.Clients["codex"].(*client.CLI).BaseURL }
+	if memory(first) != pr[0].MemoryLimit() || baseURL(first) != "" {
+		t.Errorf("the run's version: memory %d, base URL %q; want the old ones", memory(first), baseURL(first))
+	}
+	if memory(next) != changed.MemoryLimit() || baseURL(next) != changed.OpenAIBaseURL {
+		t.Errorf("the next runs' version: memory %d, base URL %q; want %d, %q", memory(next), baseURL(next), changed.MemoryLimit(), changed.OpenAIBaseURL)
+	}
+}
+
+// CLR-213: two reloads during one run restart nothing, and the loop has the newer config.
 func TestTwoReloadsDuringOneRun(t *testing.T) {
 	f, p, pr, release := rolling(t, "A")
 	saveConfig(t, p, nil, pr...)
@@ -184,11 +261,8 @@ func TestTwoReloadsDuringOneRun(t *testing.T) {
 		}
 	}
 	close(release)
-	waitFor(t, "A to restart", func() bool { return len(f.of("A")) >= 2 })
-	waitFor(t, "A not draining", func() bool { return !status(t, c)["A"].Draining })
-	got := f.of("A")
-	if len(got) != 2 || !slices.Contains(got[1], "two.example.com:443") || slices.Contains(got[1], "one.example.com:443") {
-		t.Errorf("A's loops %q, want two, the second with only the newest host", got)
+	if got := f.allow("A"); len(f.of("A")) != 1 || !slices.Contains(got, "two.example.com:443") || slices.Contains(got, "one.example.com:443") {
+		t.Errorf("A's loops %d, allowlist %q; want one, with only the newest host", len(f.of("A")), got)
 	}
 }
 
@@ -279,11 +353,15 @@ func TestDrainOrStopDuringRollingReload(t *testing.T) {
 		saveConfig(t, p, nil, pr...)
 		c, done := start(t, p)
 		waitFor(t, "A and B to start", func() bool { return len(f.of("A")) == 1 && len(f.of("B")) == 1 })
-		saveConfig(t, p, []string{"new.example.com:443"}, pr...)
+		moved := pr[0]
+		moved.Repository = "https://git.example.com/moved"
+		saveConfig(t, p, []string{"new.example.com:443"}, moved, pr[1])
 		if err := c.Reload(ctxT(t)); err != nil {
 			t.Fatal(err)
 		}
-		waitFor(t, "B to restart", func() bool { return len(f.of("B")) == 2 })
+		waitFor(t, "A to drain and B to renew", func() bool {
+			return status(t, c)["A"].Draining && slices.Contains(f.allow("B"), "new.example.com:443")
+		})
 		if drain {
 			if err := c.Drain(ctxT(t)); err != nil {
 				t.Fatal(err)

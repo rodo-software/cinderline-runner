@@ -519,22 +519,20 @@ func TestReload(t *testing.T) {
 	if _, ok := status(t, c)["B"]; !ok {
 		t.Fatal("status does not list B after reload")
 	}
-	// A's new loop polls again at once, B's for the first time. Between the
-	// end of A's old loop and the start of its new one, A shows as not
-	// draining while its start is not logged yet, so wait for that too.
+	// A's loop takes the new config and polls on; B polls for the first time.
 	var raw []byte
 	waitFor(t, "both loops to poll", func() bool {
 		raw, _ = os.ReadFile(p.Log)
 		return a.countOf("A") > before && a.countOf("B") >= 1 && !status(t, c)["A"].Draining &&
-			strings.Count(string(raw), `"msg":"project started","project":"A"`) >= 2
+			strings.Contains(string(raw), `"msg":"project takes the new config","project":"A"`)
 	})
 	// CLR-376: the process and its id stay, so A's old loop sends no leaving poll.
 	if got := a.leavingOf("A"); slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "leaving") }) {
 		t.Errorf("A's polls %q after a reload", got)
 	}
-	// Decision 2026-11-24-rolling-reload: A, idle, drains and starts again; B starts.
-	if a, b, m := strings.Count(string(raw), `"msg":"project started","project":"A"`), strings.Count(string(raw), `"msg":"project started","project":"B"`), strings.Count(string(raw), `"msg":"project stopped"`); a != 2 || b != 1 || m != 1 {
-		t.Errorf("A started %d, B %d times, a project stopped %d times; want 2, 1 and 1:\n%s", a, b, m, raw)
+	// Decision 2026-12-09-reload-in-place: A, unchanged, keeps its loop; B starts.
+	if a, b, m := strings.Count(string(raw), `"msg":"project started","project":"A"`), strings.Count(string(raw), `"msg":"project started","project":"B"`), strings.Count(string(raw), `"msg":"project stopped"`); a != 1 || b != 1 || m != 0 {
+		t.Errorf("A started %d, B %d times, a project stopped %d times; want 1, 1 and 0:\n%s", a, b, m, raw)
 	}
 
 	// CLR-370: the status carries auto-update, on while unset, and a reload

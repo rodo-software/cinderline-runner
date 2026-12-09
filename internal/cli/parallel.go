@@ -91,9 +91,9 @@ func (c *CLI) parallel(args []string) int {
 	if err := manage.SetParallel(c.Paths, which, *value); err != nil {
 		return c.fail(err)
 	}
-	// Decision 2026-11-24-rolling-reload: a loop takes its new slots once it has drained.
+	// Decision 2026-12-09-reload-in-place: a loop takes its new slots at its next poll.
 	if p != nil {
-		fmt.Fprintf(c.Stdout, "%s runs up to %s at once, %s, once its runs in flight have finished\n", p.Label(), teamRuns(p.Parallel(cfg.MaxParallelRuns)), parallelSource(cfg, *p))
+		fmt.Fprintf(c.Stdout, "%s runs up to %s at once, %s\n", p.Label(), teamRuns(p.Parallel(cfg.MaxParallelRuns)), parallelSource(cfg, *p))
 	} else {
 		def := ""
 		if cfg.MaxParallelRuns == 0 {
@@ -105,7 +105,7 @@ func (c *CLI) parallel(args []string) int {
 				own = append(own, q.Label())
 			}
 		}
-		fmt.Fprintf(c.Stdout, "Projects without their own max_parallel_runs run up to %s at once%s, each once its runs in flight have finished", teamRuns(max(cfg.MaxParallelRuns, 1)), def)
+		fmt.Fprintf(c.Stdout, "Projects without their own max_parallel_runs run up to %s at once%s", teamRuns(max(cfg.MaxParallelRuns, 1)), def)
 		switch len(own) {
 		case 0:
 		case 1:

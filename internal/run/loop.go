@@ -65,6 +65,7 @@ type loop struct {
 	draining bool
 
 	running []string   // the team's runs in flight, by slot; "": the slot is free
+	slots   int        // the team slots at this poll; running is longer while runs of slots above it are in flight
 	runDone chan ended // room for every slot's run
 	manager string     // the Project Manager's run in flight; "": none
 
@@ -116,7 +117,8 @@ type startHold struct {
 // new job and lets the run in flight finish.
 func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan struct{}) {
 	n := p.Config.Parallel(p.MaxParallelRuns)
-	l := &loop{p: p, c: c, ctx: ctx, drain: drain, running: make([]string, n), runDone: make(chan ended, n+1), forge: p.Config.Forge, upkeepDone: make(chan []cinderline.ReviewFact, 1), review: defaultReviewAfter, pollAfter: defaultPollAfter}
+	// Room for the most slots a reload can give it, plus the manager's.
+	l := &loop{p: p, c: c, ctx: ctx, drain: drain, running: make([]string, n), slots: n, runDone: make(chan ended, config.MaxParallel+1), forge: p.Config.Forge, upkeepDone: make(chan []cinderline.ReviewFact, 1), review: defaultReviewAfter, pollAfter: defaultPollAfter}
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	detected := p.detected
@@ -152,6 +154,8 @@ func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan s
 			l.upkeep, l.upkeepRefs, l.facts, l.lastUpkeep = false, nil, facts, time.Now()
 			p.setUpkeep(false)
 			timer.Reset(0) // its facts, and a job the pass held back, need not wait for poll_after
+		case <-p.renewed:
+			timer.Reset(0) // the new config's slots need not wait for poll_after
 		case <-detected:
 			detected = nil
 			timer.Reset(0) // the first poll that can take a job
@@ -170,6 +174,7 @@ func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan s
 
 // poll sends one poll and acts on the answer. It returns the wait until the next.
 func (l *loop) poll() (wait time.Duration) {
+	l.renew()
 	p := l.p
 	defer func() {
 		if r := recover(); r != nil {
@@ -197,8 +202,8 @@ func (l *loop) poll() (wait time.Duration) {
 	managerIdle := l.managerIdle()
 	review := !l.upkeep && !l.draining && l.dockerOK && time.Since(l.lastUpkeep) >= l.review
 	req := cinderline.PollRequest{Report: l.report(), Running: l.runningRefs(), Waiting: p.waitingRuns(), Diverged: p.divergedFacts()}
-	if len(l.running) > 1 {
-		req.MaxParallel = len(l.running) // decision 2026-11-30-one-queue in the app repository
+	if l.slots > 1 {
+		req.MaxParallel = l.slots // decision 2026-11-30-one-queue in the app repository
 	}
 	team, mgr := idle, managerIdle
 	// A slot is offered only while its run fits next to the runs going, but
@@ -210,8 +215,8 @@ func (l *loop) poll() (wait time.Duration) {
 		req.ManagerIdle, room = true, room-1
 	}
 	var offered []int // the team slots offered
-	for i, ref := range l.running {
-		if team && ref == "" && len(offered) < room {
+	for i, ref := range l.running[:l.slots] {
+		if team && ref == "" && len(offered) < min(room, l.teamRoom()) {
 			offered = append(offered, i)
 		}
 	}
@@ -286,7 +291,7 @@ func (l *loop) poll() (wait time.Duration) {
 	}
 	// A drain while the poll was out: the answer's job and pass are offers,
 	// left so a run that starts after a reload has the new config (decision
-	// 2026-11-24-rolling-reload). The loop logs the drain itself.
+	// 2026-12-09-reload-in-place). The loop logs the drain itself.
 	select {
 	case <-l.drain:
 		l.draining = true
@@ -354,6 +359,21 @@ func (l *loop) poll() (wait time.Duration) {
 		l.pollAfter = time.Duration(min(ans.PollAfter, int(maxPollAfter/time.Second))) * time.Second
 	}
 	return waitFor(l.pollAfter)
+}
+
+// renew takes the project's newest version (Project.Renew) for the runs
+// and passes that start from now on, and its team slots: more add free
+// slots; fewer leave the runs in flight above them to end, and their slots
+// are not filled again.
+func (l *loop) renew() {
+	l.p = l.p.Current()
+	l.slots = l.p.Config.Parallel(l.p.MaxParallelRuns)
+	for len(l.running) < l.slots {
+		l.running = append(l.running, "")
+	}
+	for len(l.running) > l.slots && l.running[len(l.running)-1] == "" {
+		l.running = l.running[:len(l.running)-1]
+	}
 }
 
 // standBy is a poll refused with a 423: another instance of the runner is
@@ -510,6 +530,11 @@ func (l *loop) teamRefs() []string {
 	return slices.DeleteFunc(slices.Clone(l.running), func(ref string) bool { return ref == "" })
 }
 
+// teamRoom is how many more team runs may start: the slots less the runs
+// in flight, which after a reload to fewer slots may be in slots above them.
+// Below the slots one is free while there is room.
+func (l *loop) teamRoom() int { return l.slots - len(l.teamRefs()) }
+
 // teamBusy says a team run is in flight.
 func (l *loop) teamBusy() bool { return len(l.teamRefs()) > 0 }
 
@@ -521,7 +546,7 @@ func (l *loop) holds(ref string) bool {
 // idle says the runner can start a team run now: a team slot is free and
 // client detection has a result, so the report names the clients.
 func (l *loop) idle() bool {
-	return slices.Contains(l.running, "") && !l.draining && l.dockerOK && l.p.hasClients() && !time.Now().Before(l.teamHold.at)
+	return l.teamRoom() > 0 && !l.draining && l.dockerOK && l.p.hasClients() && !time.Now().Before(l.teamHold.at)
 }
 
 // managerIdle says the Project Manager slot can start a run now: no manager
@@ -623,8 +648,9 @@ func (l *loop) start(proj cinderline.Project, jb cinderline.Job, slot int, place
 			l.p.Log.Warn("run needs more memory than the whole budget, so it runs alone", "project", l.p.Config.Key, "issue", ref, "run", config.GiB(l.p.runMemory()), "budget", config.GiB(size))
 		}
 	}
+	p := l.p // the run keeps the version it starts with, also after a reload
 	go func() {
-		started, err := l.p.run(l.ctx, l.c, proj, jb, slot)
+		started, err := p.run(l.ctx, l.c, proj, jb, slot)
 		l.runDone <- ended{ref: ref, slot: slot, began: began, started: started, err: err}
 	}()
 }
@@ -675,7 +701,8 @@ func (l *loop) startUpkeep(proj cinderline.Project, items []cinderline.ReviewIte
 	for _, it := range items {
 		l.upkeepRefs = append(l.upkeepRefs, it.Ref)
 	}
-	go func() { l.upkeepDone <- l.p.upkeep(l.ctx, proj, items) }()
+	p := l.p
+	go func() { l.upkeepDone <- p.upkeep(l.ctx, proj, items) }()
 }
 
 // takeForge makes kind, the forge the app names, the project's own forge,

@@ -361,7 +361,7 @@ func runnerClient(r *http.Request) (string, error) {
 }
 
 // errUnchanged is a write that changed nothing: answered 204 without a
-// reload, which would drain the runs in flight for nothing.
+// reload, which would build every project again for nothing.
 var errUnchanged = errors.New("unchanged")
 
 // configJSON is the config as the page gets it: each extra repository and

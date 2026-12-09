@@ -57,7 +57,7 @@ func TestParallel(t *testing.T) {
 	shows([]string{"show", "--project", "WEB"}, "WEB runs up to 1 team run at once, the default")
 	shows([]string{"show", "--project", "API"}, "API runs up to 4 team runs at once, its own max_parallel_runs")
 
-	if code := run("set", "3"); code != 0 || !reloaded() || !strings.Contains(out.String(), "once its runs in flight have finished") || !strings.Contains(out.String(), "API keeps its own") {
+	if code := run("set", "3"); code != 0 || !reloaded() || !strings.Contains(out.String(), "Projects without their own max_parallel_runs run up to 3 team runs at once; API keeps its own") || strings.Contains(out.String(), "in flight") {
 		t.Fatalf("set runner-wide: code %d, %q, stderr %q", code, out.String(), errb.String())
 	}
 	if r, w, a := values(); r != 3 || w != 0 || a != 4 {
@@ -66,7 +66,7 @@ func TestParallel(t *testing.T) {
 	shows([]string{"show"}, "Runner-wide: up to 3 team runs at once per project\n", "WEB: 3, the runner-wide value", "API: 4, its own")
 	shows([]string{"show", "--project", "WEB"}, "WEB runs up to 3 team runs at once, the runner-wide value")
 
-	if code := run("set", "2", "--project", "WEB"); code != 0 || !reloaded() || !strings.Contains(out.String(), "WEB runs up to 2 team runs at once, its own max_parallel_runs, once its runs in flight have finished") {
+	if code := run("set", "2", "--project", "WEB"); code != 0 || !reloaded() || !strings.Contains(out.String(), "WEB runs up to 2 team runs at once, its own max_parallel_runs\n") {
 		t.Fatalf("set WEB: code %d, %q, stderr %q", code, out.String(), errb.String())
 	}
 	if r, w, a := values(); r != 3 || w != 2 || a != 4 {

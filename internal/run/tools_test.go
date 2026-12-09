@@ -53,10 +53,10 @@ func TestCheckTools(t *testing.T) {
 
 // The listing is tried for the ready clients whose live CLI listed well.
 func TestProjectCheckToolsListsTheListed(t *testing.T) {
-	p := &Project{
+	p := &Project{shared: &shared{
 		clients: []cinderline.ReportClient{{Name: "claude", State: "ready"}, {Name: "codex", State: "ready"}, {Name: "gemini", State: "missing_credential"}},
 		models:  map[string]modelList{"claude": {"claude", []string{"m"}, time.Now()}, "gemini": {"gemini", []string{"g"}, time.Now()}},
-	}
+	}}
 	var listed []string
 	p.checkTools = func(_ context.Context, _ tools.Versions, l []string) ([]string, error) { listed = l; return nil, nil }
 	if _, err := p.CheckTools(context.Background(), tools.Pinned()); err != nil || !slices.Equal(listed, []string{"claude"}) {

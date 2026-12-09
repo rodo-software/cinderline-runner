@@ -268,7 +268,7 @@ func newITWorld(t *testing.T, ctx context.Context, project string, autoInit bool
 	}
 	fg.HTTP = &http.Client{Timeout: 30 * time.Second, Transport: toHTTP{}}
 
-	p := &Project{Config: config.Project{URL: "http://cinderline.invalid", Key: project, Repository: repo}, State: t.TempDir(), Env: env, Log: log}
+	p := &Project{Config: config.Project{URL: "http://cinderline.invalid", Key: project, Repository: repo}, State: t.TempDir(), Env: env, Log: log, shared: &shared{}}
 	p.Workspace = &workspace.Docker{Project: project, Repository: repo + ".git", Token: token, Exec: workspace.RunCommand}
 	p.Forge = func(string) (forge.Forge, error) { return fg, nil }
 	image, err := env.Image(ctx)

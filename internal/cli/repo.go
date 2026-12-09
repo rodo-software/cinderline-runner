@@ -141,9 +141,10 @@ func (c *CLI) removeRepo(args []string) int {
 	return 0
 }
 
-// reload makes a running daemon read the config again; it only warns. Each
-// project takes the change once its runs have finished, so the command
-// says which still run on the old config (decision 2026-11-24-rolling-reload).
+// reload makes a running daemon read the config again; it only warns. A
+// project whose loop drains takes the change once its runs have finished,
+// so the command says which still run on the old config (decision
+// 2026-12-09-reload-in-place).
 func (c *CLI) reload() {
 	cl := localapi.Client{Socket: c.Paths.Socket}
 	if err := cl.Reload(context.Background()); err != nil {

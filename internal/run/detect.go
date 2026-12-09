@@ -215,6 +215,7 @@ func checkTools(ctx context.Context, exec workspace.Exec, image string, mount to
 // project's credentials. The model listing is tried for the clients whose
 // live CLI listed well; an error means it could not check.
 func (p *Project) CheckTools(ctx context.Context, v tools.Versions) ([]string, error) {
+	p = p.Current()
 	if p.checkTools == nil {
 		return nil, nil
 	}

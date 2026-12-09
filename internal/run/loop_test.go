@@ -587,6 +587,7 @@ func TestHousekeepingSkipsTheIssuesInFlight(t *testing.T) {
 	for _, ref := range []string{"CSR-1", "CSR-2", "CSR-9"} {
 		f.p.saveNote(ref, Note{Dir: "/runs/" + ref, Session: "s", Client: "claude", Origin: "kept"})
 	}
+	f.p.MaxParallelRuns = 2 // the loop's two team slots
 	clones := []workspace.Clone{{Dir: "/runs/CSR-1", Branch: "cinderline/CSR-1"}, {Dir: "/runs/CSR-5", Branch: "cinderline/CSR-2"}, {Dir: "/runs/CSR-8", Branch: "cinderline/CSR-8"}}
 	f.ws.Strandeds = []workspace.StrandedReply{{Clones: clones}, {}}
 	f.ws.Behinds = []workspace.BehindReply{{}}

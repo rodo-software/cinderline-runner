@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
@@ -225,6 +226,19 @@ type Project struct {
 	// agents (claudeAccount, codexAccount); "" or none: nothing is held
 	// back for it.
 	accounts map[string]string
+
+	// shared is what every version of the project knows now: the loop's
+	// state, which a reload's successor (Renew) keeps.
+	*shared
+}
+
+// shared is the state of a project's loop and runs, which outlives a
+// reload: every version of the project (Renew) points to one.
+type shared struct {
+	// newest is the project as the newest config has it (Renew); nil: the first.
+	newest  atomic.Pointer[Project]
+	renewed chan struct{} // room for one: Renew wakes the loop, which polls at once; nil in tests
+
 	// reviewChecks are, by Review issue ref, the failed checks of its pull
 	// request's head, read once per head; only upkeep passes touch it, one at a time.
 	reviewChecks map[string]headChecks
@@ -268,7 +282,7 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 	exec := workspace.OnceVolumes(env.Exec)
 	ws := &workspace.Docker{Project: cfg.ID(), Repository: cfg.Repository, Token: gitToken, Exec: exec, Logger: log}
 	p := &Project{
-		detected:  make(chan struct{}),
+		shared:    &shared{detected: make(chan struct{}), renewed: make(chan struct{}, 1)},
 		accounts:  map[string]string{},
 		Config:    cfg,
 		Providers: providers,
@@ -326,7 +340,8 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 		// Any environment other than docker is the default one.
 		if proj.Environment == "docker" {
 			// The file is read from the repo volume's base branch: fetch it first.
-			if err := ws.Fetch(ctx); err != nil {
+			// p's, not ws: a successor (Renew) fetches with the first's lock.
+			if err := p.Workspace.(*workspace.Docker).Fetch(ctx); err != nil {
 				return 0, tools.Mount{}, err
 			}
 			compose = &environment.Compose{
@@ -435,6 +450,35 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 	return p, nil
 }
 
+// Renew makes next, built for the same project from a newer config, the
+// project's newest version: the loop takes it at its next poll for the runs
+// and passes it starts from then on, while a run in flight keeps the version
+// it started with (decision 2026-12-09-reload-in-place). next takes over p's
+// state and its workspace, whose lock guards the one bare clone of every
+// version. A changed memory setting drops the measured run size, so the next
+// offer reserves the new one. Called before next is used, by one goroutine.
+func (p *Project) Renew(next *Project) {
+	next.shared, next.Workspace = p.shared, p.Workspace
+	if next.Config.MemoryLimit() != p.Current().Config.MemoryLimit() {
+		p.mu.Lock()
+		p.memory = 0
+		p.mu.Unlock()
+	}
+	p.newest.Store(next)
+	select {
+	case p.renewed <- struct{}{}:
+	default: // a wake is pending already
+	}
+}
+
+// Current is the project's newest version (Renew), or p itself.
+func (p *Project) Current() *Project {
+	if n := p.newest.Load(); n != nil {
+		return n
+	}
+	return p
+}
+
 // modelProviders are the runner's providers with their optional runner-wide
 // keys (decision 2026-11-17-local-model-providers).
 func modelProviders(providers []config.Provider, sec *secrets.Secrets) (map[string]client.Provider, error) {
@@ -454,6 +498,7 @@ func modelProviders(providers []config.Provider, sec *secrets.Secrets) (map[stri
 // (decision 2026-11-24-model-lists). OpenCode is not asked: its models are
 // its providers'.
 func (p *Project) ListModels(ctx context.Context) {
+	p = p.Current()
 	if p.listModels == nil || !p.dockerFine() {
 		return
 	}
@@ -486,6 +531,7 @@ func (p *Project) ListModels(ctx context.Context) {
 // While Docker is not fine it keeps the last result, as every client would
 // seem missing.
 func (p *Project) Detect(ctx context.Context) {
+	p = p.Current()
 	if p.detect == nil || !p.dockerFine() {
 		return
 	}

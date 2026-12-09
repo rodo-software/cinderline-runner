@@ -103,6 +103,7 @@ type slot struct {
 	env   *environment.Docker // proj's
 	c     *cinderline.Client  // proj's
 	token string              // c's runner token
+	git   string              // proj's git token
 	drain chan struct{}       // closed: take no new work, end once nothing is in flight
 	stale bool                // drain is closed
 	blind bool                // proj has unbuilt clients, whose sign-ins could not be checked
@@ -333,9 +334,10 @@ func Run(ctx context.Context, o Options) error {
 				continue
 			}
 			warnDropped(log, next)
-			// Decision 2026-11-24-rolling-reload: each loop drains on its own
-			// and starts again with the newest config once nothing is in flight.
-			d.drainAll()
+			// Decision 2026-12-09-reload-in-place: only a loop that needs a
+			// fresh one drains, and starts again with the newest config once
+			// nothing is in flight; apply gives the others the new config.
+			d.drainChanged(next)
 			d.apply(next)
 			reply <- nil
 		}
@@ -558,16 +560,24 @@ func (d *daemon) stats(ctx context.Context, project, issue string) ([]environmen
 
 // fill starts every project of the config that does not run yet, has no
 // error, and whose ID no loop holds: an older loop must end first, as both
-// would use the same Docker names.
+// would use the same Docker names. A loop that does not drain gets the
+// config's version of its project instead (renew).
 func (d *daemon) fill() {
 	// Run's goroutine is the only writer, so it reads without mu; building a
 	// project reads the keychain, which may ask the person, so mu is not
 	// held meanwhile and status still answers.
 	for i, p := range d.cfg.Projects {
-		if d.live[i] != nil || d.projects[i].LastError != "" || d.slots[d.ids[i]] != nil {
+		s := d.slots[d.ids[i]]
+		if d.live[i] != nil || d.projects[i].LastError != "" || s != nil && s.stale {
 			continue
 		}
-		proj, err := d.start(p)
+		var proj *run.Project
+		var err error
+		if s != nil {
+			proj, err = d.renew(s, p)
+		} else {
+			proj, err = d.start(p)
+		}
 		d.mu.Lock()
 		if err != nil {
 			d.projects[i].LastError, d.projects[i].LastErrorAt = err.Error(), time.Now()
@@ -581,9 +591,8 @@ func (d *daemon) fill() {
 // hourly client detection until ctx is done, or until its drain once the
 // loop is done. A project without a runner token does not run.
 func (d *daemon) start(p config.Project) (*run.Project, error) {
-	log, cfg := d.log, d.cfg
-	sec := secrets.New(d.o.Paths.State)
-	token, _, err := sec.Get(p, secrets.RunnerToken)
+	log := d.log
+	token, _, err := secrets.New(d.o.Paths.State).Get(p, secrets.RunnerToken)
 	if err != nil {
 		log.Error("no runner token, project not started", "project", p.Key, "err", err)
 		return nil, err
@@ -592,32 +601,17 @@ func (d *daemon) start(p config.Project) (*run.Project, error) {
 	c.Log = log.With("project", p.Key)
 	c.Outbox = run.OutboxFile(d.o.Paths.State, p)
 	c.Instance = d.instance
-	var proj *run.Project
-	env := &environment.Docker{
-		Project: p.ID(), Log: log, Exec: projectExec, Memory: p.MemoryLimit(),
-		Allow:     environment.ProjectHosts(p.URL, slices.Concat(cfg.AllowHosts, p.AllowHosts)),
-		OnRefused: func(issue string, r environment.Refusal) { proj.AddRefused(issue, r) },
-		OpenHosts: cfg.Hosts() == config.HostsLog,
-		OnOpened:  func(issue, host string) { proj.AddOpened(issue, host) },
-		CA:        ca.Dir(d.o.Paths.State),
+	git, _, err := secrets.New(d.o.Paths.State).Get(p, secrets.GitToken)
+	if err != nil {
+		log.Error("no git token, project not started", "project", p.Key, "err", err)
+		return nil, err
 	}
-	proj, err = run.NewProject(p, cfg.Providers, sec, d.o.Paths.State, env, log)
+	proj, env, err := d.build(p, nil)
 	if err != nil {
 		log.Error("project not started", "project", p.Key, "err", err)
 		return nil, err
 	}
-	proj.KeepFor, proj.MinFree, proj.Others, proj.Models, proj.HostPolicy, proj.Budget, proj.Turns = cfg.KeepSessions(), cfg.MinFree(), cfg.Projects, d.models, cfg.Hosts(), d.budget, d.turns
-	proj.MaxParallelRuns = cfg.MaxParallelRuns
-	proj.Subscriptions = d.subs
-	proj.Docker = d.dockerState
-	proj.UpgradeRequired = d.releases.UpgradeRequired
-	proj.Update = d.reportUpdate
-	proj.TakeForge = func(kind string) error {
-		return manage.TakeForge(d.o.Paths, manage.Project{Key: p.Key, URL: p.URL, Workspace: p.Workspace}, kind)
-	}
-	proj.Transcripts, proj.DiscardTranscripts = d.transcript, cfg.TranscriptDaysFor(p) == 0
-	proj.AllowSkills = slices.Concat(cfg.AllowSkills, p.AllowSkills)
-	s := &slot{id: p.ID(), proj: proj, env: env, c: c, token: token, drain: make(chan struct{}), blind: len(proj.Unbuilt) > 0}
+	s := &slot{id: p.ID(), proj: proj, env: env, c: c, token: token, git: git, drain: make(chan struct{}), blind: len(proj.Unbuilt) > 0}
 	d.mu.Lock()
 	d.slots[s.id] = s
 	d.mu.Unlock()
@@ -651,6 +645,67 @@ func (d *daemon) start(p config.Project) (*run.Project, error) {
 	return proj, nil
 }
 
+// renew gives the loop of s, which does not drain, p's version of its
+// project from the current config and keys: the runs and passes it starts
+// from its next poll on take it (decision 2026-12-09-reload-in-place). As
+// keys may have changed, its clients are detected again. A project that
+// cannot be built drains, as one that cannot start does not run.
+func (d *daemon) renew(s *slot, p config.Project) (*run.Project, error) {
+	next, _, err := d.build(p, s.proj)
+	if err != nil {
+		d.log.Error("project not renewed: it stops once its runs have finished", "project", p.Key, "err", err)
+		d.mu.Lock()
+		s.stale = true
+		close(s.drain)
+		d.mu.Unlock()
+		return nil, err
+	}
+	d.mu.Lock()
+	s.blind = len(next.Unbuilt) > 0
+	d.mu.Unlock()
+	go func() {
+		s.proj.Detect(d.ctx)
+		s.proj.ListModels(d.ctx)
+	}()
+	d.log.Info("project takes the new config", "project", p.Key)
+	return s.proj, nil
+}
+
+// build makes p's project with the current config: a new one or, given
+// first, the first version of p's running loop, its newest (run.Project.Renew).
+func (d *daemon) build(p config.Project, first *run.Project) (*run.Project, *environment.Docker, error) {
+	log, cfg := d.log, d.cfg
+	sec := secrets.New(d.o.Paths.State)
+	var proj *run.Project
+	env := &environment.Docker{
+		Project: p.ID(), Log: log, Exec: projectExec, Memory: p.MemoryLimit(),
+		Allow:     environment.ProjectHosts(p.URL, slices.Concat(cfg.AllowHosts, p.AllowHosts)),
+		OnRefused: func(issue string, r environment.Refusal) { proj.AddRefused(issue, r) },
+		OpenHosts: cfg.Hosts() == config.HostsLog,
+		OnOpened:  func(issue, host string) { proj.AddOpened(issue, host) },
+		CA:        ca.Dir(d.o.Paths.State),
+	}
+	proj, err := run.NewProject(p, cfg.Providers, sec, d.o.Paths.State, env, log)
+	if err != nil {
+		return nil, nil, err
+	}
+	proj.KeepFor, proj.MinFree, proj.Others, proj.Models, proj.HostPolicy, proj.Budget, proj.Turns = cfg.KeepSessions(), cfg.MinFree(), cfg.Projects, d.models, cfg.Hosts(), d.budget, d.turns
+	proj.MaxParallelRuns = cfg.MaxParallelRuns
+	proj.Subscriptions = d.subs
+	proj.Docker = d.dockerState
+	proj.UpgradeRequired = d.releases.UpgradeRequired
+	proj.Update = d.reportUpdate
+	proj.TakeForge = func(kind string) error {
+		return manage.TakeForge(d.o.Paths, manage.Project{Key: p.Key, URL: p.URL, Workspace: p.Workspace}, kind)
+	}
+	proj.Transcripts, proj.DiscardTranscripts = d.transcript, cfg.TranscriptDaysFor(p) == 0
+	proj.AllowSkills = slices.Concat(cfg.AllowSkills, p.AllowSkills)
+	if first != nil {
+		first.Renew(proj) // proj shares first's state, so AddRefused above reaches it
+	}
+	return proj, env, nil
+}
+
 // leave sends the leaving poll of s, whose loop has ended and whose runner
 // token no loop of this process uses any more: the process stops cleanly or
 // the project was removed. The app then frees the token at once, so the next
@@ -669,6 +724,38 @@ func (d *daemon) leave(s *slot) {
 		return
 	}
 	d.log.Info("leaving poll sent: the runner token is free for the next start", "project", key)
+}
+
+// drainChanged drains the loops that need a fresh one under next: their
+// project is gone, renamed, or has another instance, workspace, key,
+// repository, forge, runner token or git token, which the loop, its client
+// and its workspace hold (decision 2026-12-09-reload-in-place). The others
+// keep running and get next's settings from apply.
+func (d *daemon) drainChanged(next *config.Config) {
+	// Run's goroutine is the only writer of slots, so it reads them without
+	// mu, which the keychain reads must not hold (fill).
+	sec := secrets.New(d.o.Paths.State)
+	for _, s := range d.slots {
+		if s.stale {
+			continue
+		}
+		was := s.proj.Current().Config
+		i := slices.IndexFunc(next.Projects, func(p config.Project) bool { return p.ID() == s.id })
+		keep := i >= 0
+		if keep {
+			p := next.Projects[i]
+			token, _, err := sec.Get(p, secrets.RunnerToken)
+			git, _, gitErr := sec.Get(p, secrets.GitToken)
+			keep = err == nil && gitErr == nil && token == s.token && git == s.git &&
+				p.URL == was.URL && p.Key == was.Key && p.Workspace == was.Workspace && p.Repository == was.Repository && p.Forge == was.Forge
+		}
+		if !keep {
+			d.mu.Lock()
+			s.stale = true
+			close(s.drain)
+			d.mu.Unlock()
+		}
+	}
 }
 
 // drainAll makes every loop take no new work and end once nothing is in flight.
@@ -709,8 +796,8 @@ func (d *daemon) end(s *slot) {
 
 // status lists the config's projects in order, with their loops' facts for
 // those that run, then the loops of projects the config no longer has that
-// still finish their runs. A project whose loop runs on an older config
-// shows that loop, draining (decision 2026-11-24-rolling-reload).
+// still finish their runs. A project whose loop drains for the new config
+// shows that loop, draining (decision 2026-12-09-reload-in-place).
 func (d *daemon) status() []localapi.ProjectStatus {
 	d.mu.Lock()
 	defer d.mu.Unlock()

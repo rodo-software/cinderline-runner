@@ -97,7 +97,7 @@ func (c *CLI) status(args []string) int {
 			parts = append(parts, "a run takes "+config.GiB(p.RunMemory))
 		}
 		if p.Draining {
-			parts = append(parts, "takes the new config when its runs have finished") // decision 2026-11-24-rolling-reload
+			parts = append(parts, "takes the new config when its runs have finished") // decision 2026-12-09-reload-in-place
 		}
 		if p.LastError != "" {
 			parts = append(parts, "last error "+p.LastErrorAt.Local().Format(time.DateTime)+": "+p.LastError)

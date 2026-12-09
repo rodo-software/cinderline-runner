@@ -558,7 +558,7 @@ func TestDetectMountOpenCodeEnvInKeyCheck(t *testing.T) {
 // Detect reruns detection on every call (the hourly refresh) and keeps the
 // result for the report.
 func TestDetectRefreshes(t *testing.T) {
-	p := &Project{}
+	p := &Project{shared: &shared{}}
 	n := 0
 	p.detect = func(context.Context) ([]cinderline.ReportClient, bool) {
 		n++
