@@ -120,6 +120,7 @@ func (p *Project) keepCurrent(ctx context.Context, fg forge.Forge, base string, 
 		return fact, false
 	}
 	delete(p.unreadable, it.Ref)
+	fact.PullRequestURL = pull.URL
 	state, pushed := pull.State, false
 	open := state == forge.MergePending || state == forge.MergeFailed
 	if ch := it.DivergedChoice; ch != nil && p.divergedOf(it.Ref) != nil {
@@ -158,6 +159,7 @@ func (p *Project) keepCurrent(ctx context.Context, fg forge.Forge, base string, 
 			} else {
 				log.Info("pull request opened", "pull_request", pr.URL)
 				state, open = forge.MergePending, true
+				fact.PullRequestURL = pr.URL
 			}
 		}
 	}

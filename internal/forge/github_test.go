@@ -425,7 +425,7 @@ func TestGitHubMergeState(t *testing.T) {
 	const checks = "GET https://api.github.com/repos/willem/cinderline/commits/abc/check-runs?per_page=100&page=1"
 	const combined = "GET https://api.github.com/repos/willem/cinderline/commits/abc/status?per_page=100"
 	pr := func(fields string) reply {
-		return reply{200, `[{"head":{"sha":"abc"},"merged_at":null,` + fields + `}]`}
+		return reply{200, `[{"head":{"sha":"abc"},"merged_at":null,"html_url":"https://github.com/willem/cinderline/pull/7",` + fields + `}]`}
 	}
 	none := reply{200, `{"state":"pending","statuses":[]}`} // GitHub's combined state of a commit without statuses
 	for _, tt := range []struct {
@@ -458,6 +458,9 @@ func TestGitHubMergeState(t *testing.T) {
 			s, err := g.MergeState(context.Background(), "cinderline/EMBER-1")
 			if s.State != tt.want || s.Running != tt.running || err != nil {
 				t.Errorf("MergeState = %q running %v, %v; want %q running %v", s.State, s.Running, err, tt.want, tt.running)
+			}
+			if wantURL := "https://github.com/willem/cinderline/pull/7"; tt.want != "" && s.URL != wantURL {
+				t.Errorf("URL = %q, want %q", s.URL, wantURL)
 			}
 			wantURLs(t, *reqs, tt.urls...)
 			if (*reqs)[0].header.Get("Authorization") != "Bearer "+testToken {

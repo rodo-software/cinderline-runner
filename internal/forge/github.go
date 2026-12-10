@@ -203,7 +203,7 @@ func (g *GitHub) MergeState(ctx context.Context, branch string) (PullState, erro
 	case pr.MergedAt != "":
 		return PullState{State: MergeMerged, Head: pr.Head.SHA, URL: pr.HTMLURL}, nil
 	case pr.State == "closed":
-		return PullState{State: MergeClosed, Head: pr.Head.SHA}, nil
+		return PullState{State: MergeClosed, Head: pr.Head.SHA, URL: pr.HTMLURL}, nil
 	}
 	commit := g.repo + "/commits/" + url.PathEscape(pr.Head.SHA)
 	runs, err := g.checkRuns(ctx, commit)
@@ -213,7 +213,7 @@ func (g *GitHub) MergeState(ctx context.Context, branch string) (PullState, erro
 	if err != nil {
 		return PullState{}, err
 	}
-	s := PullState{State: MergePending, Head: pr.Head.SHA}
+	s := PullState{State: MergePending, Head: pr.Head.SHA, URL: pr.HTMLURL}
 	for _, c := range runs {
 		if c.Status != "completed" {
 			s.Running = true

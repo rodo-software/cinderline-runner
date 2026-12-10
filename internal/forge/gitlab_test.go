@@ -188,7 +188,9 @@ func TestGitLabMergeState(t *testing.T) {
 	const one = "GET " + mrs + "/5"
 	const statuses = "GET https://gitlab.com/api/v4/projects/group%2Fsub%2Frepo/repository/commits/abc/statuses?per_page=100"
 	const jobs = "GET https://gitlab.com/api/v4/projects/group%2Fsub%2Frepo/pipelines/9/jobs?scope%5B%5D=failed&scope%5B%5D=canceled&per_page=100"
-	mr := func(state string) reply { return reply{200, `[{"iid":5,"state":"` + state + `"}]`} }
+	mr := func(state string) reply {
+		return reply{200, `[{"iid":5,"web_url":"https://gitlab.com/group/sub/repo/-/merge_requests/5","state":"` + state + `"}]`}
+	}
 	pipeline := func(p string) reply { return reply{200, `{"sha":"abc","head_pipeline":` + p + `}`} }
 	none := reply{200, `[]`}
 	job := `[{"id":70,"name":"test","failure_reason":"script_failure","allow_failure":false}]`
@@ -222,6 +224,9 @@ func TestGitLabMergeState(t *testing.T) {
 			s, err := g.MergeState(context.Background(), "cinderline/EMBER-1")
 			if s.State != tt.want || s.Running != tt.running || err != nil {
 				t.Errorf("MergeState = %q running %v, %v; want %q running %v", s.State, s.Running, err, tt.want, tt.running)
+			}
+			if wantURL := "https://gitlab.com/group/sub/repo/-/merge_requests/5"; tt.want != "" && s.URL != wantURL {
+				t.Errorf("URL = %q, want %q", s.URL, wantURL)
 			}
 			wantURLs(t, *reqs, tt.urls...)
 			if (*reqs)[0].header.Get("Private-Token") != testToken {

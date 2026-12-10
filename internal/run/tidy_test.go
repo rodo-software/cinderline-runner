@@ -131,7 +131,7 @@ func TestTidyDropsComposeVolumes(t *testing.T) {
 // One upkeep pass: a stranded clone is pushed and gets its pull request, a
 // branch behind the base is updated and its merge asked for again, a
 // conflict is recorded without a push, and every item's pull request state
-// is a fact.
+// is a fact, with its page when the forge names it (CLR-421).
 func TestUpkeep(t *testing.T) {
 	f := newFixture(t)
 	f.ws.Strandeds = []workspace.StrandedReply{{Clones: []workspace.Clone{{Dir: "/runs/CSR-7", Branch: "cinderline/CSR-7"}}}}
@@ -140,7 +140,7 @@ func TestUpkeep(t *testing.T) {
 	f.ws.Ancestors = fill(4, workspace.IsAncestorReply{})
 	f.ws.MergeBases = []workspace.MergeBaseReply{{}, {Conflicts: []string{"x.go"}}}
 	f.ws.Logs = []workspace.LogReply{{}}
-	f.fg.MergeStates = []forge.MergeStateReply{{State: ""}, {State: forge.MergeMerged}, {State: forge.MergePending}}
+	f.fg.MergeStates = []forge.MergeStateReply{{State: ""}, {State: forge.MergeMerged, URL: "u8"}, {State: forge.MergePending}}
 	f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{URL: "u7"}}}
 	f.fg.Finds = []forge.FindReply{{PullRequest: forge.PullRequest{URL: "u7"}, Found: true}}
 	f.fg.Merges = []error{nil}
@@ -149,15 +149,15 @@ func TestUpkeep(t *testing.T) {
 		{Ref: "CSR-7", Title: "Seven", Merge: true}, {Ref: "CSR-8", Title: "Eight"}, {Ref: "CSR-9", Title: "Nine", Merge: true}, {Ref: "../x"},
 	})
 	want := []cinderline.ReviewFact{
-		{Ref: "CSR-7", PullRequest: "open", Conflicts: []string{}},
-		{Ref: "CSR-8", PullRequest: "merged", Conflicts: []string{}},
+		{Ref: "CSR-7", PullRequest: "open", Conflicts: []string{}, PullRequestURL: "u7"},
+		{Ref: "CSR-8", PullRequest: "merged", Conflicts: []string{}, PullRequestURL: "u8"},
 		{Ref: "CSR-9", PullRequest: "open", Conflicts: []string{"x.go"}, ReasonCode: "base_conflicts"},
 	}
 	if len(facts) != len(want) {
 		t.Fatalf("facts = %+v", facts)
 	}
 	for i := range want {
-		if facts[i].Ref != want[i].Ref || facts[i].PullRequest != want[i].PullRequest || !slices.Equal(facts[i].Conflicts, want[i].Conflicts) || facts[i].ReasonCode != want[i].ReasonCode {
+		if facts[i].Ref != want[i].Ref || facts[i].PullRequest != want[i].PullRequest || !slices.Equal(facts[i].Conflicts, want[i].Conflicts) || facts[i].ReasonCode != want[i].ReasonCode || facts[i].PullRequestURL != want[i].PullRequestURL {
 			t.Errorf("fact %d = %+v, want %+v", i, facts[i], want[i])
 		}
 	}

@@ -201,6 +201,12 @@ type ReviewFact struct {
 	Ref         string   `json:"ref"`
 	PullRequest string   `json:"pull_request"`
 	Conflicts   []string `json:"conflicts"`
+	// PullRequestURL is the page of the pull request PullRequest names; ""
+	// with none, or when the forge was not read (CLR-421). The app links it
+	// to the issue, as the publish step's pull_request.
+	// Ahead of docs/runner-api/openapi.yaml: the app's RunnerRules ignores
+	// unknown review keys until the app adds it.
+	PullRequestURL string `json:"pull_request_url,omitempty"`
 	// Checks are, with failed, the CI checks that failed on the head.
 	Checks []FailedCheck `json:"checks,omitempty"`
 	// Reason is why the pull request could not be merged, in the forge's own

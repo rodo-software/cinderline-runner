@@ -217,6 +217,9 @@ func TestBitbucketMergeState(t *testing.T) {
 			if s.State != tt.want || err != nil {
 				t.Errorf("MergeState = %q, %v; want %q", s.State, err, tt.want)
 			}
+			if wantURL := "https://bitbucket.org/ws/repo/pull-requests/8"; tt.want != "" && s.URL != wantURL {
+				t.Errorf("URL = %q, want %q", s.URL, wantURL)
+			}
 			wantURLs(t, *reqs, tt.urls...)
 		})
 	}
@@ -247,7 +250,7 @@ func TestBitbucketFailedChecks(t *testing.T) {
 			`{"state":"FAILED","key":"k4","name":"Pipeline #13","description":"","url":"https://bitbucket.org/ws/repo/addon/pipelines/home#!/results/13"},` +
 			`{"state":"INPROGRESS","key":"k3","name":"lint"}]}`})
 	s, err := b.MergeState(context.Background(), "cinderline/EMB-3")
-	want := PullState{State: MergeFailed, Head: "abc123", Running: true, Failed: []Check{
+	want := PullState{State: MergeFailed, Head: "abc123", URL: "https://bitbucket.org/ws/repo/pull-requests/8", Running: true, Failed: []Check{
 		{Name: "Pipeline #12 for cinderline/EMB-3", Description: "1 of 2 steps failed", URL: "https://bitbucket.org/ws/repo/pipelines/results/12", job: "12"},
 		{Name: "jenkins", URL: "https://ci.example.com/1"},
 		{Name: "Pipeline #13", URL: "https://bitbucket.org/ws/repo/addon/pipelines/home#!/results/13", job: "13"},
@@ -303,7 +306,7 @@ func TestBitbucketPagesBuildStatuses(t *testing.T) {
 		reply{200, `{"values":[{"state":"SUCCESSFUL","key":"k1"}],"next":"` + bbRepo + `/commit/abc123/statuses?pagelen=100&page=2"}`},
 		reply{200, `{"values":[{"state":"FAILED","key":"k2","name":"late"}],"next":"https://evil.example.com/steal?page=3"}`})
 	s, err := b.MergeState(context.Background(), "cinderline/EMB-3")
-	want := PullState{State: MergeFailed, Head: "abc123", Failed: []Check{{Name: "late"}}}
+	want := PullState{State: MergeFailed, Head: "abc123", URL: "https://bitbucket.org/ws/repo/pull-requests/8", Failed: []Check{{Name: "late"}}}
 	if err != nil || !reflect.DeepEqual(s, want) {
 		t.Errorf("MergeState = %+v, %v; want %+v", s, err, want)
 	}

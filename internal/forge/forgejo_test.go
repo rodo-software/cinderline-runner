@@ -247,7 +247,7 @@ func TestForgejoMergeState(t *testing.T) {
 	none := reply{200, `[]`}
 	const status = "GET https://git.rodo.nl/api/v1/repos/willem/cinderline/commits/abc/status"
 	pr := func(fields string) reply {
-		return reply{200, `[{"head":{"label":"cinderline/OTHER","ref":"cinderline/OTHER","sha":"x"}},{"head":{"label":"cinderline/EMBER-1","ref":"cinderline/EMBER-1","sha":"abc"},` + fields + `}]`}
+		return reply{200, `[{"head":{"label":"cinderline/OTHER","ref":"cinderline/OTHER","sha":"x"}},{"head":{"label":"cinderline/EMBER-1","ref":"cinderline/EMBER-1","sha":"abc"},"html_url":"https://git.rodo.nl/willem/cinderline/pulls/7",` + fields + `}]`}
 	}
 	for _, tt := range []struct {
 		name    string
@@ -267,6 +267,9 @@ func TestForgejoMergeState(t *testing.T) {
 			s, err := f.MergeState(context.Background(), "cinderline/EMBER-1")
 			if s.State != tt.want || err != nil {
 				t.Errorf("MergeState = %q, %v; want %q", s.State, err, tt.want)
+			}
+			if wantURL := "https://git.rodo.nl/willem/cinderline/pulls/7"; tt.want != "" && s.URL != wantURL {
+				t.Errorf("URL = %q, want %q", s.URL, wantURL)
 			}
 			wantURLs(t, *reqs, tt.urls...)
 			if got := (*reqs)[0].header.Get("Authorization"); got != "token "+testToken {

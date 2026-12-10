@@ -136,7 +136,7 @@ func (g *GitLab) MergeState(ctx context.Context, branch string) (PullState, erro
 	case "merged":
 		return PullState{State: MergeMerged, Head: mr.SHA, URL: mr.WebURL}, nil
 	case "closed":
-		return PullState{State: MergeClosed}, nil
+		return PullState{State: MergeClosed, URL: mr.WebURL}, nil
 	}
 	// The list leaves out head_pipeline; only the single merge request carries it.
 	var one struct {
@@ -153,7 +153,7 @@ func (g *GitLab) MergeState(ctx context.Context, branch string) (PullState, erro
 	if err := g.do(ctx, http.MethodGet, g.project+"/merge_requests/"+strconv.Itoa(mr.IID), nil, &one); err != nil {
 		return PullState{}, err
 	}
-	s := PullState{State: MergePending, Head: one.SHA}
+	s := PullState{State: MergePending, Head: one.SHA, URL: mr.WebURL}
 	p := one.HeadPipeline
 	if p != nil && gitlabRunning(p.Status) {
 		s.Running = true

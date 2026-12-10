@@ -141,7 +141,7 @@ func (f *Forgejo) MergeState(ctx context.Context, branch string) (PullState, err
 	case pr.Merged:
 		return PullState{State: MergeMerged, Head: pr.Head.SHA, URL: pr.HTMLURL}, nil
 	case pr.State == "closed":
-		return PullState{State: MergeClosed, Head: pr.Head.SHA}, nil
+		return PullState{State: MergeClosed, Head: pr.Head.SHA, URL: pr.HTMLURL}, nil
 	}
 	// The combined status lists the newest status of each context; the
 	// statuses endpoint lists every one ever set, so a context that failed
@@ -158,7 +158,7 @@ func (f *Forgejo) MergeState(ctx context.Context, branch string) (PullState, err
 	if err := f.do(ctx, http.MethodGet, f.repo+"/commits/"+url.PathEscape(pr.Head.SHA)+"/status", nil, &status); err != nil {
 		return PullState{}, err
 	}
-	s := PullState{State: MergePending, Head: pr.Head.SHA}
+	s := PullState{State: MergePending, Head: pr.Head.SHA, URL: pr.HTMLURL}
 	for _, st := range status.Statuses {
 		switch st.Status {
 		case "pending":

@@ -132,7 +132,7 @@ func (b *Bitbucket) MergeState(ctx context.Context, branch string) (PullState, e
 	case pr.State == "MERGED":
 		return PullState{State: MergeMerged, Head: head, URL: pr.pullRequest().URL}, nil
 	case pr.State == "DECLINED" || pr.State == "SUPERSEDED":
-		return PullState{State: MergeClosed, Head: head}, nil
+		return PullState{State: MergeClosed, Head: head, URL: pr.pullRequest().URL}, nil
 	}
 	type status struct {
 		State       string `json:"state"` // SUCCESSFUL, FAILED, INPROGRESS or STOPPED
@@ -147,7 +147,7 @@ func (b *Bitbucket) MergeState(ctx context.Context, branch string) (PullState, e
 	}
 	// shortcut: 100 build statuses to a page, at most 10 pages.
 	u := b.repo + "/commit/" + url.PathEscape(head) + "/statuses?pagelen=100"
-	s := PullState{State: MergePending, Head: head}
+	s := PullState{State: MergePending, Head: head, URL: pr.pullRequest().URL}
 	for n := 1; u != "" && n <= 10; n++ {
 		var p page
 		if err := b.do(ctx, http.MethodGet, u, nil, &p); err != nil {
