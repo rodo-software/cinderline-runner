@@ -886,7 +886,7 @@ components:
 
     PollResponse:
       type: object
-      required: [poll_after, review_after, project, job, stop]
+      required: [poll_after, review_after, manager_watched, project, job, stop]
       properties:
         poll_after:
           type: integer
@@ -894,6 +894,15 @@ components:
         review_after:
           type: integer
           description: Seconds between the times the runner brings the Review branches up to date and sends `review`.
+        manager_watched:
+          type: boolean
+          description: |
+            True while a person has the project's Project Manager chat open
+            and the project has a Project Manager (decision
+            2026-11-17-project-manager-fast-poll, CL-669), so the runner can
+            prepare the manager's workspace (clone, environment, tool mounts)
+            before the first question arrives. Read this, never `poll_after`,
+            for it. Added later than the rest: an older runner ignores it.
         project:
           $ref: '#/components/schemas/Project'
         job:
