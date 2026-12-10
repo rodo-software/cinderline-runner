@@ -70,6 +70,9 @@ type fakeApp struct {
 	onNext func(n int, ref string, req cinderline.NextRequest) reply
 	files  map[string]string
 	onFile func() // called as a file is served
+	// bundles are the skill bundles by hash; bundleGets counts their requests.
+	bundles    map[string]string
+	bundleGets int
 	// uploads are the addAttachments requests, answered with onUpload's
 	// status, or 201 without one.
 	uploads  []upload
@@ -114,6 +117,11 @@ func (a *fakeApp) client(t *testing.T) *cinderline.Client {
 			if a.onUpload != nil {
 				rep = a.onUpload(len(a.uploads) - 1)
 			}
+		case r.Method == "GET" && strings.HasPrefix(path, "/skill-bundles/"):
+			a.bundleGets++
+			if body, ok := a.bundles[strings.TrimPrefix(path, "/skill-bundles/")]; ok {
+				rep = reply{200, body}
+			}
 		case r.Method == "GET" && strings.HasPrefix(path, "/issues/"):
 			parts := strings.Split(strings.TrimPrefix(path, "/issues/"), "/attachments/")
 			if body, ok := a.files[strings.Join(parts, "/")]; ok {
@@ -131,6 +139,13 @@ func (a *fakeApp) client(t *testing.T) *cinderline.Client {
 	c := cinderline.New(srv.URL, "runner-token", "0.0.0-test")
 	c.HTTP, c.Log = srv.Client(), discard()
 	return c
+}
+
+// downloads counts the skill bundle requests so far.
+func (a *fakeApp) downloads() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.bundleGets
 }
 
 // uploadsSoFar returns the addAttachments requests so far.

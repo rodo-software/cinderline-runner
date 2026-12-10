@@ -7,12 +7,16 @@ info:
     identifier: FSL-1.1-ALv2
   description: |
     The REST API between a Cinderline instance and the runner of one project
-    (decision 2026-11-16-runner-protocol-v2). It has four requests. The app
-    decides; the runner does the mechanics (containers, git, the forge, the
-    agent CLIs) and reports facts. The runner never reads or writes an issue's
-    text: the app writes everything a person reads. It only moves files: it
-    downloads an issue's attachments for a run and attaches the files a run
-    left (decision 2026-12-09-runs-attach-files).
+    (decision 2026-11-16-runner-protocol-v2). It has five requests: the
+    poll, a run's `next` step, an attachment's download, the upload of the
+    files a run left, and a library skill's bundle download (decision
+    2026-12-10-skill-files). The app decides; the runner does the mechanics
+    (containers, git, the forge, the agent CLIs) and reports facts. The
+    runner never reads or writes an issue's text: the app writes everything a
+    person reads. It only moves files: it downloads an issue's attachments
+    for a run and attaches the files a run left (decision
+    2026-12-09-runs-attach-files), and downloads the bundles of the job's
+    library skills.
 
     This file is authored in the app repository, where a test checks it
     against the routes, and copied to the runner repository.
@@ -266,6 +270,52 @@ paths:
           $ref: '#/components/responses/Error'
         '422':
           $ref: '#/components/responses/Invalid'
+        '423':
+          $ref: '#/components/responses/AnotherInstance'
+        '426':
+          $ref: '#/components/responses/UpgradeRequired'
+
+  /skill-bundles/{sha256}:
+    get:
+      operationId: downloadSkillBundle
+      summary: The zip of a library skill's files, by the hash a job named.
+      description: |
+        Decision 2026-12-10-skill-files. Addressed by hash, not by skill or
+        issue: the bytes for a hash never change, so the runner may cache
+        them by hash, and a skill replaced since the poll cannot hand it other
+        bytes than the job named. Any active skill of the token's workspace
+        may be fetched. `404` when no active skill has this hash any more
+        (its files were replaced or removed, or it was archived, since the
+        poll) or its zip is gone: the runner reports the skill `failed` and
+        does not try again; the next run's job names the new hash. Anything
+        but 64 lower-case hex characters is `404` too.
+      parameters:
+        - $ref: '#/components/parameters/RunnerVersion'
+        - $ref: '#/components/parameters/RunnerInstance'
+        - name: sha256
+          in: path
+          required: true
+          description: The `bundle.sha256` of a `library_skills` entry of the job.
+          schema:
+            type: string
+            pattern: '^[0-9a-f]{64}$'
+      responses:
+        '200':
+          description: The zip, as `application/zip` with its `Content-Length` and the header `X-Content-Type-Options` set to `nosniff`.
+          headers:
+            Cinderline-Api-Version:
+              $ref: '#/components/headers/ApiVersion'
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
         '423':
           $ref: '#/components/responses/AnotherInstance'
         '426':
@@ -925,12 +975,14 @@ components:
         manager_watched:
           type: boolean
           description: |
-            True while a person has the project's Project Manager chat open
-            and the project has a Project Manager (decision
-            2026-11-17-project-manager-fast-poll, CL-669), so the runner can
-            prepare the manager's workspace (clone, environment, tool mounts)
-            before the first question arrives. Read this, never `poll_after`,
-            for it. Added later than the rest: an older runner ignores it.
+            True while a person is at the project's Project Manager — the
+            "New" form, the Ask or an audit dialog open, or a live conversation
+            open in the issue panel — and the project has a Project Manager
+            (decision 2026-12-09-poll-intervals-and-fast-poll, CL-669, CL-673),
+            so the runner can prepare the manager's workspace (clone,
+            environment, tool mounts) before the first question arrives. Read
+            this, never `poll_after`, for it. Added later than the rest: an
+            older runner ignores it.
         locale:
           type: string
           enum: [en, nl, de, es, fr]
@@ -1160,8 +1212,10 @@ components:
             agent containers for every turn (not the check), and loads it as
             each client loads a package's plain skills. A runner with strict
             host blocking on loads them too, without `cinderline
-            allow-skill`: the runner fetches nothing for them, and their text
-            comes from Cinderline as the prompt does. It reports each entry's
+            allow-skill`: the runner fetches nothing for them from a third
+            host, and their text and bundles come from Cinderline's own API
+            to the runner process, never from inside a container (decision
+            2026-12-10-skill-files). It reports each entry's
             state in the next request's `workspace.library_skills`. Here, on
             the job, not on a step. Left out or empty: none.
           items:
@@ -1257,6 +1311,52 @@ components:
             1,024 characters as a JSON string (at most 6,146, when every
             character is escaped as `\u00XX`) and the body of at most
             100,000 characters plus its newline (100,001).
+        bundle:
+          type: [object, 'null']
+          required: [sha256, size]
+          description: |
+            The skill's other files, or null for a skill that is its
+            `SKILL.md` alone (decision 2026-12-10-skill-files). A zip the app
+            made from a person's upload of the skill folder: every file but
+            `SKILL.md`, plain files only (no folders, symlinks or other
+            entries), sorted by path and deflated, mode `0755` or `0644`.
+
+            The runner downloads it with `downloadSkillBundle` (or takes it
+            from its cache by `sha256`), checks that its size is `size` and
+            its SHA-256 is `sha256`, and unpacks it into the skill's folder,
+            checking again, as the app did, under these limits, counting the
+            bytes it really unpacks rather than what an entry declares:
+
+            - the zip: at most 8 MiB (8,388,608 bytes);
+            - all files together: at most 25 MiB (26,214,400 bytes);
+            - one file: at most 5 MiB (5,242,880 bytes);
+            - at most 300 files;
+            - a path: at most 200 characters and 8 segments.
+
+            The path rule: a path is relative to the skill's folder, with `/`
+            between segments and no empty segment; each segment matches
+            `^[A-Za-z0-9._-]+$`, is not `.` or `..`, does not end in `.`,
+            and its name before the first dot is not a Windows device name
+            (`CON`, `PRN`, `AUX`, `NUL`, `COM1` to `COM9`, `LPT1` to `LPT9`,
+            any case). No two paths, folders included, are equal when case is
+            ignored; no path is both a file and a folder; no entry is
+            `SKILL.md` at the root, a symlink, encrypted, or anything but a
+            regular file. A file keeps its execute bit (`0755`).
+
+            Then it writes `SKILL.md` from `text`, as for a skill without
+            files. Any failure (the download, the size, the hash, a limit, a
+            path, a write) makes the whole skill `failed`: it is never loaded
+            as text without its files.
+          properties:
+            sha256:
+              type: string
+              pattern: '^[0-9a-f]{64}$'
+              description: The zip's SHA-256, lower-case hex; the key of `downloadSkillBundle` and of the runner's cache.
+            size:
+              type: integer
+              minimum: 1
+              maximum: 8388608
+              description: The zip's bytes.
 
     NextRequest:
       type: object
@@ -1392,7 +1492,7 @@ components:
                   state:
                     type: string
                     enum: [loaded, failed]
-                    description: '`loaded`: written and mounted. `failed`: it failed the runner''s check of its fields, or could not be written or mounted. Never refused for strict host blocking.'
+                    description: '`loaded`: written and mounted, with its bundle when it has one. `failed`: it failed the runner''s check of its fields, its bundle could not be downloaded or failed its checks, or it could not be written or mounted. Never refused for strict host blocking.'
             setup_seconds:
               type: [integer, 'null']
               minimum: 0

@@ -256,3 +256,36 @@ func TestLibrarySkillsPerClient(t *testing.T) {
 		}
 	}
 }
+
+// CLR-420: a library skill's bundle puts files beside its SKILL.md, so every
+// client mounts the skill's folder, not its SKILL.md alone, and a file in
+// it shows where the client loads the skill from.
+func TestLibrarySkillFilesPerClient(t *testing.T) {
+	turn := Turn{Library: "/state/library-skills/p/CSR-7", LibrarySkills: []string{"review"}, Token: "tok"}
+	file := turn.Library + "/skills/review/scripts/run.py"
+	want := map[string]string{
+		"claude":   "/library_skills/skills/review/scripts/run.py",
+		"codex":    codexSkills + "/library_skills/review/scripts/run.py",
+		"gemini":   geminiSkills + "/review/scripts/run.py",
+		"opencode": "/library_skills/skills/review/scripts/run.py",
+		"vibe":     "/library_skills/skills/review/scripts/run.py",
+		"agy":      agySkills + "/review/scripts/run.py",
+	}
+	if len(want) != len(kinds) {
+		t.Fatalf("%d clients checked, %d exist", len(want), len(kinds))
+	}
+	for client, at := range want {
+		var seen []string // where the container sees file, through a read-only bind of a folder above it
+		m := skillTurnSpec(t, client, turn).Mounts
+		for i := 0; i+1 < len(m); i++ {
+			src, rest, _ := strings.Cut(m[i+1], ":")
+			dst, ok := strings.CutSuffix(rest, ":ro")
+			if m[i] == "-v" && ok && strings.HasPrefix(file, src+"/") {
+				seen = append(seen, dst+strings.TrimPrefix(file, src))
+			}
+		}
+		if !slices.Contains(seen, at) {
+			t.Errorf("%s: the skill's file is seen at %q, want %s", client, seen, at)
+		}
+	}
+}

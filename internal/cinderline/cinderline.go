@@ -373,6 +373,45 @@ func (c *Client) DownloadAttachment(ctx context.Context, ref string, id int, pat
 	return err
 }
 
+// MaxSkillBundleBytes caps one library skill's bundle, the app's limit.
+const MaxSkillBundleBytes = 8 << 20
+
+// DownloadSkillBundle streams the skill bundle with hash sha256 (checked
+// lower-case hex) to a new file at path, which must be exactly size bytes;
+// on an error the file is removed. The URL is built from the hash alone, so
+// the runner token only ever goes to the instance's own API. The caller
+// checks the hash.
+func (c *Client) DownloadSkillBundle(ctx context.Context, sha256, path string, size int64) error {
+	if err := c.pause(ctx); err != nil {
+		return fmt.Errorf("downloadSkillBundle: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
+	defer cancel()
+	req, err := c.request(ctx, "downloadSkillBundle", "GET", "/skill-bundles/"+url.PathEscape(sha256), nil)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // read by the runner only
+	if err != nil {
+		return err
+	}
+	w := &capped{w: f, n: size}
+	err = c.send(req, "downloadSkillBundle", w)
+	switch {
+	case errors.Is(err, errTooLarge):
+		err = fmt.Errorf("downloadSkillBundle: longer than its size, %d bytes", size)
+	case err == nil && w.n > 0:
+		err = fmt.Errorf("downloadSkillBundle: %d bytes short of its size, %d bytes", w.n, size)
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(path)
+	}
+	return err
+}
+
 // Upload is one file for AddAttachments: its part's file name, which the
 // caller made safe, and the host file it reads.
 type Upload struct {

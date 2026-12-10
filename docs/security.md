@@ -36,7 +36,7 @@ It reaches nothing the agent cannot. No other secret enters the container: no fo
 
 ## Library skills
 
-A library skill (app decision 2026-12-01-library-skills) is one `SKILL.md` a person wrote in Cinderline's library, sent in the job as text. It is text from Cinderline, as the prompt is: the runner fetches nothing for it and runs nothing of it, so a runner with strict host blocking on loads it too, without `cinderline allow-skill`, which stays for packages only (decision 2026-12-01-library-skill-mounts). Treat it like the prompt: the model reads it and may act on it with everything the agent has (see "What a package can reach" above), but it brings no hooks, scripts or other files.
+A library skill (app decision 2026-12-01-library-skills) is one `SKILL.md` a person wrote in Cinderline's library, sent in the job as text. It is text from Cinderline, as the prompt is: the runner fetches nothing for it and runs nothing of it, so a runner with strict host blocking on loads it too, without `cinderline allow-skill`, which stays for packages only (decision 2026-12-01-library-skill-mounts). Treat it like the prompt: the model reads it and may act on it with everything the agent has (see "What a package can reach" above). It brings no hooks, but it may bring files, scripts among them: see "Skill bundles" below.
 
 - **Checked before use.** Its name becomes a folder only after it passes a package's name rules; a text over the contract's length is refused. The runner never reads, changes or logs the text.
 - **Per run, read-only, never in the clone.** It is written on the host in a folder of its run, mounted read-only into the turns (not the check) and removed when the run ends. It cannot change itself between turns, and it never ends up in the pull request.
@@ -51,6 +51,14 @@ A library skill may come with a bundle: one zip the app made from the files a pe
 - **Cannot leave its folder.** Every file and folder is made through `os.Root`, so even a path that slipped past the check cannot reach outside the skill's folder.
 - **Plain modes.** Files are `0755` when the entry has an execute bit, else `0644`; folders `0755`. No other mode bit, owner or time of the zip is kept.
 - **All or nothing.** On any error the folder is emptied again, so a run never mounts half a skill.
+
+How a bundle gets there (CLR-420):
+
+- **Fetched by the runner, from Cinderline only.** The runner process downloads the bundle from the instance's own API with its runner token, at a URL built from the hash alone (`/skill-bundles/<sha256>`); no container fetches anything, so strict host blocking needs no `allow-skill` for it. The hash must be 64 lower-case hex characters and the size from 1 byte to 8 MiB before either becomes a path or a URL; otherwise the skill fails before any request.
+- **Exactly the bytes the job named.** The body is cut off one byte past the job's size, and a body shorter or longer fails. The download goes to a temporary file whose SHA-256 must be the job's before it is renamed into the cache; one that does not match is removed and the skill fails, with no retry in the run.
+- **A cache named by content.** The cache is `skill-bundles/<sha256>.zip` in the state folder, which only your user can read, shared by every project: the name is the content's hash, so two runs naming the same hash get the same bytes. A cached file is hashed again on every use and downloaded again when it does not match, so a changed file on disk is never unpacked. A bundle unused for 30 days, and a temporary file left for a day, are removed.
+- **Never the text without its files.** Any failure, of the download, the hash or the unpacking, removes the skill's folder and reports the skill `failed`; the run goes on without it. The unpacked files are mounted read-only with the skill and removed with the run's folder at its end; the cache stays.
+- **What the files can do.** A bundle's scripts run only when the agent runs them, in its container, with what the agent has and behind the same proxy, as a package's scripts. The runner never runs them itself.
 
 ## The local web page
 

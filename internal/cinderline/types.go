@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "30f6a3f473b703490017f75e0a3b562dd00b9a808961d3c5cf7776f6e1d4c3db"
+const contractSHA256 = "18a3b01809a525d4ea9b134ce9d0a1e4c5e56aef0430b482432853957fd5d2c4"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -340,11 +340,20 @@ type Skill struct {
 	Downloads []SkillDownload `json:"downloads"`
 }
 
-// LibrarySkill is a skill people wrote in Cinderline's library: its name
-// and its complete SKILL.md.
+// LibrarySkill is a skill people wrote in Cinderline's library: its name,
+// its complete SKILL.md, and the bundle of its other files; nil: text only.
 type LibrarySkill struct {
-	Name string `json:"name"`
-	Text string `json:"text"`
+	Name   string       `json:"name"`
+	Text   string       `json:"text"`
+	Bundle *SkillBundle `json:"bundle"`
+}
+
+// SkillBundle is a library skill's other files, a zip without SKILL.md the
+// runner downloads by its hash (DownloadSkillBundle). Untrusted: checked
+// before the hash becomes a path or a URL (run.checkLibrarySkill).
+type SkillBundle struct {
+	SHA256 string `json:"sha256"` // hex, of the whole zip
+	Size   int64  `json:"size"`   // bytes, at most MaxSkillBundleBytes
 }
 
 // SkillDownload is a file of a skill package for one Docker engine arch:

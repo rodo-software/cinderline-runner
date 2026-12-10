@@ -189,7 +189,7 @@ func (p *Project) run(ctx context.Context, c *cinderline.Client, proj cinderline
 	if j.manager {
 		defer p.removeClone(context.WithoutCancel(ctx), j) // also after a plain stop
 	}
-	j.library, j.librarySkills, j.ws.LibrarySkills = p.writeLibrarySkills(j.ref, jb.LibrarySkills, j.skills)
+	j.library, j.librarySkills, j.ws.LibrarySkills = p.writeLibrarySkills(ctx, c, j.ref, jb.LibrarySkills, j.skills)
 	defer p.dropLibrarySkills(j.ref)
 	j.ws.SetupSeconds = ptr(seconds(now().Sub(began)))
 	return p.steps(ctx, c, j, cf, h)

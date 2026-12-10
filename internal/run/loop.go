@@ -325,6 +325,7 @@ func (l *loop) poll() (wait time.Duration) {
 		if p.tidySkills != nil {
 			p.tidySkills(l.ctx)
 		}
+		p.tidyBundles()
 		l.lastTidy = time.Now()
 	}
 	if review {

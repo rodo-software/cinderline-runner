@@ -551,6 +551,35 @@ func TestDownloadAttachmentIsCapped(t *testing.T) {
 	}
 }
 
+// A skill bundle is fetched by its hash with the runner token and must be
+// exactly its size: a longer body is cut off, and a shorter one, a 404 and
+// a longer one each leave no file.
+func TestDownloadSkillBundle(t *testing.T) {
+	hash := strings.Repeat("ab", 32)
+	s := &server{status: []int{200}, body: "zipzip"}
+	c := s.client(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "b.zip")
+	if err := c.DownloadSkillBundle(context.Background(), hash, path, 6); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != s.body || s.paths[0] != "GET /api/runner/v2/skill-bundles/"+hash || s.header.Get("Authorization") != "Bearer runner-token" {
+		t.Errorf("file %q from %s with %q", b, s.paths[0], s.header.Get("Authorization"))
+	}
+	for size, want := range map[int64]string{5: "longer", 7: "short"} {
+		if err := c.DownloadSkillBundle(context.Background(), hash, filepath.Join(dir, "x"), size); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("size %d, a body of 6 bytes: %v", size, err)
+		}
+	}
+	s.status = []int{404}
+	if err := c.DownloadSkillBundle(context.Background(), hash, filepath.Join(dir, "x"), 6); err == nil {
+		t.Error("a 404 was taken")
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Errorf("left %v", entries)
+	}
+}
+
 // The outbox keeps requests in order across a restart; a replay stops at
 // the first the app does not answer, and drops one it refuses for good.
 func TestOutbox(t *testing.T) {
@@ -953,5 +982,16 @@ func TestCodesAndValuesAreSentWithinTheirCaps(t *testing.T) {
 	}
 	if strings.Contains(s.bodies[2], "note_codes") || !strings.Contains(s.bodies[2], `"notes":["n"]`) {
 		t.Errorf("a note without a code sent %s", s.bodies[2])
+	}
+}
+
+// A library skill's bundle decodes from the job; null or absent: text only.
+func TestLibrarySkillBundleDecodes(t *testing.T) {
+	var s []LibrarySkill
+	if err := json.Unmarshal([]byte(`[{"name":"a","text":"A","bundle":{"sha256":"ab","size":3}},{"name":"b","text":"B","bundle":null},{"name":"c","text":"C"}]`), &s); err != nil {
+		t.Fatal(err)
+	}
+	if b := s[0].Bundle; b == nil || *b != (SkillBundle{SHA256: "ab", Size: 3}) || s[1].Bundle != nil || s[2].Bundle != nil {
+		t.Errorf("decoded %+v", s)
 	}
 }

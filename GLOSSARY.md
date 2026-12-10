@@ -27,3 +27,5 @@ The runner's domain terms, as code, issues and decisions use them.
 **Forge** (of a project): the kind of git host its repository is on, `github`, `gitlab`, `forgejo` or `bitbucket`: the entry's own `forge` in `config.json`, else told from the repository's host. Only the runner keeps it, and every poll reports it (decision 2026-12-08-runner-owns-repository).
 
 **Forge takeover**: a project without a forge of its own taking, once, the forge Cinderline still names into `config.json`. It replaced the repository pin, the check that refused work when Cinderline named another repository (decision 2026-12-08-runner-owns-repository).
+
+**Skill bundle**: a library skill's files other than `SKILL.md`, one zip the app makes, which the runner downloads by its SHA-256 (`GET /skill-bundles/{sha256}`), caches for the machine in `skill-bundles/<sha256>.zip` and unpacks into the skill's folder before writing `SKILL.md` (app decision 2026-12-10-skill-files, CLR-419, CLR-420).

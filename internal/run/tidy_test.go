@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -371,4 +372,35 @@ func TestUpkeepSendsTheFailedChecks(t *testing.T) {
 			t.Errorf("%s: facts = %+v; want %s without checks, reason %q", tc.name, facts, tc.want, tc.reason)
 		}
 	}
+}
+
+// CLR-420: the tidy removes a cached skill bundle last used 31 days ago and
+// a download left for two days, and keeps a bundle used today, a fresh
+// download and any other file.
+func TestTidyBundles(t *testing.T) {
+	f := newFixture(t)
+	dir := bundleDir(f.p.State)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ages := map[string]time.Duration{"old.zip": 31 * 24 * time.Hour, "new.zip": time.Hour, "old.x.tmp": 48 * time.Hour, "new.x.tmp": time.Hour, "other": 365 * 24 * time.Hour}
+	for name, age := range ages {
+		file := filepath.Join(dir, name)
+		if err := os.WriteFile(file, []byte("z"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(file, time.Now(), time.Now().Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.p.tidyBundles()
+	var left []string
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		left = append(left, e.Name())
+	}
+	if want := []string{"new.x.tmp", "new.zip", "other"}; !slices.Equal(left, want) {
+		t.Errorf("left %q, want %q", left, want)
+	}
+	(&Project{State: t.TempDir(), Log: discard()}).tidyBundles() // no cache yet: nothing to do
 }

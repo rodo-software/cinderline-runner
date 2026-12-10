@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -208,4 +209,37 @@ func (p *Project) remove(ctx context.Context, ref string, n Note, why, base stri
 		p.dropNote(ref)
 	}
 	log.Info("session deleted", "reason", why)
+}
+
+// A cached skill bundle unused this long goes, as does a download left
+// this long: a run's download ends within minutes.
+const (
+	bundleUnused = 30 * 24 * time.Hour
+	bundleOrphan = 24 * time.Hour
+)
+
+// tidyBundles removes from the machine's skill bundle cache each bundle
+// not used for bundleUnused and each temporary file older than
+// bundleOrphan. Every project's tidy may do it; a failure only logs.
+func (p *Project) tidyBundles() {
+	dir := bundleDir(p.State)
+	entries, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		p.Log.Warn("skill bundle cache not read", "err", err)
+	}
+	for _, e := range entries {
+		limit := bundleUnused
+		switch {
+		case strings.HasSuffix(e.Name(), bundleTemp):
+			limit = bundleOrphan
+		case !strings.HasSuffix(e.Name(), ".zip"):
+			continue
+		}
+		if fi, err := e.Info(); err != nil || time.Since(fi.ModTime()) < limit {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			p.Log.Warn("cached skill bundle not removed", "file", e.Name(), "err", err)
+		}
+	}
 }
