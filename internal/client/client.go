@@ -155,6 +155,22 @@ type Result struct {
 	// RateLimit is what decided a Claude turn's usage limit; nil: no
 	// usage limit, or another client's (CLR-386).
 	RateLimit *RateLimit
+	// ServedModel is the model the turn's own output names as the one that
+	// answered; of several, the one with the most output tokens. "": the
+	// output names none, never Turn.Model (decision 2026-12-10-served-model).
+	ServedModel string
+}
+
+// mostOutput is the model of the most output tokens, of a turn's output
+// tokens per model; a tie goes to the first name in order, "" for none.
+func mostOutput(out map[string]int) string {
+	best := ""
+	for m, n := range out {
+		if m != "" && (best == "" || n > out[best] || n == out[best] && m < best) {
+			best = m
+		}
+	}
+	return best
 }
 
 // Windows are a subscription's 5-hour and weekly usage windows: a Claude

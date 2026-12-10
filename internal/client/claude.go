@@ -123,7 +123,12 @@ func ClaudeOAuth(credential string) bool { return strings.HasPrefix(credential, 
 // event supplies the usage-limit status (rejected, unless on overage) and
 // reset, and its unifiedWindows the subscription's windows (Windows); session
 // IDs survive events that omit them. The tool calls are the tool_use blocks
-// of the assistant messages, a subagent's included.
+// of the assistant messages, a subagent's included. The served model is the
+// assistant messages' model, the API's answer's, of the most output tokens:
+// the result's modelUsage is keyed by the model asked for (read in 2.1.316).
+// shortcut: a message prints the usage of its start, which may undercount
+// its output; read the counts from modelUsage if Claude Code ever keys it by
+// the served model.
 func parseClaude(out string) Result {
 	var r struct {
 		Subtype  string   `json:"subtype"`
@@ -141,12 +146,21 @@ func parseClaude(out string) Result {
 	var res Result
 	var info RateLimit
 	result := ""
+	type served struct {
+		model  string
+		output int
+	}
+	msgs := map[string]served{} // by message ID: a message prints one event per content block
 	for _, line := range lines {
 		var e struct {
 			Type      string `json:"type"`
 			SessionID string `json:"session_id"`
 			Message   struct {
-				Content []struct{ Type, Name string } `json:"content"` // a user message's text fails and stays empty
+				ID, Model string
+				Content   []struct{ Type, Name string } `json:"content"` // a user message's text fails and stays empty
+				Usage     struct {
+					Output int `json:"output_tokens"`
+				} `json:"usage"`
 			} `json:"message"`
 			RateLimitInfo RateLimit `json:"rate_limit_info"`
 		}
@@ -169,8 +183,16 @@ func parseClaude(out string) Result {
 					res.countTool(b.Name)
 				}
 			}
+			if m := e.Message; m.Model != "" && m.Model != "<synthetic>" { // <synthetic>: Claude Code's own message, no model's
+				msgs[m.ID] = served{m.Model, max(msgs[m.ID].output, m.Usage.Output)}
+			}
 		}
 	}
+	byModel := map[string]int{}
+	for _, m := range msgs {
+		byModel[m.model] += m.output
+	}
+	res.ServedModel = mostOutput(byModel)
 	if result == "" && len(lines) > 0 {
 		result = lines[len(lines)-1]
 	}

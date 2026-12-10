@@ -57,6 +57,9 @@ func TestARunFollowsNextToDone(t *testing.T) {
 	if run.Step != "run" || run.Outcome != "finished" || deref(run.Report) != "Done." || run.Usage == nil || run.Usage.InputTokens != 3 || run.Usage.Issue != "CSR-1" {
 		t.Errorf("run facts = %+v", run)
 	}
+	if run.Usage != nil && run.Usage.ServedModel != nil {
+		t.Errorf("served model = %q, want none: the turn's output named none", *run.Usage.ServedModel)
+	}
 	// The turn's tool calls go with its usage, by name (decision 2026-11-24-tool-use-counts).
 	if run.Usage != nil && !slices.Equal(run.Usage.Tools, []cinderline.ToolCalls{{Name: "Bash", Calls: 2}, {Name: "Edit", Calls: 1}}) {
 		t.Errorf("usage tools = %+v", run.Usage.Tools)

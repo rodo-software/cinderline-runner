@@ -46,6 +46,7 @@ type stepJSON struct {
 	Agent   string    `json:"agent"`
 	Client  string    `json:"client"`
 	Model   string    `json:"model"`
+	Served  string    `json:"served_model,omitempty"` // the model the turn's output named (CLR-417)
 	Start   time.Time `json:"start"`
 	End     time.Time `json:"end,omitzero"` // left out while the step runs
 	Outcome string    `json:"outcome"`
@@ -130,7 +131,7 @@ func runRoutes(mux *http.ServeMux, h *Handlers) {
 		}
 		out := make([]stepJSON, len(steps))
 		for i, st := range steps {
-			out[i] = stepJSON{N: st.N, Kind: st.Kind, Agent: st.Agent, Client: st.Client, Model: st.Model,
+			out[i] = stepJSON{N: st.N, Kind: st.Kind, Agent: st.Agent, Client: st.Client, Model: st.Model, Served: st.ServedModel,
 				Start: st.Start, End: st.End, Outcome: st.Outcome, Error: st.Error}
 		}
 		writeJSON(w, struct {

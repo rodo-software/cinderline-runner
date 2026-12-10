@@ -73,7 +73,7 @@ var debugTools = []debugTool{
 	{"list_issues", `The issues the runner ran last, newest first, each with its runs, oldest first. Per issue: wall_seconds from its first run's start to its last run's end, run_seconds inside runs, and between_runs_seconds when no run of it was going. Per run: seconds, prepare_seconds (from the job taken to the first step: fetching, cloning, the environment; left out for a run kept by an older runner), between_steps_seconds (reporting a step and waiting for Cinderline to name the next) and step_seconds per kind of step (run and resolve: agent turns; check: the project's check command; publish: push, pull request, and the wait for CI and the merge; stop).`,
 		json.RawMessage(`{"type":"object","properties":{"limit":{"type":"integer","description":"How many issues, 1 to 50. Default 10."},"project":{"type":"string","description":"Only this project's, by its key."}}}`),
 		call(listIssues)},
-	{"get_run", `One run's steps in order, each with its start, end, seconds, outcome and error, and gap_seconds: the time since the step before ended (before step 1: the run's prepare). time is the runner's own split of the step, as it reported it to Cinderline: setup_seconds (the container and its services starting, attachments), wait_seconds (for a place on a model provider), merge_wait_seconds (publish: for CI and the forge to merge), command_seconds (an agent turn's time inside its tool calls, overlapping ones counted once) and commands (its tool calls of 30 seconds or more). What is left of an agent turn is the model's time. A step kept by an older runner has no time.`,
+	{"get_run", `One run's steps in order, each with its agent, client, model (asked for), served_model (the model the turn's own output named; absent when it named none), start, end, seconds, outcome and error, and gap_seconds: the time since the step before ended (before step 1: the run's prepare). time is the runner's own split of the step, as it reported it to Cinderline: setup_seconds (the container and its services starting, attachments), wait_seconds (for a place on a model provider), merge_wait_seconds (publish: for CI and the forge to merge), command_seconds (an agent turn's time inside its tool calls, overlapping ones counted once) and commands (its tool calls of 30 seconds or more). What is left of an agent turn is the model's time. A step kept by an older runner has no time.`,
 		json.RawMessage(`{"type":"object","properties":{` + runArgs + `},"required":["project","issue","run"]}`),
 		call(getRun)},
 	{"get_step", `What happened inside one step, in order: its prompt, the agent's texts and tool calls (Claude Code and Codex; another client's output and a check's are raw lines), refused hosts, the hosts the log-only host policy opened, and its end. Each event has at, the seconds since the step started, and seconds: for a tool_call the time until its result (until the step's last line when none came), for any other event the time until the next line. So after a tool_result it is the model's time to answer, unless another tool call was still running; after the prompt it is the container's start and the model's first answer; after a raw line of a check it is how long the command stayed silent. by_tool adds up every tool's calls over the whole step. Texts are cut to 200 characters.`,
@@ -199,6 +199,7 @@ type debugStep struct {
 	Agent      string          `json:"agent,omitempty"`
 	Client     string          `json:"client,omitempty"`
 	Model      string          `json:"model,omitempty"`
+	Served     string          `json:"served_model,omitempty"` // the model the turn's output named (CLR-417)
 	Start      time.Time       `json:"start"`
 	End        time.Time       `json:"end,omitzero"` // left out while the step runs
 	Seconds    float64         `json:"seconds"`
@@ -223,7 +224,7 @@ func debugSteps(ri transcript.RunInfo, steps []transcript.StepInfo, now time.Tim
 		if !st.Ended {
 			stepEnd = now
 		}
-		out[i] = debugStep{N: st.N, Kind: st.Kind, Agent: st.Agent, Client: st.Client, Model: st.Model, Start: st.Start, End: st.End,
+		out[i] = debugStep{N: st.N, Kind: st.Kind, Agent: st.Agent, Client: st.Client, Model: st.Model, Served: st.ServedModel, Start: st.Start, End: st.End,
 			Seconds: secs(stepEnd.Sub(st.Start)), GapSeconds: secs(st.Start.Sub(end)), Outcome: st.Outcome, Error: st.Error, Time: st.Time}
 		if st.Start.IsZero() { // a file without its start line: no time to tell
 			out[i].Seconds, out[i].GapSeconds = 0, 0

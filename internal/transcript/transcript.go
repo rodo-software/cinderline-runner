@@ -91,12 +91,14 @@ type RunInfo struct {
 }
 
 // StepInfo is a step on disk: from its start line its agent, client, model
-// and start, and, once Ended, from its end line its end, outcome, error and
-// Time: the JSON its End got as "time", nil without one.
+// and start, and, once Ended, from its end line its end, outcome, error,
+// ServedModel: the model the turn's output named, the "served_model" its
+// End got ("": none), and Time: the JSON its End got as "time", nil without one.
 type StepInfo struct {
 	N                    int
 	Kind                 string
 	Agent, Client, Model string
+	ServedModel          string
 	Manager              bool
 	Start, End           time.Time
 	Ended                bool
@@ -176,7 +178,8 @@ func (s *Step) Opened(host string) { s.write(false, "opened", "host", host) }
 
 // End writes the step's last line, outcome a short word such as ok, failed
 // or stopped, and closes its file. more are further key, value pairs of the
-// line: "time", the step's time as its report has it.
+// line: "time", the step's time as its report has it, and "served_model",
+// the model the turn's output named (CLR-417).
 func (s *Step) End(outcome, errText string, more ...any) {
 	s.write(true, "end", append([]any{"outcome", outcome, "error", errText}, more...)...)
 }
@@ -390,10 +393,11 @@ func readEnds(name string, st *StepInfo) {
 	var e struct {
 		T                    time.Time
 		Type, Outcome, Error string
+		Served               string `json:"served_model"`
 		Time                 json.RawMessage
 	}
 	if json.Unmarshal(lastLine(f, fi.Size()), &e) == nil && e.Type == "end" {
-		st.Ended, st.End, st.Outcome, st.Error, st.Time = true, e.T, e.Outcome, e.Error, e.Time
+		st.Ended, st.End, st.Outcome, st.Error, st.ServedModel, st.Time = true, e.T, e.Outcome, e.Error, e.Served, e.Time
 	}
 }
 

@@ -191,7 +191,8 @@ func opencodeEnv(key string, t Turn, mcpURL string, p *namedProvider) []string {
 // parseOpenCode reads OpenCode's JSON events: the session, the text of the
 // last message with text, the usage summed over the steps (nil without
 // steps) and the tool calls, its tool_use events. stdout and stderr are
-// mixed, so only lines that parse as JSON count.
+// mixed, so only lines that parse as JSON count. No event names a model that
+// served the turn: 1.19.5 drops the provider's answer's model (CLR-417).
 func parseOpenCode(out string) Result {
 	var res Result
 	var report []string

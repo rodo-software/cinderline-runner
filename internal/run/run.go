@@ -280,7 +280,11 @@ func (p *Project) step(ctx context.Context, c *cinderline.Client, j *job, h *hel
 			last.Time = took
 		}
 		outcome, errText := stepEnd(ctx, last, err)
-		j.tstep.End(outcome, errText, "time", took) // the report's own numbers, for the debug MCP server (CLR-359)
+		more := []any{"time", took} // the report's own numbers, for the debug MCP server (CLR-359)
+		if last != nil && last.Usage != nil && last.Usage.ServedModel != nil {
+			more = append(more, "served_model", *last.Usage.ServedModel)
+		}
+		j.tstep.End(outcome, errText, more...)
 	}()
 	defer func() {
 		if r := recover(); r != nil {
@@ -641,7 +645,7 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 		}
 	}
 	h.turned(issue, agent.Name, res.SessionID, res.Report, total)
-	last.Usage = usage(issue, agent.Name, turn.Model, res.Usage, res.Tools)
+	last.Usage = usage(issue, agent.Name, turn.Model, res.ServedModel, res.Usage, res.Tools)
 	if res.Report != "" {
 		last.Report = ptr(res.Report)
 	}
@@ -775,10 +779,11 @@ func (p *Project) stopTurn(ref string) {
 	}
 }
 
-// usage is one turn's usage on issue with its tool calls by name; nil
-// without usage, which drops the tool calls too: the app counts them with
-// the usage entry (decision 2026-11-24-tool-use-counts).
-func usage(issue, agent, model string, u *client.Usage, tools map[string]int) *cinderline.Usage {
+// usage is one turn's usage on issue with its tool calls by name and the
+// model its output named, served ("": none, so none is sent); nil without
+// usage, which drops the tool calls too: the app counts them with the usage
+// entry (decision 2026-11-24-tool-use-counts).
+func usage(issue, agent, model, served string, u *client.Usage, tools map[string]int) *cinderline.Usage {
 	if u == nil {
 		return nil
 	}
@@ -790,6 +795,9 @@ func usage(issue, agent, model string, u *client.Usage, tools map[string]int) *c
 	}
 	if model != "" {
 		e.Model = &model
+	}
+	if served != "" {
+		e.ServedModel = &served
 	}
 	for _, name := range slices.Sorted(maps.Keys(tools)) {
 		e.Tools = append(e.Tools, cinderline.ToolCalls{Name: name, Calls: tools[name]})

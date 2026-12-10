@@ -409,6 +409,28 @@ func TestNextToolCallsFit(t *testing.T) {
 	}
 }
 
+// CLR-417: served_model is sent as the turn named it, and left out, not
+// clipped or redacted, when it is over 100 characters or holds a secret:
+// either would name another model. None leaves the key out.
+func TestNextServedModelFits(t *testing.T) {
+	redact.Add("test secret", "secret-value-1234567890")
+	s := &server{status: []int{200, 200, 200, 200}, body: `{"state":"x","step":{"kind":"done"}}`}
+	c := s.client(t)
+	for _, m := range []*string{new("claude-opus-4-5-20251101"), new(strings.Repeat("m", 101)), new("m-secret-value-1234567890"), nil} {
+		if _, err := c.Next(context.Background(), "CSR-1", NextRequest{ID: "id", Last: &LastStep{Step: "run", Usage: &Usage{Issue: "CSR-1", ServedModel: m}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !strings.Contains(s.bodies[0], `"served_model":"claude-opus-4-5-20251101"`) {
+		t.Errorf("sent %s", s.bodies[0])
+	}
+	for _, b := range s.bodies[1:] {
+		if strings.Contains(b, "served_model") {
+			t.Errorf("sent %s, want no served_model", b)
+		}
+	}
+}
+
 func TestErrorsAreTyped(t *testing.T) {
 	for _, tc := range []struct {
 		status      int

@@ -256,7 +256,7 @@ func debugHandler(t *testing.T) (tok string, h http.Handler) {
 		`{"t":"`+at(520)+`","type":"out","line":`+result("a", "\u001b[32mok\u001b[0m")+`}`,
 		`{"t":"`+at(600)+`","type":"out","line":`+assistant(`{"type":"text","text":"Done."}`)+`}`,
 		`{"t":"`+at(600)+`","type":"out","line":`+assistant(`{"type":"tool_use","id":"c","name":"Bash","input":{"command":"sleep 99"}}`)+`}`,
-		`{"t":"`+at(630)+`","type":"end","outcome":"ok","error":"","time":{"seconds":600,"setup_seconds":9,"command_seconds":480,"commands":[{"tool":"Bash","text":"go test ./...","seconds":479,"background":false}]}}`)
+		`{"t":"`+at(630)+`","type":"end","outcome":"ok","error":"","served_model":"claude-opus-4-1-20250805","time":{"seconds":600,"setup_seconds":9,"command_seconds":480,"commands":[{"tool":"Bash","text":"go test ./...","seconds":479,"background":false}]}}`)
 	step("CLR", "CLR-1", 0, "02-check.ndjson",
 		`{"t":"`+at(635)+`","type":"start","kind":"check"}`,
 		`{"t":"`+at(640)+`","type":"out","line":"go vet ./..."}`,
@@ -352,6 +352,7 @@ func TestDebugGetRun(t *testing.T) {
 		Steps []struct {
 			N                           int
 			Kind, Agent, Outcome, Error string
+			ServedModel                 string `json:"served_model"`
 			Seconds                     float64
 			GapSeconds                  float64 `json:"gap_seconds"`
 			Time                        struct {
@@ -366,7 +367,7 @@ func TestDebugGetRun(t *testing.T) {
 		t.Fatalf("run = %+v", out)
 	}
 	a, b := out.Steps[0], out.Steps[1]
-	if a.N != 1 || a.Kind != "run" || a.Agent != "Coder" || a.Seconds != 600 || a.GapSeconds != 30 || a.Outcome != "ok" ||
+	if a.N != 1 || a.Kind != "run" || a.Agent != "Coder" || a.ServedModel != "claude-opus-4-1-20250805" || a.Seconds != 600 || a.GapSeconds != 30 || a.Outcome != "ok" ||
 		a.Time.SetupSeconds != 9 || a.Time.CommandSeconds != 480 || len(a.Time.Commands) != 1 || a.Time.Commands[0].Text != "go test ./..." {
 		t.Errorf("step 1 = %+v", a)
 	}

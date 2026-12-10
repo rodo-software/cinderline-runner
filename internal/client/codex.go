@@ -147,7 +147,9 @@ func codexEnv(key string, t Turn) []string {
 // start with "{" and are valid JSON are parsed; the rest are ignored. The
 // tool calls are the completed tool-call items, which the events name only
 // by their type, except an MCP call, named as Codex names MCP tools for the
-// model: mcp__<server>__<tool> (checked in the 0.167.0 binary).
+// model: mcp__<server>__<tool> (checked in the 0.167.0 binary). Its events
+// name no model, except the error item of a server's reroute: that names
+// the served model (codexReroute).
 func parseCodex(out string) Result {
 	var res Result
 	for _, line := range jsonLines(out) {
@@ -155,7 +157,7 @@ func parseCodex(out string) Result {
 			Type     string `json:"type"`
 			ThreadID string `json:"thread_id"`
 			Item     *struct {
-				Type, Text, Server, Tool string
+				Type, Text, Server, Tool, Message string
 			} `json:"item"`
 			Usage *struct {
 				InputTokens           int `json:"input_tokens"`
@@ -175,6 +177,10 @@ func parseCodex(out string) Result {
 				break
 			}
 			switch it := e.Item; it.Type {
+			case "error":
+				if served, ok := codexReroute(it.Message); ok {
+					res.ServedModel = served
+				}
 			case "agent_message":
 				if it.Text != "" {
 					res.Report = strings.TrimSpace(it.Text)
@@ -195,6 +201,16 @@ func parseCodex(out string) Result {
 		}
 	}
 	return res
+}
+
+// codexReroute is the model a Codex error item's message says the server
+// rerouted the turn to: "model rerouted: <from> -> <to> (<reason>)", as
+// 0.167.0 prints a ModelRerouted notification; ok false for another error.
+func codexReroute(msg string) (to string, ok bool) {
+	rest, ok := strings.CutPrefix(msg, "model rerouted: ")
+	_, rest, found := strings.Cut(rest, " -> ")
+	to, _, _ = strings.Cut(rest, " (")
+	return to, ok && found && to != ""
 }
 
 // codexTool is the name of a tool-call item of type typ, as the tool counts

@@ -13,6 +13,7 @@ import (
 type stepOut struct {
 	N                                          int
 	Kind, Agent, Client, Model, Outcome, Error string
+	ServedModel                                string `json:"served_model"`
 	Start                                      time.Time
 	End                                        *time.Time
 }
@@ -39,7 +40,7 @@ func runsHandler(t *testing.T) (dir, tok string, h http.Handler) {
 	s := transcript.Store{Dir: t.TempDir()}
 	r := s.Begin("CLR", "CLR-12", t1)
 	a := r.Step("run", transcript.Start{Agent: "coder", Client: "claude", Model: "opus"})
-	a.End("ok", "")
+	a.End("ok", "", "served_model", "claude-opus-4-1-20250805")
 	r.Step("check", transcript.Start{}).End("failed", "go vet failed")
 	s.Begin("CLR", "CLR-12.1", t2).Step("run", transcript.Start{Agent: "pm", Manager: true})
 	s.Begin("WEB", "WEB-3", t3).Step("run", transcript.Start{}).End("ok", "")
@@ -135,10 +136,10 @@ func TestRunWithItsSteps(t *testing.T) {
 		t.Fatalf("run = %+v, want %+v with 2 steps", got, want)
 	}
 	a, b := got.Steps[0], got.Steps[1]
-	if a.N != 1 || a.Kind != "run" || a.Agent != "coder" || a.Client != "claude" || a.Model != "opus" || a.Outcome != "ok" || a.Error != "" || a.Start.IsZero() || a.End == nil || a.End.Before(a.Start) {
+	if a.N != 1 || a.Kind != "run" || a.Agent != "coder" || a.Client != "claude" || a.Model != "opus" || a.ServedModel != "claude-opus-4-1-20250805" || a.Outcome != "ok" || a.Error != "" || a.Start.IsZero() || a.End == nil || a.End.Before(a.Start) {
 		t.Errorf("step 1 = %+v", a)
 	}
-	if b.N != 2 || b.Kind != "check" || b.Agent != "" || b.Outcome != "failed" || b.Error != "go vet failed" || b.End == nil {
+	if b.N != 2 || b.Kind != "check" || b.Agent != "" || b.ServedModel != "" || b.Outcome != "failed" || b.Error != "go vet failed" || b.End == nil {
 		t.Errorf("step 2 = %+v", b)
 	}
 

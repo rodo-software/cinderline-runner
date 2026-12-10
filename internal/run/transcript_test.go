@@ -100,6 +100,35 @@ func TestARunLeavesOneTranscriptFilePerStep(t *testing.T) {
 	}
 }
 
+// The model the turn's output named goes with its usage as served_model,
+// beside the model asked for, and on the step's end line (CLR-417, decision
+// 2026-12-10-served-model); TestARunFollowsNextToDone and the test above
+// have a turn that named none.
+func TestTheServedModelGoesWithTheUsageAndTheTranscript(t *testing.T) {
+	f := newFixture(t)
+	s := withTranscripts(t, f)
+	reply := ok("sess-1", "Done.")
+	reply.Result.ServedModel = "claude-opus-4-5-20251101"
+	f.cl.Runs = []client.RunReply{reply}
+	app := &fakeApp{onNext: stepsOf(runNew, `{"kind":"stop"}`)}
+	jb := soloJob()
+	jb.Team.Agents[0].Model = ptr("opus")
+
+	if _, err := f.p.run(context.Background(), app.client(t), proj, jb, 0); err != nil {
+		t.Fatal(err)
+	}
+	if u := app.requests()[1].Last.Usage; u == nil || deref(u.Model) != "opus" || deref(u.ServedModel) != "claude-opus-4-5-20251101" {
+		t.Errorf("usage = %+v, want model opus served by claude-opus-4-5-20251101", u)
+	}
+	_, lines := transcriptSteps(t, s)
+	if end := lines[0][len(lines[0])-1]; end["type"] != "end" || end["served_model"] != "claude-opus-4-5-20251101" {
+		t.Errorf("end line = %v", end)
+	}
+	if st := s.Steps(s.List()[0].Project, s.List()[0].Issue, s.List()[0].Run); st[0].Model != "opus" || st[0].ServedModel != "claude-opus-4-5-20251101" {
+		t.Errorf("step = %+v", st[0])
+	}
+}
+
 func TestAFailingStepEndsAsFailedWithItsError(t *testing.T) {
 	f := newFixture(t)
 	s := withTranscripts(t, f)

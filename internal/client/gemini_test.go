@@ -125,12 +125,31 @@ func TestParseGemini(t *testing.T) {
 		Report:    "Done: added X.",
 		Usage:     &Usage{InputTokens: 800, OutputTokens: 100, CacheReadTokens: 1600},
 		Tools:     map[string]int{"list_directory": 1}, // its tool_use event's tool_name
+		// stats.models is keyed by the response's modelVersion (CLR-417).
+		ServedModel: "gemini-2.5-pro",
 	}
 	if got := parseGemini(out); !reflect.DeepEqual(got, want) {
 		t.Errorf("parseGemini = %+v (usage %+v), want %+v", got, got.Usage, want)
 	}
 	if got := parseGemini("no json\n{broken"); !reflect.DeepEqual(got, Result{}) {
 		t.Errorf("parseGemini(no json) = %+v, want zero", got)
+	}
+}
+
+// The served model is the stats.models key of the most output tokens, the
+// main model rather than a helper such as the router's; a result without
+// models names none (CLR-417).
+func TestParseGeminiServedModel(t *testing.T) {
+	two := `{"type":"result","status":"success","stats":{"total_tokens":3000,"input_tokens":2800,"models":{` +
+		`"gemini-2.5-flash-lite":{"total_tokens":900,"input_tokens":880,"output_tokens":20},` +
+		`"gemini-3-pro-preview-11-2026":{"total_tokens":2100,"input_tokens":1920,"output_tokens":180}}}}`
+	if got := parseGemini(two).ServedModel; got != "gemini-3-pro-preview-11-2026" {
+		t.Errorf("served model = %q, want the one of the most output tokens", got)
+	}
+	none := `{"type":"init","session_id":"s1","model":"gemini-2.5-pro"}` + "\n" +
+		`{"type":"result","status":"success","stats":{"total_tokens":100,"input_tokens":90}}`
+	if got := parseGemini(none).ServedModel; got != "" {
+		t.Errorf("served model = %q, want none: init's model is the one asked for", got)
 	}
 }
 
@@ -149,6 +168,7 @@ func TestParseGeminiTurnLimit(t *testing.T) {
 		HitTurnLimit: true,
 		Usage:        &Usage{InputTokens: 400, OutputTokens: 50, CacheReadTokens: 800},
 		Tools:        map[string]int{"list_directory": 1},
+		ServedModel:  "gemini-2.5-pro",
 	}
 	if got := parseGemini(geminiTurnLimitOutput); !reflect.DeepEqual(got, want) {
 		t.Errorf("parseGemini = %+v (usage %+v), want %+v", got, got.Usage, want)

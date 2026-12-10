@@ -139,6 +139,7 @@ type agyEvent struct {
 // The usage is the result's, which is the conversation's total so far, as
 // Codex's (input without the cached part, output with thinking). An error
 // result counts no tokens and gives none, so the total before it stays.
+// No event names a served model: init's model is the one asked for (CLR-417).
 // shortcut: a subscription's quota error is an ordinary failure, as for
 // Gemini CLI; read it as a usage limit once a real one has been seen.
 func parseAgy(out string) Result {

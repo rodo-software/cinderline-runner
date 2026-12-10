@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"regexp"
 	"slices"
@@ -134,6 +135,33 @@ func TestParseClaudeUsage(t *testing.T) {
 	}
 	if got := parseClaude(`{"type":"result","subtype":"success"}`).Usage; got != nil {
 		t.Errorf("usage of a result without it = %+v, want nil", got)
+	}
+}
+
+// The served model is the assistant messages' model, the API's answer's,
+// of the most output tokens, a message counted once over its content
+// blocks; not the init event's nor modelUsage's, which name the model asked
+// for, and never Claude Code's <synthetic> messages (CLR-417).
+func TestParseClaudeServedModel(t *testing.T) {
+	assistant := func(id, model string, output int) string {
+		return fmt.Sprintf(`{"type":"assistant","message":{"id":%q,"model":%q,"content":[{"type":"text","text":"x"}],"usage":{"output_tokens":%d}},"session_id":"s1"}`, id, model, output)
+	}
+	out := strings.Join([]string{
+		`{"type":"system","subtype":"init","session_id":"s1","model":"claude-opus-4-5"}`,
+		assistant("msg_1", "claude-opus-4-5-20251101", 40),
+		assistant("msg_1", "claude-opus-4-5-20251101", 40),  // its next content block
+		assistant("msg_2", "claude-haiku-4-5-20251001", 70), // a subagent's
+		assistant("msg_3", "claude-opus-4-5-20251101", 50),
+		assistant("msg_4", "<synthetic>", 999),
+		`{"type":"result","subtype":"success","result":"Done.","usage":{"output_tokens":160},"modelUsage":{"claude-opus-4-5":{"outputTokens":90},"claude-haiku-4-5":{"outputTokens":70}}}`,
+	}, "\n")
+	if got := parseClaude(out).ServedModel; got != "claude-opus-4-5-20251101" {
+		t.Errorf("served model = %q, want claude-opus-4-5-20251101: 90 output tokens over two messages", got)
+	}
+	none := `{"type":"system","subtype":"init","session_id":"s1","model":"claude-opus-4-5"}` + "\n" +
+		`{"type":"result","subtype":"success","result":"Done.","modelUsage":{"claude-opus-4-5":{"outputTokens":9}}}`
+	if got := parseClaude(none).ServedModel; got != "" {
+		t.Errorf("served model = %q, want none without an assistant message's model", got)
 	}
 }
 

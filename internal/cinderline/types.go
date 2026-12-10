@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "16b7789e8727fb5c4dea6526c57c51f4cb29581ebc4f74f7a64293789f0c9cf7"
+const contractSHA256 = "30f6a3f473b703490017f75e0a3b562dd00b9a808961d3c5cf7776f6e1d4c3db"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -587,7 +587,8 @@ type StepSecret struct {
 type Usage struct {
 	Issue            string   `json:"issue"`
 	Agent            string   `json:"agent"`
-	Model            *string  `json:"model"` // nil: the client's default
+	Model            *string  `json:"model"`                  // nil: the client's default
+	ServedModel      *string  `json:"served_model,omitempty"` // the model the turn's output named as the one that answered; nil: none (decision 2026-12-10-served-model)
 	InputTokens      int      `json:"input_tokens"`
 	OutputTokens     int      `json:"output_tokens"`
 	CacheReadTokens  int      `json:"cache_read_tokens"`

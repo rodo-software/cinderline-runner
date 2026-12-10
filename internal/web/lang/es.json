@@ -560,6 +560,7 @@
     "running": "en ejecución",
     "secret": "secreto",
     "seen {when}": "visto {when}",
+    "served by {model}": "servido por {model}",
     "set": "configurado",
     "shows what it does, and you can open this setup again from Settings.": "muestra lo que hace, y puedes volver a abrir esta configuración desde Ajustes.",
     "started {when}": "iniciada {when}",

@@ -53,7 +53,7 @@ func TestRunOfTwoStepsReadBack(t *testing.T) {
 	a.Prompt("do it")
 	a.Out("hello")
 	a.Refused("example.com:443", "not allowed", "CONNECT", "https://example.com/")
-	a.End("ok", "")
+	a.End("ok", "", "served_model", "claude-opus-4-1-20250805")
 	a.Out("after the end") // dropped: end is the last line
 	b := r.Step("check", Start{})
 	b.Out("FAIL x")
@@ -73,7 +73,7 @@ func TestRunOfTwoStepsReadBack(t *testing.T) {
 	for i := range steps {
 		steps[i].Start, steps[i].End = time.Time{}, time.Time{}
 	}
-	if want := []StepInfo{{N: 1, Kind: "run", Agent: "coder", Client: "claude", Model: "opus", Manager: true, Ended: true, Outcome: "ok"}, {N: 2, Kind: "check"}}; !reflect.DeepEqual(steps, want) {
+	if want := []StepInfo{{N: 1, Kind: "run", Agent: "coder", Client: "claude", Model: "opus", ServedModel: "claude-opus-4-1-20250805", Manager: true, Ended: true, Outcome: "ok"}, {N: 2, Kind: "check"}}; !reflect.DeepEqual(steps, want) {
 		t.Fatalf("Steps = %+v, want %+v", steps, want)
 	}
 
@@ -83,7 +83,7 @@ func TestRunOfTwoStepsReadBack(t *testing.T) {
 		`{"text":"do it","type":"prompt"}`,
 		`{"line":"hello","type":"out"}`,
 		`{"host":"example.com:443","method":"CONNECT","reason":"not allowed","type":"refused","url":"https://example.com/"}`,
-		`{"error":"","outcome":"ok","type":"end"}`,
+		`{"error":"","outcome":"ok","served_model":"claude-opus-4-1-20250805","type":"end"}`,
 	}
 	if len(lines) != len(wantLines) {
 		t.Fatalf("got %d lines, want %d: %v", len(lines), len(wantLines), lines)

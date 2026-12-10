@@ -134,7 +134,10 @@ func geminiEnv(key string, vertex bool, t Turn, mcpURL string) []string {
 
 // parseGemini reads Gemini CLI's JSON events from mixed stdout/stderr.
 // Only lines that start with "{" and are valid JSON are parsed; the rest
-// are ignored. The tool calls are the tool_use events.
+// are ignored. The tool calls are the tool_use events. The served model is
+// the result's stats.models key of the most output tokens: Gemini CLI keys
+// them by the response's modelVersion, else the model it asked for, helper
+// models (router, compressor) beside the main one (checked in 0.67.0).
 func parseGemini(out string) Result {
 	var res Result
 	var report []string
@@ -154,6 +157,9 @@ func parseGemini(out string) Result {
 				InputCached int `json:"cached"`
 				Total       int `json:"total_tokens"`
 				InputTotal  int `json:"input_tokens"`
+				Models      map[string]struct {
+					Output int `json:"output_tokens"`
+				} `json:"models"`
 			} `json:"stats"`
 		}
 		_ = json.Unmarshal([]byte(line), &e)
@@ -179,6 +185,11 @@ func parseGemini(out string) Result {
 					CacheReadTokens: u.InputCached,
 					OutputTokens:    max(u.Total-u.InputTotal, 0),
 				}
+				out := map[string]int{}
+				for m, s := range u.Models {
+					out[m] = s.Output
+				}
+				res.ServedModel = mostOutput(out)
 			}
 		}
 	}

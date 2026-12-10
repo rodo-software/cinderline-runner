@@ -156,6 +156,18 @@ func TestParseOpenCode(t *testing.T) {
 	}
 }
 
+// OpenCode 1.19.5's JSON events name no model that served a turn: its
+// steps carry none and it drops the provider's answer's model. A task
+// tool's metadata names the model its subagent was configured with, which
+// is not one that served, so the turn names none (CLR-417).
+func TestParseOpenCodeNamesNoServedModel(t *testing.T) {
+	out := `{"type":"tool_use","sessionID":"s","part":{"type":"tool","tool":"task","state":{"status":"completed","metadata":{"model":{"modelID":"qwen4","providerID":"cerebellum"}}}}}` + "\n" +
+		`{"type":"step_finish","sessionID":"s","part":{"reason":"stop","tokens":{"input":10,"output":5}}}`
+	if got := parseOpenCode(out); got.ServedModel != "" || got.Usage == nil {
+		t.Errorf("parseOpenCode = %+v, want usage and no served model", got)
+	}
+}
+
 // parseRun sums the usage of the OpenCode steps.
 func TestParseOpenCodeUsage(t *testing.T) {
 	step := func(part string) string { return `{"type":"step_finish","sessionID":"s","part":` + part + `}` }

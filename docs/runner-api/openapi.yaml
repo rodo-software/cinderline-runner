@@ -1702,6 +1702,11 @@ components:
         model:
           type: [string, 'null']
           maxLength: 100
+          description: The model the app asked for, the slot's model as the step gave it. The entry is priced at this model's price.
+        served_model:
+          type: [string, 'null']
+          maxLength: 100
+          description: The model id the agent CLI or its provider reported for the turn, when the runner could read one (decision 2026-12-10-served-model). Optional; omitted or null when it could not. Never priced; the app shows it beside `model` where the two differ.
         input_tokens:
           type: integer
           minimum: 0

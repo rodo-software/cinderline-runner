@@ -560,6 +560,7 @@
     "running": "draait",
     "secret": "secret",
     "seen {when}": "gezien {when}",
+    "served by {model}": "geleverd door {model}",
     "set": "ingesteld",
     "shows what it does, and you can open this setup again from Settings.": "toont wat hij doet, en je kunt deze instelhulp weer openen via Instellingen.",
     "started {when}": "gestart {when}",

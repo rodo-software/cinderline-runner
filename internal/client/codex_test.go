@@ -147,6 +147,22 @@ func TestCodexUsageSince(t *testing.T) {
 	}
 }
 
+// Codex's events name a model only when the server rerouted the turn: the
+// error item 0.167.0 prints for it names the served model; another error
+// item names none (CLR-417). parseCodex's other tests name none.
+func TestParseCodexReroute(t *testing.T) {
+	out := `{"type":"item.completed","item":{"id":"item_3","type":"error","message":"model rerouted: gpt-5.3-codex -> gpt-5.2 (HighRiskCyberActivity)"}}` + "\n" +
+		`{"type":"item.completed","item":{"id":"item_4","type":"error","message":"stream disconnected -> retrying (1/5)"}}`
+	if got := parseCodex(out).ServedModel; got != "gpt-5.2" {
+		t.Errorf("served model = %q, want gpt-5.2", got)
+	}
+	for _, msg := range []string{"model rerouted: gpt-5", "model rerouted:  -> ", "reconnecting -> model rerouted: a -> b"} {
+		if got, ok := codexReroute(msg); ok {
+			t.Errorf("codexReroute(%q) = %q, want none", msg, got)
+		}
+	}
+}
+
 // A failed turn keeps the session and has neither report nor usage.
 func TestParseCodexFailedTurn(t *testing.T) {
 	out := `{"type":"thread.started","thread_id":"019a5c3e-0000-7000-8000-000000000002"}` + "\n" +

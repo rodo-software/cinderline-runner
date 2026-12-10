@@ -280,6 +280,10 @@ func redacted(r NextRequest) NextRequest {
 		if u := l.Usage; u != nil {
 			v := *u
 			v.Issue, v.Agent, v.Model = clip(v.Issue, maxIssue), clip(v.Agent, maxName), text(v.Model, maxName)
+			// Left out rather than redacted or clipped: either would name another model.
+			if m := v.ServedModel; m != nil && (utf8.RuneCountInString(*m) > maxName || redact.String(*m) != *m) {
+				v.ServedModel = nil
+			}
 			v.Tools = nil
 			for _, t := range u.Tools {
 				// Left out rather than redacted or clipped: either would count another tool.

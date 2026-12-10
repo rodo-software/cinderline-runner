@@ -151,6 +151,8 @@ type vibeUsage struct {
 // models, so Cinderline prices the turn (app decision
 // 2026-12-07-mistral-vibe-client). A billing refusal is the usage limit; a
 // 429 after Vibe's retries is an ordinary failure, as it is for Claude.
+// Nothing names a served model: 3.2.1 drops the answer's model and its
+// export names only models asked for (CLR-417).
 func parseVibe(out string) Result {
 	var res Result
 	for _, line := range jsonLines(out) {

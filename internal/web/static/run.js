@@ -407,6 +407,10 @@
   const fill = (p, st, live) => {
     p.st = st;
     const facts = [st.agent, st.client, st.model].filter(Boolean);
+    // The model the turn's output named, where it is not the one asked for; a
+    // runner's own provider asks <provider>/<id> and is served <id> (CLR-417).
+    const served = st.served_model, asked = st.model || "";
+    if (served && served !== asked && served !== asked.slice(asked.indexOf("/") + 1)) facts.push(t("served by {model}", { model: served }));
     facts.push(new Date(st.start).toLocaleTimeString(locale), took(new Date(st.end || Date.now()) - new Date(st.start)));
     p.running = live && !st.end;
     p.sum.replaceChildren(el("span", "name", stepWords[st.kind] || st.kind), el("span", "fact", facts.join(" · ")), p.use, outcome(st.outcome, p.running));
