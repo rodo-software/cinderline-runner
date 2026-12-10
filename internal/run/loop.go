@@ -74,7 +74,8 @@ type loop struct {
 	upkeepDone chan []cinderline.ReviewFact // room for one: one pass at a time
 	facts      []cinderline.ReviewFact      // the last pass's facts; nil until one ended
 	lastUpkeep time.Time
-	review     time.Duration // the app's review_after
+	review     time.Duration               // the app's review_after
+	checked    []cinderline.MergeCheckFact // the merge checks of the last answer, for the next poll
 
 	lastTidy time.Time // zero: due, as at start and after a run
 	cleaned  bool      // what an earlier process left is removed
@@ -263,6 +264,12 @@ func (l *loop) poll() (wait time.Duration) {
 			req.Review = []cinderline.ReviewFact{}
 		}
 	}
+	if !l.draining {
+		req.MergeChecks = l.checked
+		if req.MergeChecks == nil {
+			req.MergeChecks = []cinderline.MergeCheckFact{}
+		}
+	}
 
 	ans, err := l.c.Poll(l.ctx, req)
 	if cinderline.AnotherInstance(err) && l.ctx.Err() == nil {
@@ -352,6 +359,16 @@ func (l *loop) poll() (wait time.Duration) {
 	}
 	if ans.ManagerJob != nil && req.ManagerIdle && !l.draining && !l.holds(ans.ManagerJob.Issue.Ref) && l.reserve(managerSlot, ans.ManagerJob.Issue.Ref) {
 		l.start(proj, *ans.ManagerJob, managerSlot, req.ProviderPlaces)
+	}
+
+	if req.MergeChecks != nil {
+		l.checked = nil // delivered
+		if !l.draining {
+			// shortcut: read here, after the jobs started, so the loop waits
+			// on the forge for each ref; the app lists few, and only for about
+			// a minute after a person asks. Move it off the loop if that bites.
+			l.checked = p.mergeChecks(l.ctx, proj, ans.MergeChecks)
+		}
 	}
 
 	l.pollAfter = defaultPollAfter

@@ -80,11 +80,11 @@ func TestPollSendsTheReportAndReadsTheAnswer(t *testing.T) {
 	body := s.bodies[0]
 	// model_providers and provider_models are never null (decisions
 	// 2026-11-17-local-model-providers and 2026-11-17-provider-models).
-	if strings.Contains(body, "secret-value") || !strings.Contains(body, `"running":[]`) || !strings.Contains(body, `"model_providers":[]`) || !strings.Contains(body, `"provider_models":[]`) || strings.Contains(body, `"held"`) || strings.Contains(body, `"review"`) {
+	if strings.Contains(body, "secret-value") || !strings.Contains(body, `"running":[]`) || !strings.Contains(body, `"model_providers":[]`) || !strings.Contains(body, `"provider_models":[]`) || strings.Contains(body, `"held"`) || strings.Contains(body, `"review"`) || strings.Contains(body, `"merge_checks"`) {
 		t.Errorf("body = %s", body)
 	}
-	// An empty review asks for the list.
-	if _, err := c.Poll(context.Background(), PollRequest{Running: []string{}, Review: []ReviewFact{}}); err != nil || !strings.Contains(s.bodies[1], `"review":[]`) {
+	// An empty review or merge_checks asks for the list.
+	if _, err := c.Poll(context.Background(), PollRequest{Running: []string{}, Review: []ReviewFact{}, MergeChecks: []MergeCheckFact{}}); err != nil || !strings.Contains(s.bodies[1], `"review":[]`) || !strings.Contains(s.bodies[1], `"merge_checks":[]`) {
 		t.Errorf("body = %s, %v", s.bodies[1], err)
 	}
 }

@@ -190,6 +190,10 @@ func (c *Client) Poll(ctx context.Context, r PollRequest) (PollAnswer, error) {
 		}
 		r.Review = review
 	}
+	if r.MergeChecks != nil {
+		r.MergeChecks = slices.DeleteFunc(slices.Clone(r.MergeChecks), func(f MergeCheckFact) bool { return utf8.RuneCountInString(f.Ref) > maxRef })
+		r.MergeChecks = r.MergeChecks[:min(len(r.MergeChecks), maxListed)]
+	}
 	r.Diverged = diverged(r.Diverged)
 	var out PollAnswer
 	err := c.call(ctx, "poll", "POST", "/poll", r, &out)

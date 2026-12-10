@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "bc710fe6b035de1aa92d9130f9e76b35afff3ffa939170265b745e19580a9d8e"
+const contractSHA256 = "c39e18243682a543fa35c0389b1ce2349c18375302a40613d400d4388df48657"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -31,6 +31,9 @@ type PollRequest struct {
 	Held []string `json:"held,omitzero"`
 	// Review, when not nil, asks for the Review list; an empty list asks too.
 	Review []ReviewFact `json:"review,omitzero"`
+	// MergeChecks, when not nil, asks for the refs to check; an empty list
+	// asks too (app decision 2026-12-10-check-merge-status).
+	MergeChecks []MergeCheckFact `json:"merge_checks,omitzero"`
 	// ProviderPlaces are the runs the app may start now on each of the
 	// runner's providers with a limit; left out when none has one (decision
 	// 2026-11-25-provider-places in the app repository).
@@ -210,6 +213,13 @@ type ReviewFact struct {
 	ReasonValues map[string]any `json:"reason_values,omitempty"`
 }
 
+// MergeCheckFact is the state of one checked issue's pull request, named
+// as a ReviewFact's PullRequest.
+type MergeCheckFact struct {
+	Ref         string `json:"ref"`
+	PullRequest string `json:"pull_request"`
+}
+
 // FailedCheck is a CI check that failed on a pull request's head. Its
 // texts are the forge's and the CI's, untrusted; Log is the end of its log,
 // else the forge's own text on it with why there is none (forge.Log).
@@ -244,9 +254,12 @@ type PollAnswer struct {
 	// in the app repository).
 	Jobs []Job    `json:"jobs"`
 	Stop []string `json:"stop"`
-	// Held and Review are nil when the poll did not ask for them.
+	// Held, Review and MergeChecks are nil when the poll did not ask for them.
 	Held   []HeldItem   `json:"held"`
 	Review []ReviewItem `json:"review"`
+	// MergeChecks are the refs whose pull request a person asked the
+	// runner to read; only read, never kept current.
+	MergeChecks []string `json:"merge_checks"`
 }
 
 // Project is the project's settings, whole in every poll answer. Empty

@@ -244,3 +244,37 @@ func (p *Project) updateReviewBranch(ctx context.Context, it cinderline.ReviewIt
 	p.Log.Info("base merged in", "project", p.Config.Key, "issue", ref, "base", base, "branch", branch)
 	return true, nil, nil
 }
+
+// mergeChecks reads where the pull request of each ref the app listed
+// stands, and nothing else: these issues may be Blocked, so no push, no
+// pull request opened, no base merged, no merge asked for and no checks
+// read (app decision 2026-12-10-check-merge-status). A ref whose state
+// cannot be read is logged and left out; the app reads no answer as
+// "could not be determined".
+func (p *Project) mergeChecks(ctx context.Context, proj cinderline.Project, refs []string) []cinderline.MergeCheckFact {
+	facts := []cinderline.MergeCheckFact{}
+	if len(refs) == 0 {
+		return facts
+	}
+	fg, err := p.Forge(proj.Forge)
+	if err != nil {
+		p.Log.Warn("merge status not checked", "project", p.Config.Key, "err", err)
+		return facts
+	}
+	for _, ref := range refs {
+		// The ref becomes a branch name.
+		if !workspace.IssueRef.MatchString(ref) {
+			continue
+		}
+		pull, err := fg.MergeState(ctx, name.Name+"/"+ref)
+		if err != nil {
+			if ctx.Err() != nil {
+				break
+			}
+			p.Log.Warn("merge status not checked", "project", p.Config.Key, "issue", ref, "err", err)
+			continue
+		}
+		facts = append(facts, cinderline.MergeCheckFact{Ref: ref, PullRequest: pullRequestState[pull.State]})
+	}
+	return facts
+}

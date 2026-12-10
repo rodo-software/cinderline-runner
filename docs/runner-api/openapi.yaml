@@ -479,6 +479,18 @@ components:
           description: What the runner found when it last kept the Review branches current. Sending the key, also with an empty list, asks for the list; the answer then has `review`.
           items:
             $ref: '#/components/schemas/ReviewFact'
+        merge_checks:
+          type: array
+          maxItems: 200
+          description: >-
+            The state of each pull request the app listed in an earlier
+            answer's `merge_checks` (decision 2026-12-10-check-merge-status).
+            Sending the key, also with an empty list, asks for the list; the
+            answer then has `merge_checks`. A ref whose state the runner could
+            not read is left out: the app treats no answer as "could not be
+            determined". Left out, nothing is asked: a runner that predates it.
+          items:
+            $ref: '#/components/schemas/MergeCheckFact'
         diverged:
           type: array
           maxItems: 200
@@ -693,6 +705,22 @@ components:
           type: [string, 'null']
           enum: [github, gitlab, forgejo, bitbucket, null]
           description: The forge kind the runner works with for this project (decision 2026-12-07-runner-owns-repository). The app names it in the prompts and the publish notes. Left out or null, the app knows no forge and says "the forge". Another value is `422`.
+
+    MergeCheckFact:
+      type: object
+      required: [ref, pull_request]
+      properties:
+        ref:
+          type: string
+          maxLength: 50
+        pull_request:
+          type: string
+          enum: [open, merged, closed, failed, none]
+          description: >-
+            As a `ReviewFact`'s. `merged` sets the issue's merge status to
+            success: a Done issue stays Done, any other moves to Review. Any
+            other state only adds a note on the issue saying what the forge
+            reported; it never moves the issue, and never sends it back to To do.
 
     ReviewFact:
       type: object
@@ -999,6 +1027,21 @@ components:
                 description: As the job's `ci_files_allowed`, for the pushes that keep this branch current. Left out, none.
               diverged_choice:
                 $ref: '#/components/schemas/DivergedChoice'
+        merge_checks:
+          type: array
+          maxItems: 50
+          description: >-
+            Only when the request had `merge_checks`, after its facts were
+            applied (decision 2026-12-10-check-merge-status): the refs of the
+            top-level issues whose pull request a person asked the runner to
+            read, oldest ask first, for about a minute after the ask. These
+            issues may be in any status but In progress, Blocked included: the
+            runner only reads the state of the pull request of the issue's
+            branch and reports it in the next poll's `merge_checks`. It never
+            pushes, opens a pull request, merges the base, asks for a merge or
+            reads failed checks for them; that upkeep is for `review` only.
+          items:
+            type: string
 
     Project:
       type: object
