@@ -69,7 +69,7 @@ func TestStepTextCodes(t *testing.T) {
 		{"merge_dropped_gitlab_status", []string{`{"kind":"publish","merge":true}`}, func(f *fixture, _ *cinderline.Project, _ *cinderline.Job) {
 			publish(f)
 			f.fg.Merges = []error{nil}
-			f.fg.MergeStates = append([]forge.MergeStateReply{noPull}, fill(int(mergeLimit/mergeEvery)+1, forge.MergeStateReply{State: forge.MergePending, Head: "abc123",
+			f.fg.MergeStates = append([]forge.MergeStateReply{noPull}, fill(mergePolls(proj), forge.MergeStateReply{State: forge.MergePending, Head: "abc123",
 				Unscheduled: "GitLab has no merge of it scheduled; its merge status is not_approved", UnscheduledCode: text.Coded{Code: "merge_dropped_gitlab_status", Values: text.Values{"status": "not_approved"}}})...)
 		}, true, "The forge dropped the scheduled merge without merging: GitLab has no merge of it scheduled; its merge status is not_approved", text.Values{"status": "not_approved"}},
 	} {

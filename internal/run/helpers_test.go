@@ -197,7 +197,7 @@ func stepsOf(steps ...string) func(int, string, cinderline.NextRequest) reply {
 var cfg = config.Project{URL: "https://cs.example.com", Key: "CSR", Workspace: config.DefaultWorkspace, Repository: "https://git.example/o/r"}
 
 // proj is the project as the app answers it.
-var proj = cinderline.Project{Key: "CSR", Name: "Runner", Forge: "forgejo", BaseBranch: "main", Environment: "default", CheckCommand: "make test", IdleMinutes: 20}
+var proj = cinderline.Project{Key: "CSR", Name: "Runner", Forge: "forgejo", BaseBranch: "main", Environment: "default", CheckCommand: "make test", IdleMinutes: 20, MergeWaitMinutes: 2}
 
 // soloJob is a job of a solo team.
 func soloJob() cinderline.Job {
@@ -206,6 +206,10 @@ func soloJob() cinderline.Job {
 		Team:  cinderline.Team{Name: "Dev", MaxMinutes: 10, MaxTurns: 50, Agents: []cinderline.TeamAgent{{Name: "Coder", Client: "claude"}}},
 	}
 }
+
+// mergePolls is the number of merge state polls the publish step makes
+// for p before it reports a merge still pending.
+func mergePolls(p cinderline.Project) int { return int(mergeWait(p)/mergeEvery) + 1 }
 
 func fill[T any](n int, v T) []T {
 	out := make([]T, n)

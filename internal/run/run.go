@@ -45,6 +45,7 @@ type job struct {
 	team             cinderline.Team // the lead first
 	check            string          // the project's check command at the run's start; a check step's own wins
 	idle             time.Duration   // the project's idle limit for a turn
+	mergeWait        time.Duration   // the project's wait for a merge the publish step asked for
 	fg               forge.Forge
 	ws               cinderline.RunWorkspace
 	skills           []client.SkillMount // the skill packages loaded, for every turn

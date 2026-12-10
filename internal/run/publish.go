@@ -22,8 +22,8 @@ const (
 
 // The publish step's wait for a merge it asked for.
 const (
-	mergeEvery = 15 * time.Second
-	mergeLimit = 15 * time.Minute
+	mergeEvery       = 15 * time.Second
+	defaultMergeWait = 15 * time.Minute // when the project names none
 	// unprotectedWait is the wait after the push before the first look when
 	// the forge merges nothing by itself, so CI has started (decision
 	// 2026-12-04-github-merge-without-protection; the planner's number).
@@ -142,7 +142,7 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 	}
 	log.Info("waiting for the merge", "pull_request", pr.URL)
 	merged := lap(&j.clock.mergeWait)
-	state, refused, err := p.awaitMerge(sctx, j.fg, j.branch, deref(last.Commit), direct)
+	state, refused, err := p.awaitMerge(sctx, j.fg, j.branch, deref(last.Commit), j.mergeWait, direct)
 	merged()
 	if stopped(sctx) {
 		log.Info("stopped during the publish, merge not waited for", "pull_request", pr.URL)
@@ -223,7 +223,7 @@ func (p *Project) attempt(ctx context.Context, j *job, title string) (conflicts 
 // merged or closed, or its CI failed on head, the commit the run pushed
 // ("": unknown, any head), and no other check of it still runs, so one
 // report holds every failure; a failure on another head is an earlier
-// push's (CLR-201). At mergeLimit it is failed when CI failed on head, else
+// push's (CLR-201). At limit it is failed when CI failed on head, else
 // pending. A failed poll is logged and tried again, except a permanent one
 // (forge.Permanent), which ends the wait as err.
 //
@@ -231,7 +231,7 @@ func (p *Project) attempt(ctx context.Context, j *job, title string) (conflicts 
 // unprotectedWait, so CI has started, and asks the forge to merge direct
 // once head is pending with no check running or failed and nothing
 // scheduled. refused is the forge's refusal of that merge, not tried again.
-func (p *Project) awaitMerge(ctx context.Context, fg forge.Forge, branch, head string, direct *forge.PullRequest) (state forge.PullState, refused, err error) {
+func (p *Project) awaitMerge(ctx context.Context, fg forge.Forge, branch, head string, limit time.Duration, direct *forge.PullRequest) (state forge.PullState, refused, err error) {
 	if direct != nil {
 		if err := sleep(ctx, unprotectedWait); err != nil {
 			return forge.PullState{}, nil, err
@@ -263,7 +263,7 @@ func (p *Project) awaitMerge(ctx context.Context, fg forge.Forge, branch, head s
 				return state, err, nil
 			}
 		}
-		if waited >= mergeLimit {
+		if waited >= limit {
 			if failed {
 				return state, nil, nil
 			}
@@ -275,6 +275,15 @@ func (p *Project) awaitMerge(ctx context.Context, fg forge.Forge, branch, head s
 			return forge.PullState{}, nil, err
 		}
 	}
+}
+
+// mergeWait is proj's wait for a merge the publish step asked for; an
+// app that names none (before CL-723) gets defaultMergeWait.
+func mergeWait(proj cinderline.Project) time.Duration {
+	if proj.MergeWaitMinutes <= 0 {
+		return defaultMergeWait
+	}
+	return time.Duration(proj.MergeWaitMinutes) * time.Minute
 }
 
 // sameCommit says whether the forge's head is the commit pushed; pushed ""

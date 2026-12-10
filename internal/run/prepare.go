@@ -216,7 +216,7 @@ func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb ci
 	}
 	j := &job{
 		ref: ref, title: jb.Issue.Title, body: jb.Issue.Body, slot: p.slot(slot), branch: name.Name + "/" + ref, base: base,
-		ciAllowed: jb.CIFilesAllowed, team: team, check: proj.CheckCommand, idle: time.Duration(max(proj.IdleMinutes, 0)) * time.Minute, fg: fg, manager: manager, tools: mount,
+		ciAllowed: jb.CIFilesAllowed, team: team, check: proj.CheckCommand, idle: time.Duration(max(proj.IdleMinutes, 0)) * time.Minute, mergeWait: mergeWait(proj), fg: fg, manager: manager, tools: mount,
 	}
 	extras, notes := p.extraRepositories(ctx, ref)
 	// Fetched on every run, so a resume and a follow-up read fresh code too.

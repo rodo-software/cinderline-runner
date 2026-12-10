@@ -104,7 +104,7 @@ func TestAnUnresolvedConflictHasTheFiles(t *testing.T) {
 // forge has no merge scheduled any more reports that the forge dropped it;
 // one the forge still means to merge stays pending without a reason.
 func TestADroppedMergeHasAReasonAtTheLimit(t *testing.T) {
-	polls := int(mergeLimit/mergeEvery) + 1
+	polls := mergePolls(proj)
 	for _, tc := range []struct {
 		unscheduled, want string
 	}{

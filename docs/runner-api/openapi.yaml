@@ -783,6 +783,10 @@ components:
           type: string
           enum: [open, merged, closed, failed, none]
           description: Where the issue's pull request stands; `failed` is an open one whose head's CI checks failed, `none` no pull request.
+        pull_request_url:
+          type: [string, 'null']
+          maxLength: 2000
+          description: The page of the pull request review upkeep just opened, else of the branch's newest pull request as the forge reports it, in any state. Left out when the branch has none. The app stores it as the issue's pull request link, the newest one winning, as a publish's `pull_request` does (CLR-421). Left out, null or empty, the issue keeps its link.
         conflicts:
           type: array
           maxItems: 1000
@@ -1109,7 +1113,7 @@ components:
     Project:
       type: object
       description: The token's project, always whole. The repository and the forge are the runner's own, set at `cinderline add` (decision 2026-12-07-runner-owns-repository): the poll names neither.
-      required: [key, name, workspace, base_branch, environment, compose_file, agent_service, check_command, idle_minutes, linked_projects]
+      required: [key, name, workspace, base_branch, environment, compose_file, agent_service, check_command, idle_minutes, merge_wait_minutes, linked_projects]
       properties:
         key:
           type: string
@@ -1136,6 +1140,9 @@ components:
         idle_minutes:
           type: integer
           description: Minutes without output after which the runner stops a turn, with the outcome `idle`.
+        merge_wait_minutes:
+          type: integer
+          description: Minutes the publish step waits for a merge it asked for, counted from the push (decision 2026-12-10-merge-wait-per-project); the app sends 15 when the project sets none.
         linked_projects:
           type: array
           description: Every active project linked to it. A run gets read-only the repositories of those added on this runner, from its own config.

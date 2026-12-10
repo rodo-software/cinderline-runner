@@ -172,7 +172,7 @@ func TestAMergeWithoutProtectionWaitsForThePushedHead(t *testing.T) {
 	last := publishOnce(t, `{"kind":"publish","merge":true}`, func(f *fixture) {
 		fg = f.fg
 		f.fg.Merges = []error{forge.ErrNoAutoMerge}
-		f.fg.MergeStates = append([]forge.MergeStateReply{noPull}, fill(int(mergeLimit/mergeEvery)+1, forge.MergeStateReply{State: forge.MergePending, Head: "old", Unscheduled: noAutoMerge})...)
+		f.fg.MergeStates = append([]forge.MergeStateReply{noPull}, fill(mergePolls(proj), forge.MergeStateReply{State: forge.MergePending, Head: "old", Unscheduled: noAutoMerge})...)
 	})
 	if deref(last.Merge) != "pending" {
 		t.Errorf("last = %s; want pending", show(last))
@@ -207,7 +207,7 @@ func TestAMergeWithProtectionIsUnchanged(t *testing.T) {
 	}
 }
 
-// CLR-366: a 403 on the merge status is not tried again for mergeLimit:
+// CLR-366: a 403 on the merge status is not tried again for the merge wait:
 // the publish reports pending at once, with the forge's answer as an
 // error, never as a reason, which would send the issue back to the agent.
 func TestAnUnreadableMergeStatusEndsTheWaitAtOnce(t *testing.T) {

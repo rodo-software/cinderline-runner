@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/client"
@@ -825,7 +826,7 @@ func TestAStopWhileWaitingForTheMergeReportsItPending(t *testing.T) {
 // with the checks that failed so far, even while another still runs; a
 // failure on another head is the pending merge of the pushed one.
 func TestTheMergeWaitEndsAtItsLimit(t *testing.T) {
-	polls := int(mergeLimit/mergeEvery) + 1
+	polls := mergePolls(proj)
 	for _, tc := range []struct {
 		head, merge string
 		checks      []cinderline.FailedCheck
@@ -848,6 +849,34 @@ func TestTheMergeWaitEndsAtItsLimit(t *testing.T) {
 		}
 		if len(f.fg.MergeStates) != 0 {
 			t.Errorf("head %s: %d polls left; want the wait to its limit", tc.head, len(f.fg.MergeStates))
+		}
+	}
+}
+
+// CLR-422: the merge wait is the project's merge_wait_minutes; 0, as from
+// an app that does not send it, is defaultMergeWait.
+func TestTheMergeWaitIsTheProjects(t *testing.T) {
+	for _, tc := range []struct {
+		minutes int
+		want    time.Duration
+	}{{2, 2 * time.Minute}, {0, defaultMergeWait}} {
+		f := newFixture(t)
+		f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{URL: "u"}}}
+		f.fg.Merges = []error{nil}
+		polls := int(tc.want/mergeEvery) + 1
+		// One poll more than the wait makes: it must be left over.
+		f.fg.MergeStates = append([]forge.MergeStateReply{noPull}, fill(polls+1, forge.MergeStateReply{State: forge.MergePending, Head: "abc123"})...)
+		p := proj
+		p.MergeWaitMinutes = tc.minutes
+		app := &fakeApp{onNext: stepsOf(`{"kind":"publish","merge":true}`)}
+		if _, err := f.p.run(context.Background(), app.client(t), p, soloJob(), 0); err != nil {
+			t.Fatal(err)
+		}
+		if lasts := app.lasts(); len(lasts) != 1 || deref(lasts[0].Merge) != "pending" {
+			t.Errorf("%d minutes: lasts = %+v; want one publish, merge pending", tc.minutes, lasts)
+		}
+		if len(f.fg.MergeStates) != 1 {
+			t.Errorf("%d minutes: %d polls left; want %d polls, one left", tc.minutes, len(f.fg.MergeStates), polls)
 		}
 	}
 }

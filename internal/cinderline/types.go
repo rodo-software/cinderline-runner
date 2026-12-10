@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "18a3b01809a525d4ea9b134ce9d0a1e4c5e56aef0430b482432853957fd5d2c4"
+const contractSHA256 = "88fc533ee7cc9a5f42c63019eebca923fd240c27f0f63f5b2489611dd7be58ac"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -204,8 +204,6 @@ type ReviewFact struct {
 	// PullRequestURL is the page of the pull request PullRequest names; ""
 	// with none, or when the forge was not read (CLR-421). The app links it
 	// to the issue, as the publish step's pull_request.
-	// Ahead of docs/runner-api/openapi.yaml: the app's RunnerRules ignores
-	// unknown review keys until the app adds it.
 	PullRequestURL string `json:"pull_request_url,omitempty"`
 	// Checks are, with failed, the CI checks that failed on the head.
 	Checks []FailedCheck `json:"checks,omitempty"`
@@ -282,14 +280,18 @@ type Project struct {
 	// config.json: the loop replaces it with the runner's own before any
 	// use (decision 2026-12-08-runner-owns-repository). repository_url is
 	// not read at all: the repository is config.json's.
-	Forge          string          `json:"forge"`
-	BaseBranch     string          `json:"base_branch"` // "": the forge's default branch
-	Environment    string          `json:"environment"`
-	ComposeFile    string          `json:"compose_file"`
-	AgentService   string          `json:"agent_service"`
-	CheckCommand   string          `json:"check_command"` // run through sh -c in the clone
-	IdleMinutes    int             `json:"idle_minutes"`
-	LinkedProjects []LinkedProject `json:"linked_projects"`
+	Forge        string `json:"forge"`
+	BaseBranch   string `json:"base_branch"` // "": the forge's default branch
+	Environment  string `json:"environment"`
+	ComposeFile  string `json:"compose_file"`
+	AgentService string `json:"agent_service"`
+	CheckCommand string `json:"check_command"` // run through sh -c in the clone
+	IdleMinutes  int    `json:"idle_minutes"`
+	// MergeWaitMinutes is the publish step's wait for a merge it asked
+	// for, from the push (app decision 2026-12-10-merge-wait-per-project);
+	// 0, from an app before it: defaultMergeWait.
+	MergeWaitMinutes int             `json:"merge_wait_minutes"`
+	LinkedProjects   []LinkedProject `json:"linked_projects"`
 }
 
 // WorkspaceSlug is the project's workspace, config.DefaultWorkspace when the app names none.
