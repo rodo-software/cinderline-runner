@@ -42,6 +42,16 @@ A library skill (app decision 2026-12-01-library-skills) is one `SKILL.md` a per
 - **Per run, read-only, never in the clone.** It is written on the host in a folder of its run, mounted read-only into the turns (not the check) and removed when the run ends. It cannot change itself between turns, and it never ends up in the pull request.
 - **Cannot replace a package.** It is mounted at `/library_skills`, a name no package can have. Where a client keeps one skill per name (Gemini CLI, OpenCode), a package's skill of the same name wins.
 
+## Skill bundles
+
+A library skill may come with a bundle: one zip the app made from the files a person uploaded with the skill (`scripts/`, `references/`, images), never a `SKILL.md`. The app checked it, but the runner unpacks it on the developer's own machine, outside any container, so it trusts nothing in it: not the paths, not the modes, not the sizes the zip declares. `internal/skillzip` unpacks it into an empty folder:
+
+- **Checked first, written second.** Before anything is written, every entry of the zip's directory must pass: at most 300 entries; each path relative, `/` between at most 8 segments and at most 200 characters, each segment only `A-Z a-z 0-9 . _ -`, not `.` or `..`, not ending in a dot and not a Windows device name (`CON`, `NUL`, `COM1`, …, with any extension); no two paths equal when case is ignored; no path both a file and a folder; no `SKILL.md` at the root in any case; only regular files and folders, so a symlink, device or pipe fails. One failed entry fails the whole bundle.
+- **Real bytes, not declared sizes.** Each file is copied through a reader capped one byte past 5 MiB, and the bundle fails when a file or the running total passes 25 MiB. The zip's declared sizes are not used for the caps, so a zip bomb writes at most a byte past a cap.
+- **Cannot leave its folder.** Every file and folder is made through `os.Root`, so even a path that slipped past the check cannot reach outside the skill's folder.
+- **Plain modes.** Files are `0755` when the entry has an execute bit, else `0644`; folders `0755`. No other mode bit, owner or time of the zip is kept.
+- **All or nothing.** On any error the folder is emptied again, so a run never mounts half a skill.
+
 ## The local web page
 
 The runner serves a web page that shows its runs and changes its config and secrets (decision 2026-11-26-local-web-page; how to use it is in the README, "The web page"). Whoever gets into the page can do almost everything the `cinderline` commands can: add and remove projects, set and delete tokens and keys, open hosts to the agents, and stop or update the runner. These are the checks that keep everyone else out.
