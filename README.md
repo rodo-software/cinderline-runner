@@ -153,6 +153,18 @@ cinderline add-provider --free ollama http://localhost:11434/v1
 
 and an agent with the model `ollama/qwen3-coder:30b`. A URL with `localhost`, `127.0.0.1`, `[::1]` or `host.docker.internal` is reached as `host.docker.internal` on exactly its port: only the run's proxy maps that name to the host, so the agent itself still has no route to the host and no other host port. On Docker Desktop (macOS, Windows) a server listening on `127.0.0.1` works. On Docker Engine on Linux the name maps to the Docker bridge address, so the server must listen on that address or on all addresses (`OLLAMA_HOST=0.0.0.0`, `llama-server --host 0.0.0.0`); one that listens only on `127.0.0.1` is not reachable. An `https` server on the same machine must have a certificate for `host.docker.internal`. A provider is the only way to reach the runner's own machine: a project's `allow_hosts` refuses `localhost`, loopback addresses and `host.docker.internal`.
 
+A model id is only a name to the server, which may answer it with another model, a router or a fallback. `cinderline check-provider NAME MODEL` asks the provider, from the runner's own machine with its key, which model answers: whether its `GET <URL>/models` lists MODEL, then one chat completion of a few tokens without tools, and prints the `model` the answer names, its `system_fingerprint` and `provider` when it has them, and the time it took. It exits 1 when the answer names another id than MODEL, compared exactly, and when the provider is not reachable, refuses the key or does not know the model, each in one line. The key is never printed.
+
+```console
+$ cinderline check-provider cerebellum qwen4
+Provider:    cerebellum at http://studio.local:8080/v1
+Asked for:   qwen4
+Listed:      yes
+Answered as: qwen3-coder-30b
+Took:        1.874s
+The answer names qwen3-coder-30b, not qwen4: cerebellum serves another model under that id
+```
+
 ### Linked projects
 
 A project can link to another one in Cinderline: "A may reach B", one way, never chained (decision 2026-11-11-project-links). Links are managed in Cinderline; the runner only reads them. A run of A can then read and edit B's issues over MCP, and, when B is also added on this runner (same Cinderline URL and key), read all of B's repositories: B's own repository at its base branch and B's extra repositories, mounted read-only at `/linked/KEY/NAME`. They are fetched before every run, resume and follow-up, each with the token stored for its URL, and Cinderline's prompt lists those the runner fetched. All changes still go into A's own repository; the runner never pushes to B's. When B is not added on this runner, the run goes on without its code and Cinderline says so in a progress update; `cinderline add` it to give runs its code. A repository that fails to fetch is left out and reported, as above.

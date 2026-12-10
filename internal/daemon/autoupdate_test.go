@@ -356,6 +356,8 @@ func TestDrainDuringAutoUpdateStops(t *testing.T) {
 	if err := c.Drain(ctxT(t)); err != nil {
 		t.Fatal(err)
 	}
+	// The drain is answered before it begins: wait for it, or the install's end may come first.
+	waitFor(t, "the drain", func() bool { return logged(p, `"msg":"draining"`) })
 	close(u.gate)
 	waitFor(t, "the update's end", func() bool { return logged(p, "updated; restarting") })
 	close(release)

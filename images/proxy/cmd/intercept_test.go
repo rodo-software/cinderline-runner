@@ -282,6 +282,10 @@ func TestPrivateAddressIsReportedWithItsURL(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("refusals = %v", got)
 	}
+	// Each refusal is logged after its 403 is answered, so the two may come in either order.
+	if got[0]["port"] == "80" {
+		got[0], got[1] = got[1], got[0]
+	}
 	wantRefusal(t, got[0], "internal.example", "443", "private_address", "GET", "https://internal.example/metadata")
 	wantRefusal(t, got[1], "internal.example", "80", "private_address", "GET", "http://internal.example/plain")
 }

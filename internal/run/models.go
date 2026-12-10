@@ -96,7 +96,7 @@ func (m *Models) Watch(ctx context.Context, providers []config.Provider, openRou
 		sources = append(sources, modelSource{provider: "openrouter", url: openRouterModels})
 	}
 	for _, p := range providers {
-		sources = append(sources, modelSource{p.Name, modelsURL(p.BaseURL), keyed[p.Name].Key})
+		sources = append(sources, modelSource{p.Name, ProviderURL(p.BaseURL, "models"), keyed[p.Name].Key})
 	}
 	t := time.NewTicker(ModelsEvery)
 	defer t.Stop()
@@ -117,7 +117,7 @@ func (m *Models) refresh(ctx context.Context, sources []modelSource, log *slog.L
 	var wg sync.WaitGroup
 	for i, s := range sources {
 		wg.Go(func() {
-			ids, err := fetchModels(ctx, s.url, s.key)
+			ids, err := FetchModels(ctx, s.url, s.key)
 			if err != nil {
 				if ctx.Err() == nil {
 					log.Info("models of a provider not fetched", "provider", s.provider, "err", err)
@@ -143,9 +143,9 @@ func (m *Models) refresh(ctx context.Context, sources []modelSource, log *slog.L
 	m.list = got
 }
 
-// fetchModels is the ids of an OpenAI-style model list at url, asked with
+// FetchModels is the ids of an OpenAI-style model list at url, asked with
 // the provider's key when it has one; never nil without an error.
-func fetchModels(ctx context.Context, url, key string) ([]string, error) {
+func FetchModels(ctx context.Context, url, key string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, modelsTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -181,12 +181,14 @@ func fetchModels(ctx context.Context, url, key string) ([]string, error) {
 	return ids, nil
 }
 
-// modelsURL is the provider's models endpoint as the runner reaches it:
-// from its own machine, where host.docker.internal need not resolve.
-func modelsURL(base string) string {
-	u, err := url.Parse(strings.TrimRight(base, "/") + "/models")
+// ProviderURL is the provider's endpoint path, such as "models", as the
+// runner reaches it: from its own machine, where host.docker.internal need
+// not resolve.
+func ProviderURL(base, path string) string {
+	raw := strings.TrimRight(base, "/") + "/" + path
+	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() != environment.HostGateway {
-		return strings.TrimRight(base, "/") + "/models"
+		return raw
 	}
 	if port := u.Port(); port != "" {
 		u.Host = net.JoinHostPort("127.0.0.1", port)

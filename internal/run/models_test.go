@@ -88,7 +88,7 @@ func age(n int) *int { return &n }
 func sources(providers ...config.Provider) []modelSource {
 	var s []modelSource
 	for _, p := range providers {
-		s = append(s, modelSource{provider: p.Name, url: modelsURL(p.BaseURL)})
+		s = append(s, modelSource{provider: p.Name, url: ProviderURL(p.BaseURL, "models")})
 	}
 	return s
 }
@@ -130,8 +130,8 @@ func TestModelsURLReachesTheHostGatewayOnLoopback(t *testing.T) {
 		"https://provider.example:8080/api/v1/": "https://provider.example:8080/api/v1/models",
 		"http://localhost:8080":                 "http://localhost:8080/models",
 	} {
-		if got := modelsURL(in); got != want {
-			t.Errorf("modelsURL(%q) = %q, want %q", in, got, want)
+		if got := ProviderURL(in, "models"); got != want {
+			t.Errorf("ProviderURL(%q) = %q, want %q", in, got, want)
 		}
 	}
 	s, _ := modelServer(t, 200, openAIList)
