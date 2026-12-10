@@ -31,16 +31,16 @@
     free.type = "checkbox";
     free.setAttribute("role", "switch");
     free.checked = !!p.free;
-    free.setAttribute("aria-label", "Free: " + p.name);
-    const max = input("max_agents", p.max_agents ? String(p.max_agents) : "", "Most agents at once of " + p.name);
-    max.placeholder = "no limit";
-    const look = input("lookahead", p.lookahead ? String(p.lookahead) : "", "Lookahead of " + p.name);
+    free.setAttribute("aria-label", t("Free: {name}", { name: p.name }));
+    const max = input("max_agents", p.max_agents ? String(p.max_agents) : "", t("Most agents at once of {name}", { name: p.name }));
+    max.placeholder = t("no limit");
+    const look = input("lookahead", p.lookahead ? String(p.lookahead) : "", t("Lookahead of {name}", { name: p.name }));
     look.placeholder = "0";
-    const save = el("button", "", "Save");
+    const save = el("button", "", t("Save"));
     save.type = "submit";
-    save.setAttribute("aria-label", "Save " + p.name);
-    const change = el("form", "row", el("label", "switch", free, "Free"),
-      el("label", "", "Most agents at once", max), el("label", "", "Lookahead", look), save);
+    save.setAttribute("aria-label", t("Save {name}", { name: p.name }));
+    const change = el("form", "row", el("label", "switch", free, t("Free")),
+      el("label", "", t("Most agents at once"), max), el("label", "", t("Lookahead"), look), save);
     change.method = "post";
     change.addEventListener("submit", (e) => {
       e.preventDefault();
@@ -50,26 +50,26 @@
     const key = el("input");
     key.type = "password";
     key.setAttribute("autocomplete", "off");
-    key.setAttribute("aria-label", "New API key of " + p.name);
-    const set = el("button", "", "Set");
+    key.setAttribute("aria-label", t("New API key of {name}", { name: p.name }));
+    const set = el("button", "", t("Set"));
     set.type = "submit";
-    set.setAttribute("aria-label", "Set the API key of " + p.name);
-    const keyForm = el("form", "row", el("label", "", el("span", "", "API key ",
-      el("span", "status" + (p.has_key ? " ok" : ""), p.has_key ? "set" : "not set")), key), set);
+    set.setAttribute("aria-label", t("Set the API key of {name}", { name: p.name }));
+    const keyForm = el("form", "row", el("label", "", el("span", "", t("API key"), " ",
+      el("span", "status" + (p.has_key ? " ok" : ""), p.has_key ? t("set") : t("not set"))), key), set);
     keyForm.method = "post"; // a submit before this script ran never puts the key in the URL
     keyForm.addEventListener("submit", (e) => {
       e.preventDefault();
       secret(key, (value) => act(set, "PUT", api(p) + "/key", { value }));
     });
     if (p.has_key) {
-      keyForm.append(button("Delete", "danger", "Delete the API key of " + p.name, (b) =>
-        confirmed("Delete the API key of the provider " + p.name + "?", "Delete").then((yes) => yes && act(b, "DELETE", api(p) + "/key"))));
+      keyForm.append(button(t("Delete"), "danger", t("Delete the API key of {name}", { name: p.name }), (b) =>
+        confirmed(t("Delete the API key of the provider {name}?", { name: p.name }), t("Delete")).then((yes) => yes && act(b, "DELETE", api(p) + "/key"))));
     }
 
     return el("li", "card",
       el("div", "card-head", el("h2", "", p.name),
-        button("Remove", "danger", "Remove " + p.name, (b) => confirmed("Remove the provider " + p.name
-          + "?" + (p.has_key ? " Its API key is deleted too." : ""), "Remove")
+        button(t("Remove"), "danger", t("Remove {name}", { name: p.name }), (b) => confirmed(p.has_key
+          ? t("Remove the provider {name}? Its API key is deleted too.", { name: p.name }) : t("Remove the provider {name}?", { name: p.name }), t("Remove"))
           .then((yes) => yes && act(b, "DELETE", api(p))))),
       el("p", "url", el("code", "", p.base_url)), change, keyForm);
   };

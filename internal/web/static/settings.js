@@ -10,18 +10,18 @@
     th.scope = "row";
     return el("tr", "", th, el("td", "", ...[v].flat()));
   }));
-  const fallback = (v, def) => v != null && v !== "" ? String(v) : [String(def), " ", el("span", "muted small", "(default)")];
-  const now = (v, def) => v != null && v !== "" ? "Set to " + v + "." : "Not set: the default, " + def + ", applies.";
+  const fallback = (v, def) => v != null && v !== "" ? String(v) : [String(def), " ", el("span", "muted small", t("(default)"))];
+  const now = (v, def) => v != null && v !== "" ? t("Set to {value}.", { value: v }) : t("Not set: the default, {value}, applies.", { value: def });
   // A list of items, each with a Remove button that calls remove.
   const items = (all, show, label, remove) => all.length
     ? el("ul", "items", ...all.map((x) => {
-      const b = el("button", "danger", "Remove");
+      const b = el("button", "danger", t("Remove"));
       b.type = "button";
-      b.setAttribute("aria-label", "Remove " + label(x));
+      b.setAttribute("aria-label", t("Remove {name}", { name: label(x) }));
       b.addEventListener("click", () => remove(b, x));
       return el("li", "", show(x), b);
     }))
-    : none("None.");
+    : none(t("None."));
   // A field shows what is set, set again only when that changed, so a value
   // being typed stays; was keeps the value it last showed.
   const fill = (input, v) => {
@@ -34,11 +34,11 @@
   // The runner's model key of each client, as /api/keys names them, with
   // what each takes (decision 2026-11-30-runner-wide-credentials).
   const clients = {
-    claude: ["Claude Code", "An Anthropic API key or a claude setup-token token."],
-    opencode: ["OpenCode", "An OpenRouter key."],
-    codex: ["Codex", "An OpenAI API key."],
-    gemini: ["Gemini CLI", "A Gemini API key."],
-    vibe: ["Mistral Vibe", "A Mistral API key."],
+    claude: ["Claude Code", t("An Anthropic API key or a claude setup-token token.")],
+    opencode: ["OpenCode", t("An OpenRouter key.")],
+    codex: ["Codex", t("An OpenAI API key.")],
+    gemini: ["Gemini CLI", t("A Gemini API key.")],
+    vibe: ["Mistral Vibe", t("A Mistral API key.")],
     agy: ["Antigravity CLI", ""], // a sign-in only: named in the sign-ins
   };
   // keyForm is the form of the runner's key k: whether it is set, a field to
@@ -50,23 +50,23 @@
     input.type = "password";
     input.setAttribute("autocomplete", "off");
     input.setAttribute("aria-describedby", "key-hint-" + k.kind);
-    const set = el("button", "", k.set ? "Replace" : "Set");
+    const set = el("button", "", k.set ? t("Replace") : t("Set"));
     set.type = "submit";
-    set.setAttribute("aria-label", (k.set ? "Replace" : "Set") + " the key of " + label);
+    set.setAttribute("aria-label", k.set ? t("Replace the key of {name}", { name: label }) : t("Set the key of {name}", { name: label }));
     const hint = el("p", "hint", what);
     hint.id = "key-hint-" + k.kind;
     const form = el("form", "row", el("label", "", el("span", "", label + " ",
-      el("span", "status" + (k.set ? " ok" : ""), k.set ? "set" : "not set")), input), set);
+      el("span", "status" + (k.set ? " ok" : ""), k.set ? t("set") : t("not set"))), input), set);
     form.method = "post"; // a submit before this script ran never puts the key in the URL
     form.addEventListener("submit", (e) => {
       e.preventDefault();
       secret(input, (value) => act(set, "PUT", url, { value }));
     });
     if (k.set) {
-      const del = el("button", "danger", "Delete");
+      const del = el("button", "danger", t("Delete"));
       del.type = "button";
-      del.setAttribute("aria-label", "Delete the key of " + label);
-      del.addEventListener("click", () => confirmed("Delete the runner's key of " + label + "?", "Delete")
+      del.setAttribute("aria-label", t("Delete the key of {name}", { name: label }));
+      del.addEventListener("click", () => confirmed(t("Delete the runner's key of {name}?", { name: label }), t("Delete"))
         .then((yes) => yes && act(del, "DELETE", url)));
       form.append(del);
     }
@@ -79,29 +79,29 @@
   // (CLR-357, decision 2026-12-04-sign-in-again).
   const signInLine = (s) => {
     const label = (clients[s.client] || [s.client])[0];
-    if (s.signed_in === null) return el("p", "", label + ": not known, as Docker does not answer.");
+    if (s.signed_in === null) return el("p", "", t("{name}: not known, as Docker does not answer.", { name: label }));
     const [state, todo] = s.signed_in
-      ? [el("span", "status ok", "Signed in"), " To sign in again, or to another account, type this in a terminal:"]
-      : [el("span", "status", "not signed in"), " To sign in, type this in a terminal:"];
+      ? [el("span", "status ok", t("Signed in")), " " + t("To sign in again, or to another account, type this in a terminal:")]
+      : [el("span", "status", t("not signed in")), " " + t("To sign in, type this in a terminal:")];
     return el("div", "", el("p", "", label + " ", state, todo), copyable(name + " login " + s.client));
   };
 
   // windowLine is one window of a sign-in as last seen, such as "5 hours:
   // 26%, resets 14:30"; a passed reset counts as 0 (CLR-362).
   const windowLine = (label, w) => {
-    if (!w) return label + ": unknown";
+    if (!w) return t("{name}: unknown", { name: label });
     const reset = new Date(w.resets_at);
-    if (reset <= new Date()) return label + ": 0%, reset";
+    if (reset <= new Date()) return t("{name}: 0%, reset", { name: label });
     const soon = reset - new Date() < 86400000;
-    const at = reset.toLocaleString([], soon ? { hour: "2-digit", minute: "2-digit" } : { weekday: "short", hour: "2-digit", minute: "2-digit" });
-    return label + ": " + Math.round(w.utilization * 100) + "%, resets " + at;
+    const at = reset.toLocaleString(locale, soon ? { hour: "2-digit", minute: "2-digit" } : { weekday: "short", hour: "2-digit", minute: "2-digit" });
+    return t("{name}: {n}%, resets {at}", { name: label, n: Math.round(w.utilization * 100), at });
   };
   // seenLines is a line per sign-in with what was last seen of its windows,
   // or notYet when nothing was.
   const seenLines = (seen, notYet) => seen.length
-    ? seen.map((s) => el("p", "", (s.label === "runner" ? "Runner's sign-in" : s.label) + " · ",
-      s.unknown ? "unknown: the windows could not be read" : windowLine("5 hours", s.five_hour) + " · " + windowLine("Week", s.seven_day),
-      " · seen ", when(s.at)))
+    ? seen.map((s) => el("p", "", (s.label === "runner" ? t("Runner's sign-in") : s.label) + " · ",
+      s.unknown ? t("unknown: the windows could not be read") : windowLine(t("5 hours"), s.five_hour) + " · " + windowLine(t("Week"), s.seven_day),
+      " · ", ...around(t("seen {when}"), when(s.at))))
     : [none(notYet)];
 
   let cfg, keys, signIns, name, last = "";
@@ -115,6 +115,7 @@
     $("panels").hidden = false;
 
     fill($("policy").elements.value, c.host_policy || "consent");
+    fill($("language").elements.value, c.web_language || "");
     $("auto-update").elements.on.checked = cfg.auto_update;
     $("hosts").replaceChildren(items(c.allow_hosts || [], (h) => el("code", "", h), (h) => h,
       (b, h) => act(b, "DELETE", "/api/hosts", { project: "", host: h })));
@@ -133,8 +134,8 @@
     fill(port, portOf(cfg.web_addr));
     parallel.placeholder = d.max_parallel_runs;
     for (const [client, notYet] of [
-      ["claude", "Not seen yet: a Claude turn on a subscription reports it."],
-      ["codex", "Not seen yet: the runner reads it from a ChatGPT sign-in every 10 minutes."],
+      ["claude", t("Not seen yet: a Claude turn on a subscription reports it.")],
+      ["codex", t("Not seen yet: the runner reads it from a ChatGPT sign-in every 10 minutes.")],
     ]) {
       const f = $(client).elements;
       fill(f.five_hour, c[client + "_five_hour_limit"] ? String(c[client + "_five_hour_limit"]) : "");
@@ -149,11 +150,11 @@
 
     const here = el("a", "", location.protocol + "//" + location.hostname + ":" + portOf(cfg.web_addr) + "/");
     here.href = here.textContent;
-    $("web-now").replaceChildren("This page is at ", here, ".");
+    $("web-now").replaceChildren(...around(t("This page is at {address}."), here));
 
     $("fixed").replaceChildren(kv([
-      ["Keep sessions for", fallback(c.keep_sessions_for, d.keep_sessions_for)],
-      ["Minimum free disk", fallback(c.min_free_disk, d.min_free_disk)],
+      [t("Keep sessions for"), fallback(c.keep_sessions_for, d.keep_sessions_for)],
+      [t("Minimum free disk"), fallback(c.min_free_disk, d.min_free_disk)],
     ]));
   };
 
@@ -181,9 +182,16 @@
 
   $("policy").elements.value.addEventListener("change", async (e) => {
     const s = e.currentTarget;
-    const ok = (s.value !== "log" || await confirmed("Let agents reach any public host? A prompt-injected agent could then send its model key, its Cinderline token and the code anywhere.", "Log only")) &&
+    const ok = (s.value !== "log" || await confirmed(t("Let agents reach any public host? A prompt-injected agent could then send its model key, its Cinderline token and the code anywhere."), t("Log only"))) &&
       await act(s, "PUT", "/api/settings/host-policy", { policy: s.value });
     if (!ok) s.value = s.dataset.was;
+  });
+  // The page's language: once stored, the page loads again in it; a refusal
+  // puts back the stored one (decision 2026-12-10-page-language).
+  $("language").elements.value.addEventListener("change", async (e) => {
+    const s = e.currentTarget;
+    if (await send(s, "PUT", "/api/settings/language", { value: s.value })) location.reload();
+    else s.value = s.dataset.was;
   });
   $("auto-update").elements.on.addEventListener("change", (e) => {
     const s = e.currentTarget;
@@ -223,7 +231,7 @@
       if (p === portOf(cfg.web_addr)) return load();
       const a = el("a", "", location.protocol + "//" + location.hostname + ":" + p + location.pathname);
       a.href = a.textContent;
-      $("moved").replaceChildren("The web page moved to ", a, ". This address answers no more.");
+      $("moved").replaceChildren(...around(t("The web page moved to {address}. This address answers no more."), a));
       $("moved").hidden = false;
       a.focus();
     }));
@@ -233,14 +241,13 @@
     const s = e.currentTarget;
     if (!s.checked) return;
     const cmd = name + " web on";
-    const yes = await confirmed("Turn the web page off? This page stops answering. To turn it on again, type "
-      + cmd + " in a terminal.", "Turn off");
+    const yes = await confirmed(t("Turn the web page off? This page stops answering. To turn it on again, type {cmd} in a terminal.", { cmd }), t("Turn off"));
     if (!yes || !await send(s, "PUT", "/api/settings/web", { on: false })) {
       s.checked = false;
       return;
     }
     s.disabled = true;
-    $("is-off").replaceChildren(el("p", "", "The web page is off. To turn it on again, type this in a terminal:"), copyable(cmd));
+    $("is-off").replaceChildren(el("p", "", t("The web page is off. To turn it on again, type this in a terminal:")), copyable(cmd));
     $("is-off").hidden = false;
   });
 
@@ -260,22 +267,23 @@
     const u = st.update || "";
     // The latest release the runner found; nothing before its first check.
     const r = st.release;
-    $("version").textContent = "Version " + st.version + (!r ? ""
-      : r.behind ? " · A newer release is available: " + r.latest + ", published " + new Date(r.published).toLocaleDateString() + "."
-        : " · This is the latest release.");
+    $("version").textContent = t("Version {version}", { version: st.version }) + (!r ? ""
+      : r.behind ? " · " + t("A newer release is available: {version}, published {date}.", { version: r.latest, date: new Date(r.published).toLocaleDateString(locale) })
+        : " · " + t("This is the latest release."));
     $("update").disabled = u === "running";
     if (u === "running") seen = true;
     else if (from && st.version !== from) {
-      said = "Updated to " + st.version + ".";
+      said = t("Updated to {version}.", { version: st.version });
       keep(null);
     } else if (from && seen) {
-      said = "Already at the latest release.";
+      said = t("Already at the latest release.");
       keep(null);
     }
     const runs = (st.projects || []).flatMap((p) => [...p.issues || [], ...p.manager ? [p.manager] : []]);
-    const [text, cls] = u === "running" ? ["Updating… The runner restarts with the new version once its runs in flight have finished.", ""]
-      : u.startsWith("failed:") && !st.update_sentence ? ["The update failed:" + u.slice("failed:".length), "field-error"]
-        : draining ? ["Draining: the runner stops once its runs in flight have finished" + (runs.length ? ": " + runs.join(", ") + "." : "."), ""]
+    const [text, cls] = u === "running" ? [t("Updating… The runner restarts with the new version once its runs in flight have finished."), ""]
+      : u.startsWith("failed:") && !st.update_sentence ? [t("The update failed: {error}", { error: u.slice("failed:".length).trim() }), "field-error"]
+        : draining ? [runs.length ? t("Draining: the runner stops once its runs in flight have finished: {runs}.", { runs: runs.join(", ") })
+          : t("Draining: the runner stops once its runs in flight have finished."), ""]
           : [said, ""];
     // Behind with auto-update off, or a failed update; it names the failure itself (decision 2026-12-05-auto-update).
     $("update-sentence").textContent = st.update_sentence || "";
@@ -289,29 +297,28 @@
     const b = e.currentTarget;
     if (await confirmed(question, yes) && await send(b, "POST", url)) then();
   });
-  action("update", "Update the runner to the latest release? Runs in flight finish first; then the runner restarts with the new version.",
-    "Update", "/api/daemon/update", () => {
+  action("update", t("Update the runner to the latest release? Runs in flight finish first; then the runner restarts with the new version."),
+    t("Update"), "/api/daemon/update", () => {
       seen = false; // a status sent before the update began says nothing of it
       said = "";
       keep(st.version);
     });
-  action("drain", "Stop the runner once its runs in flight have finished? Until then it takes no new work.",
-    "Stop after the runs", "/api/daemon/drain", () => { draining = true; runnerNow(); });
-  action("stop", "Stop the runner now? Runs in flight are cut off.",
-    "Stop now", "/api/daemon/stop", () => { said = "Stopping…"; runnerNow(); });
-  action("rotate-ca", "Replace the runner's own CA? The egress proxy signs certificates with it for the hosts it refuses, "
-    + "so Cinderline can show the URL an agent tried. Agent containers started from now on trust the new one; those running keep the old one.",
-  "Replace the CA", "/api/daemon/rotate-ca", () => {
-    said = "Replaced the CA. Agent containers started from now on trust the new one; those running keep the old one.";
+  action("drain", t("Stop the runner once its runs in flight have finished? Until then it takes no new work."),
+    t("Stop after the runs"), "/api/daemon/drain", () => { draining = true; runnerNow(); });
+  action("stop", t("Stop the runner now? Runs in flight are cut off."),
+    t("Stop now"), "/api/daemon/stop", () => { said = t("Stopping…"); runnerNow(); });
+  action("rotate-ca", t("Replace the runner's own CA? The egress proxy signs certificates with it for the hosts it refuses, so Cinderline can show the URL an agent tried. Agent containers started from now on trust the new one; those running keep the old one."),
+  t("Replace the CA"), "/api/daemon/rotate-ca", () => {
+    said = t("Replaced the CA. Agent containers started from now on trust the new one; those running keep the old one.");
     runnerNow();
   });
 
   // In the terminal: what the page does not offer, each command with why.
   const terminal = () => $("terminal").replaceChildren(...[
-    [["service install", "service uninstall"], "Starts the runner at login, or no longer: the service runs the runner, so the runner does not install it."],
-    [["uninstall"], "Removes everything: the service, containers, volumes, images, config and secrets."],
-    [["login claude", "login codex", "login CLIENT --project KEY"], "Signs a client CLI in with its own login, for the runner or for one project, which needs a terminal to answer it."],
-    [["run"], "Starts the runner: this page is the runner's, so it cannot."],
+    [["service install", "service uninstall"], t("Starts the runner at login, or no longer: the service runs the runner, so the runner does not install it.")],
+    [["uninstall"], t("Removes everything: the service, containers, volumes, images, config and secrets.")],
+    [["login claude", "login codex", "login CLIENT --project KEY"], t("Signs a client CLI in with its own login, for the runner or for one project, which needs a terminal to answer it.")],
+    [["run"], t("Starts the runner: this page is the runner's, so it cannot.")],
   ].flatMap(([cmds, why]) => [...cmds.map((c) => copyable(name + " " + c)), el("p", "hint", why)]));
 
   // One section at a time: the one the hash names, else the first, so a link

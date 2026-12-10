@@ -48,18 +48,18 @@
   // its first answer): its status word and what to do, for someone who has
   // never used Docker. The daemon's own sentence is added where it holds a
   // detail these do not: the version, the free disk, the error.
-  const download = el("a", "", "Download Docker Desktop");
+  const download = el("a", "", t("Download Docker Desktop"));
   download.href = "https://www.docker.com/products/docker-desktop/";
   download.target = "_blank";
   download.rel = "noopener";
   const states = {
-    checking: ["", "Checking Docker…", []],
-    not_installed: ["error", "Not installed", ["Docker is not on this computer yet. ", download, ", install it and open it."]],
-    not_running: ["error", "Not running", ["Docker is installed but not running. Start Docker Desktop and wait until it says it is running."]],
-    too_old: ["error", "Too old", ["This version of Docker is too old for the runner. Update Docker Desktop to version 4.29 or later: open it and choose Check for updates."], true],
-    low_disk: ["error", "Too little disk", ["Docker has less than 5 GB of free disk space for its work. Free up some space, or give Docker more in Docker Desktop's settings, under Resources."], true],
-    unchecked: ["warn", "Could not check", ["Docker runs, but the runner could not see how much free disk space it has."], true],
-    fine: ["ok", "Ready", ["Docker is running. Nothing to do here."]],
+    checking: ["", t("Checking Docker…"), []],
+    not_installed: ["error", t("Not installed"), around(t("Docker is not on this computer yet. {link}, install it and open it."), download)],
+    not_running: ["error", t("Not running"), [t("Docker is installed but not running. Start Docker Desktop and wait until it says it is running.")]],
+    too_old: ["error", t("Too old"), [t("This version of Docker is too old for the runner. Update Docker Desktop to version 4.29 or later: open it and choose Check for updates.")], true],
+    low_disk: ["error", t("Too little disk"), [t("Docker has less than 5 GB of free disk space for its work. Free up some space, or give Docker more in Docker Desktop's settings, under Resources.")], true],
+    unchecked: ["warn", t("Could not check"), [t("Docker runs, but the runner could not see how much free disk space it has.")], true],
+    fine: ["ok", t("Ready"), [t("Docker is running. Nothing to do here.")]],
   };
   const docker = (d) => {
     const s = d && Object.hasOwn(states, d.state) ? d.state : "checking";
@@ -67,8 +67,8 @@
     $("docker").replaceChildren(
       el("p", "", el("span", "status " + cls, word)),
       ...what.length ? [el("p", "", ...what)] : [],
-      ...detail && d.sentence ? [el("p", "muted small", "The runner says: " + d.sentence)] : [],
-      ...s !== "fine" && s !== "checking" ? [el("p", "muted", "The runner checks again every 10 seconds, and this step changes by itself once Docker is ready.")] : []);
+      ...detail && d.sentence ? [el("p", "muted small", t("The runner says: {sentence}", { sentence: d.sentence }))] : [],
+      ...s !== "fine" && s !== "checking" ? [el("p", "muted", t("The runner checks again every 10 seconds, and this step changes by itself once Docker is ready."))] : []);
   };
   // The stream sends each change of any part of the status; the live region
   // speaks only when Docker's changed.
@@ -87,7 +87,7 @@
   // project, so a new user ends where the first one is added; the Overview
   // once it has one.
   const drawFinish = () => {
-    const [href, text] = projects.length ? ["/", "Go to the Overview"] : ["/project-add.html", "Add your first project"];
+    const [href, text] = projects.length ? ["/", t("Go to the Overview")] : ["/project-add.html", t("Add your first project")];
     $("finish").href = href;
     $("finish").textContent = text;
   };
@@ -95,59 +95,60 @@
   // Step 2, Models: a card per client with its state, a field for its key
   // and, where it has one, how to sign in in Terminal (decision
   // 2026-11-30-setup-wizard). Each is the client of /api/keys, its name, the
-  // key it takes (null: none, a sign-in only), and the subscription a sign-in uses.
+  // key it takes (null: none, a sign-in only), and the name of the
+  // subscription a sign-in uses.
   const clients = [
-    ["claude", "Claude Code", "An Anthropic API key.", "your Claude subscription"],
-    ["codex", "Codex", "An OpenAI API key.", "your ChatGPT subscription"],
-    ["gemini", "Gemini CLI", "A Gemini API key."],
-    ["opencode", "OpenCode", "An OpenRouter key."],
-    ["vibe", "Mistral Vibe", "A Mistral API key."],
-    ["agy", "Antigravity CLI", null, "your Google AI subscription"],
+    ["claude", "Claude Code", t("An Anthropic API key."), "Claude"],
+    ["codex", "Codex", t("An OpenAI API key."), "ChatGPT"],
+    ["gemini", "Gemini CLI", t("A Gemini API key.")],
+    ["opencode", "OpenCode", t("An OpenRouter key.")],
+    ["vibe", "Mistral Vibe", t("A Mistral API key.")],
+    ["agy", "Antigravity CLI", null, "Google AI"],
   ];
   // The sign-in's own steps after pasting the command: Codex shows a code to
   // type in the browser, Claude Code and Antigravity CLI one to paste back.
   const after = {
-    claude: ["Open the link it prints, sign in, and paste the code you get back into Terminal."],
-    codex: ["Open the link it prints, sign in, and type the code Terminal shows."],
-    agy: ["Open the link it prints, sign in with your Google account, and paste the code you get back into Terminal."],
+    claude: [t("Open the link it prints, sign in, and paste the code you get back into Terminal.")],
+    codex: [t("Open the link it prints, sign in, and type the code Terminal shows.")],
+    agy: [t("Open the link it prints, sign in with your Google account, and paste the code you get back into Terminal.")],
   };
   let keys, signIns; // undefined until their first answer
   const stateOf = {}; // a client's status line, by client
 
   const card = ([c, label, which, sub], name) => {
-    const state = el("p", "", el("span", "status", "Checking…"));
+    const state = el("p", "", el("span", "status", t("Checking…")));
     state.setAttribute("aria-live", "polite"); // says "Signed in" when it turns so
     stateOf[c] = state;
     const head = el("div", "card-head", el("h3", "", label), state);
     const steps = sub && el("ol", "",
-      el("li", "", "Open Terminal: press Command and Space, type Terminal, and press Return."),
-      el("li", "", "Paste this command and press Return:", copyable(name + " login " + c)),
+      el("li", "", t("Open Terminal: press Command and Space, type Terminal, and press Return.")),
+      el("li", "", t("Paste this command and press Return:"), copyable(name + " login " + c)),
       ...after[c].map((s) => el("li", "", s)));
     if (!which) {
-      return el("li", "card", head, el("p", "", "Sign in with " + sub + ":"), steps,
-        el("p", "hint", "This card shows Signed in by itself once it worked."));
+      return el("li", "card", head, el("p", "", t("Sign in with your {sub} subscription:", { sub })), steps,
+        el("p", "hint", t("This card shows Signed in by itself once it worked.")));
     }
     const input = el("input");
     input.type = "password";
     input.setAttribute("autocomplete", "off");
     input.setAttribute("aria-describedby", "key-hint-" + c);
-    const save = el("button", "", "Save key");
+    const save = el("button", "", t("Save key"));
     save.type = "submit";
-    save.setAttribute("aria-label", "Save the key of " + label);
-    const form = el("form", "row", el("label", "", "API key ", input), save);
+    save.setAttribute("aria-label", t("Save the key of {name}", { name: label }));
+    const form = el("form", "row", el("label", "", t("API key"), " ", input), save);
     form.method = "post"; // a submit before this script ran never puts the key in the URL
     form.addEventListener("submit", (e) => {
       e.preventDefault();
       secret(input, (value) => send(save, "PUT", "/api/keys/" + c, { value }).then((ok) => ok && loadKeys()));
     });
-    const hint = el("p", "hint", which + " It is stored for the runner and never shown again.");
+    const hint = el("p", "hint", which, " ", t("It is stored for the runner and never shown again."));
     hint.id = "key-hint-" + c;
     const parts = [head, form, hint];
     if (sub) {
       parts.push(el("details", "",
-        el("summary", "", "Or use " + sub + " instead of an API key"),
+        el("summary", "", t("Or use your {sub} subscription instead of an API key", { sub })),
         steps,
-        el("p", "hint", "This card shows Signed in by itself once it worked. Signing in replaces the key saved here; a key saved later wins again.")));
+        el("p", "hint", t("This card shows Signed in by itself once it worked. Signing in replaces the key saved here; a key saved later wins again."))));
     }
     return el("li", "card", ...parts);
   };
@@ -157,10 +158,10 @@
   const toolState = (c) => {
     const k = keys.find((x) => x.kind === c);
     const s = signIns.find((x) => x.client === c);
-    return k && k.set ? ["ok", "Key set"]
-      : s && s.signed_in ? ["ok", "Signed in"]
-        : s && s.signed_in === null ? ["warn", "Sign-in not known while Docker does not run"]
-          : ["", "Not set up"];
+    return k && k.set ? ["ok", t("Key set")]
+      : s && s.signed_in ? ["ok", t("Signed in")]
+        : s && s.signed_in === null ? ["warn", t("Sign-in not known while Docker does not run")]
+          : ["", t("Not set up")];
   };
   // draw shows each client's state and the line for when none is set up.
   const draw = () => {
@@ -172,7 +173,7 @@
       any ||= cls === "ok";
       if (stateOf[c].textContent !== word) stateOf[c].replaceChildren(el("span", "status " + cls, word));
     }
-    const none = any ? "" : "Nothing is set up yet. You can continue, but the runner cannot run an agent until one tool has a key or a sign-in.";
+    const none = any ? "" : t("Nothing is set up yet. You can continue, but the runner cannot run an agent until one tool has a key or a sign-in.");
     if ($("models-none").textContent !== none) $("models-none").replaceChildren(...none ? [el("p", "muted", none)] : []);
   };
   // The keys are read on opening, after a save and when a sign-in changed
@@ -211,23 +212,23 @@
     if (!projects || !keys || !signIns) return;
     const tools = clients.map(([c, label]) => [label, ...toolState(c)]).filter(([, cls]) => cls === "ok");
     const set = [
-      ...dockerState === "fine" ? [["Docker", "ok", "Ready"]] : [],
+      ...dockerState === "fine" ? [["Docker", "ok", t("Ready")]] : [],
       ...tools,
       // The words of projectState's, the Overview's.
-      ...projects.map((p) => ["Project " + p.project, ...p.standing_by ? ["warn", "Standing by"] : p.connected ? ["ok", "Connected"] : p.last_error ? ["error", "Not connected"] : ["", "Connecting"]]),
+      ...projects.map((p) => [t("Project {name}", { name: p.project }), ...p.standing_by ? ["warn", t("Standing by")] : p.connected ? ["ok", t("Connected")] : p.last_error ? ["error", t("Not connected")] : ["", t("Connecting")]]),
     ];
     // Each missing thing, and the step (its index) or page where it is done.
     const missing = [
-      ...dockerState === "fine" ? [] : [["Docker is not ready yet.", "Go to the Docker step", 0]],
-      ...tools.length ? [] : [["No AI coding tool has a key or a sign-in yet.", "Go to the Models step", 1]],
-      ...projects.length ? [] : [["No project yet.", "Add your first project", "/project-add.html"]],
+      ...dockerState === "fine" ? [] : [[t("Docker is not ready yet."), t("Go to the Docker step"), 0]],
+      ...tools.length ? [] : [[t("No AI coding tool has a key or a sign-in yet."), t("Go to the Models step"), 1]],
+      ...projects.length ? [] : [[t("No project yet."), t("Add your first project"), "/project-add.html"]],
     ];
     const now = JSON.stringify([set, missing]);
     if (now === doneSeen) return;
     doneSeen = now;
     $("done-set").replaceChildren(...set.length
       ? set.map(([what, cls, word]) => el("li", "", el("span", "", what), el("span", "status " + cls, word)))
-      : [el("li", "", el("span", "muted", "Nothing yet."))]);
+      : [el("li", "", el("span", "muted", t("Nothing yet.")))]);
     const to = (label, where) => {
       if (typeof where === "string") {
         const a = el("a", "", label);
@@ -240,7 +241,7 @@
       return b;
     };
     $("done-missing").replaceChildren(...missing.length
-      ? [el("div", "attention warn", el("p", "what", "Still missing"),
+      ? [el("div", "attention warn", el("p", "what", t("Still missing")),
         el("ul", "", ...missing.map(([what, label, where]) => el("li", "", what + " ", to(label, where)))))]
       : []);
   };

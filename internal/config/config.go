@@ -86,8 +86,12 @@ type Config struct {
 	// release by itself when nothing runs. "on" is read as on but never
 	// written, so a runner that never set it stays on (decision
 	// 2026-12-05-auto-update).
-	AutoUpdate string    `json:"auto_update,omitempty"`
-	Projects   []Project `json:"projects"`
+	AutoUpdate string `json:"auto_update,omitempty"`
+	// WebLanguage is the page's language, one of PageLanguages, picked on
+	// Settings; "" takes the first project's app language from its poll
+	// (decision 2026-12-10-page-language).
+	WebLanguage string    `json:"web_language,omitempty"`
+	Projects    []Project `json:"projects"`
 	// Dropped names the fields an older runner wrote that Load dropped, for
 	// a warning; the next Save leaves them out (CLR-191).
 	Dropped []string `json:"-"`
@@ -102,6 +106,10 @@ const (
 // webDefaultOn is whether the page is on when web is unset: on by default;
 // `web off` turns it off (decision 2026-11-26-local-web-page).
 const webDefaultOn = true
+
+// PageLanguages are the local page's languages, the app's (decision
+// 2026-12-10-page-language); English first, the page's fallback.
+var PageLanguages = []string{"en", "nl", "de", "es", "fr"}
 
 // DefaultWebPort is the page's port when web_port is unset.
 const DefaultWebPort = 7420
@@ -676,6 +684,9 @@ func (c *Config) Validate() error {
 	}
 	if c.AutoUpdate != "" && c.AutoUpdate != "on" && c.AutoUpdate != "off" {
 		return fmt.Errorf("auto_update %q must be on or off", c.AutoUpdate)
+	}
+	if c.WebLanguage != "" && !slices.Contains(PageLanguages, c.WebLanguage) {
+		return fmt.Errorf("web_language %q must be %s, or empty to take it from Cinderline", c.WebLanguage, strings.Join(PageLanguages, ", "))
 	}
 	if c.WebPort != 0 && (c.WebPort < 1024 || c.WebPort > 65535) {
 		return fmt.Errorf("web_port %d must be 1024 to 65535", c.WebPort)

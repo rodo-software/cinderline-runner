@@ -9,6 +9,8 @@
   const base = "/api/runs/" + [project, issue, run].map(encodeURIComponent).join("/");
   const maxLines = 20000; // out lines of one step kept in the page, and entries of its timeline
   const turns = ["run", "resolve"]; // the steps that are an agent turn
+  // The steps' words, by their kind in the contract; one it does not have shows as its kind.
+  const stepWords = { run: t("run"), resolve: t("resolve"), check: t("check"), merge: t("merge"), publish: t("publish"), stop: t("stop") };
 
   const missing = (text) => {
     $("missing").textContent = text;
@@ -17,16 +19,16 @@
   };
 
   const head = (r) => {
-    document.title = r.issue + " · Runs · Cinderline runner";
+    document.title = t("{issue} · Runs · Cinderline runner", { issue: r.issue });
     $("project").textContent = r.project;
     $("project").href = "runs.html?" + new URLSearchParams({ project: r.project });
     $("issue").textContent = r.issue;
-    const lead = [outcome(r.outcome, r.live), el("span", "", "started ", when(r.start)),
+    const lead = [outcome(r.outcome, r.live), el("span", "", ...around(t("started {when}"), when(r.start))),
       el("span", "", took(new Date(r.end || Date.now()) - new Date(r.start)))];
-    if (r.manager) lead.push(el("span", "badge", "Project Manager"));
+    if (r.manager) lead.push(el("span", "badge", t("Project Manager")));
     $("lead").replaceChildren(...lead);
     $("lead").hidden = false;
-    $("cinderline").textContent = "Open " + r.issue + " in Cinderline ↗";
+    $("cinderline").textContent = t("Open {issue} in Cinderline ↗", { issue: r.issue });
     $("cinderline").href = r.issue_url;
     $("links").hidden = !r.issue_url;
   };
@@ -49,7 +51,7 @@
   const scroller = (n, label) => {
     n.tabIndex = 0;
     n.setAttribute("aria-label", label);
-    const jump = el("button", "primary jump", "Jump to newest");
+    const jump = el("button", "primary jump", t("Jump to newest"));
     jump.type = "button";
     jump.hidden = true;
     return { root: el("div", "follow", n, jump), keep: follower(n, jump) };
@@ -59,9 +61,9 @@
   // come: its out lines in the plain box and, for an agent turn, in a timeline.
   const view = (turn, parsedClient) => {
     const text = el("pre", "box");
-    const prompt = el("details", "fold", el("summary", "", "Prompt"), text);
+    const prompt = el("details", "fold", el("summary", "", t("Prompt")), text);
     const hosts = el("tbody");
-    const cols = ["Host", "Reason", "Method", "URL"].map((h) => {
+    const cols = [t("Host"), t("Reason"), t("Method"), t("URL")].map((h) => {
       const th = el("th", "", h);
       th.scope = "col";
       return th;
@@ -70,19 +72,19 @@
     const scroll = el("div", "scroll", el("table", "rows", el("thead", "", el("tr", "", ...cols)), hosts));
     scroll.tabIndex = 0;
     scroll.setAttribute("role", "region");
-    scroll.setAttribute("aria-label", "Hosts refused or opened");
-    const refused = el("div", "", el("h3", "", "Hosts refused or opened"), scroll);
+    scroll.setAttribute("aria-label", t("Hosts refused or opened"));
+    const refused = el("div", "", el("h3", "", t("Hosts refused or opened")), scroll);
     const earlier = el("p", "muted small");
     const out = el("pre", "box");
     out.setAttribute("role", "region");
-    const lines = scroller(out, "Output lines");
+    const lines = scroller(out, t("Output lines"));
     // The filter shows only the lines, or timeline entries, that hold its text, case aside.
     const find = el("input");
     find.type = "search";
     find.autocomplete = "off";
-    find.placeholder = "Any text";
+    find.placeholder = t("Any text");
     const count = el("span", "muted small");
-    const bar = el("form", "row out-bar", el("label", "", "Filter lines", find), count);
+    const bar = el("form", "row out-bar", el("label", "", t("Filter lines"), find), count);
     bar.setAttribute("role", "search");
     bar.addEventListener("submit", (e) => e.preventDefault()); // Enter must not reload the page
     const v = { text, prompt, hosts, refused, bar, count, earlier, out, lines, pending: [], dropped: 0, frame: 0, has: false, q: "" };
@@ -105,7 +107,7 @@
     const kids = [prompt, refused, bar, earlier, lines.root];
     if (turn) {
       v.tl = el("ol", "timeline box");
-      v.timeline = scroller(v.tl, "Timeline");
+      v.timeline = scroller(v.tl, t("Timeline"));
       v.calls = new Map(); // a tool call's id: its row and running mark, until its result comes
       v.raw = el("input");
       v.raw.type = "checkbox";
@@ -131,13 +133,13 @@
             try { localStorage.setItem(key, n.checked ? "1" : "0"); } catch { /* kept for this page only */ }
             filter();
           });
-          bar.append(el("label", "switch", n, label));
+          bar.append(el("label", "switch", n, " ", label));
           return n;
         };
-        v.tools = hider(hideTools, "hide-tools", " Hide tool calls", (on) => { hideTools = on; });
-        v.sys = hider(hideSystem, "hide-system", " Hide system messages", (on) => { hideSystem = on; });
+        v.tools = hider(hideTools, "hide-tools", t("Hide tool calls"), (on) => { hideTools = on; });
+        v.sys = hider(hideSystem, "hide-system", t("Hide system messages"), (on) => { hideSystem = on; });
       }
-      v.toggle = el("label", "switch", v.raw, " Raw lines");
+      v.toggle = el("label", "switch", v.raw, " ", t("Raw lines"));
       bar.append(v.toggle);
       kids.push(v.timeline.root);
     }
@@ -160,7 +162,10 @@
     const tl = v.tl && !v.raw.checked;
     const all = [...(tl ? v.tl : v.out).children].filter((n) => !v.off(n));
     const shown = v.q ? all.filter((n) => !n.hidden).length : 0;
-    v.count.textContent = v.q ? shown + " of " + all.length + (tl ? " entries" : " lines") : "";
+    const n = all.length;
+    v.count.textContent = !v.q ? ""
+      : tl ? (n === 1 ? t("{shown} of 1 entry", { shown }) : t("{shown} of {n} entries", { shown, n }))
+        : n === 1 ? t("{shown} of 1 line", { shown }) : t("{shown} of {n} lines", { shown, n });
   };
 
   // sgr is the style after colour codes params (a code's digits, ; and :) on style s.
@@ -231,15 +236,15 @@
     return out;
   };
 
-  const tokens = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+  const tokens = new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 });
   // usage is a usage event as "312K in · 14.1K out · $1.42", of what it reports.
-  const usage = (e) => [e.input_tokens != null && tokens.format(e.input_tokens) + " in",
-    e.output_tokens != null && tokens.format(e.output_tokens) + " out",
+  const usage = (e) => [e.input_tokens != null && t("{n} in", { n: tokens.format(e.input_tokens) }),
+    e.output_tokens != null && t("{n} out", { n: tokens.format(e.output_tokens) }),
     e.cost_usd != null && "$" + e.cost_usd.toFixed(2)].filter(Boolean).join(" · ");
 
-  const time = (t) => {
-    const n = el("time", "time", new Date(t).toLocaleTimeString());
-    n.dateTime = t;
+  const time = (at) => {
+    const n = el("time", "time", new Date(at).toLocaleTimeString(locale));
+    n.dateTime = at;
     return n;
   };
 
@@ -263,10 +268,10 @@
     for (const e of ev.events?.length ? ev.events : [{ kind: "raw" }]) {
       switch (e.kind) {
         case "text":
-          if (e.text) f.append(el("li", "", el("div", "line", el("span", "who", "Agent"), time(ev.t)), el("p", "said", e.text)));
+          if (e.text) f.append(el("li", "", el("div", "line", el("span", "who", t("Agent")), time(ev.t)), el("p", "said", e.text)));
           break;
         case "thinking":
-          if (e.text) f.append(el("li", "thinking", el("details", "fold", el("summary", "", "Thinking"), el("p", "said", e.text))));
+          if (e.text) f.append(el("li", "thinking", el("details", "fold", el("summary", "", t("Thinking")), el("p", "said", e.text))));
           break;
         case "tool_call": {
           // Closed, a call shows its tool and its first text field (Bash's
@@ -275,7 +280,7 @@
           const fs = fields(input);
           const first = fs?.find(([, , str]) => str)?.[1] ?? input;
           const body = fs ? fs.flatMap(([k, x]) => [el("span", "muted", k + ": "), x, "\n"]) : [input];
-          const mark = el("span", "badge running pending", "running");
+          const mark = el("span", "badge running pending", t("running"));
           const li = el("li", "tool", el("details", "fold call",
             el("summary", "", el("span", "who", e.name ?? ""), el("code", "", first.trim().split("\n", 1)[0]), mark, time(ev.t)),
             el("pre", "", ...body)));
@@ -286,8 +291,8 @@
         case "tool_result": {
           const text = e.text ?? "";
           const lines = text.trimEnd().split("\n");
-          const sum = el("summary", "", !text ? "Result, empty" : "Result, " + lines.length + (lines.length === 1 ? " line" : " lines"));
-          if (e.error) sum.append(el("span", "badge error", "error"));
+          const sum = el("summary", "", !text ? t("Result, empty") : lines.length === 1 ? t("Result, 1 line") : t("Result, {n} lines", { n: lines.length }));
+          if (e.error) sum.append(el("span", "badge error", t("error")));
           const res = el("div", e.error ? "result error" : "result", el("details", "fold", sum, el("pre", "", ...ansi(text))));
           if (text) res.append(el("pre", "peek", ...ansi(lines.slice(0, peekLines).join("\n") + (lines.length > peekLines ? "\n…" : ""))));
           const call = e.id && v.calls.get(e.id);
@@ -297,7 +302,7 @@
             call.mark.remove();
             v.calls.delete(e.id);
           } else {
-            f.append(el("li", "tool", el("div", "line", el("span", "who", "Result"), time(ev.t)), res));
+            f.append(el("li", "tool", el("div", "line", el("span", "who", t("Result")), time(ev.t)), res));
           }
           break;
         }
@@ -335,14 +340,14 @@
     });
     if (v.tl) {
       v.timeline.keep(() => { // in here, as a result goes under its call, which may be on the page
-        const t = document.createDocumentFragment();
-        for (const ev of lines) entries(p, t, ev);
-        for (const n of t.children) n.hidden = !v.match(n);
-        v.tl.append(t);
+        const frag = document.createDocumentFragment();
+        for (const ev of lines) entries(p, frag, ev);
+        for (const n of frag.children) n.hidden = !v.match(n);
+        v.tl.append(frag);
         while (v.tl.childElementCount > maxLines) v.tl.firstElementChild.remove();
       });
     }
-    v.earlier.textContent = v.dropped + (v.dropped === 1 ? " earlier line" : " earlier lines") + " not shown";
+    v.earlier.textContent = v.dropped === 1 ? t("1 earlier line not shown") : t("{n} earlier lines not shown", { n: v.dropped });
     v.earlier.hidden = !v.dropped;
     v.has = true;
     show(v);
@@ -356,7 +361,7 @@
       v.prompt.hidden = false;
     } else if (ev.type === "refused" || ev.type === "opened") {
       // An opened host is one the log-only host policy let through (CLR-341).
-      const reason = ev.type === "opened" ? "opened (log only)" : ev.reason;
+      const reason = ev.type === "opened" ? t("opened (log only)") : ev.reason;
       v.hosts.append(el("tr", "", ...[ev.host, reason, ev.method, ev.url].map((s) => el("td", "", s ?? ""))));
       v.refused.hidden = false;
     } else if (ev.type === "out") {
@@ -402,9 +407,9 @@
   const fill = (p, st, live) => {
     p.st = st;
     const facts = [st.agent, st.client, st.model].filter(Boolean);
-    facts.push(new Date(st.start).toLocaleTimeString(), took(new Date(st.end || Date.now()) - new Date(st.start)));
+    facts.push(new Date(st.start).toLocaleTimeString(locale), took(new Date(st.end || Date.now()) - new Date(st.start)));
     p.running = live && !st.end;
-    p.sum.replaceChildren(el("span", "name", st.kind), el("span", "fact", facts.join(" · ")), p.use, outcome(st.outcome, p.running));
+    p.sum.replaceChildren(el("span", "name", stepWords[st.kind] || st.kind), el("span", "fact", facts.join(" · ")), p.use, outcome(st.outcome, p.running));
     p.v?.root.classList.toggle("live", p.running); // shows the running mark of calls without a result
     p.err.textContent = st.error;
     p.err.hidden = !st.error;
@@ -442,8 +447,8 @@
       for (const k in attrs) n.setAttribute(k, attrs[k]);
       return n;
     };
-    const x = (t) => (120 * (t - end + period) / period).toFixed(1);
-    const xy = pts.map(([t, v]) => x(t) + "," + (29 - 28 * Math.min(v / (top || 1), 1)).toFixed(1)).join(" ");
+    const x = (at) => (120 * (at - end + period) / period).toFixed(1);
+    const xy = pts.map(([at, v]) => x(at) + "," + (29 - 28 * Math.min(v / (top || 1), 1)).toFixed(1)).join(" ");
     const s = svg("svg", { class: "spark", viewBox: "0 0 120 30", preserveAspectRatio: "none", role: "img", "aria-label": label });
     s.append(svg("polygon", { class: "area", points: x(pts[0][0]) + ",30 " + xy + " 120,30" }), svg("polyline", { class: "line", points: xy }));
     return s;
@@ -454,27 +459,27 @@
     const highCPU = Math.max(...h.map((m) => m.cpu));
     const highMem = Math.max(...h.map((m) => m.mem));
     const limit = c.memory_limit_bytes; // 0: docker gave none, the graph's top is the highest seen
-    const cpu = el("div", "", el("div", "muted small", "CPU"), el("div", "stat", pct(c.cpu_percent)),
+    const cpu = el("div", "", el("div", "muted small", t("CPU")), el("div", "stat", pct(c.cpu_percent)),
       spark(h.map((m) => [m.t, m.cpu]), end, Math.max(100, highCPU),
-        `${c.name} CPU, last 10 minutes: now ${pct(c.cpu_percent)}, highest ${pct(highCPU)}`));
+        t("{name} CPU, last 10 minutes: now {now}, highest {high}", { name: c.name, now: pct(c.cpu_percent), high: pct(highCPU) })));
     const used = el("div", "stat", bytes(c.memory_bytes));
-    const mem = el("div", "", el("div", "muted small", "Memory"), used);
+    const mem = el("div", "", el("div", "muted small", t("Memory")), used);
     if (limit) {
       const share = c.memory_bytes / limit;
-      used.append(el("span", "muted small", " of " + bytes(limit)));
-      if (share > 0.85) used.append(el("span", "near small", " near the limit"));
+      used.append(el("span", "muted small", " ", t("of {size}", { size: bytes(limit) })));
+      if (share > 0.85) used.append(el("span", "near small", " ", t("near the limit")));
       const bar = el("div", share > 0.85 ? "meter warn" : "meter", el("span"));
       bar.setAttribute("role", "meter");
-      bar.setAttribute("aria-label", c.name + " memory");
+      bar.setAttribute("aria-label", t("{name} memory", { name: c.name }));
       bar.setAttribute("aria-valuemin", 0);
       bar.setAttribute("aria-valuemax", limit);
       bar.setAttribute("aria-valuenow", c.memory_bytes);
-      bar.setAttribute("aria-valuetext", bytes(c.memory_bytes) + " of " + bytes(limit));
+      bar.setAttribute("aria-valuetext", t("{used} of {size}", { used: bytes(c.memory_bytes), size: bytes(limit) }));
       bar.firstChild.style.width = Math.min(100, 100 * share) + "%";
       mem.append(bar);
     }
     mem.append(spark(h.map((m) => [m.t, m.mem]), end, limit || highMem,
-      `${c.name} memory, last 10 minutes: now ${bytes(c.memory_bytes)}, highest ${bytes(highMem)}`));
+      t("{name} memory, last 10 minutes: now {now}, highest {high}", { name: c.name, now: bytes(c.memory_bytes), high: bytes(highMem) })));
     return el("li", "", el("div", "name", c.name), cpu, mem);
   };
 
@@ -484,7 +489,7 @@
     $("stats-error").hidden = !ev.error;
     $("ctrs").hidden = !!ev.error;
     $("stats-none").hidden = !!ev.error || ev.containers.length > 0;
-    $("stats-none").textContent = "No container runs now.";
+    $("stats-none").textContent = t("No container runs now.");
     if (ev.error) return;
     const end = new Date(ev.time).getTime();
     for (const c of ev.containers) {
@@ -516,14 +521,14 @@
     live = !!r?.live;
     watch();
     if (!r) {
-      missing("This run is not on disk: it may have been deleted, or the link is wrong.");
+      missing(t("This run is not on disk: it may have been deleted, or the link is wrong."));
       return;
     }
     render(r);
   }, () => reachable(false));
 
   if (!project || !issue || !run) {
-    missing("This link does not name a run. Open one from Runs.");
+    missing(t("This link does not name a run. Open one from Runs."));
     return;
   }
   const visible = () => document.visibilityState === "visible";

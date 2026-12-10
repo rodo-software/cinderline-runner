@@ -89,6 +89,18 @@ func SetAutoUpdate(paths config.Paths, on bool) error {
 	return save(paths, cfg)
 }
 
+// SetWebLanguage sets the page's language, one of config.PageLanguages, or
+// clears it with "" to take it from Cinderline (decision
+// 2026-12-10-page-language).
+func SetWebLanguage(paths config.Paths, lang string) error {
+	cfg, err := Load(paths)
+	if err != nil {
+		return err
+	}
+	cfg.WebLanguage = lang
+	return save(paths, cfg)
+}
+
 // SetTranscriptMaxSize sets the runner-wide transcript_max_size, such as
 // "2g", or clears it with "" (decision 2026-11-26-local-web-page).
 func SetTranscriptMaxSize(paths config.Paths, value string) error {

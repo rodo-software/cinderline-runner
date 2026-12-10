@@ -16,16 +16,17 @@
   const showCount = () => {
     const all = list.children.length;
     const shown = filter.value.trim() ? [...list.children].filter((li) => !li.hidden).length : all;
-    count.textContent = shown === all ? all + (all === 1 ? " line" : " lines") : shown + " of " + all + " lines";
+    count.textContent = shown === all ? (all === 1 ? t("1 line") : t("{n} lines", { n: all }))
+      : all === 1 ? t("{shown} of 1 line", { shown }) : t("{shown} of {n} lines", { shown, n: all });
   };
 
   const line = (rec) => {
     const { time, level, msg, ...attrs } = rec;
-    const t = el("time", "time", time ? new Date(time).toLocaleTimeString() : "");
-    if (time) { t.dateTime = time; t.title = new Date(time).toLocaleString(); }
+    const stamp = el("time", "time", time ? new Date(time).toLocaleTimeString(locale) : "");
+    if (time) { stamp.dateTime = time; stamp.title = new Date(time).toLocaleString(locale); }
     const lv = String(level ?? "");
     const kv = Object.entries(attrs).map(([k, v]) => k + "=" + (typeof v === "string" ? v : JSON.stringify(v)));
-    const li = el("li", "", t,
+    const li = el("li", "", stamp,
       el("span", "badge " + (levels[lv.replace(/[+-]\d+$/, "")] || ""), lv),
       el("span", "msg", String(msg ?? "")),
       ...kv.map((s) => el("span", "attr", s)));

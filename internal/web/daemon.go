@@ -24,7 +24,7 @@ func daemonRoutes(mux *http.ServeMux, h *Handlers) {
 	mux.HandleFunc("POST /api/daemon/rotate-ca", func(w http.ResponseWriter, r *http.Request) {
 		a, err := manage.RotateCA(h.Paths)
 		if err != nil {
-			writeError(w, err)
+			h.writeError(w, err)
 			return
 		}
 		h.Log.Info("runner CA rotated", "certificate", a.CertFile, "expires", a.Cert.NotAfter)

@@ -490,6 +490,22 @@ func TestAPIAutoUpdate(t *testing.T) {
 	}
 }
 
+// CLR-416: the Web page section of Settings has the language picker
+// (decision 2026-12-10-page-language).
+func TestSettingsHasTheLanguagePicker(t *testing.T) {
+	html, err := fs.ReadFile(static, "settings.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, web, _ := strings.Cut(string(html), `data-pane="web"`)
+	web, _, _ = strings.Cut(web, "</section>")
+	for _, s := range []string{`id="language"`, `<option value="">Automatic: your app language in Cinderline</option>`, `value="fr"`} {
+		if !strings.Contains(web, s) {
+			t.Errorf("the Web page section of settings.html has no %s", s)
+		}
+	}
+}
+
 // A body the route cannot take is a 400 that changes and reloads nothing.
 func TestAPIWriteRefusesABadBody(t *testing.T) {
 	h, tok, paths, reloads := configHandler(t, nil)
@@ -533,7 +549,7 @@ func TestWriteError(t *testing.T) {
 		errors.New("disk full"): http.StatusInternalServerError,
 	} {
 		w := httptest.NewRecorder()
-		writeError(w, err)
+		(&Handlers{}).writeError(w, err)
 		var e struct{ Error string }
 		if json.Unmarshal(w.Body.Bytes(), &e); w.Code != want || e.Error == "" {
 			t.Errorf("%v: %d %s, want %d", err, w.Code, w.Body, want)

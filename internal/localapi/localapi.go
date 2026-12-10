@@ -70,6 +70,9 @@ type ProjectStatus struct {
 	// loop starts nothing until a poll is answered (decision
 	// 2026-12-05-one-active-runner); "": it is not standing by.
 	StandingBy string `json:"standing_by,omitempty"`
+	// Locale is the app language the last answered poll named, for the
+	// page's language (decision 2026-12-10-page-language); "": none yet.
+	Locale string `json:"locale,omitempty"`
 }
 
 // Memory is the runner's memory budget, which the runs of every project

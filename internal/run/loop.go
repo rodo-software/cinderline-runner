@@ -284,7 +284,7 @@ func (l *loop) poll() (wait time.Duration) {
 		p.Log.Info("no longer standing by: this runner is the active one on the project's runner token", "project", p.Config.Key)
 	}
 	p.setStatus(func(s *localapi.ProjectStatus) {
-		s.Connected, s.LastPoll, s.LastError, s.LastErrorAt, s.StandingBy = true, time.Now(), "", time.Time{}, ""
+		s.Connected, s.LastPoll, s.LastError, s.LastErrorAt, s.StandingBy, s.Locale = true, time.Now(), "", time.Time{}, "", ans.Locale
 	})
 	if l.dockerOK && !l.cleaned {
 		// What an earlier process left, before the first run starts. Only

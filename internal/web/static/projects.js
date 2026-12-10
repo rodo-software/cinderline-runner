@@ -10,7 +10,7 @@
     key.scope = "row";
     const runs = s ? runCount(s) : 0;
     return el("tr", "", key, el("td", "", p.url), el("td", "", p.workspace), el("td", "", p.repository),
-      el("td", "", s ? projectState(s, runs) : el("span", "status", "Not started")),
+      el("td", "", s ? projectState(s, runs) : el("span", "status", t("Not started"))),
       el("td", "num", String(runs)));
   };
 

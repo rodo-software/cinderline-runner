@@ -758,3 +758,13 @@ func TestNoDetectionWhileDockerIsDown(t *testing.T) {
 		t.Errorf("%d detections and model lists while Docker was down, want none", n)
 	}
 }
+
+// An answered poll's locale is in the status, for the page's language
+// (decision 2026-12-10-page-language).
+func TestThePollsLocaleIsInTheStatus(t *testing.T) {
+	f := newFixture(t)
+	runLoop(t, f, &fakeApp{}, nil, nil, stopAt(1, answer(t, proj, `"locale":"nl"`)))
+	if st := f.p.Status(); st.Locale != "nl" {
+		t.Errorf("locale %q, want nl", st.Locale)
+	}
+}

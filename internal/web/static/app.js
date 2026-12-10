@@ -1,5 +1,41 @@
 // The script every page shares. Loaded in <head>, so the stored theme is set
 // before the page is drawn; a page's own script comes after it, deferred.
+// i18n.js comes before it, with LANG, the page's language, and T, its texts
+// (decision 2026-12-10-page-language).
+
+// t is text s in the page's language, English when it has none. {name} in s
+// is the value vals.name. Every text the page writes goes through it, as a
+// literal in double quotes: the tests find the texts so.
+const t = (s, vals = {}) => (Object.hasOwn(T, s) ? T[s] : s).replace(/\{(\w+)\}/g, (m, k) => Object.hasOwn(vals, k) ? vals[k] : m);
+
+// The texts of a page's own HTML are put in its language once it is parsed,
+// before its deferred script runs, so that script finds them translated:
+// the browser sets readyState to "interactive" between the two. A text is
+// looked up with its runs of white space made one space; code is never text.
+document.addEventListener("readystatechange", () => {
+  if (document.readyState !== "interactive") return;
+  const key = (s) => s.trim().replace(/\s+/g, " ");
+  const walk = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT);
+  for (let n; (n = walk.nextNode());) {
+    const k = key(n.nodeValue);
+    if (Object.hasOwn(T, k) && !n.parentElement.closest("code, pre, script, style")) n.nodeValue = n.nodeValue.replace(n.nodeValue.trim(), () => t(k));
+  }
+  for (const a of ["aria-label", "placeholder", "title"]) {
+    document.querySelectorAll(`[${a}]`).forEach((n) => n.setAttribute(a, t(key(n.getAttribute(a)))));
+  }
+});
+document.documentElement.lang = LANG;
+
+// locale formats dates and numbers: the browser's own variant of the page's
+// language, such as en-GB, else the language itself.
+const locale = navigator.languages.find((l) => l.split("-")[0] === LANG) || LANG;
+
+// around is text s, translated, with node n in place of its one {value}:
+// the parts to append, so a node such as a link or a time stays a node.
+const around = (s, n) => {
+  const [a, b = ""] = s.split(/\{\w+\}/);
+  return [a, n, b];
+};
 
 // el makes a tag of class cls (none: "") holding kids, nodes or strings. A
 // string becomes text, never markup: data from the daemon goes in only so.
@@ -25,7 +61,7 @@ let startCommand;
 let downTimer, stoppedPanel;
 const liveBar = el("div");
 liveBar.setAttribute("aria-live", "polite");
-const lostBar = el("p", "attention warn", "Connection lost, retrying…");
+const lostBar = el("p", "attention warn", t("Connection lost, retrying…"));
 const reachable = (ok) => {
   if (stoppedPanel) {
     if (ok) location.reload();
@@ -34,7 +70,7 @@ const reachable = (ok) => {
   if (ok) lostBar.remove();
   else if (!lostBar.parentNode) liveBar.append(lostBar); // once, not with each retry
   const state = document.querySelector("[data-runner-state]");
-  state.textContent = ok ? "Running" : "Not reachable";
+  state.textContent = ok ? t("Running") : t("Not reachable");
   state.className = "status " + (ok ? "ok" : "error");
   if (ok) {
     clearTimeout(downTimer);
@@ -46,12 +82,12 @@ const reachable = (ok) => {
 
 // stopped puts the stopped panel in place of the lost bar.
 const stopped = () => {
-  const start = startCommand ? [el("p", "", "Start it with:"), copyable(startCommand)]
-    : [el("p", "", "Start it again in a terminal.")];
-  stoppedPanel = el("div", "attention", el("p", "what", "The runner is not running."), ...start,
-    el("p", "muted", "This page loads again once it runs."));
+  const start = startCommand ? [el("p", "", t("Start it with:")), copyable(startCommand)]
+    : [el("p", "", t("Start it again in a terminal."))];
+  stoppedPanel = el("div", "attention", el("p", "what", t("The runner is not running.")), ...start,
+    el("p", "muted", t("This page loads again once it runs.")));
   liveBar.replaceChildren(stoppedPanel);
-  document.querySelector("[data-runner-state]").textContent = "Not running";
+  document.querySelector("[data-runner-state]").textContent = t("Not running");
   // Any answer, a 401 too, means the runner is back.
   setInterval(() => fetch("/api/name").then(() => location.reload(), () => {}), 2000);
 };
@@ -110,22 +146,22 @@ const bytes = (n) => {
   return (i ? n.toFixed(1) : n) + " " + units[i];
 };
 
-// ago is how long ago time t was, such as "3 minutes ago"; under a minute
+// ago is how long ago time at was, such as "3 minutes ago"; under a minute
 // "just now", so the page does not tick every second.
-const ago = (t) => {
-  const s = (Date.now() - new Date(t)) / 1000;
-  const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+const ago = (at) => {
+  const s = (Date.now() - new Date(at)) / 1000;
+  const rtf = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
   for (const [unit, size] of [["day", 86400], ["hour", 3600], ["minute", 60]]) {
     if (s >= size) return rtf.format(-Math.floor(s / size), unit);
   }
-  return "just now";
+  return t("just now");
 };
 
-// when is time t as "3 minutes ago", with the exact time on hover.
-const when = (t) => {
-  const n = el("time", "", ago(t));
-  n.dateTime = t;
-  n.title = new Date(t).toLocaleString();
+// when is time at as "3 minutes ago", with the exact time on hover.
+const when = (at) => {
+  const n = el("time", "", ago(at));
+  n.dateTime = at;
+  n.title = new Date(at).toLocaleString(locale);
   return n;
 };
 
@@ -137,19 +173,29 @@ const took = (ms) => {
   return m < 60 ? m + " min" : Math.floor(m / 60) + " h " + (m % 60) + " min";
 };
 
+// outcomeWords are the words of the outcomes, the contract's and the
+// transcript's codes; one it does not have shows as its code.
+const outcomeWords = {
+  ok: t("ok"), finished: t("finished"), failed: t("failed"), turn_limit: t("turn limit"), time_limit: t("time limit"),
+  usage_limit: t("usage limit"), out_of_memory: t("out of memory"), stopped: t("stopped"), idle: t("idle"),
+  not_started: t("not started"), not_verified: t("not verified"), passed: t("passed"), conflict: t("conflict"),
+  published: t("published"), unchanged: t("unchanged"), pushed: t("pushed"), not_pushed: t("not pushed"),
+  ci_files: t("CI files"), secret: t("secret"),
+};
+
 // outcome is the badge of a run's or a step's outcome, or of one in flight.
-const outcome = (word, live) => live ? el("span", "badge running", "running")
-  : el("span", "badge " + ({ ok: "ok", failed: "error", stopped: "warn" }[word] || ""), word || "none");
+const outcome = (word, live) => live ? el("span", "badge running", t("running"))
+  : el("span", "badge " + ({ ok: "ok", failed: "error", stopped: "warn" }[word] || ""), outcomeWords[word] || word || t("none"));
 
 // projectState is a project's status dot, from its entry of /api/status and
 // its count of runs in flight: the one fact that matters most.
 const projectState = (p, runs) => {
   // Another instance of the runner is active on the token (decision 2026-12-05-one-active-runner).
-  if (p.standing_by) return el("span", "status warn", "Standing by");
-  if (!p.connected) return p.last_error ? el("span", "status error", "Not connected") : el("span", "status", "Connecting");
-  if (p.draining) return el("span", "status warn", "Draining");
-  if (p.waits_for_memory) return el("span", "status warn", "Waits for memory");
-  return runs ? el("span", "status running", "Running") : el("span", "status ok", "Idle");
+  if (p.standing_by) return el("span", "status warn", t("Standing by"));
+  if (!p.connected) return p.last_error ? el("span", "status error", t("Not connected")) : el("span", "status", t("Connecting"));
+  if (p.draining) return el("span", "status warn", t("Draining"));
+  if (p.waits_for_memory) return el("span", "status warn", t("Waits for memory"));
+  return runs ? el("span", "status running", t("Running")) : el("span", "status ok", t("Idle"));
 };
 
 // runCount is how many runs project p of /api/status has in flight, the
@@ -247,7 +293,7 @@ const send = async (button, method, url, body) => {
     show(answer.error || r.status + " " + r.statusText, field);
     field?.focus();
   } catch {
-    show("The runner did not answer.");
+    show(t("The runner did not answer."));
   } finally {
     button.disabled = false;
     // A disabled button loses the focus; it gets it back.
@@ -282,7 +328,7 @@ const secret = (input, request) => request(input.value).finally(() => { input.va
 const confirmed = (question, yes) => new Promise((resolve) => {
   const q = el("p", "", question);
   q.id = "confirm-question";
-  const no = el("button", "", "Cancel");
+  const no = el("button", "", t("Cancel"));
   no.value = "no";
   no.autofocus = true;
   const ok = el("button", "danger", yes);
@@ -304,17 +350,17 @@ const confirmed = (question, yes) => new Promise((resolve) => {
 // the text instead, for Ctrl+C.
 const copyable = (text) => {
   const code = el("code", "", text);
-  const button = el("button", "quiet", "Copy");
+  const button = el("button", "quiet", t("Copy"));
   button.type = "button";
   button.setAttribute("aria-live", "polite"); // says "Copied" to a screen reader too
   const said = (word) => {
     button.textContent = word;
-    setTimeout(() => { button.textContent = "Copy"; }, 2000);
+    setTimeout(() => { button.textContent = t("Copy"); }, 2000);
   };
   button.addEventListener("click", () => {
-    navigator.clipboard.writeText(text).then(() => said("Copied"), () => {
+    navigator.clipboard.writeText(text).then(() => said(t("Copied")), () => {
       getSelection().selectAllChildren(code);
-      said("Press Ctrl+C");
+      said(t("Press Ctrl+C"));
     });
   });
   return el("div", "copy", el("pre", "", code), button);
@@ -351,7 +397,7 @@ const copyable = (text) => {
     // In a narrow window the menu folds behind this button (app.css); in a
     // wide one the button is hidden. Escape folds it again.
     const nav = document.querySelector(".topbar nav");
-    const menu = el("button", "menu", "Menu");
+    const menu = el("button", "menu", t("Menu"));
     menu.type = "button";
     nav.id = "menu";
     menu.setAttribute("aria-controls", nav.id);

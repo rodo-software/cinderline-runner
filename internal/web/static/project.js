@@ -18,7 +18,7 @@
   const forges = { github: "GitHub", gitlab: "GitLab", forgejo: "Forgejo", bitbucket: "Bitbucket Cloud" };
   const fallback = (v, why) => [String(v), " ", el("span", "muted small", "(" + why + ")")];
   // A runner-wide value: set there, else the default.
-  const wide = (v, def) => v != null ? fallback(v, "runner-wide") : fallback(def, "default");
+  const wide = (v, def) => v != null ? fallback(v, t("runner-wide")) : fallback(def, t("default"));
   const table = (head, rows) => el("div", "scroll", el("table", "rows",
     el("thead", "", el("tr", "", ...head.map((h) => { const th = el("th", "", h); th.scope = "col"; return th; }))),
     el("tbody", "", ...rows.map((r) => el("tr", "", ...r.map((c) => el("td", "", c)))))));
@@ -37,13 +37,13 @@
   // A list of the project's own items, each with a Remove button that calls
   // remove, then the runner-wide ones, changed on Settings.
   const items = (own, all, show, label, remove) => own.length + all.length
-    ? el("ul", "items", ...own.map((x) => el("li", "", show(x), button("Remove", "danger", "Remove " + label(x), (b) => remove(b, x)))),
+    ? el("ul", "items", ...own.map((x) => el("li", "", show(x), button(t("Remove"), "danger", t("Remove {name}", { name: label(x) }), (b) => remove(b, x)))),
       ...all.map((x) => {
-        const a = el("a", "", "Settings");
+        const a = el("a", "", t("Settings"));
         a.href = "/settings.html#access";
-        return el("li", "", show(x), el("span", "muted small", "all projects, on ", a));
+        return el("li", "", show(x), el("span", "muted small", ...around(t("all projects, on {link}"), a)));
       }))
-    : none("None.");
+    : none(t("None."));
   // The project's routes, which name it by its ID.
   const api = (p) => "/api/projects/" + encodeURIComponent(p.id);
   // A word for a shell: quoted unless it is plainly safe as it is.
@@ -68,10 +68,10 @@
     const match = () => { ok.disabled = key.value !== p.key; };
     match();
     key.addEventListener("input", match);
-    const no = el("button", "", "Cancel");
+    const no = el("button", "", t("Cancel"));
     no.type = "button";
-    const form = el("form", "stack", ...text.map((t) => el("p", "", t)), ...fields,
-      el("label", "", el("span", "", "Type ", el("strong", "", p.key), " to confirm"), key),
+    const form = el("form", "stack", ...text.map((line) => el("p", "", line)), ...fields,
+      el("label", "", el("span", "", ...around(t("Type {key} to confirm"), el("strong", "", p.key))), key),
       el("div", "actions", no, ok));
     form.method = "post";
     form.addEventListener("submit", (e) => {
@@ -89,20 +89,20 @@
   // The parts that change with the status, every 5 s.
   const drawStatus = (p, s) => {
     const runs = s ? runCount(s) : 0;
-    $("lead").replaceChildren(s ? projectState(s, runs) : el("span", "status", "Not started"),
-      el("span", "", runs + (runs === 1 ? " run" : " runs") + " in flight"));
+    $("lead").replaceChildren(s ? projectState(s, runs) : el("span", "status", t("Not started")),
+      el("span", "", runs === 1 ? t("1 run in flight") : t("{n} runs in flight", { n: runs })));
     $("runs-link").href = "/runs.html?" + new URLSearchParams({ project: p.key });
 
     $("project").replaceChildren(kv([
-      ["Key", p.key],
+      [t("Key"), p.key],
       ["Cinderline", p.url],
-      ["Workspace", p.workspace],
-      ["Repository", p.repository],
-      ["Forge", forges[p.forge] || fallback(forges[p.host_forge], "from the repository's host")],
-      ["Connected", !s ? "Not started" : s.connected ? "Yes" : "No"],
-      ["Runs in flight", s ? [...(s.issues || []), ...s.manager ? [s.manager + " (Project Manager)"] : []].join(", ") || "None" : "None"],
-      ["Last error", s?.last_error ? [s.last_error, " ", when(s.last_error_at)] : "None"],
-      ...s?.standing_by ? [["Standing by", s.standing_by]] : [],
+      [t("Workspace"), p.workspace],
+      [t("Repository"), p.repository],
+      [t("Forge"), forges[p.forge] || fallback(forges[p.host_forge], t("from the repository's host"))],
+      [t("Connected"), !s ? t("Not started") : s.connected ? t("Yes") : t("No")],
+      [t("Runs in flight"), s ? [...(s.issues || []), ...s.manager ? [t("{ref} (Project Manager)", { ref: s.manager })] : []].join(", ") || t("None") : t("None")],
+      [t("Last error"), s?.last_error ? [s.last_error, " ", when(s.last_error_at)] : t("None")],
+      ...s?.standing_by ? [[t("Standing by"), s.standing_by]] : [],
     ]));
   };
 
@@ -118,16 +118,16 @@
   const drawConfig = (cfg, p, keys, cmd) => {
     const c = cfg.config;
     const d = cfg.defaults;
-    document.title = p.key + " · Projects · Cinderline runner";
+    document.title = t("{key} · Projects · Cinderline runner", { key: p.key });
     $("title").textContent = p.key;
 
     const repos = p.extra_repositories || [];
     $("repos").replaceChildren(repos.length
-      ? table(["Repository", "Ref", "Token", ""], repos.map((r) => [r.url, r.ref || el("span", "muted", "default branch"),
-        el("span", "status" + (r.has_token ? " ok" : ""), r.has_token ? "set" : "not set"),
-        button("Remove", "danger", "Remove " + r.url, (b) => confirmed("Remove the repository " + r.url + " from "
-          + p.key + "? Its git token, if it has one, is deleted too.", "Remove").then((yes) => yes && act(b, "DELETE", api(p) + "/repos", { repo: r.url })))]))
-      : none("None."));
+      ? table([t("Repository"), t("Ref"), t("Token"), ""], repos.map((r) => [r.url, r.ref || el("span", "muted", t("default branch")),
+        el("span", "status" + (r.has_token ? " ok" : ""), r.has_token ? t("set") : t("not set")),
+        button(t("Remove"), "danger", t("Remove {name}", { name: r.url }), (b) => confirmed(t("Remove the repository {url} from {key}? Its git token, if it has one, is deleted too.",
+          { url: r.url, key: p.key }), t("Remove")).then((yes) => yes && act(b, "DELETE", api(p) + "/repos", { repo: r.url })))]))
+      : none(t("None.")));
 
     $("hosts").replaceChildren(items(p.allow_hosts || [], c.allow_hosts || [], (h) => el("code", "", h), (h) => h,
       (b, h) => act(b, "DELETE", "/api/hosts", { project: p.id, host: h })));
@@ -136,12 +136,12 @@
       (b, k) => act(b, "DELETE", "/api/skills", { project: p.id, name: k.name })));
 
     $("limits").replaceChildren(kv([
-      ["Memory per agent container", p.memory || fallback(d.memory, "default")],
-      ["Parallel runs", p.max_parallel_runs ? String(p.max_parallel_runs) : wide(c.max_parallel_runs, d.max_parallel_runs)],
-      ["Transcript days", p.transcript_days != null ? String(p.transcript_days) : wide(c.transcript_days, d.transcript_days)],
+      [t("Memory per agent container"), p.memory || fallback(d.memory, t("default"))],
+      [t("Parallel runs"), p.max_parallel_runs ? String(p.max_parallel_runs) : wide(c.max_parallel_runs, d.max_parallel_runs)],
+      [t("Transcript days"), p.transcript_days != null ? String(p.transcript_days) : wide(c.transcript_days, d.transcript_days)],
     ]));
     fill($("forge").elements.value, p.forge || "");
-    $("forge").elements.value.options[0].textContent = "From the repository's host (" + forges[p.host_forge] + ")";
+    $("forge").elements.value.options[0].textContent = t("From the repository's host ({forge})", { forge: forges[p.host_forge] });
     const [memory, parallel, days] = ["memory", "parallel", "days"].map((id) => $(id).elements.value);
     fill(memory, p.memory || "");
     fill(parallel, p.max_parallel_runs ? String(p.max_parallel_runs) : "");
@@ -150,7 +150,7 @@
     parallel.placeholder = c.max_parallel_runs ?? d.max_parallel_runs;
     days.placeholder = c.transcript_days ?? d.transcript_days;
 
-    $("secrets").replaceChildren(keys ? table(["Secret", "State", "", ""], keys.map((k) => {
+    $("secrets").replaceChildren(keys ? table([t("Secret"), t("State"), "", ""], keys.map((k) => {
       const url = api(p) + "/keys/" + encodeURIComponent(k.kind);
       // An extra repository's token, git-token:URL, is set with its repository:
       // the keys routes refuse it. The others are the two tokens and the
@@ -160,10 +160,10 @@
       const input = el("input");
       input.type = "password";
       input.setAttribute("autocomplete", "off");
-      input.setAttribute("aria-label", "New value of " + k.kind);
-      const set = el("button", "", "Set");
+      input.setAttribute("aria-label", t("New value of {name}", { name: k.kind }));
+      const set = el("button", "", t("Set"));
       set.type = "submit";
-      set.setAttribute("aria-label", "Set " + k.kind);
+      set.setAttribute("aria-label", t("Set {name}", { name: k.kind }));
       const form = el("form", "row", input, set);
       form.method = "post";
       form.addEventListener("submit", (e) => {
@@ -173,14 +173,14 @@
       return [
         // Not set: the project's sign-in, else the runner's key, is used
         // (decision 2026-11-30-runner-wide-credentials).
-        client ? el("div", "", k.kind, el("p", "hint", "Setting it wins over an earlier login.",
-          ...k.set ? [] : [" Without it or a login, the ", link("runner's key", "/settings.html#keys"), " is used when there is one."])) : k.kind,
-        el("span", "status" + (k.set ? " ok" : ""), k.set ? "set" : "not set"),
+        client ? el("div", "", k.kind, el("p", "hint", t("Setting it wins over an earlier login."),
+          ...k.set ? [] : [" ", ...around(t("Without it or a login, the {link} is used when there is one."), link(t("runner's key"), "/settings.html#keys"))])) : k.kind,
+        el("span", "status" + (k.set ? " ok" : ""), k.set ? t("set") : t("not set")),
         own ? form : "",
-        own && k.set ? button("Delete", "danger", "Delete " + k.kind, (b) => confirmed("Delete the secret " + k.kind
-          + " of " + p.key + "?", "Delete").then((yes) => yes && act(b, "DELETE", url))) : "",
+        own && k.set ? button(t("Delete"), "danger", t("Delete {name}", { name: k.kind }), (b) => confirmed(t("Delete the secret {name} of {key}?",
+          { name: k.kind, key: p.key }), t("Delete")).then((yes) => yes && act(b, "DELETE", url))) : "",
       ];
-    })) : none("Not known: the runner did not answer."));
+    })) : none(t("Not known: the runner did not answer.")));
 
     $("login").replaceChildren(copyable(cmd));
   };
@@ -192,8 +192,11 @@
     $("panels").hidden = i < 0;
     $("missing").hidden = i >= 0;
     if (i < 0) {
-      $("missing").textContent = "This runner has no project " + (want.key || "") + (want.url ? " at " + want.url : "")
-        + (want.workspace ? " in workspace " + want.workspace : "") + ".";
+      const v = { key: want.key || "", url: want.url, workspace: want.workspace };
+      $("missing").textContent = want.url && want.workspace ? t("This runner has no project {key} at {url} in workspace {workspace}.", v)
+        : want.url ? t("This runner has no project {key} at {url}.", v)
+          : want.workspace ? t("This runner has no project {key} in workspace {workspace}.", v)
+            : t("This runner has no project {key}.", v);
       return;
     }
     const p = cur = projects[i];
@@ -268,12 +271,12 @@
     input.setAttribute("autocomplete", "off");
     input.setAttribute("aria-describedby", "new-key-hint");
     input.spellcheck = false;
-    const hint = el("p", "hint", "The key Cinderline gives the project now: the runner asks Cinderline, and refuses another one. Left empty, it takes Cinderline's.");
+    const hint = el("p", "hint", t("The key Cinderline gives the project now: the runner asks Cinderline, and refuses another one. Left empty, it takes Cinderline's."));
     hint.id = "new-key-hint";
-    typed(p, "Rename " + p.key, [
-      "This is for after the project's key was changed in Cinderline: the project here gets the new key too.",
-      "Its secrets move to the new key. Its Docker volumes and sessions are removed: the clones come back with the next run, kept sessions are gone, and a client signed in with " + name + " login must sign in again.",
-    ], [el("div", "", el("label", "", "New key", input), hint)], "Rename",
+    typed(p, t("Rename {name}", { name: p.key }), [
+      t("This is for after the project's key was changed in Cinderline: the project here gets the new key too."),
+      t("Its secrets move to the new key. Its Docker volumes and sessions are removed: the clones come back with the next run, kept sessions are gone, and a client signed in with {command} must sign in again.", { command: name + " login" }),
+    ], [el("div", "", el("label", "", t("New key"), input), hint)], t("Rename"),
     (b, f) => send(b, "POST", byKey(p) + "/rename", { confirm: f.confirm.value, new_key: f.new_key.value, url: p.url, workspace: p.workspace })
       // The same ID again: the project had that key already.
       .then((ok) => ok && added(ids).then((n) => n ? location.assign(projectHref(n)) : location.reload(),
@@ -281,9 +284,9 @@
   });
   $("remove").addEventListener("click", () => {
     const p = cur;
-    typed(p, "Remove " + p.key, [
-      "Removes " + p.key + " from this runner: the project and its secrets. Its Docker containers, networks and volumes and its session notes go once its runs in flight have ended. Nothing changes in Cinderline.",
-    ], [], "Remove project",
+    typed(p, t("Remove {name}", { name: p.key }), [
+      t("Removes {key} from this runner: the project and its secrets. Its Docker containers, networks and volumes and its session notes go once its runs in flight have ended. Nothing changes in Cinderline.", { key: p.key }),
+    ], [], t("Remove project"),
     (b, f) => send(b, "DELETE", byKey(p), { confirm: f.confirm.value, url: p.url, workspace: p.workspace })
       .then((ok) => ok && location.assign("/projects.html")));
   });

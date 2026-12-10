@@ -3,7 +3,6 @@
 // from /api/runs.
 (() => {
   const $ = (id) => document.getElementById(id);
-  const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
 
   const kv = (rows) => el("table", "kv", ...rows.map(([k, v]) => {
     const th = el("th", "", k);
@@ -13,8 +12,9 @@
 
   const runsText = (p) => {
     const team = (p.issues || []).length;
-    if (!p.manager) return plural(team, "run", "runs");
-    return team ? plural(team, "run", "runs") + " and the Project Manager" : "the Project Manager";
+    if (!p.manager) return team === 1 ? t("1 run") : t("{n} runs", { n: team });
+    if (!team) return t("the Project Manager");
+    return team === 1 ? t("1 run and the Project Manager") : t("{n} runs and the Project Manager", { n: team });
   };
 
   // A project's fold, kept across updates so it stays open and focused.
@@ -30,20 +30,20 @@
       folds.set(key, d);
     }
     const runs = (p.issues || []).length + (p.manager ? 1 : 0);
-    const poll = p.last_poll ? ["last poll ", when(p.last_poll)] : ["never polled"];
+    const poll = p.last_poll ? around(t("last poll {time}"), when(p.last_poll)) : [t("never polled")];
     d.firstChild.replaceChildren(
       el("span", "name", p.project),
       el("span", "fact", projectState(p, runs), " · " + runsText(p) + " · ", ...poll));
     const rows = [
-      ["Connected", p.connected ? "Yes" : "No"],
-      ["Last poll", p.last_poll ? when(p.last_poll) : "Never"],
-      ["Runs in flight", (p.issues || []).join(", ") || "None"],
-      ["Project Manager", p.manager || "Not running"],
+      [t("Connected"), p.connected ? t("Yes") : t("No")],
+      [t("Last poll"), p.last_poll ? when(p.last_poll) : t("Never")],
+      [t("Runs in flight"), (p.issues || []).join(", ") || t("None")],
+      [t("Project Manager"), p.manager || t("Not running")],
     ];
-    if (p.draining) rows.push(["Draining", "Takes the new config when its runs have finished"]);
-    if (p.run_memory) rows.push(["Memory per run", bytes(p.run_memory) + (p.waits_for_memory ? ", waits for memory" : "")]);
-    if (p.last_error) rows.push(["Last error", p.last_error], ["Last error at", when(p.last_error_at)]);
-    if (p.standing_by) rows.push(["Standing by", p.standing_by]);
+    if (p.draining) rows.push([t("Draining"), t("Takes the new config when its runs have finished")]);
+    if (p.run_memory) rows.push([t("Memory per run"), p.waits_for_memory ? t("{size}, waits for memory", { size: bytes(p.run_memory) }) : bytes(p.run_memory)]);
+    if (p.last_error) rows.push([t("Last error"), p.last_error], [t("Last error at"), when(p.last_error_at)]);
+    if (p.standing_by) rows.push([t("Standing by"), p.standing_by]);
     d.lastChild.replaceChildren(kv(rows));
     return d;
   };
@@ -60,17 +60,17 @@
     const update = st.update_sentence;
     const attention = [
       ...docker ? [el("div", "attention", el("p", "what", docker),
-        el("p", "muted", "No project runs until this is fixed. The runner checks Docker again every 10 seconds."))] : [],
+        el("p", "muted", t("No project runs until this is fixed. The runner checks Docker again every 10 seconds.")))] : [],
       ...update ? [el("div", "attention", el("p", "what", update))] : [],
-      ...needs.map((p) => p.standing_by ? el("div", "attention warn", el("p", "what", p.project + " stands by: " + p.standing_by)) : el("div", "attention",
+      ...needs.map((p) => p.standing_by ? el("div", "attention warn", el("p", "what", t("{name} stands by: {why}", { name: p.project, why: p.standing_by }))) : el("div", "attention",
         el("p", "what", p.project + ": " + p.last_error),
-        el("p", "muted", (p.connected ? "Connected" : "Not connected") + " · last error ", when(p.last_error_at)))),
+        el("p", "muted", p.connected ? t("Connected") : t("Not connected"), " · ", ...around(t("last error {time}"), when(p.last_error_at))))),
     ];
-    $("attention").replaceChildren(...attention.length ? attention : [el("p", "all-good", el("span", "status ok", "Nothing right now"))]);
+    $("attention").replaceChildren(...attention.length ? attention : [el("p", "all-good", el("span", "status ok", t("Nothing right now")))]);
 
     const runs = projects.flatMap((p) => [
       ...(p.issues || []).map((ref) => [ref, p.project, ""]),
-      ...p.manager ? [[p.manager, p.project, " · Project Manager"]] : [],
+      ...p.manager ? [[p.manager, p.project, " · " + t("Project Manager")]] : [],
     ]);
     const ids = new Set();
     const lis = runs.map(([ref, key, what]) => {
@@ -81,7 +81,7 @@
         const a = r ? el("a", "", ref) : ref; // no link until its transcript is there
         if (r) a.href = runHref(r);
         const now = el("span", "now small muted");
-        x = { now, li: el("li", "", el("span", "badge running", "run"), el("span", "title", a, what), now, el("span", "meta", key)) };
+        x = { now, li: el("li", "", el("span", "badge running", t("run")), el("span", "title", a, what), now, el("span", "meta", key)) };
         items.set(id, x);
       }
       x.now.textContent = r?.activity || "";
@@ -97,10 +97,12 @@
     $("no-runs").hidden = !!runs.length;
 
     $("lead").replaceChildren(
-      docker ? el("span", "status error", "Docker needs you")
-        : needs.length ? el("span", "status error", (update ? plural(needs.length, "project", "projects") + " and the runner's update need" : plural(needs.length, "project needs", "projects need")) + " you")
-          : update ? el("span", "status error", "The runner's update needs you") : el("span", "status ok", "All is well"),
-      el("span", "muted", plural(runs.length, "run", "runs") + " in flight"));
+      docker ? el("span", "status error", t("Docker needs you"))
+        : needs.length ? el("span", "status error", update
+          ? needs.length === 1 ? t("1 project and the runner's update need you") : t("{n} projects and the runner's update need you", { n: needs.length })
+          : needs.length === 1 ? t("1 project needs you") : t("{n} projects need you", { n: needs.length }))
+          : update ? el("span", "status error", t("The runner's update needs you")) : el("span", "status ok", t("All is well")),
+      el("span", "muted", runs.length === 1 ? t("1 run in flight") : t("{n} runs in flight", { n: runs.length })));
 
     // Two entries of the config can share a key; the second gets its own fold.
     const keys = projects.map((p, i) => projects.findIndex((q) => q.project === p.project) === i ? p.project : p.project + "\n" + i);
@@ -119,11 +121,11 @@
       const meter = $("budget").querySelector(".meter");
       meter.hidden = !m.budget;
       $("budget-label").replaceChildren(...m.budget
-        ? ["Memory budget: ", el("strong", "", bytes(m.reserved) + " of " + bytes(m.budget)), " reserved for runs"]
-        : ["Docker's memory is not known yet, so no run starts."]);
+        ? around(t("Memory budget: {amount} reserved for runs"), el("strong", "", t("{used} of {total}", { used: bytes(m.reserved), total: bytes(m.budget) })))
+        : [t("Docker's memory is not known yet, so no run starts.")]);
       meter.setAttribute("aria-valuemax", m.budget);
       meter.setAttribute("aria-valuenow", m.reserved);
-      meter.setAttribute("aria-valuetext", bytes(m.reserved) + " of " + bytes(m.budget));
+      meter.setAttribute("aria-valuetext", t("{used} of {total}", { used: bytes(m.reserved), total: bytes(m.budget) }));
       meter.firstChild.style.width = Math.min(100, 100 * m.reserved / (m.budget || 1)) + "%";
     }
 

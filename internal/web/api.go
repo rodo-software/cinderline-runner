@@ -34,12 +34,12 @@ func configRoutes(mux *http.ServeMux, h *Handlers) {
 	mux.HandleFunc("GET /api/config", func(w http.ResponseWriter, r *http.Request) {
 		cfg, err := manage.Load(h.Paths)
 		if err != nil {
-			writeError(w, err)
+			h.writeError(w, err)
 			return
 		}
 		c, err := withTokens(cfg, h.Secrets)
 		if err != nil {
-			writeError(w, err)
+			h.writeError(w, err)
 			return
 		}
 		// claude_seen and codex_seen; null: no window seen yet.
@@ -78,6 +78,12 @@ func configRoutes(mux *http.ServeMux, h *Handlers) {
 			return manage.Refused{Err: errors.New("on must be true or false")}
 		}
 		return manage.SetAutoUpdate(h.Paths, *b.On)
+	})
+	// "" takes it from Cinderline (decision 2026-12-10-page-language).
+	writeRoute(mux, "PUT /api/settings/language", h, func(_ *http.Request, b struct {
+		Value string `json:"value"`
+	}) error {
+		return manage.SetWebLanguage(h.Paths, b.Value)
 	})
 	writeRoute(mux, "PUT /api/settings/memory", h, func(_ *http.Request, b struct {
 		manage.Project
@@ -124,18 +130,18 @@ func configRoutes(mux *http.ServeMux, h *Handlers) {
 			Port *int  `json:"port"`
 		}
 		if err := readBody(w, r, &b); err != nil {
-			writeError(w, err)
+			h.writeError(w, err)
 			return
 		}
 		writes.Lock()
 		defer writes.Unlock()
 		if err := manage.SetWeb(h.Paths, b.On, b.Port); err != nil {
-			writeError(w, err)
+			h.writeError(w, err)
 			return
 		}
 		cfg, err := manage.Load(h.Paths)
 		if err != nil {
-			writeError(w, err)
+			h.writeError(w, err)
 			return
 		}
 		// The reload closes this connection when the page moves or goes off,
@@ -271,7 +277,7 @@ func configRoutes(mux *http.ServeMux, h *Handlers) {
 			ks, err = manage.ListKeys(h.Secrets, p)
 		}
 		if err != nil {
-			writeError(w, err)
+			h.writeError(w, err)
 			return
 		}
 		writeJSON(w, ks)
@@ -307,7 +313,7 @@ func configRoutes(mux *http.ServeMux, h *Handlers) {
 	mux.HandleFunc("GET /api/keys", func(w http.ResponseWriter, r *http.Request) {
 		ks, err := manage.ListKeys(h.Secrets, config.Project{})
 		if err != nil {
-			writeError(w, err)
+			h.writeError(w, err)
 			return
 		}
 		writeJSON(w, ks)
@@ -432,7 +438,7 @@ func writeRouteThen[B any](mux *http.ServeMux, pattern string, h *Handlers, chan
 	mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		var b B
 		if err := readBody(w, r, &b); err != nil {
-			writeError(w, err)
+			h.writeError(w, err)
 			return
 		}
 		writes.Lock()
@@ -447,7 +453,7 @@ func writeRouteThen[B any](mux *http.ServeMux, pattern string, h *Handlers, chan
 			}
 		}
 		if err != nil {
-			writeError(w, err)
+			h.writeError(w, err)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -504,11 +510,11 @@ func readBody(w http.ResponseWriter, r *http.Request, v any) error {
 	return nil
 }
 
-// writeError answers err as {"error": "..."}, with "field" for a
-// manage.Field: 400 for a refused value, 404
-// for a project the config does not have, 500 for anything else. A
-// refusal wins: a route that names its project in the body answers 400.
-func writeError(w http.ResponseWriter, err error) {
+// writeError answers err as {"error": "..."}, in the page's language where
+// it has the sentence, with "field" for a manage.Field: 400 for a refused
+// value, 404 for a project the config does not have, 500 for anything else.
+// A refusal wins: a route that names its project in the body answers 400.
+func (h *Handlers) writeError(w http.ResponseWriter, err error) {
 	code := http.StatusInternalServerError
 	switch {
 	case errors.As(err, new(manage.Refused)):
@@ -516,7 +522,7 @@ func writeError(w http.ResponseWriter, err error) {
 	case errors.As(err, new(manage.NotFound)):
 		code = http.StatusNotFound
 	}
-	body := map[string]string{"error": err.Error()}
+	body := map[string]string{"error": translate(h.language(nil), err.Error())}
 	if f := new(manage.Field); errors.As(err, f) {
 		body["field"] = f.Name // the page shows it at that field
 	}

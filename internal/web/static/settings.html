@@ -7,6 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Settings · Cinderline runner</title>
 <link rel="stylesheet" href="app.css">
+<script src="i18n.js"></script>
 <script src="app.js"></script>
 <script src="settings.js" defer></script>
 </head>
@@ -175,6 +176,19 @@
 <section data-pane="web" aria-labelledby="h-web">
   <h2 id="h-web" tabindex="-1">Web page</h2>
   <p id="web-now"></p>
+  <!-- The language names are each in their own language, never translated
+       (decision 2026-12-10-page-language). -->
+  <form class="row" id="language">
+    <label>Language <select name="value" aria-describedby="language-hint">
+      <option value="">Automatic: your app language in Cinderline</option>
+      <option value="en" lang="en">English</option>
+      <option value="nl" lang="nl">Nederlands</option>
+      <option value="de" lang="de">Deutsch</option>
+      <option value="es" lang="es">Español</option>
+      <option value="fr" lang="fr">Français</option>
+    </select></label>
+  </form>
+  <p class="hint" id="language-hint">Automatic takes the app language of the person who paired the first project's runner token, else English.</p>
   <form class="row" id="port" novalidate>
     <label>Port <input type="number" name="value" min="1024" max="65535" aria-describedby="port-hint"></label>
     <button type="submit" class="primary">Save</button>

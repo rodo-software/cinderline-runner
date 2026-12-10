@@ -301,7 +301,7 @@ func TestSettingsShowsSignInAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{`"Signed in"), " To sign in again`, `copyable(name + " login " + s.client)`} {
+	for _, s := range []string{`t("Signed in")), " " + t("To sign in again`, `copyable(name + " login " + s.client)`} {
 		if !strings.Contains(string(js), s) {
 			t.Errorf("settings.js has no %s", s)
 		}
@@ -318,8 +318,8 @@ func TestRunPageHidesSystemMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 	clients := `const parsed = ["` + strings.Join(slices.Sorted(maps.Keys(parsers)), `", "`) + `"];`
-	for _, s := range []string{clients, `" Hide system messages"`, `localStorage.getItem("hide-system") !== "0"`,
-		`" Hide tool calls"`, `localStorage.getItem("hide-tools") !== "0"`} {
+	for _, s := range []string{clients, `t("Hide system messages")`, `localStorage.getItem("hide-system") !== "0"`,
+		`t("Hide tool calls")`, `localStorage.getItem("hide-tools") !== "0"`} {
 		if !strings.Contains(string(js), s) {
 			t.Errorf("run.js has no %s", s)
 		}
@@ -591,16 +591,17 @@ func TestSetupModelsStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	for c := range secrets.ClientKeys {
-		if !regexp.MustCompile(`\["` + c + `", "[^"]+", "[^"]+\.`).Match(js) {
+		if !regexp.MustCompile(`\["` + c + `", "[^"]+", t\("[^"]+\.`).Match(js) {
 			t.Errorf("setup.js has no card for %s with the key it takes", c)
 		}
 	}
 	for _, c := range client.RunnerLogins {
-		// A client without a key, as Antigravity CLI, takes none (null).
-		if !regexp.MustCompile(`\["` + c + `", "[^"]+", (?:"[^"]+"|null), "your [^"]+"\]`).Match(js) {
+		// A client without a key, as Antigravity CLI, takes none (null); the
+		// last is the name of the subscription, as "Claude".
+		if !regexp.MustCompile(`\["` + c + `", "[^"]+", (?:t\("[^"]+"\)|null), "[^"]+"\]`).Match(js) {
 			t.Errorf("setup.js does not say what signing %s in uses", c)
 		}
-		if !regexp.MustCompile(`\b` + c + `: \["`).Match(js) {
+		if !regexp.MustCompile(`\b` + c + `: \[t\("`).Match(js) {
 			t.Errorf("setup.js has no sign-in steps for %s", c)
 		}
 	}
@@ -689,7 +690,7 @@ func TestSetupDoneStepAndAddProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(setup), "addProject") || !strings.Contains(string(setup), `"/project-add.html", "Add your first project"`) {
+	if strings.Contains(string(setup), "addProject") || !strings.Contains(string(setup), `"/project-add.html", t("Add your first project")`) {
 		t.Error("setup.js adds a project, or does not point to Add project for the first one")
 	}
 	readme, err := os.ReadFile("../../README.md")

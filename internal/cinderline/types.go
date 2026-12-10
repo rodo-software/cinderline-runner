@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "c39e18243682a543fa35c0389b1ce2349c18375302a40613d400d4388df48657"
+const contractSHA256 = "16b7789e8727fb5c4dea6526c57c51f4cb29581ebc4f74f7a64293789f0c9cf7"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -247,6 +247,10 @@ type PollAnswer struct {
 	// (decision 2026-11-17-project-manager).
 	ManagerJob *Job `json:"manager_job"`
 	// manager_watched is left unread on purpose (decision 2026-12-10-no-manager-prepare-ahead).
+	// Locale is the app language of the person who paired the runner token,
+	// for the local page (decision 2026-12-10-page-language); "" from an app
+	// before it.
+	Locale string `json:"locale"`
 	// Jobs are the jobs for free team slots, the first To do issues up to
 	// the free slots and the project's own cap, when the poll had
 	// MaxParallel; nil: the app sent none, as one before parallel runs does

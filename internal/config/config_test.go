@@ -965,3 +965,18 @@ func TestTranscriptSettings(t *testing.T) {
 		}
 	}
 }
+
+// web_language is empty or one of the page's languages (decision
+// 2026-12-10-page-language).
+func TestWebLanguage(t *testing.T) {
+	for _, v := range append([]string{""}, PageLanguages...) {
+		if err := (&Config{WebLanguage: v}).Validate(); err != nil {
+			t.Errorf("web_language %q: %v", v, err)
+		}
+	}
+	for _, bad := range []string{"pt", "NL", "en-GB"} {
+		if err := (&Config{WebLanguage: bad}).Validate(); err == nil {
+			t.Errorf("web_language %q: Validate passed", bad)
+		}
+	}
+}

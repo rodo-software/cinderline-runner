@@ -84,9 +84,10 @@ func Handler(stateDir string, port int, h Handlers) http.Handler {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/", http.FileServerFS(static))
+	mux.HandleFunc("GET /i18n.js", h.i18n)
 	mux.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(h.Status())
+		json.NewEncoder(w).Encode(h.status())
 	})
 	// The command's name, for the commands the page shows to type, and the
 	// command that starts the installed service, "" when there is none:
@@ -102,7 +103,7 @@ func Handler(stateDir string, port int, h Handlers) http.Handler {
 	})
 	mux.HandleFunc("GET /api/status/stream", func(w http.ResponseWriter, r *http.Request) {
 		s := newSSE(w)
-		last, _ := json.Marshal(h.Status())
+		last, _ := json.Marshal(h.status())
 		if s.send(last) != nil {
 			return
 		}
@@ -115,7 +116,7 @@ func Handler(stateDir string, port int, h Handlers) http.Handler {
 			case <-t.C:
 			}
 			var err error
-			if b, _ := json.Marshal(h.Status()); !bytes.Equal(b, last) {
+			if b, _ := json.Marshal(h.status()); !bytes.Equal(b, last) {
 				last = b
 				err = s.send(b)
 			} else if n%pingTicks == 0 {

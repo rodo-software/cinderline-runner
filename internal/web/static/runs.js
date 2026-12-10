@@ -14,10 +14,10 @@
       c.href = r.issue_url;
       c.target = "_blank";
       c.rel = "noopener";
-      c.setAttribute("aria-label", "Open " + r.issue + " in Cinderline, in a new tab");
+      c.setAttribute("aria-label", t("Open {issue} in Cinderline, in a new tab", { issue: r.issue }));
       issue.append(" ", c);
     }
-    if (r.manager) issue.append(" ", el("span", "badge", "Project Manager"));
+    if (r.manager) issue.append(" ", el("span", "badge", t("Project Manager")));
     const now = el("div", "small muted"); // what a live run does now, set by row
     issue.append(now);
     const start = el("td");
