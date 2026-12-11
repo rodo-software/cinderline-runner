@@ -1521,8 +1521,8 @@ components:
 
         | `step` | `outcome` | Other facts |
         | --- | --- | --- |
-        | `run` | `finished`, `failed`, `turn_limit`, `time_limit`, `usage_limit` (the client's usage limit), `out_of_memory` (killed at the container's memory limit), `stopped` (the poll's `stop`), `idle` (the idle limit), `not_started` | `report`, `tail`, `error`, `usage`, `resets_at`, `limit`, `memory_limit` |
-        | `resolve` | as `run` except `usage_limit` and `out_of_memory`, and `not_verified` (the runner undid a merge it could not verify) | `report`, `tail`, `error`, `usage` |
+        | `run` | `finished`, `failed`, `turn_limit`, `time_limit`, `usage_limit` (the client's usage limit), `out_of_memory` (killed at the container's memory limit), `signed_out` (the client refused the turn's sign-in or key), `stopped` (the poll's `stop`), `idle` (the idle limit), `not_started` | `report`, `tail`, `error`, `usage`, `resets_at`, `limit`, `memory_limit`, `client`, `credential` |
+        | `resolve` | as `run` except `usage_limit`, `out_of_memory` and `signed_out`, and `not_verified` (the runner undid a merge it could not verify) | `report`, `tail`, `error`, `usage` |
         | `check` | `passed`, `failed`, `out_of_memory` (killed at the container's memory limit), `not_started`, `stopped` (the poll's `stop` cancelled the check) | `tail`, `error`, `report` (the checked turn's), `memory_limit` |
         | `merge` | `conflict` | `conflicts`, `commits`, `merged` |
         | `publish` | `published`, `unchanged` (nothing to push), `failed`, `ci_files` (nothing pushed) | `pull_request`, `conflicts`, `merge`, `commit`, `error`, `checks`, `reason`, `ci_files` |
@@ -1545,6 +1545,20 @@ components:
         following up on finished work. Deploy app support before releasing a
         runner that sends this outcome (CL-269, CLR-209), or that sends
         `limit` (CL-618).
+
+        A `run` with `signed_out` had its turn refused by the client's
+        credential before the agent did any work: the sign-in expired and
+        could not be renewed, or the key was refused. `client` names the
+        client as the runner names it (`claude`, `codex`, `agy`, …), and
+        `credential` which credential the turn used: the runner's sign-in, the
+        project's sign-in, the runner's key or the project's key. Send no
+        output tail for it. The app ends without a retry or a spent attempt:
+        `stop`, then Blocked and `done`. Its comment names the client and the
+        credential and the command that renews it (`cinderline login` or
+        `cinderline key set`, for the runner's or the project's), and leaves
+        out the line about work waiting in the run's clone when the run made
+        no commits. Deploy app support before releasing a runner that sends
+        this outcome (CL-739, CLR-424).
 
         A `run` or `check` with `out_of_memory` went over its container's
         memory limit and was killed. The app goes on as after `failed` (a
@@ -1596,7 +1610,7 @@ components:
           maxLength: 100
         outcome:
           type: string
-          enum: [finished, failed, turn_limit, time_limit, usage_limit, out_of_memory, stopped, idle, not_started, not_verified, passed, conflict, published, unchanged, pushed, not_pushed, ci_files]
+          enum: [finished, failed, turn_limit, time_limit, usage_limit, out_of_memory, signed_out, stopped, idle, not_started, not_verified, passed, conflict, published, unchanged, pushed, not_pushed, ci_files]
         resets_at:
           type: [string, 'null']
           format: date-time
@@ -1618,6 +1632,14 @@ components:
           type: [integer, 'null']
           minimum: 1
           description: 'With outcome out_of_memory: the memory limit of the container that was killed, in bytes. Omitted or null when unknown.'
+        client:
+          type: [string, 'null']
+          maxLength: 50
+          description: 'With run outcome signed_out: the client the turn ran in, as the runner names it (`claude`, `codex`, `agy`, …). Required with it (CL-739).'
+        credential:
+          type: [string, 'null']
+          enum: [runner_signin, project_signin, runner_key, project_key, null]
+          description: 'With run outcome signed_out: which credential the turn used: the runner''s sign-in, the project''s sign-in, the runner''s key or the project''s key. Required with it; another value is `422` (CL-739).'
         error:
           type: [string, 'null']
           maxLength: 16000

@@ -41,37 +41,47 @@ var keys = secrets.ClientKeys
 // sign-in, the runner's key, the runner's sign-in. An empty key is a
 // sign-in, the runner's when runnerLogin, or none. A client without a key,
 // as Antigravity CLI, has only the two sign-ins.
-func modelCredential(ctx context.Context, exec workspace.Exec, sec *secrets.Secrets, p config.Project, name string) (key string, runnerLogin bool, err error) {
+//
+// place says which of those four it is, as the runner API names them for the
+// signed_out outcome (cinderline.Credential*); "": no credential. The order
+// lives here, so the label follows the branch that chose (CLR-424).
+func modelCredential(ctx context.Context, exec workspace.Exec, sec *secrets.Secrets, p config.Project, name string) (key string, runnerLogin bool, place string, err error) {
 	kind, keyed := keys[name]
 	if !keyed {
 		if signedIn, err := client.LoginExists(ctx, exec, p.ID(), name); signedIn || err != nil {
-			return "", false, err
+			return "", false, cinderline.CredentialProjectSignin, err
 		}
 		runnerLogin, err = client.LoginExists(ctx, exec, "", name)
-		return "", runnerLogin, err
+		if runnerLogin {
+			place = cinderline.CredentialRunnerSignin
+		}
+		return "", runnerLogin, place, err
 	}
 	v, _, err := sec.Get(p, kind)
 	if !errors.Is(err, secrets.ErrNotFound) {
-		return v, false, err
+		return v, false, cinderline.CredentialProjectKey, err
 	}
 	v, _, err = sec.Get(secrets.Runner, kind)
 	if err != nil && !errors.Is(err, secrets.ErrNotFound) {
-		return "", false, err
+		return "", false, "", err
 	}
 	runnerKey := err == nil
 	// Docker is asked only when a sign-in decides, so a client with neither a
 	// runner's key nor a runner's sign-in needs none here.
 	if !runnerKey && !slices.Contains(client.RunnerLogins, name) {
-		return "", false, nil
+		return "", false, "", nil
 	}
 	if signedIn, err := client.LoginExists(ctx, exec, p.ID(), name); signedIn || err != nil {
-		return "", false, err
+		return "", false, cinderline.CredentialProjectSignin, err
 	}
 	if runnerKey {
-		return v, false, nil
+		return v, false, cinderline.CredentialRunnerKey, nil
 	}
 	runnerLogin, err = client.LoginExists(ctx, exec, "", name)
-	return "", runnerLogin, err
+	if runnerLogin {
+		place = cinderline.CredentialRunnerSignin
+	}
+	return "", runnerLogin, place, err
 }
 
 // claudeAccount is the Claude subscription a project's Claude turns use with
@@ -226,6 +236,11 @@ type Project struct {
 	// agents (claudeAccount, codexAccount); "" or none: nothing is held
 	// back for it.
 	accounts map[string]string
+	// credKinds are, by client, which of the four places its turns'
+	// credential comes from (modelCredential), as the runner API names them
+	// for the signed_out outcome (LastStep.Credential); "" or none: no
+	// credential (CLR-424).
+	credKinds map[string]string
 
 	// shared is what every version of the project knows now: the loop's
 	// state, which a reload's successor (Renew) keeps.
@@ -284,6 +299,7 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 	p := &Project{
 		shared:    &shared{detected: make(chan struct{}), renewed: make(chan struct{}, 1)},
 		accounts:  map[string]string{},
+		credKinds: map[string]string{},
 		Config:    cfg,
 		Providers: providers,
 		Secrets:   sec,
@@ -304,7 +320,7 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	for _, name := range clientNames {
-		cred, runnerLogin, err := modelCredential(ctx, exec, sec, cfg, name)
+		cred, runnerLogin, place, err := modelCredential(ctx, exec, sec, cfg, name)
 		if err != nil {
 			// shortcut: a failed sign-in check leaves the client unbuilt until the
 			// next reload, or until Docker turns fine (daemon's rebuild), never on
@@ -313,6 +329,7 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 			p.Unbuilt = append(p.Unbuilt, name)
 			continue
 		}
+		p.credKinds[name] = place
 		// Without a key, Claude Code, Codex and Antigravity CLI use the login
 		// that `login` stored on the state volume, or the runner's, and OpenCode the
 		// runner's providers. Gemini CLI (decision 2026-12-08-no-gemini-sign-in)

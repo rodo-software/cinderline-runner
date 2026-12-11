@@ -7,6 +7,7 @@ import (
 	"context"
 	"path"
 	"path/filepath"
+	"regexp"
 	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/tools"
@@ -159,7 +160,19 @@ type Result struct {
 	// answered; of several, the one with the most output tokens. "": the
 	// output names none, never Turn.Model (decision 2026-12-10-served-model).
 	ServedModel string
+	// SignedOut says the client's output shows its sign-in or key was
+	// refused before the agent did any work: the turn's credential is dead
+	// and the same turn would fail again (CLR-424). Each CLI reads it from
+	// its own output: Claude Code's error events (claude.go), and an HTTP
+	// 401 or 403 of Codex's and Antigravity CLI's (codex.go, agy.go).
+	SignedOut bool
 }
+
+// authRefused says an error message of a client is the provider refusing the
+// turn's sign-in or key: an HTTP 401 or 403, named by its status or by the
+// words that go with it (CLR-424). Claude Code needs no message reading: its
+// events name the refusal themselves (claude.go).
+var authRefused = regexp.MustCompile(`(?i)\b40[13]\b|unauthorized|forbidden|unauthenticated|permission_denied`)
 
 // mostOutput is the model of the most output tokens, of a turn's output
 // tokens per model; a tie goes to the first name in order, "" for none.

@@ -193,6 +193,47 @@ func TestParseClaudeRecordedError(t *testing.T) {
 	}
 }
 
+// Claude Code names a refused sign-in or key in the event itself: the
+// authentication_failed error of GCE-1's result (2.1.341), the
+// is_api_error_message flag, or the 401 of an invalid key (recorded above,
+// 2.1.316). An ordinary API error, a 429 rate limit included, is not
+// (CLR-424).
+func TestParseClaudeSignedOut(t *testing.T) {
+	for _, tc := range []struct {
+		name, out string
+		want      bool
+	}{
+		{"result authentication_failed", `{"type":"result","subtype":"error_during_execution","error":"authentication_failed","result":"Failed to authenticate: OAuth session expired and could not be refreshed","session_id":"s1"}`, true},
+		{"assistant is_api_error_message", `{"type":"assistant","is_api_error_message":true,"message":{"id":"msg_1","model":"claude-opus-4-5","content":[{"type":"text","text":"x"}]},"session_id":"s1"}`, true},
+		{"result 401", `{"type":"result","subtype":"success","is_error":true,"api_error_status":401,"result":"Invalid API key","session_id":"s1"}`, true},
+		{"result 403", `{"type":"result","is_error":true,"api_error_status":403,"result":"forbidden","session_id":"s1"}`, true},
+		{"ordinary error", `{"type":"result","subtype":"error_during_execution","result":"boom","session_id":"s1"}`, false},
+		{"429 rate limit", `{"type":"result","is_error":true,"api_error_status":429,"api_error":"rate_limit_error","session_id":"s1"}`, false},
+		{"another type's error", `{"type":"user","error":"authentication_failed","message":{"content":[]},"session_id":"s1"}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := parseClaude(tc.out).SignedOut; got != tc.want {
+				t.Errorf("SignedOut = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A client that exits 0 on a refused sign-in still fails the turn, with the
+// signed_out code (CLR-424).
+func TestRunSignedOutExitZero(t *testing.T) {
+	out := `{"type":"result","subtype":"error_during_execution","error":"authentication_failed","result":"Failed to authenticate","session_id":"s1"}`
+	env := &environment.Fake{Runs: []environment.RunReply{{Output: out}}}
+	c := &CLI{Name: "claude", Project: "CSR", Env: env, Exec: func(context.Context, []string, ...string) (string, error) { return "", nil }}
+	got, err := c.Run(context.Background(), Turn{Dir: "/runs/CSR-1"})
+	if !got.SignedOut || err == nil {
+		t.Fatalf("Run = %+v, %v; want SignedOut and an error", got, err)
+	}
+	if want := (text.Coded{Code: "signed_out", Values: text.Values{"client": "claude"}}); !reflect.DeepEqual(text.Of(err), want) {
+		t.Errorf("error %q has code %+v, want %+v", err, text.Of(err), want)
+	}
+}
+
 // wantIdentity is the git identity of a turn by "Dev / Coder", which every
 // client puts last in the agent's environment (CSR-169).
 var wantIdentity = []string{"GIT_AUTHOR_NAME=Dev / Coder", "GIT_AUTHOR_EMAIL=" + workspace.Email, "GIT_COMMITTER_NAME=Dev / Coder", "GIT_COMMITTER_EMAIL=" + workspace.Email}

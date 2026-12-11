@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "88fc533ee7cc9a5f42c63019eebca923fd240c27f0f63f5b2489611dd7be58ac"
+const contractSHA256 = "ead8c6eb88748fea074bbf14e76600bf5cddef6229bf40267a8a2a214685a27a"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -487,13 +487,20 @@ type WorkspaceLink struct {
 // LastStep is the step the runner just did and how it ended. Report, Tail,
 // Error, Conflicts and Commits are untrusted.
 type LastStep struct {
-	Step        string   `json:"step"` // run, resolve, check, merge, publish or stop
-	Issue       string   `json:"issue"`
-	Agent       *string  `json:"agent"`
-	Outcome     string   `json:"outcome"`
-	ResetsAt    *string  `json:"resets_at,omitempty"`    // usage_limit only, UTC; nil when unknown
-	Limit       *string  `json:"limit,omitempty"`        // usage_limit only: session, week, model_week or credits; nil when unknown (CL-618)
-	MemoryLimit *int64   `json:"memory_limit,omitempty"` // out_of_memory only: the killed container's limit, in bytes
+	Step        string  `json:"step"` // run, resolve, check, merge, publish or stop
+	Issue       string  `json:"issue"`
+	Agent       *string `json:"agent"`
+	Outcome     string  `json:"outcome"`
+	ResetsAt    *string `json:"resets_at,omitempty"`    // usage_limit only, UTC; nil when unknown
+	Limit       *string `json:"limit,omitempty"`        // usage_limit only: session, week, model_week or credits; nil when unknown (CL-618)
+	MemoryLimit *int64  `json:"memory_limit,omitempty"` // out_of_memory only: the killed container's limit, in bytes
+	// Client is the agent client the turn ran in, with the outcome
+	// signed_out; nil otherwise (CLR-424, app decision
+	// 2026-12-11-signed-out-outcome).
+	Client *string `json:"client,omitempty"`
+	// Credential is which credential the turn used, with signed_out: one of
+	// the Credential* values; nil otherwise.
+	Credential  *string  `json:"credential,omitempty"`
 	Error       *string  `json:"error"`
 	Report      *string  `json:"report"`
 	Tail        *string  `json:"tail"`
@@ -542,6 +549,17 @@ type LastStep struct {
 	// own, as the base merge of the run's first request.
 	Time *StepTime `json:"time,omitempty"`
 }
+
+// Which of the four places a turn's credential comes from
+// (decision 2026-11-30-runner-wide-credentials), as LastStep.Credential
+// names them with the outcome signed_out (app decision
+// 2026-12-11-signed-out-outcome).
+const (
+	CredentialProjectKey    = "project_key"
+	CredentialProjectSignin = "project_signin"
+	CredentialRunnerKey     = "runner_key"
+	CredentialRunnerSignin  = "runner_signin"
+)
 
 // StepTime is how long a step took on the runner's own clock, in whole
 // seconds (app decision 2026-11-29-time-per-prompt). Every part is inside

@@ -52,9 +52,22 @@ func TestParseAgy(t *testing.T) {
 	}
 
 	// An error counts no tokens: no usage, so the total before it stays.
+	// A 429 is an ordinary failure, not a refused sign-in.
 	res = parseAgy(agyOutput(t, "error"))
-	if res.SessionID != "1f42c726-b777-4b13-99d3-7933e051ba95" || res.Usage != nil || res.HitUsageLimit || res.Report != "" {
+	if res.SessionID != "1f42c726-b777-4b13-99d3-7933e051ba95" || res.Usage != nil || res.HitUsageLimit || res.Report != "" || res.SignedOut {
 		t.Fatalf("error = %+v", res)
+	}
+
+	// A refused sign-in, the provider's HTTP 401 or 403, marks the turn
+	// SignedOut (CLR-424); as its 1.5.26 names it in the result's error.
+	for _, err := range []string{
+		"agent executor error: generating and executing: Error 401, Message: Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential., Status: UNAUTHENTICATED, Details: []",
+		"agent executor error: generating and executing: Error 403, Message: Permission denied on resource., Status: PERMISSION_DENIED, Details: []",
+	} {
+		out := `{"event":"result","result":{"conversation_id":"c","status":"ERROR","response":"","error":"` + err + `","duration_seconds":0,"num_turns":1,"usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0},"finished_reason":"error"}}`
+		if got := parseAgy(out).SignedOut; !got {
+			t.Errorf("refused sign-in %q = not SignedOut", err)
+		}
 	}
 }
 

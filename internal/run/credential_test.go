@@ -74,6 +74,13 @@ func (c credCase) wantFor(name string) string {
 	return w
 }
 
+// wantPlace is where wantFor says client name's credential comes from, as
+// the runner API names the places for the signed_out outcome (CLR-424);
+// "" for none.
+func (c credCase) wantPlace(name string) string {
+	return strings.NewReplacer(" ", "_", "-", "").Replace(c.wantFor(name))
+}
+
 // wantCred is the key c gives client name, as credSetup stored it; "" for a sign-in or none.
 func (c credCase) wantCred(name string) string {
 	switch c.wantFor(name) {
@@ -158,7 +165,7 @@ func TestModelCredentialOrder(t *testing.T) {
 		for _, name := range clientNames {
 			t.Run(c.name+"/"+name, func(t *testing.T) {
 				sec, x, _ := credSetup(t, c)
-				got, runnerLogin, err := modelCredential(context.Background(), x.exec, sec, testCfg, name)
+				got, runnerLogin, place, err := modelCredential(context.Background(), x.exec, sec, testCfg, name)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -167,6 +174,10 @@ func TestModelCredentialOrder(t *testing.T) {
 				}
 				if want := c.wantFor(name) == "runner sign-in"; runnerLogin != want {
 					t.Errorf("runner's sign-in %v, want %v", runnerLogin, want)
+				}
+				// The place it names for the signed_out outcome (CLR-424).
+				if want := c.wantPlace(name); place != want {
+					t.Errorf("place %q, want %q", place, want)
 				}
 				// The sign-ins are checked only when they decide: no project key,
 				// and a runner's key or a client that can have the runner's sign-in.
@@ -184,12 +195,12 @@ func TestModelCredentialOrder(t *testing.T) {
 func TestModelCredentialSignInCheckFails(t *testing.T) {
 	sec, _, _ := credSetup(t, credCase{runnerKey: true})
 	fail := func(context.Context, []string, ...string) (string, error) { return "", errNotScripted }
-	if got, _, err := modelCredential(context.Background(), fail, sec, testCfg, "claude"); err == nil || got != "" {
+	if got, _, _, err := modelCredential(context.Background(), fail, sec, testCfg, "claude"); err == nil || got != "" {
 		t.Errorf("credential %q, err %v; want none and an error", got, err)
 	}
 	// Nor, without a runner's key, the runner's sign-in.
 	sec, _, _ = credSetup(t, credCase{})
-	if got, runnerLogin, err := modelCredential(context.Background(), fail, sec, testCfg, "claude"); err == nil || got != "" || runnerLogin {
+	if got, runnerLogin, _, err := modelCredential(context.Background(), fail, sec, testCfg, "claude"); err == nil || got != "" || runnerLogin {
 		t.Errorf("credential %q, runner's sign-in %v, err %v; want none and an error", got, runnerLogin, err)
 	}
 }
@@ -283,6 +294,10 @@ func TestNewProjectCredentialOrder(t *testing.T) {
 				if runner := c.wantFor(name) == "runner sign-in"; cl.RunnerLogin != runner {
 					t.Errorf("%s runner's sign-in %v, want %v", name, cl.RunnerLogin, runner)
 				}
+				// The place NewProject keeps for the signed_out outcome (CLR-424).
+				if got, want := p.credKinds[name], c.wantPlace(name); got != want {
+					t.Errorf("%s credential place %q, want %q", name, got, want)
+				}
 				env := &environment.Fake{Runs: make([]environment.RunReply, 1)}
 				cl.Env = env // before any turn: the CLI is not shared yet
 				_, _ = cl.Run(context.Background(), client.Turn{Dir: "/runs/TEST-1", MaxTurns: 1})
@@ -318,7 +333,7 @@ func TestNewProjectCredentialOrder(t *testing.T) {
 // The runner's key a turn uses is redacted wherever the runner writes.
 func TestRunnerKeyRedacted(t *testing.T) {
 	sec, x, _ := credSetup(t, credCase{runnerKey: true})
-	if _, _, err := modelCredential(context.Background(), x.exec, sec, testCfg, "codex"); err != nil {
+	if _, _, _, err := modelCredential(context.Background(), x.exec, sec, testCfg, "codex"); err != nil {
 		t.Fatal(err)
 	}
 	if got := redact.String("key runner-codex-credential leaked"); strings.Contains(got, "runner-codex-credential") {

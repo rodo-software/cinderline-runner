@@ -187,6 +187,11 @@ func (c *CLI) Run(ctx context.Context, t Turn) (Result, error) {
 	if err == nil && res.HitTurnLimit {
 		err = text.Wrap(fmt.Errorf("%s: stopped at the turn limit", c.Name), "turn_limit", text.Values{"client": c.Name})
 	}
+	if err == nil && res.SignedOut {
+		// A client that exits 0 on a refused sign-in still fails the turn:
+		// the credential is dead (CLR-424).
+		err = text.Wrap(fmt.Errorf("%s: sign-in or key refused", c.Name), "signed_out", text.Values{"client": c.Name})
+	}
 	return res, err
 }
 

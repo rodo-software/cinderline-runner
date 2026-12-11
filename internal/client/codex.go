@@ -149,14 +149,19 @@ func codexEnv(key string, t Turn) []string {
 // by their type, except an MCP call, named as Codex names MCP tools for the
 // model: mcp__<server>__<tool> (checked in the 0.167.0 binary). Its events
 // name no model, except the error item of a server's reroute: that names
-// the served model (codexReroute).
+// the served model (codexReroute). An error that is the provider's HTTP 401
+// or 403 marks the turn SignedOut: the sign-in or key was refused (CLR-424).
 func parseCodex(out string) Result {
 	var res Result
 	for _, line := range jsonLines(out) {
 		var e struct {
 			Type     string `json:"type"`
 			ThreadID string `json:"thread_id"`
-			Item     *struct {
+			Message  string `json:"message"` // an "error" event's own
+			Failed   *struct {
+				Message string `json:"message"` // a "turn.failed" event's
+			} `json:"error"`
+			Item *struct {
 				Type, Text, Server, Tool, Message string
 			} `json:"item"`
 			Usage *struct {
@@ -172,6 +177,14 @@ func parseCodex(out string) Result {
 			if res.SessionID == "" {
 				res.SessionID = e.ThreadID
 			}
+		case "error":
+			if authRefused.MatchString(e.Message) {
+				res.SignedOut = true
+			}
+		case "turn.failed":
+			if e.Failed != nil && authRefused.MatchString(e.Failed.Message) {
+				res.SignedOut = true
+			}
 		case "item.completed":
 			if e.Item == nil {
 				break
@@ -180,6 +193,9 @@ func parseCodex(out string) Result {
 			case "error":
 				if served, ok := codexReroute(it.Message); ok {
 					res.ServedModel = served
+				}
+				if authRefused.MatchString(it.Message) {
+					res.SignedOut = true
 				}
 			case "agent_message":
 				if it.Text != "" {

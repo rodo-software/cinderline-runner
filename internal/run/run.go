@@ -664,6 +664,16 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 		last.Outcome = "stopped"
 	case errors.Is(err, environment.ErrIdle):
 		last.Outcome = "idle"
+	case res.SignedOut && step.Kind == "run" && p.credKinds[agent.Client] != "":
+		// The client's sign-in or key was refused: the same credential
+		// fails the same turn again, so it is reported as its own outcome
+		// and the app ends the run without a retry (app decision
+		// 2026-12-11-signed-out-outcome). A resolve step does not take it,
+		// and a client whose credential the runner never found has no place
+		// to name, so both stay failed.
+		last.Outcome = "signed_out"
+		last.Client = ptr(agent.Client)
+		last.Credential = ptr(p.credKinds[agent.Client])
 	case step.Kind == "run" && res.HitUsageLimit:
 		last.Outcome = "usage_limit"
 		if res.RateLimit != nil {
@@ -687,7 +697,8 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 	}
 	p.Log.Warn("turn ended", "project", p.Config.Key, "issue", issue, "outcome", last.Outcome, "err", err)
 	setError(last, err)
-	if res.Tail != "" {
+	// No output tail for a refused sign-in: the app's note is its own text.
+	if res.Tail != "" && last.Outcome != "signed_out" {
 		last.Tail = ptr(res.Tail)
 	}
 	return last, nil

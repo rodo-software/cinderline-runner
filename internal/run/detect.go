@@ -43,7 +43,7 @@ func detectClients(ctx context.Context, exec workspace.Exec, cfg config.Project,
 			res = append(res, cinderline.ReportClient{Name: name, State: "missing_binary"})
 			continue
 		}
-		cred, runnerLogin, err := modelCredential(ctx, exec, sec, cfg, name)
+		cred, runnerLogin, _, err := modelCredential(ctx, exec, sec, cfg, name)
 		if err != nil {
 			log.Warn("model credential not read", "client", name, "err", err)
 		}

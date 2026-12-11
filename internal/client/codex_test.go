@@ -163,14 +163,30 @@ func TestParseCodexReroute(t *testing.T) {
 	}
 }
 
-// A failed turn keeps the session and has neither report nor usage.
+// A failed turn keeps the session and has neither report nor usage. Its
+// error is the provider's 401, so the turn is SignedOut: the sign-in or key
+// was refused (CLR-424). Another error, a disconnect, a reroute or a 429 is
+// not.
 func TestParseCodexFailedTurn(t *testing.T) {
 	out := `{"type":"thread.started","thread_id":"019a5c3e-0000-7000-8000-000000000002"}` + "\n" +
 		`{"type":"turn.started"}` + "\n" +
 		`{"type":"error","message":"unexpected status 401 Unauthorized: Incorrect API key provided"}` + "\n" +
 		`{"type":"turn.failed","error":{"message":"unexpected status 401 Unauthorized: Incorrect API key provided"}}`
-	if got, want := parseCodex(out), (Result{SessionID: "019a5c3e-0000-7000-8000-000000000002"}); !reflect.DeepEqual(got, want) {
+	if got, want := parseCodex(out), (Result{SessionID: "019a5c3e-0000-7000-8000-000000000002", SignedOut: true}); !reflect.DeepEqual(got, want) {
 		t.Errorf("parseCodex = %+v, want %+v", got, want)
+	}
+	for _, msg := range []string{
+		"stream disconnected -> retrying (1/5)",
+		"model rerouted: gpt-5.3-codex -> gpt-5.2 (HighRiskCyberActivity)",
+		"unexpected status 429 Too Many Requests",
+		"unexpected status 500 Internal Server Error",
+	} {
+		if got := parseCodex(`{"type":"turn.failed","error":{"message":"` + msg + `"}}`).SignedOut; got {
+			t.Errorf("SignedOut for %q, want none", msg)
+		}
+		if got := parseCodex(`{"type":"error","message":"` + msg + `"}`).SignedOut; got {
+			t.Errorf("SignedOut for %q, want none", msg)
+		}
 	}
 }
 

@@ -182,6 +182,19 @@ func TestStepFacts(t *testing.T) {
 		{"turn limit", runNew, func(f *fixture) {
 			f.cl.Runs = []client.RunReply{{Result: client.Result{HitTurnLimit: true}, Err: errors.New("max turns")}}
 		}, cinderline.LastStep{Step: "run", Issue: "CSR-1", Agent: ptr("Coder"), Outcome: "turn_limit", Error: ptr("max turns")}},
+		// CLR-424 / app decision 2026-12-11-signed-out-outcome: a turn whose
+		// sign-in or key was refused is its own outcome, with the client and
+		// where its credential came from, and no output tail; the app ends
+		// the run without a retry.
+		{"turn signed out", runNew, func(f *fixture) {
+			f.p.credKinds = map[string]string{"claude": cinderline.CredentialRunnerSignin}
+			f.cl.Runs = []client.RunReply{{Result: client.Result{SignedOut: true, Tail: "boom"}, Err: errors.New("exit status 1")}}
+		}, cinderline.LastStep{Step: "run", Issue: "CSR-1", Agent: ptr("Coder"), Outcome: "signed_out", Error: ptr("exit status 1"), Client: ptr("claude"), Credential: ptr(cinderline.CredentialRunnerSignin)}},
+		// A client whose credential the runner never found has no place to
+		// name in the outcome, so it stays a failed turn with its tail.
+		{"turn signed out without a credential", runNew, func(f *fixture) {
+			f.cl.Runs = []client.RunReply{{Result: client.Result{SignedOut: true, Tail: "boom"}, Err: errors.New("exit status 1")}}
+		}, cinderline.LastStep{Step: "run", Issue: "CSR-1", Agent: ptr("Coder"), Outcome: "failed", Error: ptr("exit status 1"), Tail: ptr("boom")}},
 		// Decision 2026-11-17-local-model-providers: a turn whose provider the
 		// project lacks is not started, with the client's reason.
 		{"provider missing", runNew, func(f *fixture) {
@@ -236,7 +249,7 @@ func show(l cinderline.LastStep) string {
 		limit = fmt.Sprint(*l.MemoryLimit)
 	}
 	return strings.Join([]string{l.Step, l.Issue, s(l.Agent), l.Outcome, s(l.Error), s(l.Tail), s(l.PullRequest), s(l.Merge), s(l.Commit), strings.Join(l.Conflicts, ","), strings.Join(found, ","), fmt.Sprintf("%+v", l.Checks), limit, s(l.Reason), strings.Join(l.CIFiles, ","),
-		l.ErrorCode, fmt.Sprint(l.ErrorValues), l.ReasonCode, fmt.Sprint(l.ReasonValues)}, "|")
+		l.ErrorCode, fmt.Sprint(l.ErrorValues), l.ReasonCode, fmt.Sprint(l.ReasonValues), s(l.Client), s(l.Credential)}, "|")
 }
 
 // A step the runner cannot do, and a failure in its own code, end the run
@@ -562,6 +575,30 @@ func TestAResolveOutOfMemoryFailed(t *testing.T) {
 	}
 	lasts := app.lasts()
 	if len(lasts) != 2 || lasts[1].Step != "resolve" || lasts[1].Outcome != "failed" || lasts[1].MemoryLimit != nil {
+		t.Fatalf("lasts = %+v", lasts)
+	}
+	if !slices.Contains(methods(f.ws), "Reset") {
+		t.Error("the failed resolve's merge was not undone")
+	}
+}
+
+// A resolve does not take signed_out (app decision
+// 2026-12-11-signed-out-outcome): a resolve turn whose sign-in was refused
+// failed like any other turn, and its merge is undone.
+func TestAResolveSignedOutFailed(t *testing.T) {
+	f := newFixture(t)
+	f.p.credKinds = map[string]string{"claude": cinderline.CredentialRunnerSignin}
+	f.ws.MergeBases = append([]workspace.MergeBaseReply{{}, {Conflicts: []string{"a.go"}}}, f.ws.MergeBases...)
+	f.ws.Logs = []workspace.LogReply{{Log: "abc fix"}}
+	f.ws.Ancestors = []workspace.IsAncestorReply{{Yes: true}}
+	f.ws.Resets = []error{nil}
+	f.cl.Runs = []client.RunReply{{Result: client.Result{SignedOut: true, Tail: "boom"}, Err: errors.New("exit status 1")}}
+	app := &fakeApp{onNext: stepsOf(`{"kind":"publish","resolve_conflicts":true}`, `{"kind":"resolve","agent":"Coder","session":"new","token":null,"prompt":"Resolve."}`)}
+	if _, err := f.run(t, app); err != nil {
+		t.Fatal(err)
+	}
+	lasts := app.lasts()
+	if len(lasts) != 2 || lasts[1].Step != "resolve" || lasts[1].Outcome != "failed" || lasts[1].Client != nil || lasts[1].Credential != nil {
 		t.Fatalf("lasts = %+v", lasts)
 	}
 	if !slices.Contains(methods(f.ws), "Reset") {

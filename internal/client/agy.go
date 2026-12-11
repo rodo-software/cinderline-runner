@@ -125,6 +125,8 @@ type agyEvent struct {
 	} `json:"step_update"`
 	Result *struct {
 		ConversationID string `json:"conversation_id"`
+		Status         string `json:"status"` // ERROR on a turn that failed
+		Error          string `json:"error"`  // the error's text, as AGY_ERROR's short_error
 		Usage          struct {
 			Input     int `json:"input_tokens"`
 			Output    int `json:"output_tokens"`
@@ -138,8 +140,10 @@ type agyEvent struct {
 // deltas of its agent_response steps; the tool calls are its tool steps.
 // The usage is the result's, which is the conversation's total so far, as
 // Codex's (input without the cached part, output with thinking). An error
-// result counts no tokens and gives none, so the total before it stays.
-// No event names a served model: init's model is the one asked for (CLR-417).
+// result counts no tokens and gives none, so the total before it stays; one
+// whose error is the provider's HTTP 401 or 403 marks the turn SignedOut
+// (CLR-424). No event names a served model: init's model is the one asked
+// for (CLR-417).
 // shortcut: a subscription's quota error is an ordinary failure, as for
 // Gemini CLI; read it as a usage limit once a real one has been seen.
 func parseAgy(out string) Result {
@@ -164,6 +168,9 @@ func parseAgy(out string) Result {
 			}
 		case e.Result != nil:
 			res.SessionID = cmp.Or(e.Result.ConversationID, res.SessionID)
+			if e.Result.Status == "ERROR" && authRefused.MatchString(e.Result.Error) {
+				res.SignedOut = true // the provider refused the sign-in: an HTTP 401 or 403 (CLR-424)
+			}
 			if u := e.Result.Usage; u.Input+u.Output+u.CacheRead > 0 {
 				res.Usage = &Usage{InputTokens: u.Input, OutputTokens: u.Output, CacheReadTokens: u.CacheRead}
 				res.UsageTotal = true
