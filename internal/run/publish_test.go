@@ -283,9 +283,10 @@ func TestAPublishWithTheBasesFilesIsUnchanged(t *testing.T) {
 
 // CLR-393: the push before the check let the forge squash-merge the pull
 // request on green CI while the check ran. The publish finds it merged with
-// the clone's head as its own and reports it as published and merged, or
-// with merge null when the step did not ask for the merge, without
-// merging the base in, pushing or asking for a merge.
+// the clone's head as its own and the base holding all of the clone's
+// files (CLR-425), and reports it as published and merged, or with merge
+// null when the step did not ask for the merge, without merging the base
+// in, pushing or asking for a merge.
 func TestAPullRequestMergedDuringTheRunIsPublished(t *testing.T) {
 	const url = "https://git.example/r/pulls/318"
 	for _, tc := range []struct{ step, merge string }{
@@ -296,13 +297,14 @@ func TestAPullRequestMergedDuringTheRunIsPublished(t *testing.T) {
 		last := publishOnce(t, tc.step, func(fx *fixture) {
 			f = fx
 			f.fg.MergeStates = []forge.MergeStateReply{{State: forge.MergeMerged, Head: "abc123", URL: url}}
+			f.ws.InBases = []workspace.BoolReply{{Yes: true}}
 		})
 		if last.Outcome != "published" || deref(last.PullRequest) != url || deref(last.Merge) != tc.merge || deref(last.Commit) != "abc123" {
 			t.Errorf("%s: last = %s; want published, %s, merge %q", tc.step, show(last), url, tc.merge)
 		}
 		got := methods(f.ws)
-		if slices.Contains(got, "Push") || !slices.Equal(got[len(got)-2:], []string{"Commit", "Head"}) {
-			t.Errorf("%s: workspace calls %q; want the publish's commit and head, no base merge or push", tc.step, got)
+		if slices.Contains(got, "Push") || !slices.Equal(got[len(got)-3:], []string{"Commit", "Head", "InBase"}) {
+			t.Errorf("%s: workspace calls %q; want the publish's commit, head and base comparison, no base merge or push", tc.step, got)
 		}
 		if got := f.fg.Calls(); len(got) != 1 || got[0].Method != "MergeState" {
 			t.Errorf("%s: forge calls %v; want the first look only", tc.step, got)
@@ -324,5 +326,32 @@ func TestAMergedPullRequestOfAnotherHeadIsPublishedAgain(t *testing.T) {
 	}
 	if got := methods(f.ws); !slices.Contains(got, "Push") {
 		t.Errorf("workspace calls %q; want a push", got)
+	}
+}
+
+// CLR-425: the pull request merged, the issue came back from review and
+// the run committed more, pushed before the check. Forgejo then reports the
+// merged pull request's head as the branch's new one, the clone's head, but
+// the base lacks the new files: the publish opens a new pull request and
+// asks for its merge.
+func TestAMergedPullRequestWithNewWorkOnItsHeadIsPublishedAgain(t *testing.T) {
+	var f *fixture
+	last := publishOnce(t, `{"kind":"publish","merge":true}`, func(fx *fixture) {
+		f = fx
+		f.ws.InBases = []workspace.BoolReply{{Yes: false}}
+		f.fg.Merges = []error{nil}
+		f.fg.MergeStates = []forge.MergeStateReply{
+			{State: forge.MergeMerged, Head: "abc123", URL: "https://git.example/r/pulls/617"},
+			{State: forge.MergeMerged, Head: "abc123", URL: "https://git.example/r/pulls/7"},
+		}
+	})
+	if last.Outcome != "published" || deref(last.PullRequest) != "https://git.example/r/pulls/7" || deref(last.Merge) != "merged" {
+		t.Errorf("last = %s; want published and merged as the new pull request 7", show(last))
+	}
+	if got := methods(f.ws); !slices.Contains(got, "Push") {
+		t.Errorf("workspace calls %q; want a push", got)
+	}
+	if got := mergeCalls(f.fg); !slices.Contains(got, "RequestMerge") {
+		t.Errorf("forge calls %q; want the new pull request's merge asked for", got)
 	}
 }

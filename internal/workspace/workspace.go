@@ -35,6 +35,10 @@ type Workspace interface {
 	// SameTree reports whether the clone's last commit has the same files
 	// as the remote's branch base as last fetched.
 	SameTree(ctx context.Context, dir, base string) (bool, error)
+	// InBase fetches base and reports whether merging it into the clone's
+	// last commit would leave base's files as they are: all of the clone's
+	// work is in base, also after a squash merge. It commits nothing.
+	InBase(ctx context.Context, dir, base string) (bool, error)
 	// Clean reports whether the clone has nothing uncommitted or untracked
 	// and no merge in progress.
 	Clean(ctx context.Context, dir string) (bool, error)

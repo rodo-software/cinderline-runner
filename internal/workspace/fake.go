@@ -63,7 +63,7 @@ type BehindReply struct {
 	Err      error
 }
 
-// BoolReply is one scripted reply to Clean, ConflictMarkers or SameTree.
+// BoolReply is one scripted reply to Clean, ConflictMarkers, SameTree or InBase.
 type BoolReply struct {
 	Yes bool
 	Err error
@@ -84,8 +84,9 @@ type Fake struct {
 	MergeBases   []MergeBaseReply
 	Ancestors    []IsAncestorReply
 	Trees        []BoolReply // replies to SameTree
-	Pushes       []error     // replies to Push and PushTo
-	Found        [][]Secret  // what each Push found, in order; none when empty
+	InBases      []BoolReply
+	Pushes       []error    // replies to Push and PushTo
+	Found        [][]Secret // what each Push found, in order; none when empty
 	Heads        []HeadReply
 	ForgeHeads   []HeadReply
 	Cleans       []BoolReply
@@ -164,6 +165,11 @@ func (f *Fake) IsAncestor(_ context.Context, dir, ancestor, descendant string) (
 
 func (f *Fake) SameTree(_ context.Context, dir, base string) (bool, error) {
 	r, err := pop(f, &f.Trees, "SameTree", dir, base)
+	return r.Yes, cmp.Or(err, r.Err)
+}
+
+func (f *Fake) InBase(_ context.Context, dir, base string) (bool, error) {
+	r, err := pop(f, &f.InBases, "InBase", dir, base)
 	return r.Yes, cmp.Or(err, r.Err)
 }
 

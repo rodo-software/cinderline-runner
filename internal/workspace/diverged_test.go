@@ -315,3 +315,40 @@ func TestDockerSameTreeAfterASquashMerge(t *testing.T) {
 		t.Error("SameTree = true with a changed file, want false")
 	}
 }
+
+// CLR-425: a branch squash-merged into the base, which moved on since, is
+// in the base though its head is not; one more commit is not. Nothing is
+// committed to find out.
+func TestDockerInBaseAfterASquashMerge(t *testing.T) {
+	w := newGitWorld(t)
+	ctx := context.Background()
+	commitFiles(t, w.clone, map[string]string{"a": "a"})
+	if _, err := w.d.Push(ctx, w.dir, w.branch, "main", ""); err != nil {
+		t.Fatal(err)
+	}
+	repoGit(t, w.other, "fetch", "--quiet")
+	repoGit(t, w.other, "merge", "--quiet", "--squash", "origin/"+w.branch)
+	repoGit(t, w.other, "commit", "--quiet", "-m", "squashed")
+	commitFiles(t, w.other, map[string]string{"z": "z"}) // the base moves on
+	repoGit(t, w.other, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+
+	inBase := func() bool {
+		t.Helper()
+		in, err := w.d.InBase(ctx, w.dir, "main")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return in
+	}
+	head := repoGit(t, w.clone, "rev-parse", "HEAD")
+	if !inBase() {
+		t.Error("InBase = false after the squash merge, want true")
+	}
+	if got := repoGit(t, w.clone, "rev-parse", "HEAD"); got != head {
+		t.Errorf("HEAD = %s after InBase, want %s: nothing committed", got, head)
+	}
+	commitFiles(t, w.clone, map[string]string{"b": "b"})
+	if inBase() {
+		t.Error("InBase = true with a new commit, want false")
+	}
+}

@@ -624,6 +624,32 @@ func TestDockerSameTree(t *testing.T) {
 	}
 }
 
+func TestDockerInBase(t *testing.T) {
+	fetch := execCall{nil, agentArgv("fetch", "--quiet", "--prune", "--no-tags", "/repo", "+refs/heads/*:refs/remotes/origin/*")}
+	mergeTree := execCall{nil, agentArgv("merge-tree", "--write-tree", "HEAD", "refs/remotes/origin/main")}
+	tree := execCall{nil, agentArgv("rev-parse", "refs/remotes/origin/main^{tree}")}
+	for _, tt := range []struct {
+		merged, base string
+		want         bool
+	}{{"t1\n", "t1\n", true}, {"t2\n", "t1\n", false}} {
+		d, calls := scripted([]string{4: tt.merged, 5: tt.base}, nil)
+		if got, err := d.InBase(context.Background(), dir, "main"); err != nil || got != tt.want {
+			t.Errorf("InBase = %v, %v; want %v", got, err, tt.want)
+		}
+		checkCalls(t, *calls, append(fetchCalls(), fetch, mergeTree, tree))
+	}
+	// A conflicting merge is not in the base; any other failure is an error.
+	d, calls := scripted(nil, map[int]error{4: exitErr(1)})
+	if got, err := d.InBase(context.Background(), dir, "main"); err != nil || got {
+		t.Errorf("InBase = %v, %v on a conflict; want false", got, err)
+	}
+	checkCalls(t, *calls, append(fetchCalls(), fetch, mergeTree))
+	d, _ = scripted(nil, map[int]error{4: exitErr(128)})
+	if _, err := d.InBase(context.Background(), dir, "main"); err == nil {
+		t.Error("InBase = nil error on exit 128")
+	}
+}
+
 func TestDockerClean(t *testing.T) {
 	status := execCall{nil, agentArgv("status", "--porcelain")}
 	merging := execCall{nil, agentArgv("rev-parse", "--verify", "--quiet", "MERGE_HEAD")}

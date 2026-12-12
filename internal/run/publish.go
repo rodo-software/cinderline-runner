@@ -32,10 +32,10 @@ const (
 
 // publishStep commits, merges the base in, pushes, opens or finds the pull
 // request and, when asked, asks the forge to merge it and waits. A pull
-// request the forge already merged with the clone's head is reported as
-// published and merged, without a base merge or push (CLR-393). With
-// resolve_conflicts a conflicting base merge is reported as a merge step
-// first. The base merge, push and pull request are tried publishAttempts
+// request the forge already merged with the clone's head, whose files are
+// all in the base, is reported as published and merged, without a base
+// merge or push (CLR-393, CLR-425). With resolve_conflicts a conflicting
+// base merge is reported as a merge step first. The base merge, push and pull request are tried publishAttempts
 // times. A stop from the poll at any time during the step lets the push and
 // the pull request finish. Before the merge is asked for, it then is not
 // asked for and merge stays null; once asked, it is not waited for and
@@ -181,8 +181,11 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 
 // mergedPullRequest is the page of the branch's newest pull request, and
 // the clone's head, when the forge merged that pull request with the
-// clone's head as its own, so it holds all of the clone's work; "" when
-// not, or when either cannot be read, which leaves the publish as before.
+// clone's head as its own and the base holds all of the clone's files; ""
+// when not, or when any of it cannot be read, which leaves the publish as
+// before. The forge's head alone proves nothing: Forgejo reports a merged
+// pull request's head as that of the live branch of its name, which the
+// push before the check made again with new work (CLR-425).
 func (p *Project) mergedPullRequest(ctx context.Context, j *job) (url, head string) {
 	head, err := p.Workspace.Head(ctx, j.dir)
 	if err != nil {
@@ -194,6 +197,13 @@ func (p *Project) mergedPullRequest(ctx context.Context, j *job) (url, head stri
 		return "", ""
 	}
 	if s.State != forge.MergeMerged || s.Head == "" || !sameCommit(s.Head, head) {
+		return "", ""
+	}
+	in, err := p.Workspace.InBase(ctx, j.dir, j.base)
+	if err != nil {
+		p.Log.Warn("base not compared before the publish", "project", p.Config.Key, "issue", j.ref, "err", err)
+	}
+	if !in {
 		return "", ""
 	}
 	return s.URL, head

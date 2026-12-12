@@ -616,14 +616,7 @@ func (d *Docker) Commit(ctx context.Context, dir, author, message string) (bool,
 // MergeBase fetches into the helper's clone and from there into the agent's,
 // then merges the base as author. A conflicted merge is aborted.
 func (d *Docker) MergeBase(ctx context.Context, dir, base, author string) ([]string, error) {
-	if err := checkDir(dir); err != nil {
-		return nil, err
-	}
-	if err := d.Fetch(ctx); err != nil {
-		return nil, err
-	}
-	// From the path, never the clone's remote, which the agent can change.
-	if _, err := d.git(ctx, dir, "fetch", "--quiet", "--prune", "--no-tags", RepoPath, "+refs/heads/*:refs/remotes/origin/*"); err != nil {
+	if err := d.fetchClone(ctx, dir); err != nil {
 		return nil, err
 	}
 	_, err := d.gitAs(ctx, dir, author, "merge", "--quiet", "--no-edit", "origin/"+base)
@@ -642,6 +635,35 @@ func (d *Docker) MergeBase(ctx context.Context, dir, base, author string) ([]str
 		return nil, err
 	}
 	return strings.Split(strings.TrimSuffix(out, "\x00"), "\x00"), nil
+}
+
+// fetchClone fetches into the helper's clone and from there into the
+// agent's remote branches.
+func (d *Docker) fetchClone(ctx context.Context, dir string) error {
+	if err := checkDir(dir); err != nil {
+		return err
+	}
+	if err := d.Fetch(ctx); err != nil {
+		return err
+	}
+	// From the path, never the clone's remote, which the agent can change.
+	_, err := d.git(ctx, dir, "fetch", "--quiet", "--prune", "--no-tags", RepoPath, "+refs/heads/*:refs/remotes/origin/*")
+	return err
+}
+
+// InBase fetches like MergeBase, then merges base into HEAD with merge-tree,
+// which writes a tree but no commit, and compares that tree with base's.
+// A conflicting merge (exit 1) is not in base.
+func (d *Docker) InBase(ctx context.Context, dir, base string) (bool, error) {
+	if err := d.fetchClone(ctx, dir); err != nil {
+		return false, err
+	}
+	merged, err := d.git(ctx, dir, "merge-tree", "--write-tree", "HEAD", rev(base))
+	if clean, err := ExitedZero(err); !clean || err != nil {
+		return false, err
+	}
+	tree, err := d.git(ctx, dir, "rev-parse", rev(base)+"^{tree}")
+	return err == nil && strings.TrimSpace(merged) == strings.TrimSpace(tree), err
 }
 
 // IsAncestor reports whether ancestor is an ancestor of descendant.
