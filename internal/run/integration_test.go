@@ -170,7 +170,6 @@ func TestIntegrationEmptyRepository(t *testing.T) {
 		Commit struct {
 			Message string
 			Author  struct{ Name, Email string }
-			Tree    struct{ SHA string }
 		}
 		Parents []struct{ SHA string }
 	}
@@ -204,9 +203,15 @@ func TestIntegrationEmptyRepository(t *testing.T) {
 			t.Fatalf("after run %s, main has %d commits; want the initial commit only", ref, len(base))
 		}
 		c := base[0]
+		// Forgejo's commits API gives the commit's own id as tree.sha, so the
+		// tree's emptiness comes from listing its root.
+		var root []json.RawMessage
+		if err := json.Unmarshal([]byte(get(t, ctx, w.url+"/api/v1/repos/it/repo/contents?ref="+c.SHA, w.token)), &root); err != nil {
+			t.Fatal(err)
+		}
 		if strings.TrimSpace(c.Commit.Message) != "Initial commit" || c.Commit.Author.Name != name.Name+" runner" || c.Commit.Author.Email != workspace.Email ||
-			c.Commit.Tree.SHA != "4b825dc642cb6eb9a060e54bf8d69288fbee4904" || len(c.Parents) != 0 {
-			t.Errorf("main's commit = %+v; want an empty root commit by the runner", c)
+			len(root) != 0 || len(c.Parents) != 0 {
+			t.Errorf("main's commit = %+v with %d files; want an empty root commit by the runner", c, len(root))
 		}
 		if initial = cmp.Or(initial, c.SHA); c.SHA != initial {
 			t.Errorf("run %s: main is at %s, not the initial commit %s", ref, c.SHA, initial)
