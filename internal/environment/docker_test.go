@@ -25,6 +25,13 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/text"
 )
 
+// TestMain reads Docker's memory flag once, as no fake sets it late: a
+// failed run would otherwise wait oomWait. The tests of the wait set it.
+func TestMain(m *testing.M) {
+	oomWait = 0
+	os.Exit(m.Run())
+}
+
 // execCall is one recorded call through the Exec seam.
 type execCall struct {
 	Env  []string
@@ -677,9 +684,36 @@ func TestRunOutOfMemoryAnyExitCode(t *testing.T) {
 	}
 }
 
+// Docker may set its flag after the exit (moby/moby#41929): the runner
+// reads it again until it is set.
+func TestRunOutOfMemoryLateFlag(t *testing.T) {
+	defer func(w time.Duration) { oomWait = w }(oomWait)
+	oomWait = time.Minute
+	d, calls := oomRunner(137, "", nil)
+	record, reads := d.Exec, 0
+	d.Exec = func(ctx context.Context, env []string, argv ...string) (string, error) {
+		out, err := record(ctx, env, argv...)
+		if argv[1] == "inspect" {
+			if reads++; reads == 3 {
+				return "true\n", nil
+			}
+			return "false\n", nil
+		}
+		return out, err
+	}
+	if _, err := d.Run(context.Background(), turn); !errors.As(err, new(*OutOfMemoryError)) {
+		t.Errorf("Run = %v, want OutOfMemoryError", err)
+	}
+	if n := len(calls()); reads != 3 || n != 12 {
+		t.Errorf("inspected %d times in %d calls, want 3 in 12", reads, n)
+	}
+}
+
 // Exit code 137 without Docker's flag, or a flag that cannot be read, is a
 // plain failure.
 func TestRunNotOutOfMemory(t *testing.T) {
+	defer func(w time.Duration) { oomWait = w }(oomWait)
+	oomWait = 250 * time.Millisecond
 	for _, tc := range []struct {
 		state string
 		err   error

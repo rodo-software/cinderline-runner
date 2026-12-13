@@ -310,18 +310,37 @@ func (d *Docker) trust(cmd []string) ([]string, []string, []byte, error) {
 		[]string{"-v", c.CertFile + ":" + CAPath + ":ro", "-e", "NODE_EXTRA_CA_CERTS=" + CAPath}, intermediate, nil
 }
 
+// oomWait is how long oomKilled waits for Docker's flag after the exit.
+// Docker sets it from containerd's TaskOOM event, which on cgroup v2 may
+// reach dockerd after the exit, or never (moby/moby#41929). Var for tests.
+var oomWait = 2 * time.Second
+
 // oomKilled reports whether the kernel killed a process of the agent
 // container at its memory limit. Docker's own flag, not exit code 137: the
 // runner's docker stop ends in a kill too, and a killed child of the
-// agent's command may make it exit with any code. Unknown is false, so the
-// run stays a failure.
+// agent's command may make it exit with any code. It reads the flag until
+// it is set or oomWait has passed. Unknown is false, so the run stays a
+// failure.
 func (d *Docker) oomKilled(ctx context.Context, issue, agent string) bool {
-	out, err := d.exec(ctx, "docker", "inspect", "--format", "{{.State.OOMKilled}}", agent)
-	if err != nil {
-		d.log().Warn("agent's memory state not read", "project", d.Project, "issue", issue, "err", err)
-		return false
+	deadline := time.Now().Add(oomWait)
+	for {
+		out, err := d.exec(ctx, "docker", "inspect", "--format", "{{.State.OOMKilled}}", agent)
+		if err != nil {
+			d.log().Warn("agent's memory state not read", "project", d.Project, "issue", issue, "err", err)
+			return false
+		}
+		if strings.TrimSpace(out) == "true" {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
-	return strings.TrimSpace(out) == "true"
 }
 
 // Refusal is one connection the run's proxy refused (images/proxy/cmd).

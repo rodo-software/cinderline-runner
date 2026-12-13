@@ -42,16 +42,26 @@ func TestIntegrationOutOfMemory(t *testing.T) {
 	}
 
 	// tail keeps a newline-free stream whole, so it grows until the kernel
-	// kills it; the shell then exits 137 itself.
-	out, err := run("1", "head -c 1073741824 /dev/zero | tail")
+	// kills it; the shell then exits 137 itself. On cgroup v2 Docker may
+	// lose the kill's event and never set its flag (moby/moby#41929; its own
+	// test is skipped there as flaky), so one kill in three attempts must
+	// be told.
 	var oom *environment.OutOfMemoryError
-	if !errors.As(err, &oom) || oom.Limit != 64<<20 {
-		t.Errorf("Run = %v, want OutOfMemoryError at 64 MiB\n%s", err, out)
+	for i := 1; ; i++ {
+		out, err := run(strconv.Itoa(10+i), "head -c 1073741824 /dev/zero | tail")
+		if errors.As(err, &oom) && oom.Limit == 64<<20 {
+			break
+		}
+		if i == 3 {
+			t.Errorf("Run = %v, want OutOfMemoryError at 64 MiB\n%s", err, out)
+			break
+		}
+		t.Logf("attempt %d: Run = %v, not an OutOfMemoryError; again", i, err)
 	}
 
 	// A kill that is not the kernel's at the limit: exit 137 alone. Not of
 	// the shell itself, which as the container's PID 1 ignores SIGKILL.
-	out, err = run("2", "sleep 60 & kill -9 $!; wait $!")
+	out, err := run("2", "sleep 60 & kill -9 $!; wait $!")
 	var exit interface{ ExitCode() int }
 	if !errors.As(err, &exit) || exit.ExitCode() != 137 || errors.As(err, &oom) {
 		t.Errorf("Run = %v, want exit code 137 and no OutOfMemoryError\n%s", err, out)
