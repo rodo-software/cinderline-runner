@@ -84,6 +84,53 @@ func modelCredential(ctx context.Context, exec workspace.Exec, sec *secrets.Secr
 	return "", runnerLogin, place, err
 }
 
+// bothKinds says client name can have a key and a sign-in at once: Claude
+// Code and Codex (decision 2026-12-14-key-and-sign-in-at-once). The others
+// have one kind, and report and run as before.
+func bothKinds(name string) bool {
+	_, keyed := keys[name]
+	return keyed && slices.Contains(client.RunnerLogins, name)
+}
+
+// accessCredential is the credential of access, AccessSignin or AccessKey,
+// of client name, which has bothKinds, on project p: the project's own of
+// that kind first, else the runner's (decision
+// 2026-12-14-key-and-sign-in-at-once). A Claude `setup-token` token is a
+// sign-in. It returns as modelCredential does; place "": the runner does
+// not have that access. A sign-in check that fails is an error, never the
+// runner's, as in modelCredential.
+func accessCredential(ctx context.Context, exec workspace.Exec, sec *secrets.Secrets, p config.Project, name, access string) (key string, runnerLogin bool, place string, err error) {
+	signin := access == cinderline.AccessSignin
+	places := [2]string{cinderline.CredentialProjectKey, cinderline.CredentialRunnerKey} // the project's, the runner's
+	if signin {
+		places = [2]string{cinderline.CredentialProjectSignin, cinderline.CredentialRunnerSignin}
+	}
+	for i, owner := range []config.Project{p, secrets.Runner} {
+		v, _, err := sec.Get(owner, keys[name])
+		switch {
+		case err == nil && (name == "claude" && client.ClaudeOAuth(v)) == signin:
+			return v, false, places[i], nil
+		case err != nil && !errors.Is(err, secrets.ErrNotFound):
+			return "", false, "", err
+		}
+		if !signin {
+			continue
+		}
+		volume := p.ID()
+		if i == 1 {
+			volume = "" // the runner's sign-in volume
+		}
+		signedIn, err := client.LoginExists(ctx, exec, volume, name)
+		if err != nil {
+			return "", false, "", err
+		}
+		if signedIn {
+			return "", i == 1, places[i], nil
+		}
+	}
+	return "", false, "", nil
+}
+
 // claudeAccount is the Claude subscription a project's Claude turns use with
 // cred, as modelCredential found it: "runner" for the runner's sign-in or
 // token, "project <ID>" for the project's own, "" for an API key, which has
@@ -241,10 +288,22 @@ type Project struct {
 	// for the signed_out outcome (LastStep.Credential); "" or none: no
 	// credential (CLR-424).
 	credKinds map[string]string
+	// accesses are, by client that has bothKinds and then by access
+	// (AccessSignin, AccessKey), the client on that access only, for a step
+	// that names it (decision 2026-12-14-key-and-sign-in-at-once); none:
+	// the runner does not have it.
+	accesses map[string]map[string]onAccess
 
 	// shared is what every version of the project knows now: the loop's
 	// state, which a reload's successor (Renew) keeps.
 	*shared
+}
+
+// onAccess is a client on one access: its turns' credential place and
+// subscription account, as credKinds and accounts name them.
+type onAccess struct {
+	cl             client.Client
+	place, account string
 }
 
 // shared is the state of a project's loop and runs, which outlives a
@@ -300,6 +359,7 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 		shared:    &shared{detected: make(chan struct{}), renewed: make(chan struct{}, 1)},
 		accounts:  map[string]string{},
 		credKinds: map[string]string{},
+		accesses:  map[string]map[string]onAccess{},
 		Config:    cfg,
 		Providers: providers,
 		Secrets:   sec,
@@ -343,11 +403,38 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 		case "codex":
 			p.accounts[name] = codexAccount(cfg, cred, runnerLogin)
 		}
-		cl := &client.CLI{Name: name, Project: cfg.ID(), Env: env, Exec: exec, Credential: cred, RunnerLogin: runnerLogin, BaseURL: cfg.OpenAIBaseURL, Vertex: cfg.GeminiVertex, MCPURL: mcpURL}
+		newCLI := func(cred string, runnerLogin bool) *client.CLI {
+			return &client.CLI{Name: name, Project: cfg.ID(), Env: env, Exec: exec, Credential: cred, RunnerLogin: runnerLogin, BaseURL: cfg.OpenAIBaseURL, Vertex: cfg.GeminiVertex, MCPURL: mcpURL}
+		}
+		cl := newCLI(cred, runnerLogin)
 		if name == "opencode" {
 			cl.Providers = clientProviders
 		}
 		p.Clients[name], clis = cl, append(clis, cl)
+		if !bothKinds(name) {
+			continue
+		}
+		p.accesses[name] = map[string]onAccess{}
+		for _, access := range []string{cinderline.AccessSignin, cinderline.AccessKey} {
+			key, runnerLogin, place, err := accessCredential(ctx, exec, sec, cfg, name, access)
+			if err != nil {
+				log.Warn("access credential not read, steps that name it do not start", "project", cfg.Key, "client", name, "access", access, "err", err)
+			}
+			if place == "" {
+				continue
+			}
+			a := onAccess{cl: cl, place: place}
+			if place != p.credKinds[name] {
+				a.cl = newCLI(key, runnerLogin)
+			}
+			if access == cinderline.AccessSignin {
+				a.account = signInSlot(config.Project{})
+				if place == cinderline.CredentialProjectSignin {
+					a.account = signInSlot(cfg)
+				}
+			}
+			p.accesses[name][access] = a
+		}
 	}
 	p.Forge = func(kind string) (forge.Forge, error) {
 		return forge.New(kind, cfg.Repository, gitToken)
@@ -453,7 +540,20 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 			p.Log.Warn("models of the clients not listed", "project", cfg.Key, "err", err)
 			return nil
 		}
-		return list(ctx, image, mount, names)
+		got := list(ctx, image, mount, names)
+		// A Codex sign-in that its default credential is not: asked for its
+		// windows only, so the limits hold it back (decision
+		// 2026-12-14-key-and-sign-in-at-once).
+		a, ok := p.accesses["codex"][cinderline.AccessSignin]
+		if cl, isCLI := a.cl.(*client.CLI); ok && isCLI && a.account != p.accounts["codex"] && slices.Contains(names, "codex") {
+			c := client.CLI{Name: cl.Name, Project: cl.Project, Env: cl.Env, Exec: cl.Exec, RunnerLogin: cl.RunnerLogin, BaseURL: cl.BaseURL, Tools: mount}
+			if _, w, err := c.Models(ctx, image); err != nil {
+				p.Log.Info("windows of the codex sign-in not read", "project", cfg.Key, "err", err)
+			} else {
+				p.sawWindowsOf("codex", a.account, w)
+			}
+		}
+		return got
 	}
 	p.checkTools = func(ctx context.Context, v tools.Versions, listed []string) ([]string, error) {
 		image, mount, err := toolsMount(ctx, &v)

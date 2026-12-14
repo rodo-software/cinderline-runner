@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
+	"github.com/rodo-software/cinderline-runner/internal/client"
 	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/run"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
@@ -17,9 +18,12 @@ import (
 // KeyInfo is one secret a project may hold: its name, as `key` takes it,
 // and whether and where it is stored, never its value.
 type KeyInfo struct {
-	Kind  string        `json:"kind"`
-	Set   bool          `json:"set"`
-	Store secrets.Store `json:"-"` // for the CLI's list only
+	Kind string `json:"kind"`
+	Set  bool   `json:"set"`
+	// SignIn: the value is a Claude `setup-token` token, which is a sign-in,
+	// not a key (decision 2026-12-14-key-and-sign-in-at-once).
+	SignIn bool          `json:"sign_in,omitempty"`
+	Store  secrets.Store `json:"-"` // for the CLI's list only
 }
 
 // keyName is k as `key` names it: a client for a model credential, else the kind.
@@ -92,11 +96,11 @@ func ListKeys(sec *secrets.Secrets, p config.Project) ([]KeyInfo, error) {
 	}
 	var out []KeyInfo
 	for _, k := range kinds {
-		_, store, err := sec.Get(p, k)
+		v, store, err := sec.Get(p, k)
 		if err != nil && !errors.Is(err, secrets.ErrNotFound) {
 			return nil, err
 		}
-		out = append(out, KeyInfo{keyName(k), err == nil, store})
+		out = append(out, KeyInfo{Kind: keyName(k), Set: err == nil, SignIn: k == secrets.AnthropicCredential && client.ClaudeOAuth(v), Store: store})
 	}
 	return out, nil
 }
@@ -104,8 +108,8 @@ func ListKeys(sec *secrets.Secrets, p config.Project) ([]KeyInfo, error) {
 // SetKey stores value as p's secret kind, or with the zero p as the
 // runner's key of provider:NAME or of a client, and returns where it went. A runner token is first checked
 // against p's instance, with this build's version; nothing else is
-// checked. A model key wins over a login made before; a later login
-// deletes it (decision 2026-11-19-login-replaces-key). No error holds the value.
+// checked. A model key sits beside a client's sign-in, which a later login
+// leaves too (decision 2026-12-14-key-and-sign-in-at-once). No error holds the value.
 func SetKey(ctx context.Context, paths config.Paths, sec *secrets.Secrets, version string, p config.Project, kind, value string) (secrets.Store, error) {
 	owner, k, err := keyOwner(paths, p, kind)
 	if err != nil {

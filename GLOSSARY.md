@@ -30,4 +30,6 @@ The runner's domain terms, as code, issues and decisions use them.
 
 **Skill bundle**: a library skill's files other than `SKILL.md`, one zip the app makes, which the runner downloads by its SHA-256 (`GET /skill-bundles/{sha256}`), caches for the machine in `skill-bundles/<sha256>.zip` and unpacks into the skill's folder before writing `SKILL.md` (app decision 2026-12-10-skill-files, CLR-419, CLR-420).
 
+**Access** (of a client): how a turn of Claude Code or Codex is paid for: its sign-in (`signin`, a subscription; a Claude `setup-token` token is one) or its API key (`key`). A client holds both at once; a step that names one runs on it, the project's own first, else the runner's, and a step that names none in the runner's own order (decision 2026-12-14-key-and-sign-in-at-once).
+
 **Entry** (of a lineup): a client, a model and an effort an agent runs on, one of its lineup's first choice and fallbacks. A `run` or `resolve` step names the entry when Cinderline moved the agent to another one during the run; without one the agent runs as the job's team names it (CL-766, CLR-428).

@@ -56,7 +56,7 @@
     const hint = el("p", "hint", what);
     hint.id = "key-hint-" + k.kind;
     const form = el("form", "row", el("label", "", el("span", "", label + " ",
-      el("span", "status" + (k.set ? " ok" : ""), k.set ? t("set") : t("not set"))), input), set);
+      el("span", "status" + (k.set ? " ok" : ""), k.sign_in ? t("set: a setup-token token, a sign-in") : k.set ? t("set") : t("not set"))), input), set);
     form.method = "post"; // a submit before this script ran never puts the key in the URL
     form.addEventListener("submit", (e) => {
       e.preventDefault();

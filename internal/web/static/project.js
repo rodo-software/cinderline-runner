@@ -173,9 +173,9 @@
       return [
         // Not set: the project's sign-in, else the runner's key, is used
         // (decision 2026-11-30-runner-wide-credentials).
-        client ? el("div", "", k.kind, el("p", "hint", t("Setting it wins over an earlier login."),
+        client ? el("div", "", k.kind, el("p", "hint", t("It sits beside a login: a step that names one runs on it, and a step that names neither on the key."),
           ...k.set ? [] : [" ", ...around(t("Without it or a login, the {link} is used when there is one."), link(t("runner's key"), "/settings.html#keys"))])) : k.kind,
-        el("span", "status" + (k.set ? " ok" : ""), k.set ? t("set") : t("not set")),
+        el("span", "status" + (k.set ? " ok" : ""), k.sign_in ? t("set: a setup-token token, a sign-in") : k.set ? t("set") : t("not set")),
         own ? form : "",
         own && k.set ? button(t("Delete"), "danger", t("Delete {name}", { name: k.kind }), (b) => confirmed(t("Delete the secret {name} of {key}?",
           { name: k.kind, key: p.key }), t("Delete")).then((yes) => yes && act(b, "DELETE", url))) : "",

@@ -476,6 +476,20 @@ func (l *loop) report() cinderline.Report {
 		}
 	}
 	l.hold(clients)
+	var accesses []localapi.ClientAccesses
+	for _, c := range clients {
+		if c.Accesses != nil {
+			a := localapi.ClientAccesses{Client: c.Name}
+			if c.Accesses.Signin != nil {
+				a.Signin = c.Accesses.Signin.State
+			}
+			if c.Accesses.Key != nil {
+				a.Key = c.Accesses.Key.State
+			}
+			accesses = append(accesses, a)
+		}
+	}
+	p.setStatus(func(s *localapi.ProjectStatus) { s.Accesses = accesses })
 	errs := []cinderline.ReportError{}
 	if !l.dockerOK && l.dockerWhy != nil {
 		c := text.Of(l.dockerWhy)
@@ -500,27 +514,43 @@ func (l *loop) report() cinderline.Report {
 // subscription's window is at or over its limit, so the app offers no issue
 // with an agent of that client and runs the others (decisions
 // 2026-12-05-claude-usage-limits, option C, and
-// 2026-12-08-codex-usage-limits); runs already going carry on. It logs
-// once when a client's hold starts and once when it ends.
+// 2026-12-08-codex-usage-limits); runs already going carry on. A client
+// with accesses has its ready sign-in held back the same way, and its key
+// never: its State stays the client's in the runner's own order, for an
+// app that reads no accesses (decision 2026-12-14-key-and-sign-in-at-once).
+// It logs once when a client's hold starts and once when it ends.
 func (l *loop) hold(clients []cinderline.ReportClient) {
 	p := l.p
 	if l.held == nil {
 		l.held = map[string]bool{}
 	}
+	now := time.Now()
+	heldOf := func(h Hold) *cinderline.ClientHeld {
+		return &cinderline.ClientHeld{Window: h.Name, Utilization: min(int(math.Round(h.Utilization*100)), 100), Limit: h.Limit, ResetsAt: h.ResetsAt.UTC().Format(time.RFC3339)}
+	}
 	for name, s := range p.Subscriptions {
-		i := slices.IndexFunc(clients, func(c cinderline.ReportClient) bool { return c.Name == name && c.State == "ready" })
+		i := slices.IndexFunc(clients, func(c cinderline.ReportClient) bool { return c.Name == name })
 		var h Hold
 		held := false
-		if account := p.accounts[name]; i >= 0 && account != "" {
-			h, held = s.held(account, time.Now())
+		if account := p.accounts[name]; i >= 0 && clients[i].State == "ready" && account != "" {
+			h, held = s.held(account, now)
 		}
 		if held {
-			clients[i].State = "usage_held"
-			clients[i].Held = &cinderline.ClientHeld{Window: h.Name, Utilization: min(int(math.Round(h.Utilization*100)), 100), Limit: h.Limit, ResetsAt: h.ResetsAt.UTC().Format(time.RFC3339)}
+			clients[i].State, clients[i].Held = "usage_held", heldOf(h)
+		}
+		if account := p.accesses[name][cinderline.AccessSignin].account; i >= 0 && clients[i].Accesses != nil && clients[i].Accesses.Signin != nil && clients[i].Accesses.Signin.State == "ready" && account != "" {
+			if sh, ok := s.held(account, now); ok {
+				a := *clients[i].Accesses // a copy: the detection's is shared
+				a.Signin = &cinderline.AccessState{State: "usage_held", Held: heldOf(sh)}
+				clients[i].Accesses = &a
+				if !held {
+					h, held = sh, true
+				}
+			}
 		}
 		switch {
 		case held && !l.held[name]:
-			p.Log.Info("no new runs of a client: a subscription window is at its limit", "project", p.Config.Key, "client", name, "window", h.Name, "utilization", clients[i].Held.Utilization, "limit", h.Limit, "resets_at", h.ResetsAt)
+			p.Log.Info("no new runs of a client: a subscription window is at its limit", "project", p.Config.Key, "client", name, "window", h.Name, "utilization", heldOf(h).Utilization, "limit", h.Limit, "resets_at", h.ResetsAt)
 		case !held && l.held[name]:
 			p.Log.Info("runs of a client start again: no subscription window is at its limit", "project", p.Config.Key, "client", name)
 		}

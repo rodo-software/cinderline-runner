@@ -148,7 +148,7 @@
       parts.push(el("details", "",
         el("summary", "", t("Or use your {sub} subscription instead of an API key", { sub })),
         steps,
-        el("p", "hint", t("This card shows Signed in by itself once it worked. Signing in replaces the key saved here; a key saved later wins again."))));
+        el("p", "hint", t("This card shows Signed in by itself once it worked. Signing in keeps the key saved here: a step that names one runs on it, and a step that names neither on the key."))));
     }
     return el("li", "card", ...parts);
   };

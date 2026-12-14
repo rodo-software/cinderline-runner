@@ -159,7 +159,32 @@ type ReportClient struct {
 	// Held is the window that holds a usage_held client back; nil otherwise
 	// (CL-604).
 	Held *ClientHeld `json:"held,omitempty"`
+	// Accesses are the client's sign-in and key, for a client that can run
+	// on either (CL-768); nil: the client has `any` only, as before, and
+	// State and Held stay the client's in the runner's own order.
+	Accesses *ClientAccesses `json:"accesses,omitempty"`
 }
+
+// ClientAccesses are each access a client has, with its state; nil: one
+// the runner does not have.
+type ClientAccesses struct {
+	Signin *AccessState `json:"signin,omitempty"`
+	Key    *AccessState `json:"key,omitempty"`
+}
+
+// AccessState is one access's state: ready, invalid_credential, or for
+// the sign-in usage_held with its Held window.
+type AccessState struct {
+	State string      `json:"state"`
+	Held  *ClientHeld `json:"held,omitempty"`
+}
+
+// The accesses a step's entry and a usage entry name (CL-768): the
+// client's sign-in or its API key.
+const (
+	AccessSignin = "signin"
+	AccessKey    = "key"
+)
 
 // ClientHeld is a subscription window at or over the runner's limit:
 // five_hour or seven_day, its use and the limit in percent, and its reset
@@ -624,6 +649,7 @@ type Usage struct {
 	Agent            string   `json:"agent"`
 	Model            *string  `json:"model"`                  // nil: the client's default
 	ServedModel      *string  `json:"served_model,omitempty"` // the model the turn's output named as the one that answered; nil: none (decision 2026-12-10-served-model)
+	Access           *string  `json:"access,omitempty"`       // the access the turn ran on, when its step named one (CL-768); nil: the runner's own order
 	InputTokens      int      `json:"input_tokens"`
 	OutputTokens     int      `json:"output_tokens"`
 	CacheReadTokens  int      `json:"cache_read_tokens"`
@@ -665,6 +691,9 @@ type Step struct {
 	Client string  `json:"client"`
 	Model  *string `json:"model"`
 	Effort *string `json:"effort"`
+	// Access is the entry's access, AccessSignin or AccessKey, compared only
+	// (CL-768); nil: the runner's own order.
+	Access *string `json:"access"`
 	// AllowHosts are host:port pairs a person allowed for the issue's runs
 	// (run, resolve and check): checked as allow_hosts entries, and ignored
 	// on a strict runner, before they join the step's allowlist.

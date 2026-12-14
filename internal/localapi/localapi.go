@@ -73,6 +73,19 @@ type ProjectStatus struct {
 	// Locale is the app language the last answered poll named, for the
 	// page's language (decision 2026-12-10-page-language); "": none yet.
 	Locale string `json:"locale,omitempty"`
+	// Accesses are the sign-in and the key of each client that can have
+	// both, as the last report had them (decision
+	// 2026-12-14-key-and-sign-in-at-once).
+	Accesses []ClientAccesses `json:"accesses,omitempty"`
+}
+
+// ClientAccesses are a client's sign-in and key states, as the runner API
+// names them (ready, invalid_credential, usage_held); "": the runner does
+// not have it.
+type ClientAccesses struct {
+	Client string `json:"client"`
+	Signin string `json:"signin,omitempty"`
+	Key    string `json:"key,omitempty"`
 }
 
 // Memory is the runner's memory budget, which the runs of every project

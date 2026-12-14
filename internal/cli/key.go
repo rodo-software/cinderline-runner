@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"golang.org/x/term"
 
+	"github.com/rodo-software/cinderline-runner/internal/client"
 	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/manage"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
@@ -82,6 +84,9 @@ func (c *CLI) key(args []string) int {
 		return c.fail(err)
 	}
 	fmt.Fprintf(c.Stdout, "Stored %s in %s\n", label, c.storeName(store))
+	if line := c.accessLine(p, p.ID(), n, "for project "+p.Key, "--project "+p.Key); line != "" {
+		fmt.Fprintln(c.Stdout, line)
+	}
 	c.reload()
 	return 0
 }
@@ -119,6 +124,9 @@ func (c *CLI) runnerKey(verb, kind, label, prompt string) int {
 		return c.fail(err)
 	}
 	fmt.Fprintf(c.Stdout, "Stored %s in %s\n", label, c.storeName(store))
+	if line := c.accessLine(secrets.Runner, "", kind, "for the runner", ""); line != "" {
+		fmt.Fprintln(c.Stdout, line)
+	}
 	c.reload()
 	return 0
 }
@@ -139,11 +147,32 @@ func (c *CLI) keyList(args []string) int {
 		return c.fail(err)
 	}
 	for _, k := range ks {
-		if k.Set {
+		switch {
+		case k.SignIn:
+			fmt.Fprintf(c.Stdout, "%-13s set, in %s: a setup-token token, a sign-in\n", k.Kind, c.storeName(k.Store))
+		case k.Set:
 			fmt.Fprintf(c.Stdout, "%-13s set, in %s\n", k.Kind, c.storeName(k.Store))
-		} else {
+		default:
 			fmt.Fprintf(c.Stdout, "%-13s not set\n", k.Kind)
 		}
+	}
+	// The sign-ins, which a client holds beside its key (decision
+	// 2026-12-14-key-and-sign-in-at-once); the runner's on its own volume.
+	volume := ""
+	if p.Key != "" {
+		volume = p.ID()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for _, cl := range client.RunnerLogins {
+		state := "not signed in"
+		switch signedIn, err := client.LoginExists(ctx, c.exec, volume, cl); {
+		case err != nil:
+			state = "not known: " + err.Error()
+		case signedIn:
+			state = "signed in"
+		}
+		fmt.Fprintf(c.Stdout, "%-13s %s\n", cl+" login", state)
 	}
 	return 0
 }

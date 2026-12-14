@@ -2,14 +2,15 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/client"
 	"github.com/rodo-software/cinderline-runner/internal/config"
@@ -42,14 +43,13 @@ func (c *CLI) login(args []string) int {
 	if code := c.signIn(clientName, p.ID()); code != 0 {
 		return code
 	}
-	replaced, code := c.replaceKey(p, clientName, fmt.Sprintf("for project %s", p.Key), "--project "+p.Key)
-	if code != 0 {
-		return code
-	}
 	if err := manage.NewCredential(c.Paths, p, clientName); err != nil {
 		fmt.Fprintf(c.Stdout, "Warning: %v.\n", err) // the sign-in stands, and the reload below still runs
 	}
-	fmt.Fprintf(c.Stdout, "%s is signed in for project %s; the credentials are on its %s state volume%s\n", clientName, p.Key, clientName, replaced)
+	fmt.Fprintf(c.Stdout, "%s is signed in for project %s; the credentials are on its %s state volume\n", clientName, p.Key, clientName)
+	if line := c.accessLine(p, p.ID(), clientName, "for project "+p.Key, "--project "+p.Key); line != "" {
+		fmt.Fprintln(c.Stdout, line)
+	}
 	c.reload()
 	return 0
 }
@@ -63,10 +63,6 @@ func (c *CLI) runnerLogin(clientName string) int {
 	if code := c.signIn(clientName, ""); code != 0 {
 		return code
 	}
-	replaced, code := c.replaceKey(secrets.Runner, clientName, "for the runner", "")
-	if code != 0 {
-		return code
-	}
 	if err := manage.NewCredential(c.Paths, config.Project{}, clientName); err != nil {
 		fmt.Fprintf(c.Stdout, "Warning: %v.\n", err) // as in login
 	}
@@ -74,8 +70,11 @@ func (c *CLI) runnerLogin(clientName string) int {
 	if _, ok := secrets.ClientKeys[clientName]; !ok {
 		own = clientName + " sign-in"
 	}
-	fmt.Fprintf(c.Stdout, "%s is signed in for the runner; the credentials are on the %s volume%s. Every project without a %s of its own now uses, and bills, this account\n",
-		clientName, client.LoginVolume("", clientName), replaced, own)
+	line := c.accessLine(secrets.Runner, "", clientName, "for the runner", "")
+	if line == "" {
+		line = "Every project without a " + own + " of its own now uses, and bills, this account"
+	}
+	fmt.Fprintf(c.Stdout, "%s is signed in for the runner; the credentials are on the %s volume. %s\n", clientName, client.LoginVolume("", clientName), line)
 	c.reload()
 	return 0
 }
@@ -120,27 +119,32 @@ func (c *CLI) signIn(clientName, project string) int {
 	return 0
 }
 
-// replaceKey deletes owner's key of client, the project's or the runner's:
-// a stored key wins over a login of the same owner in detection and runs,
-// so the login replaces it (CLR-210, decision 2026-11-19-login-replaces-key).
-// replaced is what the success line adds; of names the owner, flag how the
-// key command names it.
-func (c *CLI) replaceKey(owner config.Project, clientName, of, flag string) (replaced string, code int) {
-	kind, ok := secrets.ClientKeys[clientName]
-	if !ok {
-		return "", 0 // a client without a key, as Antigravity CLI
+// accessLine says what clientName has for owner, a project or
+// secrets.Runner, once it has both a key and a sign-in there, which it
+// holds at once (decision 2026-12-14-key-and-sign-in-at-once), for the
+// success lines of login and key set; volume is owner's sign-in volume as
+// client.LoginVolume takes it, of how the line names owner and flag how the
+// key command does. "": it has not both, or a sign-in that could not be
+// checked, or one kind only.
+func (c *CLI) accessLine(owner config.Project, volume, clientName, of, flag string) string {
+	kind, keyed := secrets.ClientKeys[clientName]
+	if !keyed || !slices.Contains(client.RunnerLogins, clientName) {
+		return ""
 	}
-	switch _, _, err := c.Secrets.Get(owner, kind); {
-	case err == nil:
-		if err := c.Secrets.Delete(owner, kind); err != nil {
-			return "", c.fail(fmt.Errorf("%s is signed in, but the %s key stored %s, which wins over the login, is not deleted: %w; delete it with `%s`",
-				clientName, clientName, of, err, strings.TrimSpace(name.Name+" key delete "+clientName+" "+flag)))
-		}
-		return fmt.Sprintf(" and replace the %s key stored %s, now deleted", clientName, of), 0
-	case !errors.Is(err, secrets.ErrNotFound):
-		return "", c.fail(fmt.Errorf("%s is signed in, but the %s key stored %s, which wins over the login, is not checked: %w", clientName, clientName, of, err))
+	v, _, err := c.Secrets.Get(owner, kind)
+	if err != nil {
+		return ""
 	}
-	return "", 0
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if signedIn, err := client.LoginExists(ctx, c.exec, volume, clientName); !signedIn || err != nil {
+		return ""
+	}
+	if clientName == "claude" && client.ClaudeOAuth(v) {
+		return fmt.Sprintf("claude has a setup-token token and a login %s, both sign-ins: its runs use the token until `%s` deletes it", of,
+			strings.TrimSpace(name.Name+" key delete claude "+flag))
+	}
+	return fmt.Sprintf("%s now has a key and a sign-in %s: a step that names one runs on it, and a step that names neither on the key", clientName, of)
 }
 
 // runOnTerminal runs argv on the real terminal: --tty needs it, not

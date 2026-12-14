@@ -47,30 +47,55 @@ func detectClients(ctx context.Context, exec workspace.Exec, cfg config.Project,
 		if err != nil {
 			log.Warn("model credential not read", "client", name, "err", err)
 		}
+		rc := cinderline.ReportClient{Name: name, State: "missing_credential", Version: v}
 		if cred != "" {
-			state := checkKey(ctx, exec, mount, image, name, cred, cfg, log)
+			rc.State = checkKey(ctx, exec, mount, image, name, cred, cfg, log)
 			if name == "opencode" {
-				openRouter = state == "ready"
+				openRouter = rc.State == "ready"
 				if providers {
-					state = "ready"
+					rc.State = "ready"
 				}
 			}
-			res = append(res, cinderline.ReportClient{Name: name, State: state, Version: v})
-			continue
+		} else {
+			// By ID, as every run and login names the volume; by key, a project
+			// outside the default workspace never found its login (CLR-199).
+			login := runnerLogin
+			if !login {
+				login, _ = client.LoginExists(ctx, exec, cfg.ID(), name)
+			}
+			if name == "opencode" && providers || login {
+				rc.State = "ready"
+			}
 		}
-		// By ID, as every run and login names the volume; by key, a project
-		// outside the default workspace never found its login (CLR-199).
-		login := runnerLogin
-		if !login {
-			login, _ = client.LoginExists(ctx, exec, cfg.ID(), name)
+		if bothKinds(name) {
+			rc.Accesses = detectAccesses(ctx, exec, cfg, sec, image, mount, name, cred, rc.State, log)
 		}
-		if name == "opencode" && providers || login {
-			res = append(res, cinderline.ReportClient{Name: name, State: "ready", Version: v})
-			continue
-		}
-		res = append(res, cinderline.ReportClient{Name: name, State: "missing_credential", Version: v})
+		res = append(res, rc)
 	}
 	return res, openRouter
+}
+
+// detectAccesses is each access client name has, which has bothKinds, with
+// its state: a key checked as the client's own, unless it is cred, whose
+// state the client has already; a sign-in ready, as it is never checked
+// (decision 2026-12-14-key-and-sign-in-at-once).
+func detectAccesses(ctx context.Context, exec workspace.Exec, cfg config.Project, sec *secrets.Secrets, image string, mount tools.Mount, name, cred, state string, log *slog.Logger) *cinderline.ClientAccesses {
+	var a cinderline.ClientAccesses
+	for access, to := range map[string]**cinderline.AccessState{cinderline.AccessSignin: &a.Signin, cinderline.AccessKey: &a.Key} {
+		key, _, place, err := accessCredential(ctx, exec, sec, cfg, name, access)
+		switch {
+		case err != nil:
+			log.Warn("access credential not read", "client", name, "access", access, "err", err)
+		case place == "":
+		case key == "":
+			*to = &cinderline.AccessState{State: "ready"}
+		case key == cred:
+			*to = &cinderline.AccessState{State: state}
+		default:
+			*to = &cinderline.AccessState{State: checkKey(ctx, exec, mount, image, name, key, cfg, log)}
+		}
+	}
+	return &a
 }
 
 // checkBinary runs --version and returns the version string and whether the

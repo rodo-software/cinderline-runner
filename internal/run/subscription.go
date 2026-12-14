@@ -174,7 +174,13 @@ func (s *Subscription) Status() (fiveHour, week int, seen []Seen) {
 
 // sawWindows records the windows seen of the project's sign-in of name.
 func (p *Project) sawWindows(name string, w *client.Windows) {
-	s, account := p.Subscriptions[name], p.accounts[name]
+	p.sawWindowsOf(name, p.accounts[name], w)
+}
+
+// sawWindowsOf records the windows seen of account, a sign-in of name as
+// Project.accounts names it; "": none, as for a key.
+func (p *Project) sawWindowsOf(name, account string, w *client.Windows) {
+	s := p.Subscriptions[name]
 	if s == nil || account == "" {
 		return
 	}

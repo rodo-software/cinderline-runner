@@ -207,16 +207,18 @@ func TestLoginChecksCredentials(t *testing.T) {
 				if !strings.Contains(errb.String(), tc.stderr) {
 					t.Errorf("stderr %q lacks %q", errb.String(), tc.stderr)
 				}
-				replaced := stored && tc.code == 0
+				// The login keeps the key, and says the client has both
+				// (decision 2026-12-14-key-and-sign-in-at-once).
 				want := ""
-				if stored && !replaced {
+				if stored {
 					want = "sk-old"
 				}
 				if got := secret(t, c, p, secrets.OpenAIKey); got != want {
 					t.Errorf("stored key %q after the login, want %q", got, want)
 				}
-				if got := strings.Contains(out.String(), "replace"); got != replaced {
-					t.Errorf("stdout %q mentions a replaced key: %v, want %v", out.String(), got, replaced)
+				both := stored && tc.code == 0
+				if got := strings.Contains(out.String(), "codex now has a key and a sign-in for project WEB"); got != both {
+					t.Errorf("stdout %q says it has both: %v, want %v", out.String(), got, both)
 				}
 			})
 		}
@@ -229,8 +231,9 @@ func (e exitStatus) Error() string { return "exit status " + strconv.Itoa(int(e)
 func (e exitStatus) ExitCode() int { return int(e) }
 
 // Decision 2026-11-30-runner-wide-credentials: login without --project signs
-// in on the runner's sign-in volume and, only on success, replaces the
-// runner's key, never a project's; the next `key set` wins again.
+// in on the runner's sign-in volume; it keeps the runner's key beside it
+// and says so (decision 2026-12-14-key-and-sign-in-at-once), and never
+// touches a project's.
 func TestLoginRunner(t *testing.T) {
 	for _, cl := range client.RunnerLogins {
 		testLoginRunner(t, cl)
@@ -293,11 +296,8 @@ func testLoginRunner(t *testing.T, cl string) {
 				}
 			}
 			want := "sk-cinderline"
-			if tc.code == 0 {
-				want = ""
-				if !strings.Contains(out.String(), cl+" is signed in for the runner") || kind != "" && !strings.Contains(out.String(), "replace the "+cl+" key stored for the runner") {
-					t.Errorf("stdout %q", out.String())
-				}
+			if tc.code == 0 && (!strings.Contains(out.String(), cl+" is signed in for the runner") || kind != "" && !strings.Contains(out.String(), cl+" now has a key and a sign-in for the runner")) {
+				t.Errorf("stdout %q", out.String())
 			}
 			if kind != "" {
 				if got := secret(t, c, secrets.Runner, kind); got != want {

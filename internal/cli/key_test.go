@@ -1,9 +1,13 @@
 package cli
 
 import (
+	"context"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/rodo-software/cinderline-runner/internal/client"
 	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/manage"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
@@ -252,5 +256,83 @@ func TestKeyRunner(t *testing.T) {
 	}
 	if strings.Contains(out.String()+errb.String(), "sk-ant-runner") {
 		t.Error("output shows the key")
+	}
+}
+
+// Decision 2026-12-14-key-and-sign-in-at-once: `key set` leaves the
+// sign-in and says the client has both; a Claude setup-token token beside a
+// login is a second sign-in, which its runs use. Without a sign-in, or for
+// a client with one kind, it adds nothing.
+func TestKeySetBesideASignIn(t *testing.T) {
+	web := config.Project{Workspace: "default", URL: "https://a.example.com", Key: "WEB", Repository: "https://git.example.com/o/web"}
+	for _, tc := range []struct {
+		args     []string
+		value    string
+		signedIn bool
+		want     string
+	}{
+		{[]string{"claude", "--project", "WEB"}, "sk-ant-api03-x", true, "claude now has a key and a sign-in for project WEB"},
+		{[]string{"claude"}, "sk-ant-api03-x", true, "claude now has a key and a sign-in for the runner"},
+		{[]string{"claude", "--project", "WEB"}, "sk-ant-oat01-x", true, "claude has a setup-token token and a login for project WEB, both sign-ins: its runs use the token until `cinderline key delete claude --project WEB` deletes it"},
+		{[]string{"codex", "--project", "WEB"}, "sk-oai", false, ""},
+		{[]string{"gemini", "--project", "WEB"}, "gem", true, ""},
+	} {
+		c, out, errb := newCLI(t, tc.value+"\n")
+		saveConfig(t, c, web)
+		var checked []string
+		c.exec = func(_ context.Context, _ []string, argv ...string) (string, error) {
+			if !slices.Contains(argv, "test") {
+				t.Errorf("ran %q", argv)
+			}
+			checked = argv
+			if !tc.signedIn {
+				return "", exitStatus(1)
+			}
+			return "", nil
+		}
+		if code := c.Run(append([]string{"key", "set"}, tc.args...)); code != 0 {
+			t.Fatalf("%q: code %d, stderr %q", tc.args, code, errb.String())
+		}
+		lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+		if tc.want == "" && len(lines) != 1 || tc.want != "" && (len(lines) != 2 || !strings.HasPrefix(lines[1], tc.want)) {
+			t.Errorf("%q: stdout %q, want a second line %q", tc.args, out.String(), tc.want)
+		}
+		if tc.args[0] != "gemini" && checked == nil {
+			t.Errorf("%q: the sign-in was not checked", tc.args)
+		}
+	}
+}
+
+// `key list` names a Claude setup-token token a sign-in, and lists each
+// client's sign-in beside the keys, the project's or the runner's.
+func TestKeyListShowsTheSignIns(t *testing.T) {
+	web := config.Project{Workspace: "default", URL: "https://a.example.com", Key: "WEB", Repository: "https://git.example.com/o/web"}
+	for _, args := range [][]string{{"--project", "WEB"}, nil} {
+		c, out, errb := newCLI(t, "")
+		saveConfig(t, c, web)
+		owner, volume := web, client.StateVolume(web.ID(), "codex")+":"
+		if args == nil {
+			owner, volume = secrets.Runner, client.LoginVolume("", "codex")+":"
+		}
+		if _, err := c.Secrets.Set(owner, secrets.AnthropicCredential, "sk-ant-oat01-x"); err != nil {
+			t.Fatal(err)
+		}
+		c.exec = func(_ context.Context, _ []string, argv ...string) (string, error) {
+			switch cmd := strings.Join(argv, " "); {
+			case strings.Contains(cmd, volume):
+				return "", nil
+			case strings.Contains(cmd, "-agy:"):
+				return "", errors.New("docker gone")
+			}
+			return "", exitStatus(1)
+		}
+		if code := c.Run(append([]string{"key", "list"}, args...)); code != 0 {
+			t.Fatalf("%q: code %d, stderr %q", args, code, errb.String())
+		}
+		for _, s := range []string{"claude        set, in the keychain: a setup-token token, a sign-in", "claude login  not signed in", "codex login   signed in", "agy login     not known: docker gone"} {
+			if !strings.Contains(out.String(), s) {
+				t.Errorf("%q: stdout lacks %q:\n%s", args, s, out.String())
+			}
+		}
 	}
 }

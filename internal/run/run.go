@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -591,6 +592,18 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 	case strings.TrimSpace(step.Prompt) == "":
 		return notStarted(text.Wrap(errors.New("the step has no prompt"), "no_prompt", nil))
 	}
+	// The client on the access the step names, or in the runner's own order
+	// (decision 2026-12-14-key-and-sign-in-at-once).
+	on := onAccess{p.Clients[agent.Client], p.credKinds[agent.Client], p.accounts[agent.Client]}
+	if step.Access != nil {
+		a, ok := p.accesses[agent.Client][*step.Access]
+		if !ok {
+			// Never the other access: it bills another account. No code for it
+			// in the contract yet, so the app shows this text.
+			return notStarted(fmt.Errorf("agent %s runs on the %s of %s, which this runner does not have", step.Agent, accessName(*step.Access), agent.Client))
+		}
+		on = a
+	}
 	turn.Model, turn.Effort, turn.Author = deref(agent.Model), deref(agent.Effort), gitAuthor(j.team, agent.Name)
 	if turn.SessionID != "" {
 		p.resumeOn(&turn, &prev, s, agent, step.Client != "", issue)
@@ -646,11 +659,11 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 		// Setup until the container starts; all of the turn, if it never did.
 		turn.OnStart = lap(&j.clock.setup)
 		defer turn.OnStart()
-		return p.Clients[agent.Client].Run(tctx, turn)
+		return on.cl.Run(tctx, turn)
 	}()
 	stopped := end()
 	if agent.Client == "claude" {
-		p.sawWindows("claude", res.Windows)
+		p.sawWindowsOf("claude", on.account, res.Windows)
 	}
 	j.clock.commandSeconds = res.CommandSeconds
 	for _, cm := range res.Commands {
@@ -676,6 +689,9 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 	h.turned(issue, agent.Name, res.SessionID, res.Report, total)
 	h.ranOn(res.SessionID, agent.Client, turn.Model)
 	last.Usage = usage(issue, agent.Name, turn.Model, res.ServedModel, res.Usage, res.Tools)
+	if last.Usage != nil && step.Access != nil {
+		last.Usage.Access = ptr(*step.Access) // one of the two: p.accesses has no other
+	}
 	if res.Report != "" {
 		last.Report = ptr(res.Report)
 	}
@@ -693,7 +709,7 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 		last.Outcome = "stopped"
 	case errors.Is(err, environment.ErrIdle):
 		last.Outcome = "idle"
-	case res.SignedOut && step.Kind == "run" && p.credKinds[agent.Client] != "":
+	case res.SignedOut && step.Kind == "run" && on.place != "":
 		// The client's sign-in or key was refused: the same credential
 		// fails the same turn again, so it is reported as its own outcome
 		// and the app ends the run without a retry (app decision
@@ -702,12 +718,12 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 		// to name, so both stay failed.
 		last.Outcome = "signed_out"
 		last.Client = ptr(agent.Client)
-		last.Credential = ptr(p.credKinds[agent.Client])
+		last.Credential = ptr(on.place)
 	case step.Kind == "run" && res.HitUsageLimit:
 		last.Outcome = "usage_limit"
 		if res.RateLimit != nil {
 			// "": an API key; it has no sign-in of its own (claudeAccount).
-			p.Log.Info("turn stopped at a usage limit", "project", p.Config.Key, "issue", issue, "sign_in", cmp.Or(p.accounts["claude"], "api key"), "rate_limit", res.RateLimit)
+			p.Log.Info("turn stopped at a usage limit", "project", p.Config.Key, "issue", issue, "sign_in", cmp.Or(on.account, "api key"), "rate_limit", res.RateLimit)
 		}
 		if !res.ResetsAt.IsZero() {
 			last.ResetsAt = ptr(res.ResetsAt.UTC().Format(time.RFC3339))
@@ -731,6 +747,17 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 		last.Tail = ptr(res.Tail)
 	}
 	return last, nil
+}
+
+// accessName is access as an error names it.
+func accessName(access string) string {
+	switch access {
+	case cinderline.AccessSignin:
+		return "sign-in"
+	case cinderline.AccessKey:
+		return "API key"
+	}
+	return "access " + strconv.Quote(access)
 }
 
 // resumeOn decides whether turn resumes session s on agent's entry, or

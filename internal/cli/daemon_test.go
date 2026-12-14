@@ -537,3 +537,24 @@ func TestStatusPrintsTheUpdateSentence(t *testing.T) {
 		t.Errorf("code %d, stdout %q; want no update sentence with auto-update on", code, out.String())
 	}
 }
+
+// Decision 2026-12-14-key-and-sign-in-at-once: status shows each client's
+// sign-in and key under its project.
+func TestStatusPrintsTheAccesses(t *testing.T) {
+	c, out, errb := daemonCLI(t, "")
+	serve(t, c, localapi.Handlers{Version: "4.5.6", Status: func() []localapi.ProjectStatus {
+		return []localapi.ProjectStatus{{Project: "WEB", Accesses: []localapi.ClientAccesses{
+			{Client: "claude", Signin: "usage_held", Key: "ready"},
+			{Client: "codex", Key: "invalid_credential"},
+			{Client: "agy"},
+		}}}
+	}})
+	if code := c.Run([]string{"status"}); code != 0 {
+		t.Fatalf("code %d, stderr %q", code, errb.String())
+	}
+	for _, s := range []string{"WEB: not connected", "\n  claude: sign-in held back by a usage limit, key ready\n", "\n  codex: key refused\n", "\n  agy: no sign-in or key\n"} {
+		if !strings.Contains(out.String(), s) {
+			t.Errorf("stdout lacks %q:\n%s", s, out.String())
+		}
+	}
+}

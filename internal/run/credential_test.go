@@ -92,6 +92,21 @@ func (c credCase) wantCred(name string) string {
 	return ""
 }
 
+// wantKeyAccess is the key of client name's key access, as credSetup
+// stored it: the project's, else the runner's; "" for a client without both
+// kinds, or none.
+func (c credCase) wantKeyAccess(name string) string {
+	switch {
+	case !bothKinds(name):
+		return ""
+	case c.projectKey:
+		return "project-" + name + "-credential"
+	case c.runnerKey:
+		return "runner-" + name + "-credential"
+	}
+	return ""
+}
+
 // credExec answers each sign-in check (test -s) on the project's volumes as
 // signedIn and on the runner's as runnerSignedIn, every other command with
 // success and a version, and records each call with its env.
@@ -238,6 +253,12 @@ func TestDetectCredentialOrder(t *testing.T) {
 			var want []string
 			for _, name := range clientNames {
 				if v := c.wantCred(name); v != "" {
+					want = append(want, v)
+				}
+				// And Claude's and Codex's key access, the project's key else the
+				// runner's, when it is not the one by the order (decision
+				// 2026-12-14-key-and-sign-in-at-once).
+				if v := c.wantKeyAccess(name); v != "" && v != c.wantCred(name) {
 					want = append(want, v)
 				}
 			}

@@ -106,6 +106,20 @@ func (c *CLI) status(args []string) int {
 			parts = append(parts, p.StandingBy)
 		}
 		fmt.Fprintf(c.Stdout, "%s: %s\n", p.Project, strings.Join(parts, ", "))
+		// A client's sign-in and key, which it holds at once (decision
+		// 2026-12-14-key-and-sign-in-at-once).
+		for _, a := range p.Accesses {
+			var has []string
+			for _, s := range [][2]string{{"sign-in", a.Signin}, {"key", a.Key}} {
+				if s[1] != "" {
+					has = append(has, s[0]+" "+map[string]string{"ready": "ready", "invalid_credential": "refused", "usage_held": "held back by a usage limit"}[s[1]])
+				}
+			}
+			if has == nil {
+				has = []string{"no sign-in or key"}
+			}
+			fmt.Fprintf(c.Stdout, "  %s: %s\n", a.Client, strings.Join(has, ", "))
+		}
 	}
 	if m := s.Memory; m != nil {
 		if m.Budget == 0 {
