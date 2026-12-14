@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "ead8c6eb88748fea074bbf14e76600bf5cddef6229bf40267a8a2a214685a27a"
+const contractSHA256 = "3f8e639ca783e97f5c77e26aa853fc118a212496e3bc1b80eff05ef30abf755f"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -649,7 +649,8 @@ type NextAnswer struct {
 // Step is one step of the closed set, flat: Kind says which fields it has.
 // Nothing in it is ever run, or used as a path or argument, except Prompt
 // as the agent's prompt, Token as its MCP token, an attachment's Name once
-// it is one safe file name and AllowHosts once each is a valid host:port.
+// it is one safe file name, AllowHosts once each is a valid host:port, and
+// the entry's Model and Effort as a job's team agent's are.
 type Step struct {
 	Kind        string           `json:"kind"`
 	Issue       *StepIssue       `json:"issue"`       // run and check
@@ -658,6 +659,12 @@ type Step struct {
 	Token       *string          `json:"token"`       // run and resolve
 	Prompt      string           `json:"prompt"`      // run and resolve
 	Attachments []StepAttachment `json:"attachments"` // run; nil leaves the folder as it is
+	// Client, Model and Effort are the lineup entry the turn runs on (run and
+	// resolve, CL-766); Client "": the agent as the job's team names it.
+	// Client is only looked up among the clients the runner runs.
+	Client string  `json:"client"`
+	Model  *string `json:"model"`
+	Effort *string `json:"effort"`
 	// AllowHosts are host:port pairs a person allowed for the issue's runs
 	// (run, resolve and check): checked as allow_hosts entries, and ignored
 	// on a strict runner, before they join the step's allowlist.

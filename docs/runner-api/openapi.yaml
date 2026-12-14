@@ -614,6 +614,62 @@ components:
                     format: date-time
                     maxLength: 40
                     description: When the window resets (RFC 3339).
+              accesses:
+                type: [object, 'null']
+                additionalProperties: false
+                description: |
+                  The client's sign-in and key (CL-768, decision
+                  2026-12-13-team-line-and-lineups), for a client the runner
+                  can run on either: each one it has, with its state. An access
+                  left out, or `missing_credential`, is one the runner does not
+                  have. Left out or null: the client has `any` only, as before,
+                  and the app reads `state` and `held`. With it, a lineup entry
+                  that names `signin` or `key` runs only where that access is
+                  `ready`, and one of `any` where either is; `state` and `held`
+                  stay the client's in the runner's own order, for an older app.
+                  The runner's limit setting holds back the sign-in only, so
+                  `usage_held` and its `held` window are the sign-in's. Another
+                  key than these two is `422`.
+                properties:
+                  signin:
+                    type: object
+                    required: [state]
+                    description: The subscription the client is signed in with.
+                    properties:
+                      state:
+                        type: string
+                        enum: [ready, missing_credential, invalid_credential, usage_held]
+                      held:
+                        type: [object, 'null']
+                        description: Only with `usage_held`, where it may be left out, as the client's `held`.
+                        required: [window, utilization, limit, resets_at]
+                        properties:
+                          window:
+                            type: string
+                            enum: [five_hour, seven_day]
+                          utilization:
+                            type: integer
+                            minimum: 0
+                            maximum: 100
+                            description: The percent of the window used, as last seen.
+                          limit:
+                            type: integer
+                            minimum: 1
+                            maximum: 100
+                            description: The runner's setting, in percent, at which it holds the client back.
+                          resets_at:
+                            type: string
+                            format: date-time
+                            maxLength: 40
+                            description: When the window resets (RFC 3339).
+                  key:
+                    type: object
+                    required: [state]
+                    description: The API key the client runs on.
+                    properties:
+                      state:
+                        type: string
+                        enum: [ready, missing_credential, invalid_credential]
               models:
                 type: [array, 'null']
                 maxItems: 500
@@ -972,7 +1028,8 @@ components:
       properties:
         poll_after:
           type: integer
-          description: Seconds until the next poll. Shorter while either holds (decision 2026-12-09-poll-intervals-and-fast-poll): a run works on one of the project's Project Manager conversations, or a person is at them, the "New" form, the Ask or an audit dialog open, or a conversation that is not Done, Cancelled or archived open in the issue panel.
+          description: >-
+            Seconds until the next poll. Shorter while either holds (decision 2026-12-09-poll-intervals-and-fast-poll): a run works on one of the project's Project Manager conversations, or a person is at them, the "New" form, the Ask or an audit dialog open, or a conversation that is not Done, Cancelled or archived open in the issue panel.
         review_after:
           type: integer
           description: Seconds between the times the runner brings the Review branches up to date and sends `review`.
@@ -1112,7 +1169,8 @@ components:
 
     Project:
       type: object
-      description: The token's project, always whole. The repository and the forge are the runner's own, set at `cinderline add` (decision 2026-12-07-runner-owns-repository): the poll names neither.
+      description: >-
+        The token's project, always whole. The repository and the forge are the runner's own, set at `cinderline add` (decision 2026-12-07-runner-owns-repository): the poll names neither.
       required: [key, name, workspace, base_branch, environment, compose_file, agent_service, check_command, idle_minutes, merge_wait_minutes, linked_projects]
       properties:
         key:
@@ -1560,6 +1618,16 @@ components:
         no commits. Deploy app support before releasing a runner that sends
         this outcome (CL-739, CLR-424).
 
+        An agent with a lineup (CL-766) does not end the run on a `run`'s
+        `usage_limit` or `signed_out`: it moves to its next entry that can run
+        at once, without spending an attempt, and the next step names that
+        entry (`client`, `model`, `effort`, `access`). After two failed attempts of a
+        `run` on one entry, or a `resolve` that did not finish (it has one
+        attempt), each next entry gets one attempt. Only when no later entry
+        can run does the run end as above, and a `resolve` as before. The app
+        moves an agent only on a runner whose version reads a step's entry;
+        an older one sees no change. The outcomes do not change.
+
         A `run` or `check` with `out_of_memory` went over its container's
         memory limit and was killed. The app goes on as after `failed` (a
         retry, a fix turn, or the failure) and writes a progress line that
@@ -1836,6 +1904,10 @@ components:
           type: [string, 'null']
           maxLength: 100
           description: The model id the agent CLI or its provider reported for the turn, when the runner could read one (decision 2026-12-10-served-model). Optional; omitted or null when it could not. Never priced; the app shows it beside `model` where the two differ.
+        access:
+          type: [string, 'null']
+          enum: [signin, key, null]
+          description: The access the turn ran on, the client's sign-in or its API key (CL-768). Optional; omitted or null when the runner ran it in its own order. Never priced; the app shows it beside `model`. Another value is `422`.
         input_tokens:
           type: integer
           minimum: 0
@@ -1927,6 +1999,28 @@ components:
         session:
           type: string
           enum: [new, resume]
+        client:
+          type: string
+          description: >-
+            The lineup entry to run the agent on (CL-766, decision 2026-12-13-team-line-and-lineups): its client, as a job's
+            `team.agents[].client` names it. With `model`, `effort` and `access` (CL-768); sent only to a runner whose version reads them, all
+            four or none. Left out, run the agent as the job's `team.agents[]` names it. During a run the app moves an agent
+            to its next entry after a `usage_limit`, a `signed_out` or failed attempts; an entry on another client than the
+            agent's session comes with `session: new`. A runner that ignores them runs the job's entry.
+        model:
+          type: string
+          description: The entry's model, as a job's `team.agents[].model`.
+        effort:
+          type: [string, 'null']
+          description: The entry's effort, as a job's `team.agents[].effort`; null, the client's default.
+        access:
+          type: [string, 'null']
+          enum: [signin, key, null]
+          description: >-
+            The entry's access (CL-768): run the agent on the client's sign-in (`signin`) or its API key (`key`); null, the
+            runner's own order, as before. Sent with the entry. The app names an access only where the runner's poll reported
+            that access `ready` for the client. With the client's session kept, a move from `signin` to `key` comes with
+            `session: resume`.
         token:
           type: [string, 'null']
           description: The scoped MCP token for this turn, of kind `orchestrator`, `reader` (a sub-issue of the orchestrator's own) or `manager` (a Project Manager run); null, the agent works without Cinderline. The app deletes the run's earlier tokens when it answers, and all of them at `done`.
@@ -1963,6 +2057,28 @@ components:
         session:
           type: string
           enum: [new, resume]
+        client:
+          type: string
+          description: >-
+            The lineup entry to run the agent on (CL-766, decision 2026-12-13-team-line-and-lineups): its client, as a job's
+            `team.agents[].client` names it. With `model`, `effort` and `access` (CL-768); sent only to a runner whose version reads them, all
+            four or none. Left out, run the agent as the job's `team.agents[]` names it. During a run the app moves an agent
+            to its next entry after a `usage_limit`, a `signed_out` or failed attempts; an entry on another client than the
+            agent's session comes with `session: new`. A runner that ignores them runs the job's entry.
+        model:
+          type: string
+          description: The entry's model, as a job's `team.agents[].model`.
+        effort:
+          type: [string, 'null']
+          description: The entry's effort, as a job's `team.agents[].effort`; null, the client's default.
+        access:
+          type: [string, 'null']
+          enum: [signin, key, null]
+          description: >-
+            The entry's access (CL-768): run the agent on the client's sign-in (`signin`) or its API key (`key`); null, the
+            runner's own order, as before. Sent with the entry. The app names an access only where the runner's poll reported
+            that access `ready` for the client. With the client's session kept, a move from `signin` to `key` comes with
+            `session: resume`.
         token:
           type: [string, 'null']
         prompt:

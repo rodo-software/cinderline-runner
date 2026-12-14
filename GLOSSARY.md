@@ -29,3 +29,5 @@ The runner's domain terms, as code, issues and decisions use them.
 **Forge takeover**: a project without a forge of its own taking, once, the forge Cinderline still names into `config.json`. It replaced the repository pin, the check that refused work when Cinderline named another repository (decision 2026-12-08-runner-owns-repository).
 
 **Skill bundle**: a library skill's files other than `SKILL.md`, one zip the app makes, which the runner downloads by its SHA-256 (`GET /skill-bundles/{sha256}`), caches for the machine in `skill-bundles/<sha256>.zip` and unpacks into the skill's folder before writing `SKILL.md` (app decision 2026-12-10-skill-files, CLR-419, CLR-420).
+
+**Entry** (of a lineup): a client, a model and an effort an agent runs on, one of its lineup's first choice and fallbacks. A `run` or `resolve` step names the entry when Cinderline moved the agent to another one during the run; without one the agent runs as the job's team names it (CL-766, CLR-428).

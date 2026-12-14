@@ -16,11 +16,12 @@ import (
 // Note is a kept or paused session's note: only a cache of where to resume
 // (decision 0091). Without it a run starts a fresh session.
 type Note struct {
-	Dir     string    `json:"dir"`     // the issue's clone
-	Session string    `json:"session"` // the lead's client session
-	Client  string    `json:"client"`  // a session resumes only in its own client
-	Origin  string    `json:"origin"`  // the word of the done step: paused or kept
-	Time    time.Time `json:"time"`    // when it was written
+	Dir     string    `json:"dir"`             // the issue's clone
+	Session string    `json:"session"`         // the lead's client session
+	Client  string    `json:"client"`          // a session resumes only in its own client
+	Model   string    `json:"model,omitempty"` // the session's last turn's; "": the client's default, or a note from before CL-766
+	Origin  string    `json:"origin"`          // the word of the done step: paused or kept
+	Time    time.Time `json:"time"`            // when it was written
 	// Manager is a run in the Project Manager slot: its clone is read-only,
 	// so it is replaced fresh on every run and never pushed (CLR-194).
 	Manager bool `json:"manager,omitempty"`

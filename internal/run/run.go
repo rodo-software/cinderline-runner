@@ -69,9 +69,10 @@ func (j *job) isTeam() bool { return len(j.team.Agents) > 1 }
 
 // session is a client session the run can resume: an agent's on an issue,
 // with its usage total so far for a client that reports one (Codex); nil:
-// none yet.
+// none yet. A session belongs to its client, cl; model is its last turn's.
 type session struct {
 	issue, agent, id, origin string
+	cl, model                string
 	total                    *client.Usage
 }
 
@@ -139,6 +140,16 @@ func (h *held) turned(issue, agent, id, report string, total *client.Usage) {
 	h.agents[issue] = agent
 	if report != "" {
 		h.reports[issue] = report
+	}
+}
+
+// ranOn records that session id, if the run holds it, last ran on client cl
+// and model. "": a turn that left no session, which changes none.
+func (h *held) ranOn(id, cl, model string) {
+	for _, s := range []*session{&h.lead, &h.other} {
+		if id != "" && s.id == id {
+			s.cl, s.model = cl, model
+		}
 	}
 }
 
@@ -342,11 +353,26 @@ func stepStart(j *job, step cinderline.Step) transcript.Start {
 	st := transcript.Start{Manager: j.manager}
 	if step.Kind == "run" || step.Kind == "resolve" {
 		st.Agent = step.Agent
-		if i := slices.IndexFunc(j.team.Agents, func(a cinderline.TeamAgent) bool { return a.Name == step.Agent }); i >= 0 {
-			st.Client, st.Model = j.team.Agents[i].Client, deref(j.team.Agents[i].Model)
+		if a, ok := entry(j, step); ok {
+			st.Client, st.Model = a.Client, deref(a.Model)
 		}
 	}
 	return st
+}
+
+// entry is the agent a run or resolve step names, on the lineup entry the
+// step carries, or as the job's team names it when it carries none (CL-766);
+// ok false: the agent is not on the team.
+func entry(j *job, step cinderline.Step) (a cinderline.TeamAgent, ok bool) {
+	i := slices.IndexFunc(j.team.Agents, func(a cinderline.TeamAgent) bool { return a.Name == step.Agent })
+	if i < 0 {
+		return a, false
+	}
+	a = j.team.Agents[i]
+	if step.Client != "" {
+		a.Client, a.Model, a.Effort = step.Client, step.Model, step.Effort
+	}
+	return a, true
 }
 
 // stepEnd is a step's transcript outcome: stopped when the poll's stop
@@ -379,7 +405,7 @@ func (p *Project) next(ctx context.Context, c *cinderline.Client, ref string, re
 
 // note is the note of the lead's session.
 func (p *Project) note(j *job, h *held, origin string) Note {
-	return Note{Dir: j.dir, Session: h.lead.id, Total: h.lead.total, Client: j.team.Agents[0].Client, Origin: origin, Manager: j.manager}
+	return Note{Dir: j.dir, Session: h.lead.id, Total: h.lead.total, Client: cmp.Or(h.lead.cl, j.team.Agents[0].Client), Model: h.lead.model, Origin: origin, Manager: j.manager}
 }
 
 // keepLead keeps the lead's session under origin, or drops the note when there is none.
@@ -545,28 +571,30 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 	}
 	turn := client.Turn{Dir: j.dir, Attachments: attachmentsDir(p.State, p.Config, j.ref), Prompt: step.Prompt, MaxTurns: j.team.MaxTurns, MaxMinutes: j.team.MaxMinutes, Skills: j.skills, Library: j.library, LibrarySkills: j.librarySkills, Idle: j.idle, Allow: p.allowHosts(issue, step.AllowHosts), Tools: j.tools}
 	var prev *client.Usage // the resumed session's usage total before the turn
+	var s session          // the session resumed
 	switch step.Session {
 	case "new":
 	case "resume":
-		s := h.session(issue, step.Agent)
+		s = h.session(issue, step.Agent)
 		if turn.SessionID, prev = s.id, s.total; turn.SessionID == "" {
 			return nil, malformed(c, step.Kind, "it resumes a session the runner does not hold")
 		}
 	default:
 		return nil, malformed(c, step.Kind, "unknown session "+step.Session)
 	}
-	i := slices.IndexFunc(j.team.Agents, func(a cinderline.TeamAgent) bool { return a.Name == step.Agent })
+	agent, ok := entry(j, step)
 	switch {
-	case i < 0:
+	case !ok:
 		return notStarted(text.Wrap(fmt.Errorf("agent %s is not on team %s", step.Agent, j.team.Name), "not_on_team", text.Values{"agent": step.Agent, "team": j.team.Name}))
-	case p.Clients[j.team.Agents[i].Client] == nil:
-		cl := j.team.Agents[i].Client
-		return notStarted(text.Wrap(fmt.Errorf("agent %s runs on %s, which this runner does not run", step.Agent, cl), "client_not_run", text.Values{"agent": step.Agent, "client": cl}))
+	case p.Clients[agent.Client] == nil:
+		return notStarted(text.Wrap(fmt.Errorf("agent %s runs on %s, which this runner does not run", step.Agent, agent.Client), "client_not_run", text.Values{"agent": step.Agent, "client": agent.Client}))
 	case strings.TrimSpace(step.Prompt) == "":
 		return notStarted(text.Wrap(errors.New("the step has no prompt"), "no_prompt", nil))
 	}
-	agent := j.team.Agents[i]
 	turn.Model, turn.Effort, turn.Author = deref(agent.Model), deref(agent.Effort), gitAuthor(j.team, agent.Name)
+	if turn.SessionID != "" {
+		p.resumeOn(&turn, &prev, s, agent, step.Client != "", issue)
+	}
 	if step.Token != nil {
 		redact.Add("agent token", *step.Token)
 		turn.Token = *step.Token
@@ -646,6 +674,7 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 		}
 	}
 	h.turned(issue, agent.Name, res.SessionID, res.Report, total)
+	h.ranOn(res.SessionID, agent.Client, turn.Model)
 	last.Usage = usage(issue, agent.Name, turn.Model, res.ServedModel, res.Usage, res.Tools)
 	if res.Report != "" {
 		last.Report = ptr(res.Report)
@@ -702,6 +731,29 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 		last.Tail = ptr(res.Tail)
 	}
 	return last, nil
+}
+
+// resumeOn decides whether turn resumes session s on agent's entry, or
+// starts a new session, and logs which. A session belongs to its client, so
+// another client's starts a new one; on another model of the same client,
+// only for a step that names an entry, it resumes where the client runs a
+// resumed session on the turn's model (CL-766).
+func (p *Project) resumeOn(turn *client.Turn, prev **client.Usage, s session, agent cinderline.TeamAgent, named bool, issue string) {
+	log := p.Log.With("project", p.Config.Key, "issue", issue, "agent", agent.Name, "session", s.id, "client", agent.Client, "model", turn.Model)
+	why := ""
+	switch {
+	case s.cl != "" && s.cl != agent.Client:
+		why = "the session is " + s.cl + "'s"
+	case !named || s.model == turn.Model:
+		return
+	case client.KeepsModelOnResume(agent.Client):
+		why = "the client keeps a resumed session's model " + cmp.Or(s.model, "(its default)")
+	default:
+		log.Info("session resumed on another model", "was", s.model)
+		return
+	}
+	log.Info("new session started in place of the one the step resumes", "why", why)
+	turn.SessionID, *prev = "", nil
 }
 
 // turnProvider is the runner's provider agent's turns go to: an OpenCode

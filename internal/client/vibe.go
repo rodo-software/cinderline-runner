@@ -217,3 +217,8 @@ func timeVibe(cs *calls, at time.Time, line string) {
 	cs.start(e.ID, cmp.Or(e.Detail.ToolName, e.Title), e.Detail.Input.Command, at.Add(-took))
 	cs.end(e.ID, at)
 }
+
+// KeepsModelOnResume reports whether the client named name runs a resumed
+// session on the model it began with, whatever the turn's Model: Vibe does,
+// as it refuses --model with --resume (vibeArgs).
+func KeepsModelOnResume(name string) bool { return name == "vibe" }

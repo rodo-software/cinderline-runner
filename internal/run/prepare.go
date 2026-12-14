@@ -231,6 +231,7 @@ func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb ci
 		// run: only its session may be resumed, never what the clone holds.
 		if n, ok := p.managerResume(j, lead.Client); ok {
 			h.lead.id, h.lead.origin, h.lead.total = n.Session, n.Origin, n.Total
+			h.lead.cl, h.lead.model = n.Client, cmp.Or(n.Model, deref(lead.Model))
 		}
 		if err := p.resetAttachments(ref); err != nil {
 			return nil, nil, nil, err
@@ -261,6 +262,7 @@ func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb ci
 	switch {
 	case resumed:
 		j.dir, h.lead.id, h.lead.origin, h.lead.total = n.Dir, n.Session, n.Origin, n.Total
+		h.lead.cl, h.lead.model = n.Client, cmp.Or(n.Model, deref(lead.Model))
 	case chosen != nil:
 		j.dir = workspace.RunsPath + "/" + ref // its conflict is in this clone
 	default:
