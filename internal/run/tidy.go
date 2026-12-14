@@ -117,7 +117,7 @@ func (p *Project) tidy(ctx context.Context, proj cinderline.Project, asked []str
 			switch {
 			case !noted:
 				p.remove(ctx, it.Ref, n, "no session resumes the clone", base)
-			case n.Pruned != "" || n.Session == "":
+			case n.Pruned != "" || len(n.sessions()) == 0:
 				// Nothing to expire: a pruned note waits for the next run.
 			case p.KeepFor > 0 && time.Since(n.Time) > p.KeepFor:
 				p.remove(ctx, it.Ref, n, prunedAge, base)
@@ -200,7 +200,7 @@ func (p *Project) remove(ctx context.Context, ref string, n Note, why, base stri
 		log.Warn("attachments not removed", "err", err)
 		return
 	}
-	if n.Session != "" && !p.forget(ctx, ref, n.Session) {
+	if !p.forget(ctx, ref, n.sessions()...) {
 		return
 	}
 	if why == prunedAge || why == prunedDisk {

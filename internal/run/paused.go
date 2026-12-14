@@ -17,8 +17,8 @@ import (
 // (decision 0091). Without it a run starts a fresh session.
 type Note struct {
 	Dir     string    `json:"dir"`             // the issue's clone
-	Session string    `json:"session"`         // the lead's client session
-	Client  string    `json:"client"`          // a session resumes only in its own client
+	Session string    `json:"session"`         // the lead's client session; "": none, though others may have one
+	Client  string    `json:"client"`          // the lead's: a session resumes only in its own client
 	Model   string    `json:"model,omitempty"` // the session's last turn's; "": the client's default, or a note from before CL-766
 	Origin  string    `json:"origin"`          // the word of the done step: paused or kept
 	Time    time.Time `json:"time"`            // when it was written
@@ -31,6 +31,32 @@ type Note struct {
 	// Total is the session's usage total so far, for a client that reports
 	// one (Codex): a resumed turn's usage is its difference (CLR-232).
 	Total *client.Usage `json:"total,omitempty"`
+	// Others are the other agents' sessions on the issue, each with its
+	// client (CLR-430); a note from before has none.
+	Others []NoteSession `json:"others,omitempty"`
+}
+
+// NoteSession is another agent's session in a note, as the lead's fields are.
+type NoteSession struct {
+	Agent   string        `json:"agent"`
+	Session string        `json:"session"`
+	Client  string        `json:"client"`
+	Model   string        `json:"model,omitempty"`
+	Total   *client.Usage `json:"total,omitempty"`
+}
+
+// sessions are the IDs of every session n keeps, the lead's first.
+func (n Note) sessions() []string {
+	var out []string
+	if n.Session != "" {
+		out = append(out, n.Session)
+	}
+	for _, o := range n.Others {
+		if o.Session != "" {
+			out = append(out, o.Session)
+		}
+	}
+	return out
 }
 
 // Why tidying deleted a session, as Note.Pruned.
@@ -79,14 +105,17 @@ func (p *Project) dropNote(ref string) {
 	}
 }
 
-// forget deletes ref's client session files; a failure only logs.
-func (p *Project) forget(ctx context.Context, ref, session string) bool {
+// forget deletes ref's client session files of each session; a failure
+// only logs, and reports false.
+func (p *Project) forget(ctx context.Context, ref string, sessions ...string) bool {
 	if p.deleteSession == nil {
 		return true
 	}
-	if err := p.deleteSession(ctx, ref, session); err != nil {
-		p.Log.Warn("session files not deleted", "project", p.Config.Key, "issue", ref, "err", err)
-		return false
+	for _, s := range sessions {
+		if err := p.deleteSession(ctx, ref, s); err != nil {
+			p.Log.Warn("session files not deleted", "project", p.Config.Key, "issue", ref, "err", err)
+			return false
+		}
 	}
 	return true
 }

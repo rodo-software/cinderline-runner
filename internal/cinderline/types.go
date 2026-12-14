@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "3f8e639ca783e97f5c77e26aa853fc118a212496e3bc1b80eff05ef30abf755f"
+const contractSHA256 = "da49c2c091c6a9178a907f0873ecdca1cae8dba09e15a106280cfc879b363215"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -451,8 +451,9 @@ type NextRequest struct {
 	Workspace RunWorkspace `json:"workspace"`
 }
 
-// Session is a client session the runner can resume now. Origin is paused,
-// kept or turn.
+// Session is a client session the runner can resume now: on the run's issue
+// one per agent that had a turn there, the lead's first; on a sub-issue the
+// last turn's. Origin is paused, kept or turn.
 type Session struct {
 	Issue  string `json:"issue"`
 	Agent  string `json:"agent"`

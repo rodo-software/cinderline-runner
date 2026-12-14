@@ -90,20 +90,31 @@ func (s *session) continued(id string, total *client.Usage) {
 	}
 }
 
-// held is what a run holds between its steps, in memory only: the lead's
-// session on the run's issue, the last turn's when that is another's (one
-// session per agent and issue), and each issue's last report and agent, for
-// a check.
+// held is what a run holds between its steps, in memory only: on the run's
+// issue the lead's session and one per other agent that had a turn there
+// (CLR-430), the last turn's on a sub-issue, and each issue's last report
+// and agent, for a check.
 type held struct {
-	lead, other session
-	reports     map[string]string
-	agents      map[string]string
+	lead    session
+	others  []session // in the order of their first turn
+	sub     session
+	reports map[string]string
+	agents  map[string]string
+}
+
+// all are the sessions the run may hold, the lead's first.
+func (h *held) all() []*session {
+	out := []*session{&h.lead}
+	for i := range h.others {
+		out = append(out, &h.others[i])
+	}
+	return append(out, &h.sub)
 }
 
 // sessions are the sessions for next, the lead's first.
 func (h *held) sessions() []cinderline.Session {
 	out := []cinderline.Session{}
-	for _, s := range []session{h.lead, h.other} {
+	for _, s := range h.all() {
 		if s.id != "" {
 			out = append(out, cinderline.Session{Issue: s.issue, Agent: s.agent, Origin: s.origin})
 		}
@@ -113,30 +124,49 @@ func (h *held) sessions() []cinderline.Session {
 
 // session is the session the run holds for agent on issue; its id is "": none.
 func (h *held) session(issue, agent string) session {
-	for _, s := range []session{h.lead, h.other} {
+	for _, s := range h.all() {
 		if s.issue == issue && s.agent == agent {
-			return s
+			return *s
 		}
 	}
 	return session{}
 }
 
+// kept reports whether the run holds a session on its issue, for its note.
+func (h *held) kept() bool { return h.lead.id != "" || len(h.others) > 0 }
+
+// own is agent's session on the run's issue, added when it has none.
+func (h *held) own(agent string) *session {
+	if agent == h.lead.agent {
+		return &h.lead
+	}
+	for i := range h.others {
+		if h.others[i].agent == agent {
+			return &h.others[i]
+		}
+	}
+	h.others = append(h.others, session{issue: h.lead.issue, agent: agent})
+	return &h.others[len(h.others)-1]
+}
+
 // turned records a turn of agent on issue that ended in session id, with the
-// session's usage total if the client reports one.
+// session's usage total if the client reports one. A turn on the run's issue
+// ends the hold of the sub-issue's session; one without a session changes
+// none on the run's issue.
 func (h *held) turned(issue, agent, id, report string, total *client.Usage) {
 	switch {
-	case issue == h.lead.issue && agent == h.lead.agent:
+	case issue == h.lead.issue:
+		h.sub = session{}
 		if id != "" {
-			h.lead.continued(id, total)
+			h.own(agent).continued(id, total)
 		}
-		h.other = session{}
 	case id != "":
-		if h.other.issue != issue || h.other.agent != agent {
-			h.other = session{issue: issue, agent: agent}
+		if h.sub.issue != issue || h.sub.agent != agent {
+			h.sub = session{issue: issue, agent: agent}
 		}
-		h.other.continued(id, total)
+		h.sub.continued(id, total)
 	default:
-		h.other = session{}
+		h.sub = session{}
 	}
 	h.agents[issue] = agent
 	if report != "" {
@@ -147,7 +177,7 @@ func (h *held) turned(issue, agent, id, report string, total *client.Usage) {
 // ranOn records that session id, if the run holds it, last ran on client cl
 // and model. "": a turn that left no session, which changes none.
 func (h *held) ranOn(id, cl, model string) {
-	for _, s := range []*session{&h.lead, &h.other} {
+	for _, s := range h.all() {
 		if id != "" && s.id == id {
 			s.cl, s.model = cl, model
 		}
@@ -252,12 +282,12 @@ func (p *Project) steps(ctx context.Context, c *cinderline.Client, j *job, cf *c
 		log.Info("step", "kind", step.Kind, "reason", step.Reason)
 
 		if step.Kind == "done" && (step.Session == "paused" || step.Session == "kept") {
-			p.keepLead(j, h, step.Session)
+			p.keepSessions(j, h, step.Session)
 			return true, nil
 		}
 		if failing && step.Kind != "stop" {
 			log.Warn("run ended after the runner's own stop", "kind", step.Kind)
-			p.keepLead(j, h, "paused")
+			p.keepSessions(j, h, "paused")
 			return true, nil
 		}
 		last, err := p.step(ctx, c, j, h, step, &pending)
@@ -273,7 +303,7 @@ func (p *Project) steps(ctx context.Context, c *cinderline.Client, j *job, cf *c
 			last, failing = &stop, true
 		}
 		req.Last = last
-		if j.isTeam() && h.lead.id != "" {
+		if j.isTeam() && h.kept() {
 			// After every step, so a restart during the sub-issues resumes the orchestrator.
 			p.saveNote(j.ref, p.note(j, h, "paused"))
 		}
@@ -404,14 +434,19 @@ func (p *Project) next(ctx context.Context, c *cinderline.Client, ref string, re
 	}
 }
 
-// note is the note of the lead's session.
+// note is the note of the sessions the run holds on its issue.
 func (p *Project) note(j *job, h *held, origin string) Note {
-	return Note{Dir: j.dir, Session: h.lead.id, Total: h.lead.total, Client: cmp.Or(h.lead.cl, j.team.Agents[0].Client), Model: h.lead.model, Origin: origin, Manager: j.manager}
+	n := Note{Dir: j.dir, Session: h.lead.id, Total: h.lead.total, Client: cmp.Or(h.lead.cl, j.team.Agents[0].Client), Model: h.lead.model, Origin: origin, Manager: j.manager}
+	for _, s := range h.others {
+		n.Others = append(n.Others, NoteSession{Agent: s.agent, Session: s.id, Client: s.cl, Model: s.model, Total: s.total})
+	}
+	return n
 }
 
-// keepLead keeps the lead's session under origin, or drops the note when there is none.
-func (p *Project) keepLead(j *job, h *held, origin string) {
-	if h.lead.id == "" || j.dir == "" {
+// keepSessions keeps the sessions the run holds on its issue under origin,
+// or drops the note when there are none.
+func (p *Project) keepSessions(j *job, h *held, origin string) {
+	if !h.kept() || j.dir == "" {
 		p.dropNote(j.ref)
 		return
 	}
@@ -420,18 +455,18 @@ func (p *Project) keepLead(j *job, h *held, origin string) {
 
 // keepResumed puts back the note of a run that did not start.
 func (p *Project) keepResumed(j *job, h *held) {
-	if h.lead.id != "" {
+	if h.kept() {
 		p.saveNote(j.ref, p.note(j, h, h.lead.origin))
 	}
 }
 
 // pause ends a run the app does not follow: the work is pushed and the
-// lead's session kept as paused.
+// sessions on the run's issue kept as paused.
 func (p *Project) pause(ctx context.Context, j *job, h *held) {
 	if s := p.stop(ctx, j); s.Outcome != "pushed" {
 		p.Log.Warn("work not pushed", "project", p.Config.Key, "issue", j.ref, "err", deref(s.Error))
 	}
-	p.keepLead(j, h, "paused")
+	p.keepSessions(j, h, "paused")
 }
 
 // stop commits and pushes what the clone holds. A secret the runner knows

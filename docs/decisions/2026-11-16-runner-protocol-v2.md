@@ -159,7 +159,7 @@ A `run` or `check` with `out_of_memory` goes on as after `failed`: a retry, a fi
 | | `last.commits` | 65,000 |
 | | `last.pull_request` | 2,000; `last.commit` 100 |
 | | `last.usage` | `issue` 30, `agent` 100, `model` 100, `kind` 50; token counts and `cost_usd` at least 0 |
-| | `sessions` | 2 items; `issue` 30, `agent` 100 |
+| | `sessions` | 21 items; `issue` 30, `agent` 100 |
 | | `workspace.branch`, `workspace.base` | 255 each |
 | | `workspace.extra_repositories` | 50 items; `path` 255, `url` 2,000 |
 | | `workspace.linked_projects` | 50 items; `key` 30; `paths` 50 items of 255 |

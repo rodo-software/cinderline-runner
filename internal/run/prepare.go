@@ -263,6 +263,9 @@ func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb ci
 	case resumed:
 		j.dir, h.lead.id, h.lead.origin, h.lead.total = n.Dir, n.Session, n.Origin, n.Total
 		h.lead.cl, h.lead.model = n.Client, cmp.Or(n.Model, deref(lead.Model))
+		for _, o := range n.Others {
+			h.others = append(h.others, session{issue: ref, agent: o.Agent, id: o.Session, origin: n.Origin, cl: o.Client, model: o.Model, total: o.Total})
+		}
 	case chosen != nil:
 		j.dir = workspace.RunsPath + "/" + ref // its conflict is in this clone
 	default:
@@ -311,9 +314,9 @@ func (p *Project) resume(ctx context.Context, j *job, cl string) (Note, bool, []
 		p.dropNote(ref)
 		return Note{}, false, []wsNote{noted(prunedCodes[n.Pruned], map[string]any{"ref": ref},
 			"The agent's earlier session on "+ref+" was deleted because "+n.Pruned+", so this run starts a fresh session")}
-	case n.Session == "":
+	case len(n.sessions()) == 0:
 		return Note{}, false, nil
-	case n.Client != cl:
+	case n.Client != cl: // the lead's client, as before CLR-430: no session of the note is resumed
 		return Note{}, false, nil
 	}
 	if ok, err := p.Workspace.Exists(ctx, n.Dir); !ok {
@@ -328,7 +331,7 @@ func (p *Project) resume(ctx context.Context, j *job, cl string) (Note, bool, []
 	if err := p.Workspace.FastForward(ctx, n.Dir, j.branch); err != nil {
 		p.Log.Warn("kept session dropped: its clone is not up to date", "project", p.Config.Key, "issue", ref, "err", err)
 		p.dropNote(ref)
-		p.forget(ctx, ref, n.Session)
+		p.forget(ctx, ref, n.sessions()...)
 		return Note{}, false, []wsNote{noted("session_not_continued", map[string]any{"ref": ref, "branch": j.branch},
 			"The agent's earlier session on "+ref+" could not be continued: its clone could not be brought up to date with the remote branch "+j.branch+"; this run starts a fresh session")}
 	}

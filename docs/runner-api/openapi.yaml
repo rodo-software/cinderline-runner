@@ -1443,8 +1443,8 @@ components:
           description: The step the runner just did. Null on the first request, unless the merge of the base into continued work, or of the forge's branch for a `combine`, conflicted, which is then the first `last`.
         sessions:
           type: array
-          maxItems: 2
-          description: The client sessions the runner can resume now.
+          maxItems: 21
+          description: "The client sessions the runner can resume now: on the run's issue one per agent that had a turn there, the lead's first; on a sub-issue the last turn's."
           items:
             type: object
             required: [issue, agent, origin]
@@ -2138,7 +2138,7 @@ components:
 
     DoneStep:
       type: object
-      description: The run ends. The runner keeps the lead's session under the word given.
+      description: The run ends. The runner keeps the sessions it holds on the run's issue under the word given.
       required: [kind, session]
       properties:
         kind:
