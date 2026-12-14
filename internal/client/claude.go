@@ -126,10 +126,11 @@ func ClaudeOAuth(credential string) bool { return strings.HasPrefix(credential, 
 // of the assistant messages, a subagent's included. The served model is the
 // assistant messages' model, the API's answer's, of the most output tokens:
 // the result's modelUsage is keyed by the model asked for (read in 2.1.316).
-// A result or assistant message with `error: "authentication_failed"` or
-// `is_api_error_message`, or a result whose `api_error_status` is 401 or
-// 403 (an invalid key, recorded in 2.1.316), marks the turn SignedOut
-// (CLR-424).
+// A result or assistant message with `error: "authentication_failed"`, or
+// whose `api_error_status` is 401 or 403 (an invalid key, recorded in
+// 2.1.316), marks the turn SignedOut (CLR-424). `is_api_error_message`
+// alone does not: Claude Code sets it on its usage-limit message too
+// (CLR-434).
 // shortcut: a message prints the usage of its start, which may undercount
 // its output; read the counts from modelUsage if Claude Code ever keys it by
 // the served model.
@@ -163,7 +164,6 @@ func parseClaude(out string) Result {
 			// refused names it here (CLR-424, seen with 2.1.341), or the
 			// status of the API error that refused it.
 			Error          string `json:"error"`
-			IsAPIError     bool   `json:"is_api_error_message"`
 			APIErrorStatus int    `json:"api_error_status"`
 			Message        struct {
 				ID, Model string
@@ -178,7 +178,7 @@ func parseClaude(out string) Result {
 		if e.SessionID != "" {
 			res.SessionID = e.SessionID
 		}
-		if (e.Type == "assistant" || e.Type == "result") && (e.Error == "authentication_failed" || e.IsAPIError || e.APIErrorStatus == 401 || e.APIErrorStatus == 403) {
+		if (e.Type == "assistant" || e.Type == "result") && (e.Error == "authentication_failed" || e.APIErrorStatus == 401 || e.APIErrorStatus == 403) {
 			res.SignedOut = true // the sign-in or key was refused; the turn never ran (CLR-424)
 		}
 		switch e.Type {

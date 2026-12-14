@@ -194,17 +194,18 @@ func TestParseClaudeRecordedError(t *testing.T) {
 }
 
 // Claude Code names a refused sign-in or key in the event itself: the
-// authentication_failed error of GCE-1's result (2.1.341), the
-// is_api_error_message flag, or the 401 of an invalid key (recorded above,
-// 2.1.316). An ordinary API error, a 429 rate limit included, is not
-// (CLR-424).
+// authentication_failed error of GCE-1's result (2.1.341) or the 401 of an
+// invalid key (recorded above, 2.1.316). An ordinary API error, a 429 rate
+// limit included, is not (CLR-424), nor is the is_api_error_message flag
+// alone, which the usage-limit message carries too (CLR-434).
 func TestParseClaudeSignedOut(t *testing.T) {
 	for _, tc := range []struct {
 		name, out string
 		want      bool
 	}{
 		{"result authentication_failed", `{"type":"result","subtype":"error_during_execution","error":"authentication_failed","result":"Failed to authenticate: OAuth session expired and could not be refreshed","session_id":"s1"}`, true},
-		{"assistant is_api_error_message", `{"type":"assistant","is_api_error_message":true,"message":{"id":"msg_1","model":"claude-opus-4-5","content":[{"type":"text","text":"x"}]},"session_id":"s1"}`, true},
+		{"assistant authentication_failed", `{"type":"assistant","error":"authentication_failed","is_api_error_message":true,"message":{"id":"msg_1","model":"<synthetic>","content":[{"type":"text","text":"x"}]},"session_id":"s1"}`, true},
+		{"assistant usage limit", `{"type":"assistant","error":"rate_limit","is_api_error_message":true,"message":{"id":"msg_1","model":"<synthetic>","content":[{"type":"text","text":"You've hit your limit · resets 3pm (UTC)"}]},"session_id":"s1"}`, false},
 		{"result 401", `{"type":"result","subtype":"success","is_error":true,"api_error_status":401,"result":"Invalid API key","session_id":"s1"}`, true},
 		{"result 403", `{"type":"result","is_error":true,"api_error_status":403,"result":"forbidden","session_id":"s1"}`, true},
 		{"ordinary error", `{"type":"result","subtype":"error_during_execution","result":"boom","session_id":"s1"}`, false},
@@ -429,5 +430,17 @@ func TestParseClaudeCountsToolCalls(t *testing.T) {
 	want := map[string]int{"Bash": 2, "mcp__cinderline__get_issue": 1, "Read": 1}
 	if got := parseClaude(out).Tools; !reflect.DeepEqual(got, want) {
 		t.Errorf("tools = %v, want %v", got, want)
+	}
+}
+
+// A turn stopped at the session limit is a usage limit, not a refused
+// sign-in: its message carries is_api_error_message (CLR-434).
+func TestParseClaudeSessionLimitNotSignedOut(t *testing.T) {
+	out := `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour","resetsAt":1765724400},"session_id":"s1"}
+{"type":"assistant","error":"rate_limit","is_api_error_message":true,"message":{"id":"msg_1","model":"<synthetic>","content":[{"type":"text","text":"You've hit your limit · resets 3pm (UTC)"}]},"session_id":"s1"}
+{"type":"result","subtype":"success","is_error":true,"result":"You've hit your limit · resets 3pm (UTC)","session_id":"s1"}`
+	got := parseClaude(out)
+	if got.SignedOut || !got.HitUsageLimit || got.RateLimit.Limit() != "session" {
+		t.Errorf("parseClaude = %+v; want a session usage limit, not signed out", got)
 	}
 }
