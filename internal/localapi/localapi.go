@@ -167,6 +167,9 @@ type Handlers struct {
 	Stop       func()
 	// Drain makes the daemon finish its runs in flight, take no new work, and exit.
 	Drain func()
+	// DrainForUpdate is Drain for `update`, which then starts the new
+	// release, so the daemon reports restarting meanwhile (CLR-438). Nil: Drain.
+	DrainForUpdate func()
 	// Follow returns the last n lines of the log file and a channel of every
 	// line logged after them, closed when the subscriber is dropped; cancel ends it.
 	Follow func(n int) (tail []byte, lines <-chan []byte, cancel func(), err error)
@@ -243,7 +246,11 @@ func Handler(h Handlers) http.Handler {
 	mux.HandleFunc("POST /drain", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		http.NewResponseController(w).Flush()
-		h.Drain()
+		if r.URL.Query().Has("update") && h.DrainForUpdate != nil {
+			h.DrainForUpdate()
+		} else {
+			h.Drain()
+		}
 	})
 	mux.HandleFunc("POST /reload", func(w http.ResponseWriter, r *http.Request) {
 		if err := h.Reload(); err != nil {
@@ -290,6 +297,9 @@ func (c Client) Stop(ctx context.Context) error { return c.post(ctx, "/stop") }
 
 // Drain makes the daemon finish its runs in flight, take no new work, and exit.
 func (c Client) Drain(ctx context.Context) error { return c.post(ctx, "/drain") }
+
+// DrainForUpdate is Drain for `update`, which starts the new release then.
+func (c Client) DrainForUpdate(ctx context.Context) error { return c.post(ctx, "/drain?update") }
 
 // Reload makes the daemon re-read its config and restart its slots.
 func (c Client) Reload(ctx context.Context) error { return c.post(ctx, "/reload") }

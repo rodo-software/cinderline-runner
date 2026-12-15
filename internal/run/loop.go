@@ -114,7 +114,7 @@ type startHold struct {
 
 // Loop polls the app for the project every poll_after seconds and does
 // what it answers, until ctx is done, or drain is closed and nothing is in
-// flight any more. A plain stop (ctx) cancels a run at once; drain takes no
+// flight any more, and for an update's drain Project.Restarted is closed too. A plain stop (ctx) cancels a run at once; drain takes no
 // new job and lets the run in flight finish.
 func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan struct{}) {
 	n := p.Config.Parallel(p.MaxParallelRuns)
@@ -127,8 +127,9 @@ func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan s
 	if p.Turns != nil {
 		placesFreed = p.Turns.placesFreed()
 	}
+	restarted := p.Restarted
 	for {
-		if l.draining && !l.teamBusy() && l.manager == "" && !l.upkeep {
+		if l.draining && !l.teamBusy() && l.manager == "" && !l.upkeep && !(restarted != nil && l.restarting()) {
 			return
 		}
 		select {
@@ -155,6 +156,8 @@ func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan s
 			l.upkeep, l.upkeepRefs, l.facts, l.lastUpkeep = false, nil, facts, time.Now()
 			p.setUpkeep(false)
 			timer.Reset(0) // its facts, and a job the pass held back, need not wait for poll_after
+		case <-restarted:
+			restarted = nil
 		case <-p.renewed:
 			timer.Reset(0) // the new config's slots need not wait for poll_after
 		case <-detected:
@@ -582,6 +585,9 @@ func (l *loop) teamRefs() []string {
 // in flight, which after a reload to fewer slots may be in slots above them.
 // Below the slots one is free while there is room.
 func (l *loop) teamRoom() int { return l.slots - len(l.teamRefs()) }
+
+// restarting says the drain is for an update (Project.Restarted).
+func (l *loop) restarting() bool { return l.p.Update != nil && l.p.Update().Restarting }
 
 // teamBusy says a team run is in flight.
 func (l *loop) teamBusy() bool { return len(l.teamRefs()) > 0 }

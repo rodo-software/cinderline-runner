@@ -93,6 +93,9 @@ var dockerStartWait = 2 * time.Minute
 // dockerOS is the OS whose way to start Docker the daemon takes; a variable so tests pick one.
 var dockerOS = runtime.GOOS
 
+// idleEvery is how often an update's drain looks whether every loop is idle; a variable so tests are quick.
+var idleEvery = time.Second
+
 // leaveTimeout bounds the leaving poll, so a stop never hangs on it; a variable so tests are quick.
 var leaveTimeout = 5 * time.Second
 
@@ -153,6 +156,12 @@ type daemon struct {
 	stop, drain func()
 	// restart drains the daemon, after which Run returns ErrRestart, for an update.
 	restart func()
+	// updating says the drain is for an update: the page's, the automatic
+	// one's or `update`'s; the reports say restarting (CLR-438).
+	updating atomic.Bool
+	// restarted is closed once no loop has anything in flight during an
+	// update's drain, which ends the loops that keep polling (run.Project.Restarted).
+	restarted chan struct{}
 	// shown is cfg for the page's handlers, which run on other goroutines.
 	shown atomic.Pointer[config.Config]
 }
@@ -178,7 +187,7 @@ func Run(ctx context.Context, o Options) error {
 	f, isFile := o.Verbose.(*os.File)
 	log := logger(lf, o.Verbose, isFile && term.IsTerminal(int(f.Fd())))
 	d := &daemon{ctx: ctx, log: log, o: o, slots: map[string]*slot{}, ended: make(chan *slot), stopModels: func() {}, stopTools: func() {}, budget: run.NewBudget(dockerMemory), turns: &run.ProviderTurns{},
-		docker: localapi.Docker{State: "checking"}, instance: rand.Text()}
+		docker: localapi.Docker{State: "checking"}, instance: rand.Text(), restarted: make(chan struct{})}
 	d.transcript = &transcript.Store{Dir: filepath.Join(o.Paths.State, "transcripts"), Log: log}
 	d.subs = map[string]*run.Subscription{}
 	for _, client := range config.LimitClients {
@@ -217,8 +226,11 @@ func Run(ctx context.Context, o Options) error {
 			defer d.mu.Unlock()
 			return d.update
 		},
-		Stop:   stop,
-		Drain:  func() { drainOnce.Do(func() { close(drain) }) },
+		Stop:  stop,
+		Drain: func() { drainOnce.Do(func() { close(drain) }) },
+		DrainForUpdate: func() {
+			drainOnce.Do(func() { d.updating.Store(true); close(drain) })
+		},
 		Follow: lf.follow,
 		Reload: func() error {
 			reply := make(chan error, 1)
@@ -243,7 +255,7 @@ func Run(ctx context.Context, o Options) error {
 	// A restart asked for once a drain has begun (stop --drain, update's own
 	// drain) does nothing: the process ends as that drain asked, also when an
 	// automatic install was under way (CLR-371).
-	d.restart = func() { drainOnce.Do(func() { restarting.Store(true); close(drain) }) }
+	d.restart = func() { drainOnce.Do(func() { restarting.Store(true); d.updating.Store(true); close(drain) }) }
 	var auto sync.WaitGroup
 	auto.Go(func() { d.autoUpdate(ctx, drain) })
 	defer auto.Wait() // it ends with the daemon's ctx or its drain, both of which Run returns after
@@ -283,6 +295,7 @@ func Run(ctx context.Context, o Options) error {
 	defer sweep.Stop()
 
 	done, drained := ctx.Done(), (<-chan struct{})(drain)
+	var idle <-chan time.Time // during an update's drain: when to look whether every loop is idle
 	for {
 		if (done == nil || drained == nil) && len(d.slots) == 0 {
 			if done != nil && restarting.Load() { // a stop meanwhile wins: the runner stays stopped
@@ -295,8 +308,18 @@ func Run(ctx context.Context, o Options) error {
 		select {
 		case <-drained:
 			drained = nil
-			log.Info("draining")
+			log.Info("draining", "update", d.updating.Load())
 			d.drainAll()
+			if d.updating.Load() {
+				t := time.NewTicker(idleEvery)
+				defer t.Stop()
+				idle = t.C
+			}
+		case <-idle:
+			if !d.busy() {
+				idle = nil
+				close(d.restarted)
+			}
 		case <-done:
 			done = nil // every loop sees ctx and ends
 		case <-sweep.C:
@@ -694,7 +717,7 @@ func (d *daemon) build(p config.Project, first *run.Project) (*run.Project, *env
 	proj.Subscriptions = d.subs
 	proj.Docker = d.dockerState
 	proj.UpgradeRequired = d.releases.UpgradeRequired
-	proj.Update = d.reportUpdate
+	proj.Update, proj.Restarted = d.reportUpdate, d.restarted
 	proj.TakeForge = func(kind string) error {
 		return manage.TakeForge(d.o.Paths, manage.Project{Key: p.Key, URL: p.URL, Workspace: p.Workspace}, kind)
 	}

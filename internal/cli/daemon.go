@@ -178,10 +178,11 @@ func (c *CLI) stopDaemon(args []string) int {
 	return 0
 }
 
-// drainAndWait calls Drain on the local API and then polls Status until the
-// daemon's socket is gone and the process has exited.
-func (c *CLI) drainAndWait(ctx context.Context, keyed bool) error {
-	return c.waitRuns(ctx, keyed, "")
+// drainAndWait calls Drain on the local API, DrainForUpdate for update, and
+// then polls Status until the daemon's socket is gone and the process has
+// exited. Only update's drain is keyed.
+func (c *CLI) drainAndWait(ctx context.Context, update bool) error {
+	return c.waitRuns(ctx, update, "")
 }
 
 // waitRuns waits for runs to finish. With project "", it drains the whole
@@ -205,7 +206,11 @@ func (c *CLI) waitRuns(ctx context.Context, keyed bool, project string) error {
 		return nil
 	}
 	if project == "" {
-		if err := cl.Drain(ctx); err != nil {
+		drain := cl.Drain
+		if keyed { // update's drain, the only keyed one of the whole daemon
+			drain = cl.DrainForUpdate
+		}
+		if err := drain(ctx); err != nil {
 			return err
 		}
 	}

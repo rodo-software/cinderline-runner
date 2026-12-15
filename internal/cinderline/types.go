@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "911033339225ca6e491a236fe393b46924301dc94d29e8e091cb44771749747d"
+const contractSHA256 = "fe8b163c31ba6417d43d96e169c562ebb1c72b449e809aa1ae93ee89e20129b0"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -133,6 +133,9 @@ type ReportUpdate struct {
 	AutoUpdate    bool       `json:"auto_update"`
 	LatestVersion *string    `json:"latest_version"`
 	PublishedAt   *time.Time `json:"published_at"`
+	// Restarting: the runner installed a new release and drains to restart
+	// with it; false is left out (CL-794).
+	Restarting bool `json:"restarting,omitempty"`
 }
 
 // ProviderModels is the model ids one provider served at its last good

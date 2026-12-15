@@ -357,7 +357,8 @@ func TestStopDrainNamesIssuesInFlight(t *testing.T) {
 	drained, polls := false, 0
 	srv := &http.Server{}
 	srv.Handler = localapi.Handler(localapi.Handlers{
-		Drain: func() { mu.Lock(); drained = true; mu.Unlock() },
+		Drain:          func() { mu.Lock(); drained = true; mu.Unlock() },
+		DrainForUpdate: func() { t.Error("stop --drain drained for an update (CLR-438)") },
 		Status: func() []localapi.ProjectStatus {
 			mu.Lock()
 			defer mu.Unlock()

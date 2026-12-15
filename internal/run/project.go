@@ -269,6 +269,11 @@ type Project struct {
 	// Update is the report's update, asked at every poll so a changed
 	// setting or a new check is in the next one. Nil: left out.
 	Update func() cinderline.ReportUpdate
+	// Restarted is closed once no loop of the process has anything in
+	// flight during a drain for an update. Until then a drained loop whose
+	// Update says restarting keeps polling, idle, so the app sees the runner
+	// updating, not offline (CLR-438). Nil: it ends at once.
+	Restarted <-chan struct{}
 
 	// Set only by NewProject; nil in tests.
 	deleteSession func(ctx context.Context, ref, session string) error                                                         // a session's files on the state volume
