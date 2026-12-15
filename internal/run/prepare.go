@@ -216,7 +216,7 @@ func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb ci
 	}
 	j := &job{
 		ref: ref, title: jb.Issue.Title, body: jb.Issue.Body, slot: p.slot(slot), branch: name.Name + "/" + ref, base: base,
-		ciAllowed: jb.CIFilesAllowed, start: jb.StartCommit, team: team, check: proj.CheckCommand, idle: time.Duration(max(proj.IdleMinutes, 0)) * time.Minute, mergeWait: mergeWait(proj), fg: fg, manager: manager, tools: mount,
+		ciAllowed: jb.CIFilesAllowed, start: jb.StartCommit, isolate: jb.IsolateBranches, team: team, check: proj.CheckCommand, idle: time.Duration(max(proj.IdleMinutes, 0)) * time.Minute, mergeWait: mergeWait(proj), fg: fg, manager: manager, tools: mount,
 	}
 	extras, notes := p.extraRepositories(ctx, ref)
 	// Fetched on every run, so a resume and a follow-up read fresh code too.
@@ -273,7 +273,7 @@ func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb ci
 		if err := p.keepWork(ctx, ref, leadAuthor(team), ref+": "+j.title, base, j.ciAllowed); err != nil {
 			return nil, nil, nil, err
 		}
-		if j.dir, from, err = p.Workspace.Prepare(ctx, j.branch, base, jb.StartCommit); err != nil {
+		if j.dir, from, err = p.Workspace.Prepare(ctx, j.branch, base, jb.StartCommit, j.isolate); err != nil {
 			return nil, nil, nil, err
 		}
 	}
@@ -334,7 +334,7 @@ func (p *Project) resume(ctx context.Context, j *job, cl string) (Note, bool, []
 	if n.Origin != "kept" {
 		return n, true, nil
 	}
-	if err := p.Workspace.FastForward(ctx, n.Dir, j.branch); err != nil {
+	if err := p.Workspace.FastForward(ctx, n.Dir, j.branch, j.isolate); err != nil {
 		p.Log.Warn("kept session dropped: its clone is not up to date", "project", p.Config.Key, "issue", ref, "err", err)
 		p.dropNote(ref)
 		p.forget(ctx, ref, n.sessions()...)

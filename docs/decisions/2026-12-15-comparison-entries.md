@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-15
-- **Source:** Willem, CL-757 (the feature "Agent comparisons", planned 2026-12-13) and app decision 2026-12-13-agent-comparisons with its contract change CL-771; built in CLR-431, the first ticket of the feature "Agent comparisons (runner side)". Isolation and the judge's checkout are later tickets.
+- **Source:** Willem, CL-757 (the feature "Agent comparisons", planned 2026-12-13) and app decision 2026-12-13-agent-comparisons with its contract change CL-771; built in CLR-431, the first ticket of the feature "Agent comparisons (runner side)", and CLR-432 (point 7). The judge's checkout is a later ticket.
 
 ## Decision
 
@@ -12,6 +12,12 @@
 4. **`push_only` publish.** Commit what the clone holds, then push with the secret scan and the CI files guard, tried as every publish is; no base merge, no pull request, no merge, no forge call. It is `unchanged`, without a push, when the branch has the start commit's files; else `published` with `commit`, `compare_url` (the forge's compare page from the start commit's full hash to the branch) and `diff` (`files`, `insertions`, `deletions` as `git diff --shortstat` counts them, read with `diff-tree --numstat`, and `commits` since the start). The start is the job's `start_commit`, else the commit this run created the branch from; a run with neither compares with the base as a publish does and sends no compare page or diff.
 5. **Compare pages.** GitHub and GitHub Enterprise, and Forgejo and Gitea: `<repo>/compare/<start>...<branch>`; GitLab: `<project>/-/compare/<start>...<branch>`; Bitbucket Cloud: `<repo>/branches/compare/<branch, escaped>%0D<start>`. Each forge builds its own (`Forge.CompareURL`), asking the forge nothing.
 6. **Assumption, open to Willem's veto:** no catch-up merge into a branch Prepare just created from the base's tip, for any job. The merge could only add base commits pushed in the seconds since the clone, which on a comparison's first entry would be newer than the start it reports; any other job gets them at its publish's base merge.
+7. **An entry reads no other run's branch** (job field `isolate_branches`, CLR-432). Hidden from the agent's container: every other branch of the bare clone (the other entries' `cinderline/` branches and any other run's), as a ref, as an object read by its hash, and through the bare clone itself.
+   - **How.** The entry's clone is a repository of its own (`freshClone` in `internal/workspace`: `git init`, then one `git fetch` from the bare clone of one full commit hash), without alternates and without a remote, so it holds only that commit's history: the forge's branch when a run pushed one, kept as `origin/cinderline/<REF>`, else the start commit (or the base's tip when the comparison has none yet), kept as `origin/<base>`, from which the branch starts. The helper resolves those commits in the bare clone. The agent's and the check's containers get the clone's folder and no repo volume. A kept clone is fast-forwarded by fetching its own branch only. The runner commits, checks and pushes the entry's branch as for any run: the helper fetches the branch from the clone into the bare clone and pushes from there, with the token only in the helper.
+   - **`origin/<base>` at the start commit** (assumption, open to Willem's veto): to the entry the base is where it started, so `git diff origin/main` shows its own work, and a fresh clone without commits is not stranded and never pushed by tidying. A continued clone has `origin/cinderline/<REF>` only.
+   - **Known limit, not solved:** branches merged into the base before the start commit are part of the history an entry starts from, as they are for any run.
+   - **Known limit, not solved:** the runner's own git commands in the clone (commit, status, fast-forward) run with the repo volume mounted and read the clone's `.git/config`, which the agent can write; an agent that sets out to plant a command there (a filter driver, `core.fsmonitor`) could copy another branch in. Closing it means those commands too mounting no repo volume for an entry.
+   - **Known limit:** a clone made before this change, with alternates, and resumed as an entry has no objects in the agent's container; a fresh Prepare makes it isolated.
 
 ## Reason
 

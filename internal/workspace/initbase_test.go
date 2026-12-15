@@ -49,7 +49,7 @@ func TestInitBaseOfAnEmptyRepository(t *testing.T) {
 	}
 
 	branch := name.Name + "/CSR-1"
-	dir, _, err := d.Prepare(ctx, branch, "main", "")
+	dir, _, err := d.Prepare(ctx, branch, "main", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}

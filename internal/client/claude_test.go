@@ -291,6 +291,21 @@ func TestClaudeRunFresh(t *testing.T) {
 	}
 }
 
+// CLR-432: an isolated turn's container gets its clone without the repo
+// volume.
+func TestIsolatedTurnMountsNoRepo(t *testing.T) {
+	env := &environment.Fake{Runs: make([]environment.RunReply, 1)}
+	c := &CLI{Name: "claude", Project: "CSR", Env: env, Tools: listMount,
+		Exec: func(context.Context, []string, ...string) (string, error) { return "", nil }}
+	if _, err := c.Run(context.Background(), Turn{Dir: "/runs/CSR-7", Isolated: true, MaxTurns: 1}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-7,volume-subpath=CSR-7", "-v", "cinderline-CSR-state-claude:/state", "-v", "tools:" + tools.Path + ":ro"}
+	if got := turnSpec(env.Calls()[0]).Mounts; !slices.Equal(got, want) {
+		t.Errorf("mounts\n got %q\nwant %q", got, want)
+	}
+}
+
 // Decision 2026-11-30-runner-wide-credentials: a turn on the runner's
 // sign-in gets the runner's sign-in file over the one on its own state
 // volume, and no key; its model list too. A turn on anything else never

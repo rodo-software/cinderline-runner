@@ -221,7 +221,7 @@ func (p *Project) updateReviewBranch(ctx context.Context, it cinderline.ReviewIt
 	if err := p.keepWork(ctx, ref, "", ref+": "+it.Title, base, it.CIFilesAllowed); err != nil {
 		return false, nil, err
 	}
-	dir, _, err := ws.Prepare(ctx, branch, base, "")
+	dir, _, err := ws.Prepare(ctx, branch, base, "", false)
 	if err != nil {
 		return false, nil, err
 	}

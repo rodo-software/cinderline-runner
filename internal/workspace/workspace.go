@@ -18,8 +18,10 @@ type Workspace interface {
 	// dir and the full hash the new branch started from; "": the branch
 	// continues the remote's. A start the repository does not have is a
 	// text.Error with code start_commit_missing (app decision
-	// 2026-12-13-agent-comparisons).
-	Prepare(ctx context.Context, branch, base, start string) (dir, from string, err error)
+	// 2026-12-13-agent-comparisons). With isolate the clone holds the
+	// history of its branch's start or head only, no other branch, and needs
+	// no repo volume (decision 2026-12-15-comparison-entries point 7).
+	Prepare(ctx context.Context, branch, base, start string, isolate bool) (dir, from string, err error)
 	// Refresh is Prepare for a clone that is only read: it brings the clone
 	// left from before to where a fresh one would be, in place, discarding
 	// what it holds, and makes a fresh one when that fails.
@@ -91,8 +93,9 @@ type Workspace interface {
 	// Exists reports whether dir is still a clone.
 	Exists(ctx context.Context, dir string) (bool, error)
 	// FastForward brings a clean clone up to the remote's branch; it fails
-	// when the clone is not clean or the branch cannot fast-forward.
-	FastForward(ctx context.Context, dir, branch string) error
+	// when the clone is not clean or the branch cannot fast-forward. An
+	// isolated clone (Prepare's isolate) gets no other branch.
+	FastForward(ctx context.Context, dir, branch string, isolate bool) error
 	// Remove deletes the clone at dir.
 	Remove(ctx context.Context, dir string) error
 	// Free returns the bytes available where the clones are kept.

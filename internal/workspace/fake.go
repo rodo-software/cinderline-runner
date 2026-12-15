@@ -146,10 +146,13 @@ func (f *Fake) InitBase(_ context.Context, base string) (bool, error) {
 	return false, f.InitBaseErr
 }
 
-func (f *Fake) Prepare(_ context.Context, branch, base, start string) (string, string, error) {
+func (f *Fake) Prepare(_ context.Context, branch, base, start string, isolate bool) (string, string, error) {
 	args := []any{branch, base}
 	if start != "" { // recorded only when given, as most runs give none
 		args = append(args, start)
+	}
+	if isolate { // the same
+		args = append(args, "isolate")
 	}
 	r, err := pop(f, &f.Prepares, "Prepare", args...)
 	return r.Dir, r.Start, cmp.Or(err, r.Err)
@@ -270,8 +273,12 @@ func (f *Fake) Exists(_ context.Context, dir string) (bool, error) {
 	return err == nil || slices.Contains(f.Clones, dir), nil
 }
 
-func (f *Fake) FastForward(_ context.Context, dir, branch string) error {
-	r, err := pop(f, &f.FastForwards, "FastForward", dir, branch)
+func (f *Fake) FastForward(_ context.Context, dir, branch string, isolate bool) error {
+	args := []any{dir, branch}
+	if isolate { // recorded only when set, as Prepare's
+		args = append(args, "isolate")
+	}
+	r, err := pop(f, &f.FastForwards, "FastForward", args...)
 	return cmp.Or(err, r)
 }
 

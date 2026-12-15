@@ -364,6 +364,10 @@ type Job struct {
 	// base's tip (app decision 2026-12-13-agent-comparisons). With it the
 	// base is never merged in. Untrusted: checked before git sees it.
 	StartCommit string `json:"start_commit"`
+	// IsolateBranches is true on an entry of a comparison: its agent's
+	// container reads no other run's branch (decision
+	// 2026-12-15-comparison-entries point 7).
+	IsolateBranches bool `json:"isolate_branches"`
 }
 
 // Skill is a skill package a job names: a public git repository, the commit

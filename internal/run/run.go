@@ -43,6 +43,7 @@ type job struct {
 	branch, base     string
 	ciAllowed        string // the job's ci_files_allowed, for every push of the run
 	start            string // the commit a push_only publish compares with: the job's start_commit, else the one this run created the branch from (app decision 2026-12-13-agent-comparisons)
+	isolate          bool   // the job's isolate_branches: the clone holds no other branch and its containers get no repo volume (decision 2026-12-15-comparison-entries point 7)
 	dir              string
 	team             cinderline.Team // the lead first
 	check            string          // the project's check command at the run's start; a check step's own wins
@@ -606,7 +607,7 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 		setError(last, err)
 		return last, nil
 	}
-	turn := client.Turn{Dir: j.dir, Attachments: attachmentsDir(p.State, p.Config, j.ref), Prompt: step.Prompt, MaxTurns: j.team.MaxTurns, MaxMinutes: j.team.MaxMinutes, Skills: j.skills, Library: j.library, LibrarySkills: j.librarySkills, Idle: j.idle, Allow: p.allowHosts(issue, step.AllowHosts), Tools: j.tools}
+	turn := client.Turn{Dir: j.dir, Isolated: j.isolate, Attachments: attachmentsDir(p.State, p.Config, j.ref), Prompt: step.Prompt, MaxTurns: j.team.MaxTurns, MaxMinutes: j.team.MaxMinutes, Skills: j.skills, Library: j.library, LibrarySkills: j.librarySkills, Idle: j.idle, Allow: p.allowHosts(issue, step.AllowHosts), Tools: j.tools}
 	var prev *client.Usage // the resumed session's usage total before the turn
 	var s session          // the session resumed
 	switch step.Session {
@@ -967,7 +968,7 @@ func (p *Project) checkStep(ctx context.Context, c *cinderline.Client, j *job, h
 	}
 	cctx, end := p.stoppable(ctx, j.ref)
 	ready := lap(&j.clock.setup) // until the container starts; all of the check, if it never did
-	failed, tail, err := p.runCheck(cctx, j.dir, check, j.team.MaxMinutes, p.allowHosts(issue, step.AllowHosts), j.tstep.Out, ready)
+	failed, tail, err := p.runCheck(cctx, j.dir, j.isolate, check, j.team.MaxMinutes, p.allowHosts(issue, step.AllowHosts), j.tstep.Out, ready)
 	ready()
 	var oom *environment.OutOfMemoryError
 	switch {

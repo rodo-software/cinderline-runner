@@ -203,7 +203,7 @@ func TestRunCommand(t *testing.T) {
 // git in the git image, on the helper's side and the agent's.
 func TestCommandErrorCommand(t *testing.T) {
 	d, calls := recorder(nil)
-	if _, _, err := d.Prepare(context.Background(), "cinderline/CSR-29", "main", ""); err != nil {
+	if _, _, err := d.Prepare(context.Background(), "cinderline/CSR-29", "main", "", false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.Push(context.Background(), "/runs/CSR-29", "cinderline/CSR-29", "main", ""); err != nil {
@@ -361,7 +361,7 @@ func TestDockerPrepare(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			d, calls := scripted([]string{7: base + "\n"}, map[int]error{6: tt.exists})
-			got, from, err := d.Prepare(context.Background(), "cinderline/CSR-30", "main", "")
+			got, from, err := d.Prepare(context.Background(), "cinderline/CSR-30", "main", "", false)
 			if err != nil || got != dir || from != tt.from {
 				t.Fatalf("Prepare = %q, %q, %v; want %q, %q", got, from, err, dir, tt.from)
 			}
@@ -382,7 +382,7 @@ func TestDockerPrepare(t *testing.T) {
 func TestDockerPrepareRefusesBadBranch(t *testing.T) {
 	for _, branch := range []string{"CSR-30", "cinderline/", "cinderline/../repo", "cinderline/-x", "cinderline/a/b", "cinderline/a b"} {
 		d, calls := scripted(nil, nil)
-		if _, _, err := d.Prepare(context.Background(), branch, "main", ""); err == nil {
+		if _, _, err := d.Prepare(context.Background(), branch, "main", "", false); err == nil {
 			t.Errorf("Prepare(%q) = nil error", branch)
 		}
 		if len(*calls) != 0 {
@@ -850,10 +850,10 @@ func TestDockerAgentRefusesDirOutsideRuns(t *testing.T) {
 
 // CLR-207: an agent's or check's container gets only its issue's folder of
 // the runs volume, at the clone's path, so the alternates into /repo still
-// resolve; anything but a clone directly under RunsPath is refused, as the
+// resolve, and an isolated clone no /repo; anything but a clone directly under RunsPath is refused, as the
 // dir goes into a --mount option list.
 func TestCloneMountsOnlyTheIssuesFolder(t *testing.T) {
-	got, err := CloneMounts("CSR", "/runs/CSR-7")
+	got, err := CloneMounts("CSR", "/runs/CSR-7", false)
 	want := []string{
 		"-v", "cinderline-CSR-repo:/repo:ro",
 		"--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-7,volume-subpath=CSR-7",
@@ -861,8 +861,12 @@ func TestCloneMountsOnlyTheIssuesFolder(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("CloneMounts = %q, %v; want %q", got, err, want)
 	}
+	// CLR-432: an isolated clone has no alternates, so no repo volume.
+	if got, err := CloneMounts("CSR", "/runs/CSR-7", true); err != nil || !reflect.DeepEqual(got, want[2:]) {
+		t.Errorf("isolated CloneMounts = %q, %v; want %q", got, err, want[2:])
+	}
 	for _, bad := range []string{"/runs", "/repo", "/runs/../repo", "/runs/a/b", "/runs/a,readonly=false", "/x,y/CSR-7", "", "--x"} {
-		if got, err := CloneMounts("CSR", bad); err == nil {
+		if got, err := CloneMounts("CSR", bad, false); err == nil {
 			t.Errorf("CloneMounts(%q) = %q, want an error", bad, got)
 		}
 	}
@@ -980,7 +984,7 @@ func TestDockerFastForward(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			d, calls := scripted(tt.outs, tt.errs)
-			err := d.FastForward(context.Background(), dir, "cinderline/CSR-30")
+			err := d.FastForward(context.Background(), dir, "cinderline/CSR-30", false)
 			if (err == nil) != tt.ok {
 				t.Fatalf("FastForward = %v, want ok %v", err, tt.ok)
 			}

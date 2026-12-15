@@ -394,18 +394,21 @@ func Volume(project, kind string) string {
 }
 
 // CloneMounts mounts the clone dir (RunsPath/<REF>) of an agent's or a
-// check's container, and the repo volume its alternates point at read-only.
-// Only the issue's own folder of the runs volume, at the same path, so an
-// agent cannot write another issue's clone (CLR-207); volume-subpath needs
-// Docker Engine 26 (decision 2026-11-19-docker-26).
-func CloneMounts(project, dir string) ([]string, error) {
+// check's container, and the repo volume its alternates point at read-only;
+// an isolated clone has no alternates and gets no repo volume (decision
+// 2026-12-15-comparison-entries point 7). Only the issue's own folder of
+// the runs volume, at the same path, so an agent cannot write another
+// issue's clone (CLR-207); volume-subpath needs Docker Engine 26 (decision
+// 2026-11-19-docker-26).
+func CloneMounts(project, dir string, isolated bool) ([]string, error) {
 	if err := checkDir(dir); err != nil {
 		return nil, err
 	}
-	return []string{
-		"-v", Volume(project, "repo") + ":" + RepoPath + ":ro",
-		"--mount", "type=volume,src=" + Volume(project, "runs") + ",dst=" + dir + ",volume-subpath=" + path.Base(dir),
-	}, nil
+	runs := []string{"--mount", "type=volume,src=" + Volume(project, "runs") + ",dst=" + dir + ",volume-subpath=" + path.Base(dir)}
+	if isolated {
+		return runs, nil
+	}
+	return append([]string{"-v", Volume(project, "repo") + ":" + RepoPath + ":ro"}, runs...), nil
 }
 
 func (d *Docker) labels(issue string) []string { return Labels(d.Project, issue) }
@@ -484,8 +487,8 @@ func checkDir(dir string) error {
 // starting from start, or base's tip when start is "". A clone left from
 // before is removed, as today's runner does with old worktrees; a paused run
 // keeps its clone by not preparing, and callers commit and push what the old
-// clone holds first (CSR-180).
-func (d *Docker) Prepare(ctx context.Context, branch, base, start string) (string, string, error) {
+// clone holds first (CSR-180). With isolate the clone is isolatedClone's.
+func (d *Docker) Prepare(ctx context.Context, branch, base, start string, isolate bool) (string, string, error) {
 	if start != "" && !commit.MatchString(start) {
 		return "", "", fmt.Errorf("prepare: %q is not a commit hash", start)
 	}
@@ -493,7 +496,11 @@ func (d *Docker) Prepare(ctx context.Context, branch, base, start string) (strin
 	if err != nil {
 		return "", "", err
 	}
-	from, err := d.clone(ctx, dir, branch, base, start)
+	clone := d.clone
+	if isolate {
+		clone = d.isolatedClone
+	}
+	from, err := clone(ctx, dir, branch, base, start)
 	if err != nil {
 		return "", "", err
 	}
@@ -542,11 +549,7 @@ func (d *Docker) fetchFor(ctx context.Context, branch string) (string, error) {
 // continued the remote branch. A start the repository lacks is the coded
 // error start_commit_missing, and no clone is left.
 func (d *Docker) clone(ctx context.Context, dir, branch, base, start string) (string, error) {
-	// The volume's root belongs to root, so root makes the clone's dir.
-	argv := append(append([]string{"docker", "run", "--rm"}, d.labels(path.Base(dir))...),
-		"--network", "none", "-v", d.volume("runs")+":"+RunsPath, "--entrypoint", "sh", GitImage,
-		"-c", `rm -rf -- "$1" && mkdir -- "$1" && chown `+AgentUser+` -- "$1"`, "sh", dir)
-	if err := d.run(ctx, nil, argv...); err != nil {
+	if err := d.emptyDir(ctx, dir); err != nil {
 		return "", err
 	}
 	if _, err := d.git(ctx, dir, "clone", "--quiet", "--shared", "--no-checkout", RepoPath, "."); err != nil {
@@ -567,8 +570,7 @@ func (d *Docker) clone(ctx context.Context, dir, branch, base, start string) (st
 		if err := d.Remove(ctx, dir); err != nil {
 			cmp.Or(d.Logger, slog.Default()).Warn("clone without its start commit not removed", "project", d.Project, "issue", path.Base(dir), "err", err)
 		}
-		return "", text.Wrap(fmt.Errorf("the repository has no commit %s, the start commit of the comparison", start),
-			"start_commit_missing", text.Values{"commit": start})
+		return "", startMissing(start)
 	}
 	if err != nil {
 		return "", fmt.Errorf("prepare %s from %s: %w", branch, from, err)
@@ -578,6 +580,87 @@ func (d *Docker) clone(ctx context.Context, dir, branch, base, start string) (st
 		return "", fmt.Errorf("prepare %s from %s: %w", branch, from, err)
 	}
 	return full, nil
+}
+
+// startMissing is the coded error of a start commit the repository lacks.
+func startMissing(start string) error {
+	return text.Wrap(fmt.Errorf("the repository has no commit %s, the start commit of the comparison", start),
+		"start_commit_missing", text.Values{"commit": start})
+}
+
+// emptyDir replaces dir with an empty folder the agent's user owns. The
+// volume's root belongs to root, so root makes it.
+func (d *Docker) emptyDir(ctx context.Context, dir string) error {
+	argv := append(append([]string{"docker", "run", "--rm"}, d.labels(path.Base(dir))...),
+		"--network", "none", "-v", d.volume("runs")+":"+RunsPath, "--entrypoint", "sh", GitImage,
+		"-c", `rm -rf -- "$1" && mkdir -- "$1" && chown `+AgentUser+` -- "$1"`, "sh", dir)
+	return d.run(ctx, nil, argv...)
+}
+
+// isolatedClone is clone for an entry of a comparison (decision
+// 2026-12-15-comparison-entries point 7): a repository of its own with the
+// history of one commit only, so no other run's branch is in it. That is
+// the remote branch's head, kept as origin/<branch>, when a run pushed one;
+// else the new branch starts from start, or base's tip when start is "",
+// which is kept as origin/<base>: to the entry the base is where it
+// started, and a clone without unpushed work is not stranded.
+func (d *Docker) isolatedClone(ctx context.Context, dir, branch, base, start string) (string, error) {
+	labels := d.labels(path.Base(dir))
+	head, err := d.repoCommit(ctx, labels, "refs/heads/"+branch)
+	if err != nil {
+		return "", err
+	}
+	if head != "" {
+		return "", d.checkoutFresh(ctx, dir, branch, head, "refs/remotes/origin/"+branch)
+	}
+	from := cmp.Or(start, "refs/heads/"+base)
+	full, err := d.repoCommit(ctx, labels, from)
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("prepare %s from %s: %w", branch, from, err)
+	case full == "" && start != "":
+		return "", startMissing(start)
+	case full == "":
+		return "", fmt.Errorf("prepare %s: the repository has no %s", branch, from)
+	}
+	return full, d.checkoutFresh(ctx, dir, branch, full, "refs/remotes/origin/"+base)
+}
+
+// checkoutFresh makes dir a fresh clone with only commit, under ref, and
+// checks branch out on it.
+func (d *Docker) checkoutFresh(ctx context.Context, dir, branch, commit, ref string) error {
+	if err := d.freshClone(ctx, dir, "+"+commit+":"+ref); err != nil {
+		return err
+	}
+	_, err := d.git(ctx, dir, "checkout", "--quiet", "--no-track", "-B", branch, commit)
+	return err
+}
+
+// freshClone replaces dir with a new repository that holds only what
+// refspecs fetch from the helper's clone: no alternates and no remote, so
+// no other ref or object of the bare clone is in it, and its container
+// needs no repo volume. A refspec's source may be a full commit hash, which
+// git's protocol v2 fetches whether a branch names it or not. For an
+// entry's clone and the judge's checkout of a comparison.
+func (d *Docker) freshClone(ctx context.Context, dir string, refspecs ...string) error {
+	if err := d.emptyDir(ctx, dir); err != nil {
+		return err
+	}
+	if _, err := d.git(ctx, dir, "init", "--quiet"); err != nil {
+		return err
+	}
+	_, err := d.git(ctx, dir, append([]string{"fetch", "--quiet", "--no-tags", RepoPath}, refspecs...)...)
+	return err
+}
+
+// repoCommit resolves rev to a full commit hash in the helper's clone,
+// without token or network; "": there is no such commit.
+func (d *Docker) repoCommit(ctx context.Context, labels []string, rev string) (string, error) {
+	out, err := d.helperOutput(ctx, labels, false, false, "-C", RepoPath, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
+	if ok, err := ExitedZero(err); !ok {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
 }
 
 // refreshScript brings the clone in the working directory to $1, started
@@ -595,7 +678,7 @@ git for-each-ref --format='delete %(refname)' refs/heads refs/tags refs/stash | 
 // agent's container has: config the agent wrote in the clone (a
 // core.worktree, say) can then reach no other issue's clone.
 func (d *Docker) refresh(ctx context.Context, dir, branch, base string) error {
-	mounts, err := CloneMounts(d.Project, dir)
+	mounts, err := CloneMounts(d.Project, dir, false)
 	if err != nil {
 		return err
 	}
@@ -935,8 +1018,9 @@ func (d *Docker) Exists(ctx context.Context, dir string) (bool, error) {
 // FastForward brings a clean clone up to the remote's branch, which a person
 // may have pushed to since the clone's last run. A remote branch that is
 // gone leaves the clone as it is; a clone that is not clean, or a branch that
-// cannot fast-forward, is an error and the clone stays as it was.
-func (d *Docker) FastForward(ctx context.Context, dir, branch string) error {
+// cannot fast-forward, is an error and the clone stays as it was. An
+// isolated clone fetches its own branch only.
+func (d *Docker) FastForward(ctx context.Context, dir, branch string, isolate bool) error {
 	if clean, err := d.Clean(ctx, dir); err != nil {
 		return err
 	} else if !clean {
@@ -945,7 +1029,15 @@ func (d *Docker) FastForward(ctx context.Context, dir, branch string) error {
 	if err := d.Fetch(ctx); err != nil {
 		return err
 	}
-	if _, err := d.git(ctx, dir, "fetch", "--quiet", "--prune", "--no-tags", RepoPath, "+refs/heads/*:refs/remotes/origin/*"); err != nil {
+	refspec := "+refs/heads/*:refs/remotes/origin/*"
+	if isolate {
+		head, err := d.repoCommit(ctx, d.labels(path.Base(dir)), "refs/heads/"+branch)
+		if head == "" || err != nil {
+			return err
+		}
+		refspec = "+" + head + ":refs/remotes/origin/" + branch
+	}
+	if _, err := d.git(ctx, dir, "fetch", "--quiet", "--prune", "--no-tags", RepoPath, refspec); err != nil {
 		return err
 	}
 	if ok, err := d.succeeds(ctx, dir, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+branch); !ok || err != nil {

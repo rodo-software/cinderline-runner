@@ -5,10 +5,12 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/client"
+	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/text"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
@@ -132,5 +134,52 @@ func TestAContinuedEntryMergesNoBase(t *testing.T) {
 	}
 	if last := app.lasts()[0]; last.Outcome != "published" || last.Diff == nil {
 		t.Errorf("publish = %s, diff %+v", show(last), last.Diff)
+	}
+}
+
+// CLR-432: an entry with isolate_branches gets an isolated clone, its turns
+// say so, and its check container mounts no repo volume.
+func TestAnIsolatedEntry(t *testing.T) {
+	f := newFixture(t)
+	f.ws.Prepares = []workspace.PrepareReply{{Dir: "/runs/CSR-1", Start: startHash}}
+	f.cl.Runs = []client.RunReply{ok("s", "Done.")}
+	f.env.Runs = []environment.RunReply{{}}
+	jb := entryJob()
+	jb.IsolateBranches = true
+	app := &fakeApp{onNext: stepsOf(runNew, checkStep, `{"kind":"stop"}`)}
+	if _, err := f.p.run(context.Background(), app.client(t), proj, jb, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := calls(f.ws, "Prepare"); len(got) != 1 || !slices.Equal(got[0].Args, []any{"cinderline/CSR-1", "main", startHash[:7], "isolate"}) {
+		t.Errorf("Prepare calls = %+v, want one isolated", got)
+	}
+	if runs := f.cl.Calls(); len(runs) != 1 || !runs[0].Args[0].(client.Turn).Isolated {
+		t.Errorf("turns = %+v, want one isolated", runs)
+	}
+	want := []string{"--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-1,volume-subpath=CSR-1"}
+	if c := f.env.Calls(); len(c) != 1 || !slices.Equal(c[0].Args[0].(environment.Spec).Mounts, want) {
+		t.Errorf("check calls = %+v, want one with mounts %q", c, want)
+	}
+}
+
+// CLR-432: an isolated entry's kept clone is fast-forwarded as an isolated
+// one, so its own branch is all it fetches.
+func TestAnIsolatedEntryResumes(t *testing.T) {
+	f := newFixture(t)
+	dir := t.TempDir()
+	f.p.saveNote("CSR-1", Note{Dir: dir, Session: "old", Client: "claude", Origin: "kept"})
+	f.ws.FastForwards = []error{nil}
+	f.cl.Runs = []client.RunReply{ok("old", "Again.")}
+	jb := entryJob()
+	jb.IsolateBranches = true
+	app := &fakeApp{onNext: stepsOf(strings.Replace(runNew, `"new"`, `"resume"`, 1))}
+	if _, err := f.p.run(context.Background(), app.client(t), proj, jb, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := calls(f.ws, "FastForward"); len(got) != 1 || !slices.Equal(got[0].Args, []any{dir, "cinderline/CSR-1", "isolate"}) {
+		t.Errorf("FastForward calls = %+v, want one isolated", got)
+	}
+	if turn := turns(f.cl)[0]; turn.Dir != dir || !turn.Isolated {
+		t.Errorf("turn = %+v, want the kept clone, isolated", turn)
 	}
 }

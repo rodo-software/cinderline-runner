@@ -24,7 +24,10 @@ type Client interface {
 // Turn is one agent turn. An empty SessionID starts a new session; otherwise
 // that session is resumed.
 type Turn struct {
-	Dir       string
+	Dir string
+	// Isolated says Dir is a clone without alternates, whose container gets
+	// no repo volume (decision 2026-12-15-comparison-entries point 7).
+	Isolated  bool
 	Prompt    string
 	SessionID string
 	MaxTurns  int

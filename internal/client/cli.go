@@ -110,7 +110,7 @@ func (c *CLI) Run(ctx context.Context, t Turn) (Result, error) {
 	if t.Tools != nil {
 		mount = *t.Tools
 	}
-	mounts, err := agentMounts(c.Project, c.Name, t.Dir, c.RunnerLogin, mount)
+	mounts, err := agentMounts(c.Project, c.Name, t.Dir, t.Isolated, c.RunnerLogin, mount)
 	if err != nil {
 		return Result{}, err
 	}
@@ -219,10 +219,10 @@ func jsonLines(out string) []string {
 }
 
 // agentMounts mounts the issue's clone dir, the repo volume that holds the
-// objects the clone's alternates point at, the client's state volume and the
-// tools.
-func agentMounts(project, client, dir string, runnerLogin bool, t tools.Mount) ([]string, error) {
-	clone, err := workspace.CloneMounts(project, dir)
+// objects the clone's alternates point at unless the clone is isolated, the
+// client's state volume and the tools.
+func agentMounts(project, client, dir string, isolated, runnerLogin bool, t tools.Mount) ([]string, error) {
+	clone, err := workspace.CloneMounts(project, dir, isolated)
 	if err != nil {
 		return nil, err
 	}
