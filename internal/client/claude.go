@@ -23,6 +23,7 @@ var claude = kind{
 	},
 	parse:    parseClaude,
 	timeLine: timeClaude,
+	limited:  claudeLimited,
 	// Anthropic's API.
 	hosts: func(c *CLI, _ Turn) []string {
 		if c.Credential == "" {
@@ -213,7 +214,7 @@ func parseClaude(out string) Result {
 	res.Report, res.HitTurnLimit, res.HitUsageLimit = strings.TrimSpace(r.Result), r.Subtype == "error_max_turns", r.APIError == "usage_limit_reached"
 	info.UsageLimitReached = res.HitUsageLimit
 	// Rejected and on overage is served (decision 2026-12-07-claude-overage).
-	res.HitUsageLimit = res.HitUsageLimit || info.Status == "rejected" && (info.UsingOverage == nil || !*info.UsingOverage)
+	res.HitUsageLimit = res.HitUsageLimit || info.refused()
 	if res.HitUsageLimit {
 		res.RateLimit = &info
 	}
@@ -270,12 +271,40 @@ func (r *RateLimit) LogValue() slog.Value {
 	return slog.GroupValue(append(a, slog.Bool("api_error_usage_limit_reached", r.UsageLimitReached))...)
 }
 
+// refused says the event refused the turn: rejected, unless served on
+// overage (decision 2026-12-07-claude-overage).
+func (r *RateLimit) refused() bool {
+	return r.Status == "rejected" && (r.UsingOverage == nil || !*r.UsingOverage)
+}
+
+// claudeLimited watches a turn's lines for Claude Code's error message under
+// a refused rate-limit event: it gave up at the usage limit, yet a background
+// task or another agent can keep it from exiting until the turn's idle or
+// time limit (CLR-435). A refused event alone is not the end: Claude Code
+// may still fall back to another model.
+func claudeLimited() func(line string) bool {
+	var info RateLimit
+	return func(line string) bool {
+		var e struct {
+			Type, Error   string
+			RateLimitInfo RateLimit `json:"rate_limit_info"`
+		}
+		if json.Unmarshal([]byte(line), &e) != nil {
+			return false
+		}
+		if e.Type == "rate_limit_event" {
+			info = e.RateLimitInfo
+		}
+		return e.Type == "assistant" && e.Error != "" && info.refused()
+	}
+}
+
 // Limit is the contract's kind of the limit r names: session, week,
 // model_week or credits; "" when r is nil, did not itself refuse the turn
 // (allowed, or on overage) or names nothing it knows, never a guess. Read
 // in Claude Code 2.1.316 (decision 2026-12-07-claude-limit-kind).
 func (r *RateLimit) Limit() string {
-	if r == nil || r.Status != "rejected" || r.UsingOverage != nil && *r.UsingOverage {
+	if r == nil || !r.refused() {
 		return ""
 	}
 	switch r.Type {

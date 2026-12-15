@@ -172,3 +172,56 @@ func TestParseClaudeRateLimit(t *testing.T) {
 		t.Errorf("result alone = %+v", got)
 	}
 }
+
+// hangingEnv prints its output and then, as a Claude Code kept alive by a
+// background task or another agent, waits until the turn's context ends.
+type hangingEnv struct {
+	environment.Fake
+	out string
+}
+
+func (h *hangingEnv) Run(ctx context.Context, s environment.Spec) (string, error) {
+	for l := range strings.Lines(h.out) {
+		s.OnLine(strings.TrimSuffix(l, "\n"))
+	}
+	select {
+	case <-ctx.Done():
+		return h.out, ctx.Err()
+	case <-time.After(100 * time.Millisecond): // the runner cancels within OnLine, before this
+		return h.out, errors.New("turn not ended at the limit")
+	}
+}
+
+// Claude Code that printed its limit message but does not exit is ended
+// there, as a usage limit with its reset; an error message under an allowed
+// or overage event is not (CLR-435).
+func TestClaudeTurnEndsAtUsageLimit(t *testing.T) {
+	msg := `{"type":"assistant","error":"rate_limit","is_api_error_message":true,"message":{"id":"msg_1","model":"<synthetic>","content":[{"type":"text","text":"You've hit your limit · resets 3pm (UTC)"}]},"session_id":"s1"}`
+	event := func(info string) string {
+		return `{"type":"rate_limit_event","rate_limit_info":{` + info + `},"session_id":"s1"}`
+	}
+	for _, tc := range []struct {
+		name, out string
+		ended     bool
+	}{
+		{"session limit", event(`"status":"rejected","rateLimitType":"five_hour","resetsAt":1795084800`) + "\n" + msg, true},
+		{"allowed", event(`"status":"allowed","rateLimitType":"five_hour"`) + "\n" + msg, false},
+		{"on overage", event(`"status":"rejected","rateLimitType":"five_hour","isUsingOverage":true`) + "\n" + msg, false},
+		{"refused, no message yet", event(`"status":"rejected","rateLimitType":"five_hour"`), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := &hangingEnv{out: tc.out}
+			c := &CLI{Name: "claude", Project: "CSR", Env: env, Exec: func(context.Context, []string, ...string) (string, error) { return "", nil }}
+			got, err := c.Run(context.Background(), Turn{Dir: "/runs/CSR-1"})
+			if !tc.ended {
+				if err == nil || text.Of(err).Code == "usage_limit" {
+					t.Errorf("Run = %+v, %v; want the turn left running", got, err)
+				}
+				return
+			}
+			if !got.HitUsageLimit || !got.ResetsAt.Equal(time.Unix(1795084800, 0)) || got.RateLimit.Limit() != "session" || text.Of(err).Code != "usage_limit" {
+				t.Errorf("Run = %+v, %v; want a session usage limit", got, err)
+			}
+		})
+	}
+}

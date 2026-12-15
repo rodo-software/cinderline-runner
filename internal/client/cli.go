@@ -68,6 +68,11 @@ type kind struct {
 	// timeLine times the tool calls of the turn, one JSON line of its
 	// output at a time, as the line arrived (app decision 2026-11-29-time-per-prompt).
 	timeLine func(cs *calls, at time.Time, line string)
+	// limited makes a turn's watcher of its JSON lines as they arrive, true
+	// once the CLI gave up at its usage limit: the runner ends the turn
+	// there, as the CLI may not exit by itself (CLR-435); nil: the CLI exits
+	// at its limit.
+	limited func() func(line string) bool
 	// hosts are the provider host:port pairs a turn needs, for its network
 	// allowlist. Without a key the turn uses the stored sign-in (CSR-58),
 	// which also needs the provider's sign-in hosts: decision
@@ -151,15 +156,26 @@ func (c *CLI) Run(ctx context.Context, t Turn) (Result, error) {
 	// timer such lines' start if reports show it.
 	var cs calls
 	began := time.Now()
+	var limited func(string) bool
+	if k.limited != nil {
+		limited = k.limited()
+	}
+	runCtx, endTurn := context.WithCancel(ctx)
+	defer endTurn()
+	atLimit := false // set by onLine, read after Env.Run has returned
 	onLine := func(line string) {
 		if strings.HasPrefix(line, "{") {
 			k.timeLine(&cs, time.Now(), line)
+			if limited != nil && limited(line) {
+				atLimit = true
+				endTurn()
+			}
 		}
 		if t.OnLine != nil {
 			t.OnLine(line)
 		}
 	}
-	out, err := c.Env.Run(ctx, environment.Spec{
+	out, err := c.Env.Run(runCtx, environment.Spec{
 		Issue:    path.Base(t.Dir), // the clone is RunsPath/<REF>
 		Dir:      t.Dir,
 		Mounts:   mounts,
@@ -181,6 +197,9 @@ func (c *CLI) Run(ctx context.Context, t Turn) (Result, error) {
 	res.SessionID = cmp.Or(res.SessionID, t.SessionID)
 	res.Tail = environment.Tail(out)
 	res.CommandSeconds, res.Commands = cs.report(began, ended)
+	if atLimit && ctx.Err() == nil && res.HitUsageLimit {
+		err = nil // the runner ended it, at the usage limit below
+	}
 	if err == nil && res.HitUsageLimit {
 		err = text.Wrap(fmt.Errorf("%s: usage limit reached", c.Name), "usage_limit", text.Values{"client": c.Name})
 	}
