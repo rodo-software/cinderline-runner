@@ -171,9 +171,9 @@ func runWorkspace(branch, base string, extras []config.ExtraRepository, links []
 // prepareRun prepares the run's environment and clone. What it could not
 // prepare but the run can do without goes into the workspace's notes; an
 // error means the run did not start. A manager run (CLR-194) reads a clone
-// of the base, its earlier one refreshed in place (CLR-411): it does not
-// keep an earlier clone's work or merge the base into it, though it may
-// resume its session.
+// of the base, its earlier one refreshed in place (CLR-411), or a judge's
+// checkout of a comparison's entries: it does not keep an earlier clone's
+// work or merge the base into it, though it may resume its session.
 func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb cinderline.Job, slot int) (*job, *conflict, *held, error) {
 	ref, team, manager := jb.Issue.Ref, jb.Team, slot == managerSlot
 	// The ref becomes a branch, a folder and a file name.
@@ -236,7 +236,20 @@ func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb ci
 		if err := p.resetAttachments(ref); err != nil {
 			return nil, nil, nil, err
 		}
-		if j.dir, err = p.Workspace.Refresh(ctx, j.branch, base); err != nil {
+		if len(jb.Entries) == 0 {
+			j.dir, err = p.Workspace.Refresh(ctx, j.branch, base)
+		} else {
+			// A judge reads the entries blind, so its clone holds them under
+			// neutral names only, and its containers get no repo volume
+			// (decision 2026-12-15-comparison-entries point 8).
+			j.isolate = true
+			entries := make([]workspace.Entry, len(jb.Entries))
+			for i, e := range jb.Entries {
+				entries[i] = workspace.Entry{Name: e.Name, Branch: e.Branch}
+			}
+			j.dir, err = p.Workspace.Judge(ctx, j.branch, jb.StartCommit, entries)
+		}
+		if err != nil {
 			return nil, nil, nil, err
 		}
 		// Noted at once, so tidying never pushes the clone, even after a crash.

@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-15
-- **Source:** Willem, CL-757 (the feature "Agent comparisons", planned 2026-12-13) and app decision 2026-12-13-agent-comparisons with its contract change CL-771; built in CLR-431, the first ticket of the feature "Agent comparisons (runner side)", and CLR-432 (point 7). The judge's checkout is a later ticket.
+- **Source:** Willem, CL-757 (the feature "Agent comparisons", planned 2026-12-13) and app decision 2026-12-13-agent-comparisons with its contract change CL-771; built in CLR-431, the first ticket of the feature "Agent comparisons (runner side)", CLR-432 (point 7) and CLR-433 (point 8), with the contract changes CL-771 and CL-775.
 
 ## Decision
 
@@ -18,6 +18,12 @@
    - **Known limit, not solved:** branches merged into the base before the start commit are part of the history an entry starts from, as they are for any run.
    - **Known limit, not solved:** the runner's own git commands in the clone (commit, status, fast-forward) run with the repo volume mounted and read the clone's `.git/config`, which the agent can write; an agent that sets out to plant a command there (a filter driver, `core.fsmonitor`) could copy another branch in. Closing it means those commands too mounting no repo volume for an entry.
    - **Known limit:** a clone made before this change, with alternates, and resumed as an entry has no objects in the agent's container; a fresh Prepare makes it isolated.
+8. **A judge's checkout holds anonymised entries and nothing else** (job fields `start_commit` and `entries`, CLR-433). A judge is a blind review of the entries by another model, which must not learn which team or model built which entry. Its job runs in the Project Manager's slot as a manager job does: never committed or pushed, its clone removed with the run as a manager's is. Instead of the refresh, Prepare makes the clone a repository of its own (`Workspace.Judge`, with `freshClone` as point 7):
+   - **What it holds.** The branch `start` at the start commit, checked out, with the project's history up to it; and per entry one branch under its neutral name, one commit whose parent is the start commit and whose tree is the entry branch's head after a fresh fetch. The commits are built in the helper with `git commit-tree`, all with the same author and committer (`Entry <entry@localhost>`), date (2000-01-01T00:00:00Z) and message (`Entry`); entries with the same files get the same commit. `git diff start entry-a` is the entry's whole work.
+   - **What it hides.** No other branch, no tag, no remote, no alternates, no FETCH_HEAD and no reflog of the fetch, so nothing in `.git` names a real branch or the bare clone; no object of the entries' own history, so their commits cannot be read by hash. Like an entry's, its containers get no repo volume. The judge's own `cinderline/<REF>` is reported as the workspace's branch, as for any manager run, and is not in the clone.
+   - **Checked first.** A neutral name is lower-case letters, digits and `-`, unique and not `start`; a branch is `cinderline/<REF>`; the start commit is a hash, and one the repository lacks is `start_commit_missing`. An entry whose branch the forge lacks ends the run before it starts with an error that names its neutral name only; the runner's log names the branch.
+   - **Where blinding stops: at git.** What the files themselves hold (code style, comments, a tool's signature or name in a file, a lockfile, the text of a commit message an agent wrote into a file) is not the runner's to hide. The start commit's history is the project's own and stays. Best effort.
+   - A manager job without `entries` is prepared as before.
 
 ## Reason
 

@@ -26,6 +26,12 @@ type Workspace interface {
 	// left from before to where a fresh one would be, in place, discarding
 	// what it holds, and makes a fresh one when that fails.
 	Refresh(ctx context.Context, branch, base string) (string, error)
+	// Judge is Refresh for a judge of a comparison: it makes the clone a
+	// checkout of start with each entry as one neutral commit on it under
+	// its name, and nothing else (decision 2026-12-15-comparison-entries
+	// point 8). Like an isolated clone it needs no repo volume. A start the
+	// repository lacks is start_commit_missing, as in Prepare.
+	Judge(ctx context.Context, branch, start string, entries []Entry) (string, error)
 	// Commit commits everything left in dir, with author ("<team> / <agent>")
 	// as author and committer, and reports whether there was anything to
 	// commit.

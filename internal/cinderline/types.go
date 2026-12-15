@@ -368,6 +368,18 @@ type Job struct {
 	// container reads no other run's branch (decision
 	// 2026-12-15-comparison-entries point 7).
 	IsolateBranches bool `json:"isolate_branches"`
+	// Entries are, on a judge of a comparison, the entries it reviews,
+	// each under its neutral name; none: not a judge (decision
+	// 2026-12-15-comparison-entries point 8). Untrusted: checked before git
+	// sees them.
+	Entries []JudgeEntry `json:"entries"`
+}
+
+// JudgeEntry is an entry a judge reviews: the neutral branch name it gets
+// in the judge's checkout, and its real branch, cinderline/<REF>.
+type JudgeEntry struct {
+	Name   string `json:"name"`
+	Branch string `json:"branch"`
 }
 
 // Skill is a skill package a job names: a public git repository, the commit

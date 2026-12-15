@@ -36,4 +36,6 @@ The runner's domain terms, as code, issues and decisions use them.
 
 **Start commit**: the commit an entry's branch starts from and is compared with, the same for every entry of a comparison; the first entry's run reports it as `workspace.start` when the comparison has none (decision 2026-12-15-comparison-entries).
 
+**Judge** (of a comparison): a blind review run of a comparison's entries, in the Project Manager's slot. Its job carries the `start_commit` and the `entries`, each a neutral name (`entry-a`, …) and its real branch; its checkout holds each entry as one neutral commit on the start commit under its neutral name, and nothing else that tells whose work it is (decision 2026-12-15-comparison-entries point 8).
+
 **Entry** (of a lineup): a client, a model and an effort an agent runs on, one of its lineup's first choice and fallbacks. A `run` or `resolve` step names the entry when Cinderline moved the agent to another one during the run; without one the agent runs as the job's team names it (CL-766, CLR-428).

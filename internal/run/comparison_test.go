@@ -183,3 +183,35 @@ func TestAnIsolatedEntryResumes(t *testing.T) {
 		t.Errorf("turn = %+v, want the kept clone, isolated", turn)
 	}
 }
+
+// CLR-433: a judge's job, a manager job with entries, gets the judge's
+// checkout instead of a refreshed clone, isolated like an entry's: its
+// turns mount no repo volume. It commits, pushes and asks the forge nothing.
+func TestAJudgeReadsItsCheckout(t *testing.T) {
+	f := newFixture(t)
+	f.ws.Prepares = []workspace.PrepareReply{{Dir: "/runs/CSR-2"}}
+	f.ws.Removes = []error{nil}
+	f.cl.Runs = []client.RunReply{ok("s-2", "Judged.")}
+	jb := managerJob()
+	jb.StartCommit = startHash
+	jb.Entries = []cinderline.JudgeEntry{{Name: "entry-a", Branch: "cinderline/CSR-5"}, {Name: "entry-b", Branch: "cinderline/CSR-6"}}
+	app := &fakeApp{onNext: stepsOf(managerRun, `{"kind":"stop"}`, `{"kind":"done","session":"paused"}`)}
+	if _, err := f.p.run(context.Background(), app.client(t), proj, jb, managerSlot); err != nil {
+		t.Fatal(err)
+	}
+	if got := methods(f.ws); !slices.Equal(got, []string{"InitBase", "Judge"}) {
+		t.Errorf("workspace calls = %v, want InitBase and Judge only", got)
+	}
+	if got := calls(f.ws, "Judge"); len(got) != 1 || !slices.Equal(got[0].Args, []any{"cinderline/CSR-2", startHash, "[{entry-a cinderline/CSR-5} {entry-b cinderline/CSR-6}]"}) {
+		t.Errorf("Judge calls = %+v", got)
+	}
+	if tr := turns(f.cl); len(tr) != 1 || tr[0].Dir != "/runs/CSR-2" || !tr[0].Isolated {
+		t.Errorf("turns = %+v, want one isolated in the judge's checkout", tr)
+	}
+	if l := app.lasts(); len(l) != 2 || l[1].Outcome != "not_pushed" {
+		t.Errorf("lasts = %+v, want the stop not pushed", l)
+	}
+	if c := f.fg.Calls(); len(c) != 0 {
+		t.Errorf("forge calls = %+v, want none", c)
+	}
+}

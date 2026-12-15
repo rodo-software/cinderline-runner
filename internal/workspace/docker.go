@@ -649,8 +649,100 @@ func (d *Docker) freshClone(ctx context.Context, dir string, refspecs ...string)
 	if _, err := d.git(ctx, dir, "init", "--quiet"); err != nil {
 		return err
 	}
-	_, err := d.git(ctx, dir, append([]string{"fetch", "--quiet", "--no-tags", RepoPath}, refspecs...)...)
+	// No FETCH_HEAD and no reflog of the fetch: both would name the bare clone.
+	_, err := d.git(ctx, dir, append([]string{"-c", "core.logAllRefUpdates=false", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", RepoPath}, refspecs...)...)
 	return err
+}
+
+// Entry is an entry a judge of a comparison reviews: the neutral branch
+// name it gets in the judge's checkout and its real branch.
+type Entry struct{ Name, Branch string }
+
+// JudgeStart is the branch a judge's checkout is on: the start commit.
+const JudgeStart = "start"
+
+// entryName is what an entry's neutral name must look like before it
+// becomes a branch.
+var entryName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
+// entryScript prints, for each branch $3... of the bare clone at $1, one
+// commit on $2 with the branch head's files, or "-" when the branch is
+// missing. Every commit has the same author, committer, date and message,
+// so git tells the entries apart by their files only.
+const entryScript = `export GIT_AUTHOR_NAME=Entry GIT_AUTHOR_EMAIL=entry@localhost GIT_AUTHOR_DATE=2000-01-01T00:00:00Z
+export GIT_COMMITTER_NAME=Entry GIT_COMMITTER_EMAIL=entry@localhost GIT_COMMITTER_DATE=2000-01-01T00:00:00Z
+repo=$1 start=$2
+shift 2
+for b; do
+  if tree=$(git -C "$repo" rev-parse --verify --quiet "refs/heads/$b^{tree}"); then
+    git -C "$repo" commit-tree -p "$start" -m Entry "$tree" || exit
+  else
+    echo -
+  fi
+done`
+
+// Judge fetches, then makes branch's clone a judge's checkout of a
+// comparison (decision 2026-12-15-comparison-entries point 8): a repository
+// of its own on JudgeStart at start, with one branch per entry under its
+// neutral name, one commit on start with the files of the entry's branch
+// head, and nothing else: no other ref, no remote, no alternates, no
+// object of the entries' own history. Its containers need no repo volume.
+// An entry whose branch the forge lacks is an error that names its neutral
+// name only; the log names the branch.
+func (d *Docker) Judge(ctx context.Context, branch, start string, entries []Entry) (string, error) {
+	if !commit.MatchString(start) {
+		return "", fmt.Errorf("judge: %q is not a commit hash", start)
+	}
+	seen := map[string]bool{JudgeStart: true}
+	for _, e := range entries {
+		ref, ok := strings.CutPrefix(e.Branch, name.Name+"/")
+		if !entryName.MatchString(e.Name) || seen[e.Name] || !ok || !IssueRef.MatchString(ref) {
+			return "", fmt.Errorf("judge: entry %q has no neutral name of its own or no run branch", e.Name)
+		}
+		seen[e.Name] = true
+	}
+	dir, err := d.fetchFor(ctx, branch)
+	if err != nil {
+		return "", err
+	}
+	labels := d.labels(path.Base(dir))
+	full, err := d.repoCommit(ctx, labels, start)
+	switch {
+	case err != nil:
+		return "", err
+	case full == "":
+		return "", startMissing(start)
+	}
+	argv := append([]string{"docker", "run", "--rm"}, labels...)
+	argv = append(argv, "--network", "none", "-v", d.volume("repo")+":"+RepoPath, "--entrypoint", "sh", GitImage, "-c", entryScript, "sh", RepoPath, full)
+	for _, e := range entries {
+		argv = append(argv, e.Branch)
+	}
+	d.repoMu.Lock() // it writes the commits' objects into the bare clone
+	out, err := d.Exec(ctx, nil, argv...)
+	d.repoMu.Unlock()
+	log := cmp.Or(d.Logger, slog.Default()).With("project", d.Project, "issue", path.Base(dir))
+	if err != nil { // its argv names the real branches, so only the log gets it
+		log.Warn("entry commits not made", "err", err)
+		return "", errors.New("judge: the entries' commits could not be made")
+	}
+	commits := strings.Fields(out)
+	if len(commits) != len(entries) {
+		return "", fmt.Errorf("judge: %d commits made for %d entries", len(commits), len(entries))
+	}
+	refspecs := []string{"+" + full + ":refs/heads/" + JudgeStart}
+	for i, c := range commits {
+		if !hash.MatchString(c) {
+			log.Warn("entry branch not on the forge", "entry", entries[i].Name, "branch", entries[i].Branch)
+			return "", fmt.Errorf("the forge has no branch for %s, an entry of the comparison", entries[i].Name)
+		}
+		refspecs = append(refspecs, "+"+c+":refs/heads/"+entries[i].Name)
+	}
+	if err := d.freshClone(ctx, dir, refspecs...); err != nil {
+		return "", err
+	}
+	_, err = d.git(ctx, dir, "checkout", "--quiet", JudgeStart)
+	return dir, err
 }
 
 // repoCommit resolves rev to a full commit hash in the helper's clone,
