@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -168,10 +169,10 @@ func TestUnpackWheel(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(site, "extra.py")); string(b) != "EXTRA" {
 		t.Fatalf("purelib not unpacked: %q", b)
 	}
-	if fi, err := os.Stat(filepath.Join(site, "vibe/_bin/vibe-rs")); err != nil || fi.Mode().Perm() != 0o755 {
+	if fi, err := os.Stat(filepath.Join(site, "vibe/_bin/vibe-rs")); err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o755) {
 		t.Fatalf("vibe-rs %v %v", fi, err)
 	}
-	if fi, err := os.Stat(filepath.Join(site, "vibe/__init__.py")); err != nil || fi.Mode().Perm() != 0o644 {
+	if fi, err := os.Stat(filepath.Join(site, "vibe/__init__.py")); err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o644) {
 		t.Fatalf("__init__.py %v %v", fi, err)
 	}
 	if _, err := os.Stat(filepath.Join(site, "old")); err == nil {

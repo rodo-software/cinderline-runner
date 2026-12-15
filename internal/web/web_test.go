@@ -357,7 +357,7 @@ func TestTokenIsMadeOnceAndPrivate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if perm := fi.Mode().Perm(); perm != 0o600 {
+	if perm := fi.Mode().Perm(); runtime.GOOS != "windows" && perm != 0o600 {
 		t.Errorf("web-token mode %o, want 600", perm)
 	}
 	if again := token(t, dir); again != tok {

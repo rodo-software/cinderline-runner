@@ -32,7 +32,7 @@ Each step can be skipped and done later: the setup is under Settings, and the se
 
 - An older Docker Engine is refused: an agent's container can then be given only its own issue's clone (`volume-subpath`), and older engines also forward DNS lookups from the agents' internal network, a way out past the network allowlist (CVE-2024-29018). Docker Desktop 4.29 ships Engine 26.0.
 - On a Windows build below 19045 every command except `cinderline version` stops with an error naming the build it found. Windows Server is not supported: Docker Desktop does not run on it.
-- CI runs the checks on macOS on GitHub and on Linux on Forgejo (Windows is off for now, decision 2026-11-12-ci-speedups); [docs/ci/platforms.yml](docs/ci/platforms.yml) widens that to the oldest and newest images per system and architecture.
+- CI runs the checks on macOS and Windows on GitHub and on Linux on Forgejo (decision 2026-12-15-windows-ci); [docs/ci/platforms.yml](docs/ci/platforms.yml) widens that to the oldest and newest images per system and architecture.
 
 ## Install
 

@@ -1,4 +1,4 @@
-# macOS checks and the GoReleaser snapshot; Linux checks run on Forgejo; see decisions 2026-11-05-ci and 2026-11-12-ci-speedups.
+# macOS and Windows checks and the GoReleaser snapshot; Linux checks run on Forgejo; see decisions 2026-11-05-ci, 2026-11-12-ci-speedups and 2026-12-15-windows-ci.
 name: ci
 on:
   push:
@@ -15,8 +15,7 @@ jobs:
   test:
     strategy:
       matrix:
-        # shortcut: macOS only for now (decision 2026-11-12-ci-speedups); add windows-latest back before Windows users.
-        os: [macos-latest]
+        os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

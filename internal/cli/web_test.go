@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -142,7 +143,7 @@ func TestWebNewToken(t *testing.T) {
 	if err != nil || tok == old {
 		t.Errorf("token %q (%v), old %q; want a new valid one", tok, err, old)
 	}
-	if fi, err := os.Stat(filepath.Join(c.Paths.State, "web-token")); err != nil || fi.Mode().Perm() != 0o600 {
+	if fi, err := os.Stat(filepath.Join(c.Paths.State, "web-token")); err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600) {
 		t.Errorf("token file %v, %v; want mode 0600", fi, err)
 	}
 }
@@ -163,7 +164,7 @@ func TestDebugMCP(t *testing.T) {
 	if out.String() != want {
 		t.Errorf("stdout %q, want %q", out, want)
 	}
-	if fi, err := os.Stat(filepath.Join(c.Paths.State, "debug-token")); err != nil || fi.Mode().Perm() != 0o600 {
+	if fi, err := os.Stat(filepath.Join(c.Paths.State, "debug-token")); err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600) {
 		t.Errorf("token file %v, %v; want mode 0600", fi, err)
 	}
 	if page, _ := web.Token(c.Paths.State); page == tok {

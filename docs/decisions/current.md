@@ -195,7 +195,7 @@ A new decision gets its own dated record next to this file, `YYYY-MM-DD-topic.md
 ## Testing and CI
 
 - An issue is done only when `gofmt -l .` prints nothing and `go vet`, `staticcheck`, `go test -race ./...` and `govulncheck ./...` pass. (AGENTS.md)
-- Linux checks run on Forgejo (`runs-on: docker`); the macOS checks, the GoReleaser snapshot and the release run on GitHub Actions, because only GitHub gives macOS runners and attestations. Windows checks are off until there are Windows users; releases still build all six targets. (2026-11-05-ci; 2026-11-12-ci-speedups)
+- Linux checks run on Forgejo (`runs-on: docker`); the macOS and Windows checks, the GoReleaser snapshot and the release run on GitHub Actions, because only GitHub gives macOS runners and attestations. The Windows checks run on x86-64 only; neither GitHub job runs gofmt. Releases build all six targets. (2026-11-05-ci; 2026-11-12-ci-speedups; [2026-12-15-windows-ci](2026-12-15-windows-ci.md))
 - Forgejo skips the Linux checks on tag pushes and mirrors only its own ref; a newer CI run cancels an older one on the same branch. Draft workflows live in `docs/ci/`. (2026-11-12-ci-speedups)
 - Tests that need Docker, network git or a forge run in CI on a `linux-host` Forgejo runner, which exists. (2026-11-06-integration-ci-host-runner; Willem 2026-11-17, answer 18)
 - `.forgejo/workflows/integration.yml` runs the integration tests on that runner on pull requests and pushes to main. (Willem 2026-11-17, answer 18)
