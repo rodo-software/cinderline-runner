@@ -23,6 +23,7 @@ type Bitbucket struct {
 	HTTP *http.Client // set by NewBitbucket; replace it before first use, e.g. in tests
 
 	repo  string // REST base of the repository: https://api.bitbucket.org/2.0/repositories/<workspace>/<repo>
+	web   string // the repository's page: https://bitbucket.org/<workspace>/<repo>
 	token string
 }
 
@@ -41,6 +42,7 @@ func NewBitbucket(repository, token string) (*Bitbucket, error) {
 	return &Bitbucket{
 		HTTP:  &http.Client{Timeout: 30 * time.Second},
 		repo:  "https://api.bitbucket.org/2.0/repositories/" + url.PathEscape(workspace) + "/" + url.PathEscape(repo),
+		web:   "https://bitbucket.org/" + url.PathEscape(workspace) + "/" + url.PathEscape(repo),
 		token: token,
 	}, nil
 }
@@ -186,6 +188,12 @@ func buildNumber(u string) string {
 // CheckLog is the end of the log of the first failed step of the
 // Bitbucket Pipelines build whose number the check's job is; a build of
 // another CI, or one without a failed step, has none.
+// CompareURL is Bitbucket's page of the changes on branch that start lacks:
+// source, then destination, split by a carriage return.
+func (b *Bitbucket) CompareURL(start, branch string) string {
+	return b.web + "/branches/compare/" + url.PathEscape(branch) + "%0D" + start
+}
+
 func (b *Bitbucket) CheckLog(ctx context.Context, c Check) (string, error) {
 	if c.job == "" {
 		return "", nil

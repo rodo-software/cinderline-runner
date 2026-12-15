@@ -24,6 +24,7 @@ type GitLab struct {
 	HTTP *http.Client // set by NewGitLab; replace it before first use, e.g. in tests
 
 	project string // REST base of the project: <host>/api/v4/projects/<group%2F...%2Frepo>
+	web     string // the project's page: https://<host>/<group>/.../<repo>
 	token   string
 }
 
@@ -49,6 +50,7 @@ func NewGitLab(repository, token string) (*GitLab, error) {
 		HTTP: &http.Client{Timeout: 30 * time.Second},
 		// PathEscape also escapes the slashes: GitLab takes the project's full path as one segment.
 		project: "https://" + host + "/api/v4/projects/" + url.PathEscape(path),
+		web:     "https://" + host + "/" + path,
 		token:   token,
 	}, nil
 }
@@ -237,6 +239,10 @@ func gitlabRunning(state string) bool {
 }
 
 // CheckLog reads the job's trace, which the token's api scope covers.
+func (g *GitLab) CompareURL(start, branch string) string {
+	return g.web + "/-/compare/" + start + "..." + branch
+}
+
 func (g *GitLab) CheckLog(ctx context.Context, c Check) (string, error) {
 	if c.job == "" {
 		return "", nil

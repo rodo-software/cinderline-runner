@@ -32,4 +32,8 @@ The runner's domain terms, as code, issues and decisions use them.
 
 **Access** (of a client): how a turn of Claude Code or Codex is paid for: its sign-in (`signin`, a subscription; a Claude `setup-token` token is one) or its API key (`key`). A client holds both at once; a step that names one runs on it, the project's own first, else the runner's, and a step that names none in the runner's own order (decision 2026-12-14-key-and-sign-in-at-once).
 
+**Entry** (of a comparison): one team's ticket in a comparison, which gives one prompt to several teams; its job carries a `start_commit` and its publish is `push_only`, so its branch holds only that team's work and nothing is merged (app decision 2026-12-13-agent-comparisons, decision 2026-12-15-comparison-entries).
+
+**Start commit**: the commit an entry's branch starts from and is compared with, the same for every entry of a comparison; the first entry's run reports it as `workspace.start` when the comparison has none (decision 2026-12-15-comparison-entries).
+
 **Entry** (of a lineup): a client, a model and an effort an agent runs on, one of its lineup's first choice and fallbacks. A `run` or `resolve` step names the entry when Cinderline moved the agent to another one during the run; without one the agent runs as the job's team names it (CL-766, CLR-428).

@@ -42,6 +42,7 @@ type job struct {
 	slot             string // the run's slot, as the budget and the provider places name it (Project.slot)
 	branch, base     string
 	ciAllowed        string // the job's ci_files_allowed, for every push of the run
+	start            string // the commit a push_only publish compares with: the job's start_commit, else the one this run created the branch from (app decision 2026-12-13-agent-comparisons)
 	dir              string
 	team             cinderline.Team // the lead first
 	check            string          // the project's check command at the run's start; a check step's own wins
@@ -277,7 +278,7 @@ func (p *Project) steps(ctx context.Context, c *cinderline.Client, j *job, cf *c
 			return true, nil
 		}
 		req.State, req.Last = &ans.State, nil
-		req.Workspace.SetupSeconds = nil // the first request's only
+		req.Workspace.SetupSeconds, req.Workspace.Start = nil, nil // the first request's only
 		step := ans.Step
 		log.Info("step", "kind", step.Kind, "reason", step.Reason)
 

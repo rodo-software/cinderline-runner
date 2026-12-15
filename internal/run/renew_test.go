@@ -139,6 +139,16 @@ func (b *firstWaits) Run(ctx context.Context, t client.Turn) (client.Result, err
 	return client.Result{SessionID: "s", Report: "Done."}, nil
 }
 
+// hasStarted reports whether the first turn has started.
+func (b *firstWaits) hasStarted() bool {
+	select {
+	case <-b.started:
+		return true
+	default:
+		return false
+	}
+}
+
 func (b *firstWaits) turns() []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -165,8 +175,9 @@ func TestRunInFlightKeepsItsVersion(t *testing.T) {
 		case phase == 0 && req.Idle:
 			phase = 1
 			return answer(t, proj, jobsJSON("CSR-1"))
-		case phase == 1:
-			<-old.started
+		// Not waited for here: the handler holds the app's lock, which the
+		// run's first next request needs before its turn can start.
+		case phase == 1 && old.hasStarted():
 			phase = 2
 			f.p.Renew(successor(f, func(p *Project) {
 				p.Clients, p.Env = map[string]client.Client{"claude": newer}, newEnv

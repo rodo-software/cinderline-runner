@@ -154,3 +154,23 @@ func TestKind(t *testing.T) {
 		}
 	}
 }
+
+// CL-771: each forge's compare page from a start commit to a branch.
+func TestCompareURL(t *testing.T) {
+	const start, branch = "0123abc", "cinderline/CSR-1"
+	for _, tt := range []struct{ kind, repository, want string }{
+		{"github", "https://github.com/o/r.git", "https://github.com/o/r/compare/0123abc...cinderline/CSR-1"},
+		{"github", "https://ghe.example:8443/o/r", "https://ghe.example:8443/o/r/compare/0123abc...cinderline/CSR-1"},
+		{"gitlab", "https://gitlab.com/g/sub/r", "https://gitlab.com/g/sub/r/-/compare/0123abc...cinderline/CSR-1"},
+		{"forgejo", "https://git.example/o/r", "https://git.example/o/r/compare/0123abc...cinderline/CSR-1"},
+		{"bitbucket", "https://bitbucket.org/w/r", "https://bitbucket.org/w/r/branches/compare/cinderline%2FCSR-1%0D0123abc"},
+	} {
+		f, err := New(tt.kind, tt.repository, "token")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := f.CompareURL(start, branch); got != tt.want {
+			t.Errorf("%s %s: CompareURL = %q, want %q", tt.kind, tt.repository, got, tt.want)
+		}
+	}
+}

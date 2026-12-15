@@ -468,6 +468,7 @@ var (
 	// path or a Docker name.
 	IssueRef = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 	hash     = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
+	commit   = regexp.MustCompile(`^[0-9a-f]{7,64}$`) // a full or abbreviated hash
 )
 
 // checkDir refuses anything but a clone directly under the runs volume.
@@ -480,18 +481,23 @@ func checkDir(dir string) error {
 
 // Prepare fetches, then makes a fresh clone for branch (always
 // cinderline/<REF>), continuing the remote branch if a run pushed one, else
-// starting from base. A clone left from before is removed, as today's runner
-// does with old worktrees; a paused run keeps its clone by not preparing, and
-// callers commit and push what the old clone holds first (CSR-180).
-func (d *Docker) Prepare(ctx context.Context, branch, base string) (string, error) {
+// starting from start, or base's tip when start is "". A clone left from
+// before is removed, as today's runner does with old worktrees; a paused run
+// keeps its clone by not preparing, and callers commit and push what the old
+// clone holds first (CSR-180).
+func (d *Docker) Prepare(ctx context.Context, branch, base, start string) (string, string, error) {
+	if start != "" && !commit.MatchString(start) {
+		return "", "", fmt.Errorf("prepare: %q is not a commit hash", start)
+	}
 	dir, err := d.fetchFor(ctx, branch)
-	if err == nil {
-		err = d.clone(ctx, dir, branch, base)
-	}
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	return dir, nil
+	from, err := d.clone(ctx, dir, branch, base, start)
+	if err != nil {
+		return "", "", err
+	}
+	return dir, from, nil
 }
 
 // Refresh fetches, then brings the clone left from before to where Prepare's
@@ -507,7 +513,7 @@ func (d *Docker) Refresh(ctx context.Context, branch, base string) (string, erro
 	}
 	if err := d.refresh(ctx, dir, branch, base); err != nil {
 		cmp.Or(d.Logger, slog.Default()).Info("clone not refreshed, cloning afresh", "project", d.Project, "issue", path.Base(dir), "err", err)
-		if err := d.clone(ctx, dir, branch, base); err != nil {
+		if _, err := d.clone(ctx, dir, branch, base, ""); err != nil {
 			return "", err
 		}
 	}
@@ -531,28 +537,47 @@ func (d *Docker) fetchFor(ctx context.Context, branch string) (string, error) {
 }
 
 // clone replaces dir with a fresh clone on branch: the remote branch if a
-// run pushed one, else base.
-func (d *Docker) clone(ctx context.Context, dir, branch, base string) error {
+// run pushed one, else a new branch from start, or base's tip when start is
+// "", and returns the full hash a new branch started from; "" when it
+// continued the remote branch. A start the repository lacks is the coded
+// error start_commit_missing, and no clone is left.
+func (d *Docker) clone(ctx context.Context, dir, branch, base, start string) (string, error) {
 	// The volume's root belongs to root, so root makes the clone's dir.
 	argv := append(append([]string{"docker", "run", "--rm"}, d.labels(path.Base(dir))...),
 		"--network", "none", "-v", d.volume("runs")+":"+RunsPath, "--entrypoint", "sh", GitImage,
 		"-c", `rm -rf -- "$1" && mkdir -- "$1" && chown `+AgentUser+` -- "$1"`, "sh", dir)
 	if err := d.run(ctx, nil, argv...); err != nil {
-		return err
+		return "", err
 	}
 	if _, err := d.git(ctx, dir, "clone", "--quiet", "--shared", "--no-checkout", RepoPath, "."); err != nil {
-		return err
+		return "", err
 	}
-	start := "origin/" + branch
-	if ok, err := d.succeeds(ctx, dir, "rev-parse", "--verify", "--quiet", "refs/remotes/"+start); err != nil {
-		return err
-	} else if !ok {
-		start = "origin/" + base
+	from := "origin/" + branch
+	if ok, err := d.succeeds(ctx, dir, "rev-parse", "--verify", "--quiet", "refs/remotes/"+from); err != nil {
+		return "", err
+	} else if ok {
+		if _, err := d.git(ctx, dir, "checkout", "--quiet", "--no-track", "-B", branch, from); err != nil {
+			return "", fmt.Errorf("prepare %s from %s: %w", branch, from, err)
+		}
+		return "", nil
 	}
-	if _, err := d.git(ctx, dir, "checkout", "--quiet", "--no-track", "-B", branch, start); err != nil {
-		return fmt.Errorf("prepare %s from %s: %w", branch, start, err)
+	from = cmp.Or(start, "origin/"+base)
+	out, err := d.git(ctx, dir, "rev-parse", "--verify", "--quiet", from+"^{commit}")
+	if found, ferr := ExitedZero(err); !found && ferr == nil && start != "" {
+		if err := d.Remove(ctx, dir); err != nil {
+			cmp.Or(d.Logger, slog.Default()).Warn("clone without its start commit not removed", "project", d.Project, "issue", path.Base(dir), "err", err)
+		}
+		return "", text.Wrap(fmt.Errorf("the repository has no commit %s, the start commit of the comparison", start),
+			"start_commit_missing", text.Values{"commit": start})
 	}
-	return nil
+	if err != nil {
+		return "", fmt.Errorf("prepare %s from %s: %w", branch, from, err)
+	}
+	full := strings.TrimSpace(out)
+	if _, err := d.git(ctx, dir, "checkout", "--quiet", "--no-track", "-B", branch, full); err != nil {
+		return "", fmt.Errorf("prepare %s from %s: %w", branch, from, err)
+	}
+	return full, nil
 }
 
 // refreshScript brings the clone in the working directory to $1, started
@@ -720,6 +745,37 @@ func (d *Docker) Reset(ctx context.Context, dir, commit string) error {
 func (d *Docker) Head(ctx context.Context, dir string) (string, error) {
 	out, err := d.git(ctx, dir, "rev-parse", "HEAD")
 	return strings.TrimSpace(out), err
+}
+
+// Diff resolves start and counts what HEAD changed since it, as git diff
+// --shortstat does with its default rename detection (-M), and its commits
+// since it. Plumbing and --numstat, so no diff setting of the clone's and
+// no locale applies.
+func (d *Docker) Diff(ctx context.Context, dir, start string) (Diff, error) {
+	if !commit.MatchString(start) {
+		return Diff{}, fmt.Errorf("diff: %q is not a commit hash", start)
+	}
+	out, err := d.git(ctx, dir, "rev-parse", "--verify", "--quiet", start+"^{commit}")
+	if err != nil {
+		return Diff{}, err
+	}
+	df := Diff{Start: strings.TrimSpace(out)}
+	if out, err = d.git(ctx, dir, "diff-tree", "-r", "-M", "--numstat", df.Start, "HEAD"); err != nil {
+		return Diff{}, err
+	}
+	for line := range strings.Lines(out) {
+		// "<added>\t<deleted>\t<path>", "-" for both of a binary file.
+		added, rest, _ := strings.Cut(line, "\t")
+		deleted, _, _ := strings.Cut(rest, "\t")
+		ins, _ := strconv.Atoi(added)
+		del, _ := strconv.Atoi(deleted)
+		df.Files, df.Insertions, df.Deletions = df.Files+1, df.Insertions+ins, df.Deletions+del
+	}
+	if out, err = d.git(ctx, dir, "rev-list", "--count", df.Start+"..HEAD"); err != nil {
+		return Diff{}, err
+	}
+	df.Commits, err = strconv.Atoi(strings.TrimSpace(out))
+	return df, err
 }
 
 // Log returns git log --oneline of the commits not on the remote's base.

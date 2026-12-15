@@ -25,6 +25,7 @@ type GitHub struct {
 	HTTP *http.Client // set by NewGitHub; replace it before first use, e.g. in tests
 
 	repo    string // REST base of the repository: <api>/repos/<owner>/<repo>
+	web     string // the repository's page: https://<host>/<owner>/<repo>
 	graphql string
 	owner   string
 	token   string
@@ -51,6 +52,7 @@ func NewGitHub(repository, token string) (*GitHub, error) {
 		HTTP:    &http.Client{Timeout: 30 * time.Second},
 		repo:    api + "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo),
 		graphql: graphql,
+		web:     "https://" + host + "/" + url.PathEscape(owner) + "/" + url.PathEscape(repo),
 		owner:   owner,
 		token:   token,
 	}, nil
@@ -339,6 +341,10 @@ func (g *GitHub) actionsJobs(ctx context.Context, sha string) ([]githubCheckRun,
 // CheckLog reads the log of a GitHub Actions job. GitHub answers with a
 // redirect to the text elsewhere, which the client follows without the
 // token. It needs "Actions: read".
+func (g *GitHub) CompareURL(start, branch string) string {
+	return g.web + "/compare/" + start + "..." + branch
+}
+
 func (g *GitHub) CheckLog(ctx context.Context, c Check) (string, error) {
 	if c.job == "" {
 		return "", nil

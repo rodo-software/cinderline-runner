@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "da49c2c091c6a9178a907f0873ecdca1cae8dba09e15a106280cfc879b363215"
+const contractSHA256 = "911033339225ca6e491a236fe393b46924301dc94d29e8e091cb44771749747d"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -359,6 +359,11 @@ type Job struct {
 	// branch; nil: no choice is open (app decision
 	// 2026-12-02-diverged-branch-choices).
 	DivergedChoice *DivergedChoice `json:"diverged_choice"`
+	// StartCommit is, on an entry of a comparison, the commit a branch the
+	// runner creates starts from, a full or abbreviated hash; "": the
+	// base's tip (app decision 2026-12-13-agent-comparisons). With it the
+	// base is never merged in. Untrusted: checked before git sees it.
+	StartCommit string `json:"start_commit"`
 }
 
 // Skill is a skill package a job names: a public git repository, the commit
@@ -480,6 +485,9 @@ type RunWorkspace struct {
 	// SetupSeconds is, on the run's first request only, the whole seconds
 	// from taking the job to that request (app decision 2026-11-29-time-per-prompt).
 	SetupSeconds *int `json:"setup_seconds,omitempty"`
+	// Start is, on the run's first request only and when the run created
+	// the issue's branch, the full hash of the commit it started from.
+	Start *string `json:"start,omitempty"`
 }
 
 // SkillState is whether the run loaded a skill package the job named: one of
@@ -539,6 +547,11 @@ type LastStep struct {
 	// Merged is, with merge, the branch merged in when it is not the base:
 	// the issue's own branch for a combine (CL-578); nil for the base.
 	Merged *string `json:"merged,omitempty"`
+	// CompareURL and Diff are, with a push_only publish that published, the
+	// forge's page comparing the start commit with the branch and the
+	// branch's size against it; nil: not known.
+	CompareURL *string `json:"compare_url,omitempty"`
+	Diff       *Diff   `json:"diff,omitempty"`
 	// Checks are, with merge failed because of CI, the checks that failed.
 	Checks []FailedCheck `json:"checks,omitempty"`
 	// Reason is why the pull request could not be merged, in the forge's own
@@ -706,6 +719,19 @@ type Step struct {
 	ResolveConflicts bool   `json:"resolve_conflicts"`
 	Merge            bool   `json:"merge"`
 	Reason           string `json:"reason"` // only logged
+
+	// PushOnly (publish): commit and push the branch, nothing else; an
+	// entry of a comparison (app decision 2026-12-13-agent-comparisons).
+	PushOnly bool `json:"push_only"`
+}
+
+// Diff is a pushed branch's size against its start commit: git diff
+// --shortstat's counts and the commits since the start.
+type Diff struct {
+	Files      int `json:"files"`
+	Insertions int `json:"insertions"`
+	Deletions  int `json:"deletions"`
+	Commits    int `json:"commits"`
 }
 
 // StepIssue is the issue or sub-issue of a step.

@@ -203,7 +203,7 @@ func TestRunCommand(t *testing.T) {
 // git in the git image, on the helper's side and the agent's.
 func TestCommandErrorCommand(t *testing.T) {
 	d, calls := recorder(nil)
-	if _, err := d.Prepare(context.Background(), "cinderline/CSR-29", "main"); err != nil {
+	if _, _, err := d.Prepare(context.Background(), "cinderline/CSR-29", "main", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.Push(context.Background(), "/runs/CSR-29", "cinderline/CSR-29", "main", ""); err != nil {
@@ -343,19 +343,27 @@ func checkCalls(t *testing.T, got []execCall, want []execCall) {
 }
 
 func TestDockerPrepare(t *testing.T) {
+	const base = "0123456789abcdef0123456789abcdef01234567"
 	for _, tt := range []struct {
 		name   string
 		exists error // the reply to the check for the remote branch
-		start  string
+		from   string
+		last   []execCall
 	}{
-		{"continues the remote branch", nil, "origin/cinderline/CSR-30"},
-		{"starts a new branch from the base", exitErr(1), "origin/main"},
+		{"continues the remote branch", nil, "", []execCall{
+			{nil, agentArgv("checkout", "--quiet", "--no-track", "-B", "cinderline/CSR-30", "origin/cinderline/CSR-30")},
+		}},
+		// CL-771: the base's tip as a full hash, the start the app reads.
+		{"starts a new branch from the base", exitErr(1), base, []execCall{
+			{nil, agentArgv("rev-parse", "--verify", "--quiet", "origin/main^{commit}")},
+			{nil, agentArgv("checkout", "--quiet", "--no-track", "-B", "cinderline/CSR-30", base)},
+		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			d, calls := scripted(nil, map[int]error{6: tt.exists})
-			got, err := d.Prepare(context.Background(), "cinderline/CSR-30", "main")
-			if err != nil || got != dir {
-				t.Fatalf("Prepare = %q, %v; want %q", got, err, dir)
+			d, calls := scripted([]string{7: base + "\n"}, map[int]error{6: tt.exists})
+			got, from, err := d.Prepare(context.Background(), "cinderline/CSR-30", "main", "")
+			if err != nil || got != dir || from != tt.from {
+				t.Fatalf("Prepare = %q, %q, %v; want %q, %q", got, from, err, dir, tt.from)
 			}
 			want := append(fetchCalls(),
 				execCall{nil, []string{"docker", "volume", "create", "--label", "cinderline.project=CSR", "cinderline-CSR-runs"}},
@@ -365,9 +373,8 @@ func TestDockerPrepare(t *testing.T) {
 					"-c", `rm -rf -- "$1" && mkdir -- "$1" && chown 1000:1000 -- "$1"`, "sh", dir}},
 				execCall{nil, agentArgv("clone", "--quiet", "--shared", "--no-checkout", "/repo", ".")},
 				execCall{nil, agentArgv("rev-parse", "--verify", "--quiet", "refs/remotes/origin/cinderline/CSR-30")},
-				execCall{nil, agentArgv("checkout", "--quiet", "--no-track", "-B", "cinderline/CSR-30", tt.start)},
 			)
-			checkCalls(t, *calls, want)
+			checkCalls(t, *calls, append(want, tt.last...))
 		})
 	}
 }
@@ -375,7 +382,7 @@ func TestDockerPrepare(t *testing.T) {
 func TestDockerPrepareRefusesBadBranch(t *testing.T) {
 	for _, branch := range []string{"CSR-30", "cinderline/", "cinderline/../repo", "cinderline/-x", "cinderline/a/b", "cinderline/a b"} {
 		d, calls := scripted(nil, nil)
-		if _, err := d.Prepare(context.Background(), branch, "main"); err == nil {
+		if _, _, err := d.Prepare(context.Background(), branch, "main", ""); err == nil {
 			t.Errorf("Prepare(%q) = nil error", branch)
 		}
 		if len(*calls) != 0 {

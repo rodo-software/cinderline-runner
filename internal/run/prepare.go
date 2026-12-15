@@ -216,7 +216,7 @@ func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb ci
 	}
 	j := &job{
 		ref: ref, title: jb.Issue.Title, body: jb.Issue.Body, slot: p.slot(slot), branch: name.Name + "/" + ref, base: base,
-		ciAllowed: jb.CIFilesAllowed, team: team, check: proj.CheckCommand, idle: time.Duration(max(proj.IdleMinutes, 0)) * time.Minute, mergeWait: mergeWait(proj), fg: fg, manager: manager, tools: mount,
+		ciAllowed: jb.CIFilesAllowed, start: jb.StartCommit, team: team, check: proj.CheckCommand, idle: time.Duration(max(proj.IdleMinutes, 0)) * time.Minute, mergeWait: mergeWait(proj), fg: fg, manager: manager, tools: mount,
 	}
 	extras, notes := p.extraRepositories(ctx, ref)
 	// Fetched on every run, so a resume and a follow-up read fresh code too.
@@ -259,6 +259,7 @@ func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb ci
 	if err := p.resetAttachments(ref); err != nil {
 		return nil, nil, nil, err
 	}
+	var from string // the full hash Prepare started a new branch from
 	switch {
 	case resumed:
 		j.dir, h.lead.id, h.lead.origin, h.lead.total = n.Dir, n.Session, n.Origin, n.Total
@@ -272,16 +273,21 @@ func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb ci
 		if err := p.keepWork(ctx, ref, leadAuthor(team), ref+": "+j.title, base, j.ciAllowed); err != nil {
 			return nil, nil, nil, err
 		}
-		if j.dir, err = p.Workspace.Prepare(ctx, j.branch, base); err != nil {
+		if j.dir, from, err = p.Workspace.Prepare(ctx, j.branch, base, jb.StartCommit); err != nil {
 			return nil, nil, nil, err
 		}
 	}
 	j.ws = runWorkspace(j.branch, base, extras, links, notes, skills)
-	if chosen != nil {
+	if from != "" {
+		j.start, j.ws.Start = from, &from // the job's start_commit in full, or the base's tip
+	}
+	// A branch with a start commit holds only its own work, so the base is
+	// never merged in (app decision 2026-12-13-agent-comparisons); nor into
+	// a branch just made from the base's tip, which could only add base
+	// commits newer than the start this run reports.
+	if chosen != nil || jb.StartCommit != "" || from != "" {
 		return j, chosen, h, nil
 	}
-	// Also on a fresh clone, where the merge changes nothing, as Prepare
-	// does not say whether it continued the remote branch.
 	return j, p.catchUp(ctx, j), h, nil
 }
 

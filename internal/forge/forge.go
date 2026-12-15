@@ -46,6 +46,10 @@ type Forge interface {
 	// logBytes; "" and no error, or a *NoLog saying why, when the forge has
 	// no log of it the runner can read. The runner reads it through Log.
 	CheckLog(ctx context.Context, c Check) (string, error)
+	// CompareURL is the forge's web page that compares the commit start
+	// with branch, for people (app decision 2026-12-13-agent-comparisons).
+	// It asks the forge nothing.
+	CompareURL(start, branch string) string
 }
 
 // ErrNoAutoMerge is RequestMerge's answer when the forge will not merge the

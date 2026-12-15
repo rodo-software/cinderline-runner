@@ -23,6 +23,7 @@ type Forgejo struct {
 	HTTP *http.Client // set by NewForgejo; replace it before first use, e.g. in tests
 
 	repo  string // REST base of the repository: https://<host>/api/v1/repos/<owner>/<repo>
+	web   string // the repository's page: https://<host>/<owner>/<repo>
 	token string
 	sleep func(context.Context, time.Duration) error // between merge attempts; replaced in tests
 }
@@ -42,6 +43,7 @@ func NewForgejo(repository, token string) (*Forgejo, error) {
 	return &Forgejo{
 		HTTP:  &http.Client{Timeout: 30 * time.Second},
 		repo:  "https://" + host + "/api/v1/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo),
+		web:   "https://" + host + "/" + url.PathEscape(owner) + "/" + url.PathEscape(repo),
 		token: token,
 		sleep: Sleep,
 	}, nil
@@ -195,6 +197,10 @@ type forgejoJob struct {
 // against the API description of codeberg.org (Forgejo 17.0.0 development
 // build) on 2026-11-19, not a run: whether a job's html_url is the status's
 // target URL is not known, so the n-th job is the fallback.
+func (f *Forgejo) CompareURL(start, branch string) string {
+	return f.web + "/compare/" + start + "..." + branch
+}
+
 func (f *Forgejo) CheckLog(ctx context.Context, c Check) (string, error) {
 	if c.head == "" || c.URL == "" {
 		return "", &NoLog{"the status links no page"}

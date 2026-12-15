@@ -23,8 +23,15 @@ type Call struct {
 
 // PrepareReply is one scripted reply to Prepare.
 type PrepareReply struct {
-	Dir string
-	Err error
+	Dir   string
+	Start string // the commit a new branch started from; "": continued (Prepare only)
+	Err   error
+}
+
+// DiffReply is one scripted reply to Diff.
+type DiffReply struct {
+	Diff Diff
+	Err  error
 }
 
 // CommitReply is one scripted reply to Commit.
@@ -84,6 +91,7 @@ type Fake struct {
 	MergeBases   []MergeBaseReply
 	Ancestors    []IsAncestorReply
 	Trees        []BoolReply // replies to SameTree
+	Diffs        []DiffReply
 	InBases      []BoolReply
 	Pushes       []error    // replies to Push and PushTo
 	Found        [][]Secret // what each Push found, in order; none when empty
@@ -138,9 +146,13 @@ func (f *Fake) InitBase(_ context.Context, base string) (bool, error) {
 	return false, f.InitBaseErr
 }
 
-func (f *Fake) Prepare(_ context.Context, branch, base string) (string, error) {
-	r, err := pop(f, &f.Prepares, "Prepare", branch, base)
-	return r.Dir, cmp.Or(err, r.Err)
+func (f *Fake) Prepare(_ context.Context, branch, base, start string) (string, string, error) {
+	args := []any{branch, base}
+	if start != "" { // recorded only when given, as most runs give none
+		args = append(args, start)
+	}
+	r, err := pop(f, &f.Prepares, "Prepare", args...)
+	return r.Dir, r.Start, cmp.Or(err, r.Err)
 }
 
 func (f *Fake) Refresh(_ context.Context, branch, base string) (string, error) {
@@ -166,6 +178,11 @@ func (f *Fake) IsAncestor(_ context.Context, dir, ancestor, descendant string) (
 func (f *Fake) SameTree(_ context.Context, dir, base string) (bool, error) {
 	r, err := pop(f, &f.Trees, "SameTree", dir, base)
 	return r.Yes, cmp.Or(err, r.Err)
+}
+
+func (f *Fake) Diff(_ context.Context, dir, start string) (Diff, error) {
+	r, err := pop(f, &f.Diffs, "Diff", dir, start)
+	return r.Diff, cmp.Or(err, r.Err)
 }
 
 func (f *Fake) InBase(_ context.Context, dir, base string) (bool, error) {

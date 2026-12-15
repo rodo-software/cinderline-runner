@@ -13,9 +13,13 @@ type Workspace interface {
 	// whether it pushed one. A repository with branches but no base is an
 	// error; one with base is left as it is.
 	InitBase(ctx context.Context, base string) (bool, error)
-	// Prepare makes or reuses the clone for branch, starting from base when
-	// the branch is new, and returns its dir.
-	Prepare(ctx context.Context, branch, base string) (string, error)
+	// Prepare makes or reuses the clone for branch, starting from start, or
+	// base's tip when start is "", when the branch is new, and returns its
+	// dir and the full hash the new branch started from; "": the branch
+	// continues the remote's. A start the repository does not have is a
+	// text.Error with code start_commit_missing (app decision
+	// 2026-12-13-agent-comparisons).
+	Prepare(ctx context.Context, branch, base, start string) (dir, from string, err error)
 	// Refresh is Prepare for a clone that is only read: it brings the clone
 	// left from before to where a fresh one would be, in place, discarding
 	// what it holds, and makes a fresh one when that fails.
@@ -39,6 +43,9 @@ type Workspace interface {
 	// last commit would leave base's files as they are: all of the clone's
 	// work is in base, also after a squash merge. It commits nothing.
 	InBase(ctx context.Context, dir, base string) (bool, error)
+	// Diff is what the clone's last commit changed since the commit start,
+	// a full or abbreviated hash, and the commits since it.
+	Diff(ctx context.Context, dir, start string) (Diff, error)
 	// Clean reports whether the clone has nothing uncommitted or untracked
 	// and no merge in progress.
 	Clean(ctx context.Context, dir string) (bool, error)
@@ -90,6 +97,14 @@ type Workspace interface {
 	Remove(ctx context.Context, dir string) error
 	// Free returns the bytes available where the clones are kept.
 	Free(ctx context.Context) (int64, error)
+}
+
+// Diff is a branch against the commit it started from: Start's full hash,
+// the files changed with the lines inserted and deleted, as git diff
+// --shortstat counts them, and the commits since Start.
+type Diff struct {
+	Start                                 string
+	Files, Insertions, Deletions, Commits int
 }
 
 // Clone is one per-issue clone and the branch it is on.

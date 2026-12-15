@@ -1133,7 +1133,7 @@ components:
         review:
           type: array
           maxItems: 200
-          description: Only when the request had `review`, after its facts were applied; the active top-level Review issues with a team whose pull request is not merged, in board order. The runner keeps their branches current.
+          description: Only when the request had `review`, after its facts were applied; the active top-level Review issues with a team whose pull request is not merged, in board order, never an entry of a comparison (decision 2026-12-13-agent-comparisons). The runner keeps their branches current.
           items:
             type: object
             required: [ref, title, merge]
@@ -1305,6 +1305,62 @@ components:
         diverged_choice:
           $ref: '#/components/schemas/DivergedChoice'
           description: What a person chose for the issue's diverged branch (see `DivergedChoice`). Left out, no choice is open.
+        start_commit:
+          type: [string, 'null']
+          pattern: '^[0-9a-f]{7,64}$'
+          description: |
+            Only on an entry or a judge of a comparison (decision
+            2026-12-13-agent-comparisons): one prompt given to several teams
+            from the same commit, each team's ticket an entry. On an entry,
+            when the runner creates the issue's branch, it creates it from
+            this commit, a full or abbreviated hash, instead of the base's
+            tip, and reports the full hash of the commit it started from in
+            the first `next` request's `workspace.start`. Null: the comparison
+            has no start commit yet; the runner creates the branch from the
+            base's tip as usual and reports that commit, which becomes the
+            start commit of every other entry. The app offers the other
+            entries only after that. A commit the repository does not have is
+            reported as a `not_started` error with code `start_commit_missing`,
+            and the run does not start. With a start commit the runner never
+            merges the base into the branch: not when it continues the work,
+            nor when it publishes (the publish step says `push_only`), nor as
+            upkeep (an entry is never in the poll's `review`). On a judge it
+            is the commit every entry's work is compared with: the runner
+            builds the judge's checkout from it and the job's `entries`. Left
+            out: not an entry or a judge.
+        isolate_branches:
+          type: boolean
+          description: |
+            True on an entry of a comparison (decision
+            2026-12-13-agent-comparisons): the agent's container sees no other
+            run's branch, so an entry cannot read another entry's work. The
+            clone the runner mounts has the issue's own branch and the start
+            commit's history only, no remote-tracking refs of other
+            `cinderline/` branches. Left out: false.
+        entries:
+          type: array
+          description: |
+            Only on a judge of a comparison (decision
+            2026-12-13-agent-comparisons, CL-775): the comparison's entries
+            whose work was pushed — the ones the judge reviews — in the order
+            the neutral names follow, cancelled and archived ones left out.
+            The runner builds the judge's checkout from it and the job's
+            `start_commit`: each entry as one commit on the start commit
+            under its `name`, a neutral branch name (`entry-a`, `entry-b`,
+            …), with a neutral author, and nothing else reachable — no other
+            refs, and no history of the entries' own branches beyond that one
+            commit, so the judge cannot tell whose work it reviews. Left out:
+            not a judge.
+          items:
+            type: object
+            required: [name, branch]
+            properties:
+              name:
+                type: string
+                description: The neutral branch name to build the entry's commit under.
+              branch:
+                type: string
+                description: The entry's real branch, `cinderline/<REF>`, as the runner pushed it.
         team:
           type: object
           required: [name, max_minutes, max_turns, agents]
@@ -1570,6 +1626,18 @@ components:
                 the first request. Read as `StepTime.seconds` is: not an
                 integer is `422`, a value outside the range counts as the
                 nearest bound.
+            start:
+              type: [string, 'null']
+              pattern: '^([0-9a-f]{40}|[0-9a-f]{64})$'
+              description: |
+                On the run's first request, when the runner has just created
+                the issue's branch: the full hash of the commit the branch
+                started from. The app reads it only for an entry of a
+                comparison (decision 2026-12-13-agent-comparisons): when the
+                comparison has no start commit, or the job's `start_commit` was
+                an abbreviation of this one, it becomes the comparison's start
+                commit, once; a later report never changes it. Left out or
+                null: the branch existed already. Optional.
 
     LastStep:
       type: object
@@ -1583,7 +1651,7 @@ components:
         | `resolve` | as `run` except `usage_limit`, `out_of_memory` and `signed_out`, and `not_verified` (the runner undid a merge it could not verify) | `report`, `tail`, `error`, `usage` |
         | `check` | `passed`, `failed`, `out_of_memory` (killed at the container's memory limit), `not_started`, `stopped` (the poll's `stop` cancelled the check) | `tail`, `error`, `report` (the checked turn's), `memory_limit` |
         | `merge` | `conflict` | `conflicts`, `commits`, `merged` |
-        | `publish` | `published`, `unchanged` (nothing to push), `failed`, `ci_files` (nothing pushed) | `pull_request`, `conflicts`, `merge`, `commit`, `error`, `checks`, `reason`, `ci_files` |
+        | `publish` | `published`, `unchanged` (nothing to push), `failed`, `ci_files` (nothing pushed) | `pull_request`, `conflicts`, `merge`, `commit`, `error`, `checks`, `reason`, `ci_files`; with `push_only`, `compare_url` and `diff` |
         | `stop` | `pushed`, `not_pushed`, `ci_files` (nothing pushed) | `commit`, `error`, `ci_files` |
 
         Every step may also carry `time`, how long it took (`StepTime`).
@@ -1746,6 +1814,31 @@ components:
           type: [string, 'null']
           maxLength: 2000
           description: The pull request's URL.
+        compare_url:
+          type: [string, 'null']
+          maxLength: 2000
+          description: With a `push_only` publish that `published`, the forge's page that compares the job's start commit with the pushed branch, for people only; agents never get it (decision 2026-12-13-agent-comparisons). Left out or null, none.
+        diff:
+          type: [object, 'null']
+          required: [files, insertions, deletions, commits]
+          description: With a `push_only` publish that `published`, the size of the pushed branch against the job's start commit, as `git diff --shortstat` and `git rev-list --count` give it (decision 2026-12-13-agent-comparisons). Left out or null, not known.
+          properties:
+            files:
+              type: integer
+              minimum: 0
+              maximum: 4294967295
+            insertions:
+              type: integer
+              minimum: 0
+              maximum: 4294967295
+            deletions:
+              type: integer
+              minimum: 0
+              maximum: 4294967295
+            commits:
+              type: integer
+              minimum: 0
+              maximum: 4294967295
         merge:
           type: [string, 'null']
           enum: [merged, closed, pending, failed, null]
@@ -2123,6 +2216,16 @@ components:
         merge:
           type: boolean
           description: Ask the forge to merge the pull request and wait for it (a trusted team).
+        push_only:
+          type: boolean
+          description: |
+            True for an entry of a comparison (decision
+            2026-12-13-agent-comparisons): the runner commits and pushes the
+            branch and does nothing else: no merge of the base, no pull
+            request or merge request, no merge; `resolve_conflicts` and
+            `merge` are false. It reports `published` with `compare_url` and
+            `diff` against the job's start commit, and no `pull_request` or
+            `merge`. Left out: false.
         reason:
           $ref: '#/components/schemas/Reason'
 
@@ -2180,7 +2283,8 @@ components:
         codes), one it does not know (a newer runner), or a value the code
         needs is missing. An unknown code is never an error. The app decides
         nothing on a code or a text: it reads `outcome`, `merge`, `state` and
-        whether a `reason` is present. A later release raises the minimum
+        whether a `reason` is present (`start_commit_missing` is the one
+        exception, below). A later release raises the minimum
         runner version and drops the text fields.
 
         A value is put into the sentence as it is: a tool's output (git,
@@ -2262,6 +2366,9 @@ components:
         | `docker_low_disk` | `free` | Only :free GB free for Docker's data, the runner needs at least 5 GB: free space with "docker system prune" or give Docker more disk |
         | `docker_unchecked` | `error` | Docker's free disk could not be measured: :error |
         | `docker_start_failed` | `error` | The runner tried to start Docker, and it is still not running: :error |
+        | `start_commit_missing` | `commit` | The repository has no commit :commit, the start commit of the comparison. |
+
+        `start_commit_missing` goes with kind `not_started` and the job's `issue`: the repository has no commit the job's `start_commit` names, and `commit` is that value as the job gave it. It is the one code the app acts on: it moves the entry to Blocked with a note that names the commit, unless a person changed the start commit since (decision 2026-12-13-agent-comparisons).
 
         `free` is the free disk in GB with one decimal, as text (`"3.2"`). `docker_start_failed` is the runner's start of Docker that did not help; `error` is what the start or the check after it said.
 

@@ -40,6 +40,11 @@ const (
 // the pull request finish. Before the merge is asked for, it then is not
 // asked for and merge stays null; once asked, it is not waited for and
 // merge is pending: asked, not seen yet (decisions of 2026-11-17).
+//
+// With push_only, an entry of a comparison, it only commits and pushes,
+// unless the branch has the start commit's files, and reports the compare
+// page and the diff from the start commit instead of a pull request (app
+// decision 2026-12-13-agent-comparisons).
 func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step, pending **conflict) (*cinderline.LastStep, error) {
 	log := p.Log.With("project", p.Config.Key, "issue", j.ref)
 	author := leadAuthor(j.team)
@@ -47,7 +52,17 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 	if _, err := p.Workspace.Commit(ctx, j.dir, author, title); err != nil {
 		return nil, err
 	}
-	if url, head := p.mergedPullRequest(ctx, j); url != "" {
+	var diff *workspace.Diff
+	if step.PushOnly {
+		unchanged, d, err := p.sinceStart(ctx, j)
+		if err != nil {
+			return nil, err
+		}
+		if unchanged {
+			return &cinderline.LastStep{Step: "publish", Issue: j.ref, Outcome: "unchanged", Commit: p.head(ctx, j)}, nil
+		}
+		diff = d
+	} else if url, head := p.mergedPullRequest(ctx, j); url != "" {
 		// Merged during the run, such as on the push before the check: a base
 		// merge would only add a commit the branch does not need (CLR-393).
 		log.Info("pull request merged already, nothing to publish", "pull_request", url)
@@ -57,7 +72,7 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 		}
 		return last, nil
 	}
-	if step.ResolveConflicts {
+	if step.ResolveConflicts && !step.PushOnly {
 		cf, err := updateBranch(ctx, p.Workspace, j.ref, j.dir, j.base, author)
 		if err != nil {
 			log.Warn("base not merged in, publish tries again", "err", err)
@@ -76,7 +91,7 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 	var found []workspace.Secret
 	for attempt, wait := 1, publishBackoff; ; attempt, wait = attempt+1, wait*2 {
 		var err error
-		if conflicts, unchanged, pr, found, err = p.attempt(ctx, j, title); err == nil {
+		if conflicts, unchanged, pr, found, err = p.attempt(ctx, j, title, step.PushOnly); err == nil {
 			break
 		}
 		if ctx.Err() != nil {
@@ -118,7 +133,15 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 		last.Outcome = "unchanged"
 		return last, nil
 	}
-	last.Outcome, last.PullRequest, last.Conflicts = "published", &pr.URL, conflicts
+	last.Outcome = "published"
+	if step.PushOnly {
+		if diff != nil {
+			last.CompareURL = ptr(j.fg.CompareURL(diff.Start, j.branch))
+			last.Diff = &cinderline.Diff{Files: diff.Files, Insertions: diff.Insertions, Deletions: diff.Deletions, Commits: diff.Commits}
+		}
+		return last, nil
+	}
+	last.PullRequest, last.Conflicts = &pr.URL, conflicts
 	if !step.Merge {
 		return last, nil
 	}
@@ -209,9 +232,26 @@ func (p *Project) mergedPullRequest(ctx context.Context, j *job) (url, head stri
 	return s.URL, head
 }
 
+// sinceStart reports whether the clone's last commit has the start
+// commit's files, and the diff from it; without a start, the base's files
+// as a publish compares them, and no diff.
+func (p *Project) sinceStart(ctx context.Context, j *job) (bool, *workspace.Diff, error) {
+	if j.start == "" {
+		same, err := p.Workspace.SameTree(ctx, j.dir, j.base)
+		return same, nil, err
+	}
+	d, err := p.Workspace.Diff(ctx, j.dir, j.start)
+	return d.Files == 0, &d, err
+}
+
 // attempt is one try of the publish: the base merge, the check whether the
-// branch's files differ from the base's, the push and the pull request.
-func (p *Project) attempt(ctx context.Context, j *job, title string) (conflicts []string, unchanged bool, pr forge.PullRequest, found []workspace.Secret, err error) {
+// branch's files differ from the base's, the push and the pull request;
+// with pushOnly the push only.
+func (p *Project) attempt(ctx context.Context, j *job, title string, pushOnly bool) (conflicts []string, unchanged bool, pr forge.PullRequest, found []workspace.Secret, err error) {
+	if pushOnly {
+		found, err = p.push(ctx, j.dir, j.branch, j.base, j.ciAllowed)
+		return nil, false, pr, found, err
+	}
 	// Branch protection may block outdated pull requests.
 	if conflicts, err = p.Workspace.MergeBase(ctx, j.dir, j.base, leadAuthor(j.team)); err != nil {
 		return nil, false, pr, nil, err

@@ -149,6 +149,12 @@ func (f *Fake) MergeState(_ context.Context, branch string) (PullState, error) {
 	return PullState{State: r.State, Head: r.Head, URL: r.URL, Running: r.Running, Failed: r.Failed, Unscheduled: r.Unscheduled, UnscheduledCode: r.UnscheduledCode}, r.Err
 }
 
+// CompareURL is a page on forge.example; it is not recorded, as it asks
+// the forge nothing.
+func (f *Fake) CompareURL(start, branch string) string {
+	return "https://forge.example/compare/" + start + "..." + branch
+}
+
 func (f *Fake) CheckLog(_ context.Context, c Check) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
