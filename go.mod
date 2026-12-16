@@ -2,6 +2,8 @@ module github.com/rodo-software/cinderline-runner
 
 go 1.27.4
 
+toolchain go1.27.5
+
 require (
 	github.com/kardianos/service v1.3.0
 	github.com/zalando/go-keyring v0.2.8
