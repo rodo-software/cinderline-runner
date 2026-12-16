@@ -159,7 +159,7 @@ func TestAnIsolatedEntry(t *testing.T) {
 	if runs := f.cl.Calls(); len(runs) != 1 || !runs[0].Args[0].(client.Turn).Isolated {
 		t.Errorf("turns = %+v, want one isolated", runs)
 	}
-	want := []string{"--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-1,volume-subpath=CSR-1"}
+	want := []string{"--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-1,volume-subpath=CSR-1,volume-nocopy"}
 	if c := f.env.Calls(); len(c) != 1 || !slices.Equal(c[0].Args[0].(environment.Spec).Mounts, want) {
 		t.Errorf("check calls = %+v, want one with mounts %q", c, want)
 	}

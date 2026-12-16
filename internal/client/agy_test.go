@@ -172,7 +172,7 @@ func TestAgyRun(t *testing.T) {
 	want := environment.Spec{
 		Issue: "CSR-7",
 		Dir:   "/runs/CSR-7",
-		Mounts: []string{"-v", "cinderline-CSR-repo:/repo:ro", "--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-7,volume-subpath=CSR-7", "-v", "cinderline-CSR-state-agy:/state", "-v", "tools:/opt/cinderline:ro",
+		Mounts: []string{"-v", "cinderline-CSR-repo:/repo:ro", "--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-7,volume-subpath=CSR-7,volume-nocopy", "-v", "cinderline-CSR-state-agy:/state", "-v", "tools:/opt/cinderline:ro",
 			"--mount", "type=volume,src=skill-vol,dst=" + workspace.SkillsPath + "/pony,readonly,volume-subpath=" + workspace.SkillRepo,
 			"--mount", "type=tmpfs,dst=/state/agy/.gemini/skills",
 			"--mount", "type=volume,src=skill-vol,dst=/state/agy/.gemini/skills/a,readonly,volume-subpath=" + workspace.SkillRepo + "/skills/a"},

@@ -26,7 +26,7 @@ func TestTheCheckMountsOnlyTheIssuesClone(t *testing.T) {
 	}
 	want := []string{
 		"-v", "cinderline-CSR-repo:/repo:ro",
-		"--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-1,volume-subpath=CSR-1",
+		"--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-1,volume-subpath=CSR-1,volume-nocopy",
 	}
 	if got := calls[0].Args[0].(environment.Spec).Mounts; !slices.Equal(got, want) {
 		t.Errorf("check mounts %q, want %q", got, want)
