@@ -125,8 +125,20 @@
           : t("Remove the provider {name}?", { name: p.name }), t("Remove"))
       .then((yes) => yes && act(b, "DELETE", api(p))));
 
+    // The provider's own host policy (CLR-454); "" is none of its own.
+    const policy = el("select");
+    policy.name = "host_policy";
+    policy.setAttribute("aria-describedby", "policy-hint-" + p.name);
+    policy.append(...[["", t("Runner's (none of its own)")], ["log", t("Log only")], ["consent", t("Consent")], ["strict", t("Strict")]]
+      .map(([v, text]) => Object.assign(el("option", "", text), { value: v })));
+    policy.value = policy.dataset.was = p.host_policy || "";
+    onHostPolicy(policy, () => ({ provider: p.name }), act);
+    const hint = el("p", "hint", t("An agent's turns on it take the strictest of the runner's host policy, their project's and this one: log only, then consent, then strict."));
+    hint.id = "policy-hint-" + p.name;
+
     return el("li", "card",
       el("div", "card-head", el("h2", "", p.name), freeForm, remove),
+      el("form", "row", el("label", "", t("Host policy"), policy)), hint,
       ...servers.map((s) => serverBlock(p, s, servers.length > 1)),
       addServer(p));
   };

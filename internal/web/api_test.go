@@ -449,6 +449,60 @@ func TestAPIHostPolicy(t *testing.T) {
 	}
 }
 
+// CLR-454: the same PUT sets or, with "", clears a project's or a
+// provider's own policy, which GET /api/config shows; each write reloads.
+func TestAPIHostPolicyOfAProjectAndAProvider(t *testing.T) {
+	h, tok, paths, reloads := configHandler(t, nil)
+	if w := send(t, h, "POST", tok, "/api/providers", `{"name": "lan", "base_url": "http://provider.example:8080/v1"}`); w.Code != http.StatusNoContent {
+		t.Fatalf("add provider = %d %s", w.Code, w.Body)
+	}
+	*reloads = 0
+	project := `"project": "WEB", "url": "https://a.example.com", "workspace": "default"`
+	shown := func() (project, provider string) {
+		var got struct {
+			Config struct {
+				Projects []struct {
+					HostPolicy string `json:"host_policy"`
+				}
+				Providers []struct {
+					HostPolicy string `json:"host_policy"`
+				}
+			}
+		}
+		getJSON(t, h, tok, "/api/config", &got)
+		return got.Config.Projects[0].HostPolicy, got.Config.Providers[0].HostPolicy
+	}
+	for _, c := range []struct{ body, project, provider string }{
+		{`{` + project + `, "policy": "strict"}`, "strict", ""},
+		{`{"provider": "lan", "policy": "log"}`, "strict", "log"},
+		{`{` + project + `, "policy": ""}`, "", "log"},
+		{`{"provider": "lan", "policy": ""}`, "", ""},
+	} {
+		if w := put(t, h, tok, "/api/settings/host-policy", c.body); w.Code != http.StatusNoContent {
+			t.Fatalf("PUT %s = %d %s, want 204", c.body, w.Code, w.Body)
+		}
+		if pr, pv := shown(); pr != c.project || pv != c.provider {
+			t.Errorf("after %s: project %q, provider %q; want %q, %q", c.body, pr, pv, c.project, c.provider)
+		}
+	}
+	if *reloads != 4 {
+		t.Errorf("%d reloads, want 4", *reloads)
+	}
+	for _, body := range []string{
+		`{"policy": ""}`, // the runner-wide level is never cleared
+		`{` + project + `, "provider": "lan", "policy": "strict"}`,
+		`{"provider": "nope", "policy": "strict"}`,
+		`{"provider": "lan", "policy": "open"}`,
+	} {
+		if w := put(t, h, tok, "/api/settings/host-policy", body); w.Code < 400 || w.Code > 404 {
+			t.Errorf("%s = %d %s, want a refusal", body, w.Code, w.Body)
+		}
+	}
+	if cfg, err := config.Load(paths.File); err != nil || cfg.HostPolicy != "" || cfg.Projects[0].HostPolicy != "" || cfg.Providers[0].HostPolicy != "" || *reloads != 4 {
+		t.Errorf("after refusals: config %+v, %v, %d reloads", cfg, err, *reloads)
+	}
+}
+
 // CLR-370: GET /api/config says whether auto-update is on, on while unset;
 // the PUT writes it through manage and reloads the daemon; Settings' Runner
 // section has the switch and says what it does.

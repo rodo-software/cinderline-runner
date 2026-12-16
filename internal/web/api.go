@@ -66,13 +66,18 @@ func configRoutes(mux *http.ServeMux, h *Handlers) {
 		}
 		writeJSON(w, answer)
 	})
+	// Of the whole runner, or of a project or a provider (CLR-454).
 	writeRoute(mux, "PUT /api/settings/host-policy", h, func(_ *http.Request, b struct {
-		Policy string `json:"policy"`
+		manage.Project
+		Provider string `json:"provider"`
+		Policy   string `json:"policy"`
 	}) error {
-		if b.Policy == "" { // the page sets one of the three, never clears
+		// "" clears a project's or a provider's own; the runner-wide one is
+		// always one of the three.
+		if b.Policy == "" && b.Key == "" && b.Provider == "" {
 			return manage.Refused{Err: errors.New("policy must be log, consent or strict")}
 		}
-		return manage.SetHostPolicy(h.Paths, manage.Project{}, "", b.Policy)
+		return manage.SetHostPolicy(h.Paths, b.Project, b.Provider, b.Policy)
 	})
 	writeRoute(mux, "PUT /api/settings/auto-update", h, func(_ *http.Request, b struct {
 		On *bool `json:"on"`

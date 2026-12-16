@@ -348,6 +348,16 @@ const confirmed = (question, yes) => new Promise((resolve) => {
   d.showModal();
 });
 
+// onHostPolicy sends a host policy select's choice with act, as body plus
+// policy, at each change, of the runner, a project or a provider (CLR-454).
+// Log only asks first; a no or a refusal puts back dataset.was, the one it
+// showed.
+const onHostPolicy = (select, body, act) => select.addEventListener("change", async () => {
+  const ok = (select.value !== "log" || await confirmed(t("Let agents reach any public host? A prompt-injected agent could then send its model key, its Cinderline token and the code anywhere."), t("Log only"))) &&
+    await act(select, "PUT", "/api/settings/host-policy", { ...body(), policy: select.value });
+  if (!ok) select.value = select.dataset.was;
+});
+
 // copyable is a block of the command text, to type in a terminal, with a
 // button that copies it. Where the clipboard is refused the button selects
 // the text instead, for Ctrl+C.

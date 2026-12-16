@@ -180,12 +180,7 @@
     then(e.submitter, e.currentTarget.elements);
   });
 
-  $("policy").elements.value.addEventListener("change", async (e) => {
-    const s = e.currentTarget;
-    const ok = (s.value !== "log" || await confirmed(t("Let agents reach any public host? A prompt-injected agent could then send its model key, its Cinderline token and the code anywhere."), t("Log only"))) &&
-      await act(s, "PUT", "/api/settings/host-policy", { policy: s.value });
-    if (!ok) s.value = s.dataset.was;
-  });
+  onHostPolicy($("policy").elements.value, () => ({}), act);
   // The page's language: once stored, the page loads again in it; a refusal
   // puts back the stored one (decision 2026-12-10-page-language).
   $("language").elements.value.addEventListener("change", async (e) => {

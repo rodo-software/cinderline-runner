@@ -83,6 +83,15 @@
     <label>Host and port <input type="text" name="host" placeholder="example.com:443" autocomplete="off"></label>
     <button type="submit">Add host</button>
   </form>
+  <form class="row" id="policy">
+    <label>Host policy <select name="value" aria-describedby="policy-hint">
+      <option value="">Runner's (none of its own)</option>
+      <option value="log">Log only</option>
+      <option value="consent">Consent</option>
+      <option value="strict">Strict</option>
+    </select></label>
+  </form>
+  <p class="hint" id="policy-hint">What its runs may reach besides these hosts. A run takes the strictest of the runner's host policy, this one and, for an agent's turns, its provider's: log only, then consent, then strict.</p>
 </section>
 
 <section aria-labelledby="h-skills">

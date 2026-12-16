@@ -140,6 +140,7 @@
       [t("Parallel runs"), p.max_parallel_runs ? String(p.max_parallel_runs) : wide(c.max_parallel_runs, d.max_parallel_runs)],
       [t("Transcript days"), p.transcript_days != null ? String(p.transcript_days) : wide(c.transcript_days, d.transcript_days)],
     ]));
+    fill($("policy").elements.value, p.host_policy || "");
     fill($("forge").elements.value, p.forge || "");
     $("forge").elements.value.options[0].textContent = t("From the repository's host ({forge})", { forge: forges[p.host_forge] });
     const [memory, parallel, days] = ["memory", "parallel", "days"].map((id) => $(id).elements.value);
@@ -258,6 +259,7 @@
   // A whole number goes as a number; anything else as typed, for the daemon
   // to refuse.
   const number = (v) => /^-?\d+$/.test(v.trim()) ? Number(v) : v;
+  onHostPolicy($("policy").elements.value, () => ({ project: cur.key, url: cur.url, workspace: cur.workspace }), act);
   setting("forge", "/api/settings/forge", (v) => v, "");
   setting("memory", "/api/settings/memory", (v) => v, "");
   setting("parallel", "/api/settings/parallel", number, 0);
