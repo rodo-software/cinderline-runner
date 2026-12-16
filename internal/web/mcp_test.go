@@ -248,7 +248,7 @@ func debugHandler(t *testing.T) (tok string, h http.Handler) {
 		return string(b)
 	}
 	step("CLR", "CLR-1", 0, "01-run.ndjson",
-		`{"t":"`+at(30)+`","type":"start","kind":"run","agent":"Coder","client":"claude","model":"opus"}`,
+		`{"t":"`+at(30)+`","type":"start","kind":"run","agent":"Coder","client":"claude","model":"opus","host_policy":"strict (project CLR)"}`,
 		`{"t":"`+at(31)+`","type":"prompt","text":"`+strings.Repeat("p", 300)+`"}`,
 		`{"t":"`+at(40)+`","type":"out","line":`+assistant(`{"type":"text","text":"I run the tests."},{"type":"tool_use","id":"a","name":"Bash","input":{"command":"go test ./..."}}`)+`}`,
 		`{"t":"`+at(40.5)+`","type":"out","line":`+assistant(`{"type":"tool_use","id":"b","name":"Read","input":{"file_path":"a.go"}}`)+`}`,
@@ -435,6 +435,9 @@ func TestDebugGetStep(t *testing.T) {
 		if e := out.Events[i]; e.I != w.i || e.At != w.at || e.Seconds != w.seconds || e.Kind != w.kind || e.Name != w.name || e.ID != "" {
 			t.Errorf("event %d = %+v, want %+v", i, e, w)
 		}
+	}
+	if got := out.Events[0].Text; got != "strict (project CLR)" {
+		t.Errorf("the start = %q, want its host policy", got)
 	}
 	if p := out.Events[1].Text; !strings.HasPrefix(p, strings.Repeat("p", 200)+"…") || !strings.Contains(p, "300 characters") {
 		t.Errorf("the prompt = %q, want its first 200 characters and its length", p)

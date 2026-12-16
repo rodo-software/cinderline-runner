@@ -128,7 +128,7 @@ func TestSkillChecks(t *testing.T) {
 	fl := &fills{}
 	f.p.fillSkill = fl.fill
 	bad = []cinderline.Skill{bad[0], bad[4], bad[9], bad[13], bad[19]} // within the job's ten
-	loaded, states := f.p.skillPackages(context.Background(), "CSR-1", append(bad, good...))
+	loaded, states := f.p.skillPackages(context.Background(), "CSR-1", append(bad, good...), f.p.hostPolicy())
 	if len(fl.calls) != len(good) || len(loaded) != len(good) || fl.downloads != 10 {
 		t.Fatalf("fetched %q, loaded %+v; want only the good ones", fl.calls, loaded)
 	}
@@ -160,7 +160,7 @@ func TestSkillFetchFailsAndLimits(t *testing.T) {
 	for i := range 8 {
 		skills = append(skills, pkg("q"+string(rune('a'+i)), "https://github.com/o/q", ""))
 	}
-	loaded, states := f.p.skillPackages(context.Background(), "CSR-1", skills)
+	loaded, states := f.p.skillPackages(context.Background(), "CSR-1", skills, f.p.hostPolicy())
 	got := make([]string, len(states))
 	for i, s := range states {
 		got[i] = s.State
@@ -194,7 +194,7 @@ func TestSkillStrict(t *testing.T) {
 				f.p.HostPolicy = config.HostsStrict
 			}
 			f.p.AllowSkills = []config.AllowedSkill{{Name: "ponytail", URL: "https://github.com/o/ponytail"}, {Name: "moved", URL: "https://github.com/o/moved"}, {Name: "engine", URL: "https://github.com/o/engine"}}
-			_, states := f.p.skillPackages(context.Background(), "CSR-1", skills)
+			_, states := f.p.skillPackages(context.Background(), "CSR-1", skills, f.p.hostPolicy())
 			var got []string
 			for _, s := range states {
 				got = append(got, s.State)
@@ -256,7 +256,7 @@ func TestSkillGeminiClashIsLogged(t *testing.T) {
 		"https://github.com/o/ext": {Skills: []string{"review"}, Extension: true},
 		"https://github.com/o/b":   {Skills: []string{"review"}},
 	}}).fill
-	loaded, _ := f.p.skillPackages(context.Background(), "CSR-1", []cinderline.Skill{pkg("a", "https://github.com/o/a", ""), pkg("ext", "https://github.com/o/ext", ""), pkg("b", "https://github.com/o/b", "")})
+	loaded, _ := f.p.skillPackages(context.Background(), "CSR-1", []cinderline.Skill{pkg("a", "https://github.com/o/a", ""), pkg("ext", "https://github.com/o/ext", ""), pkg("b", "https://github.com/o/b", "")}, f.p.hostPolicy())
 	if len(loaded) != 3 {
 		t.Fatalf("loaded %+v", loaded)
 	}

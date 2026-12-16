@@ -130,7 +130,7 @@ var issueLabels = []string{"--label", "cinderline.project=CSR", "--label", "cind
 // run's allowlist as its arguments.
 func TestUp(t *testing.T) {
 	d, calls := scripted(nil, nil)
-	if err := d.up(context.Background(), "CSR-31", "cinderline-proxy:abc", []string{"cs.example:443", "api.anthropic.com:443"}, false, nil); err != nil {
+	if err := d.up(context.Background(), "CSR-31", "cinderline-proxy:abc", []string{"cs.example:443", "api.anthropic.com:443"}, false, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	want := []execCall{
@@ -149,11 +149,10 @@ func TestUp(t *testing.T) {
 }
 
 // CLR-341: in log mode the proxy gets PROXY_OPEN=1, by value in its argv as
-// it is no secret.
+// it is no secret; per run (CLR-446).
 func TestUpInLogMode(t *testing.T) {
 	d, calls := scripted(nil, nil)
-	d.OpenHosts = true
-	if err := d.up(context.Background(), "CSR-31", "cinderline-proxy:abc", nil, false, nil); err != nil {
+	if err := d.up(context.Background(), "CSR-31", "cinderline-proxy:abc", nil, false, true, nil); err != nil {
 		t.Fatal(err)
 	}
 	if argv := strings.Join((*calls)[1].Argv, " "); !strings.Contains(argv, "-e PROXY_NAME=cinderline -e PROXY_OPEN=1 ") {
@@ -164,7 +163,7 @@ func TestUpInLogMode(t *testing.T) {
 func TestUpFailureLeavesNothing(t *testing.T) {
 	boom := errors.New("boom")
 	d, calls := scripted(nil, map[int]error{1: boom})
-	if err := d.up(context.Background(), "CSR-31", "cinderline-proxy:abc", nil, false, nil); !errors.Is(err, boom) {
+	if err := d.up(context.Background(), "CSR-31", "cinderline-proxy:abc", nil, false, false, nil); !errors.Is(err, boom) {
 		t.Errorf("up = %v, want boom", err)
 	}
 	if got := (*calls)[len(*calls)-1].Argv; !reflect.DeepEqual(got, []string{"docker", "network", "rm", "cinderline-CSR-CSR-31"}) {
@@ -176,7 +175,7 @@ func TestUpFailureLeavesNothing(t *testing.T) {
 // issue's later turns still run (decision 2026-11-11-audit-fixes).
 func TestUpRemovesALeftoverNetwork(t *testing.T) {
 	d, calls := scripted(nil, map[int]error{0: errors.New("network already exists")})
-	if err := d.up(context.Background(), "CSR-31", "cinderline-proxy:abc", nil, false, nil); err != nil {
+	if err := d.up(context.Background(), "CSR-31", "cinderline-proxy:abc", nil, false, false, nil); err != nil {
 		t.Fatalf("up = %v", err)
 	}
 	var got []string

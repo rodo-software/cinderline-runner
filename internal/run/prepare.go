@@ -223,7 +223,8 @@ func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb ci
 	links, more := p.linkedProjects(ctx, ref, proj.LinkedProjects)
 	notes = append(notes, more...)
 	var skills []cinderline.SkillState
-	j.skills, skills = p.skillPackages(ctx, ref, jb.Skills)
+	// Every turn of the run gets the packages, so a strict provider of any agent of the team refuses them (CLR-446).
+	j.skills, skills = p.skillPackages(ctx, ref, jb.Skills, p.hostPolicy(team.Agents...))
 	h := &held{reports: map[string]string{}, agents: map[string]string{}}
 	h.lead = session{issue: ref, agent: lead.Name}
 	if manager {

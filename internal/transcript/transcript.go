@@ -56,6 +56,9 @@ type Store struct {
 type Start struct {
 	Agent, Client, Model string
 	Manager              bool
+	// HostPolicy is the step's host policy and where it comes from, such
+	// as "strict (project SBAH)" (CLR-446); "": none, as for a publish.
+	HostPolicy string
 }
 
 // Run is one run being written. Its methods are safe from several goroutines
@@ -149,7 +152,7 @@ func (r *Run) Step(kind string, meta Start) *Step {
 		return st
 	}
 	kv := []any{"kind", kind}
-	for _, f := range []struct{ k, v string }{{"agent", meta.Agent}, {"client", meta.Client}, {"model", meta.Model}} {
+	for _, f := range []struct{ k, v string }{{"agent", meta.Agent}, {"client", meta.Client}, {"model", meta.Model}, {"host_policy", meta.HostPolicy}} {
 		if f.v != "" {
 			kv = append(kv, f.k, f.v)
 		}

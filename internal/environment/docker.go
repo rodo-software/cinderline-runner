@@ -110,12 +110,10 @@ type Docker struct {
 	// OnRefused is called with each connection the run's proxy refused,
 	// and the run's issue; nil: none.
 	OnRefused func(issue string, r Refusal)
-	// OpenHosts is the log-only host policy: the run's proxy lets the agent
-	// reach any public host (CLR-341). OnOpened is called with each host on
-	// no allowlist it let through, as host:port, and the run's issue; nil:
-	// none.
-	OpenHosts bool
-	OnOpened  func(issue, host string)
+	// OnOpened is called with each host on no allowlist the proxy of a run
+	// with Spec.OpenHosts let through, as host:port, and the run's issue;
+	// nil: none.
+	OnOpened func(issue, host string)
 	// OnFetch is called before the default image is pulled or built, a slow
 	// first-time step; nil: none.
 	OnFetch func()
@@ -192,7 +190,7 @@ func (d *Docker) Run(ctx context.Context, s Spec) (string, error) {
 	for _, hp := range s.AppAllow {
 		allow = append(allow, "public:"+hp)
 	}
-	if err := d.up(ctx, s.Issue, proxy, allow, hostGateway, intermediate); err != nil {
+	if err := d.up(ctx, s.Issue, proxy, allow, hostGateway, s.OpenHosts, intermediate); err != nil {
 		return "", err
 	}
 	var p *composed
@@ -578,13 +576,14 @@ func (d *Docker) network(issue string) string {
 // upstream DNS, starts the egress proxy on it as proxy, allowing allow, and
 // connects the proxy to the default bridge as its way out. hostGateway maps
 // HostGateway to the runner's machine in the proxy, which reaches only the
-// ports allow lists on it. intermediate, if set, is the turn's
+// ports allow lists on it. open lets it reach any public host (Spec.OpenHosts).
+// intermediate, if set, is the turn's
 // intermediate CA, with which the proxy reads the first request of a
 // refused HTTPS host; it goes by name, its value in the docker command's
 // environment, never its argv. What an earlier
 // turn left under these names is removed first when it is in the way. A
 // failure leaves nothing behind.
-func (d *Docker) up(ctx context.Context, issue, proxyImage string, allow []string, hostGateway bool, intermediate []byte) error {
+func (d *Docker) up(ctx context.Context, issue, proxyImage string, allow []string, hostGateway, open bool, intermediate []byte) error {
 	labels := workspace.Labels(d.Project, issue)
 	net := d.network(issue)
 	create := append(append([]string{"docker", "network", "create", "--internal"}, labels...), net)
@@ -604,7 +603,7 @@ func (d *Docker) up(ctx context.Context, issue, proxyImage string, allow []strin
 	}
 	// The proxy's 403 names the egress block; its source cannot import the name.
 	proxy = append(proxy, "-e", "PROXY_NAME="+name.Name)
-	if d.OpenHosts {
+	if open {
 		proxy = append(proxy, "-e", "PROXY_OPEN=1")
 	}
 	var env []string

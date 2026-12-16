@@ -70,14 +70,15 @@ func (p *Project) skillAllowed(s cinderline.Skill) bool {
 	return slices.Contains(p.AllowSkills, config.AllowedSkill{Name: s.Name, URL: s.URL})
 }
 
-// skillPackages checks the skill packages the job names, refuses them on a
-// strict runner unless config allows them, and fetches the others at their
+// skillPackages checks the skill packages the job names, refuses them under
+// the job's host policy hosts strict unless config allows them, and fetches the others at their
 // commit. It returns those loaded, and the state of each one for next. One
 // that is not loaded is logged and the run goes on without it.
-func (p *Project) skillPackages(ctx context.Context, ref string, skills []cinderline.Skill) (loaded []client.SkillMount, states []cinderline.SkillState) {
+func (p *Project) skillPackages(ctx context.Context, ref string, skills []cinderline.Skill, hosts config.HostLevel) (loaded []client.SkillMount, states []cinderline.SkillState) {
 	log := p.Log.With("project", p.Config.Key, "issue", ref)
 	names := map[string]bool{}
 	geminiSkills := map[string]string{} // skill folder: the package that has it as a plain skill
+	strict := hosts.Policy == config.HostsStrict
 	for i, s := range skills {
 		state := cinderline.SkillFailed
 		err := checkSkill(s)
@@ -88,13 +89,13 @@ func (p *Project) skillPackages(ctx context.Context, ref string, skills []cinder
 			log.Warn("skill package not loaded: it failed the runner's check", "skill", s.Name, "err", err)
 		case names[s.Name]:
 			log.Warn("skill package not loaded: an earlier package of the job has its name", "skill", s.Name)
-		case p.strictHosts() && !p.skillAllowed(s):
+		case strict && !p.skillAllowed(s):
 			state = cinderline.SkillRefusedStrict
-			log.Info("skill package refused: the host policy is strict and `"+name.Name+" allow-skill` does not allow it with this URL", "skill", s.Name, "url", s.URL)
-		case p.strictHosts() && len(s.Downloads) > 0:
+			log.Info("skill package refused: the host policy is strict and `"+name.Name+" allow-skill` does not allow it with this URL", "skill", s.Name, "url", s.URL, "host_policy", hosts.String())
+		case strict && len(s.Downloads) > 0:
 			// The allowance names the package's URL only, not the URLs of its downloads.
 			state = cinderline.SkillRefusedStrict
-			log.Info("skill package refused: the host policy is strict and it has downloads, which `"+name.Name+" allow-skill` cannot allow", "skill", s.Name)
+			log.Info("skill package refused: the host policy is strict and it has downloads, which `"+name.Name+" allow-skill` cannot allow", "skill", s.Name, "host_policy", hosts.String())
 		case p.fillSkill == nil:
 			log.Warn("skill package not loaded: this runner cannot fetch it", "skill", s.Name)
 		default:

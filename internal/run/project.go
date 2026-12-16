@@ -230,9 +230,10 @@ type Project struct {
 	// Config's own wins over (decision 2026-11-25-parallel-runs-default).
 	MaxParallelRuns int
 
-	// HostPolicy is config's host policy (config.Hosts). Under strict, a
-	// step's allow_hosts are ignored, and so are a job's skill packages
-	// that AllowSkills leaves out.
+	// HostPolicy is config's runner-wide host_policy; "": none. A step
+	// takes the strictest of it, the project's and its agent's provider's
+	// (hostPolicy). Under strict, a step's allow_hosts are ignored, and so
+	// are a job's skill packages that AllowSkills leaves out.
 	HostPolicy string
 	// AllowSkills are config's runner-wide and the project's allow_skills.
 	AllowSkills []config.AllowedSkill
@@ -717,8 +718,19 @@ func (p *Project) AddRefused(ref string, r environment.Refusal) {
 	}
 }
 
-// strictHosts says the host policy is strict.
-func (p *Project) strictHosts() bool { return p.HostPolicy == config.HostsStrict }
+// hostPolicy is the host policy of a step or job whose turns use agents:
+// the strictest of the runner's, the project's and each agent's runner
+// provider's (CLR-446). Without agents, as for a check or the poll's
+// report, it is the runner's and the project's.
+func (p *Project) hostPolicy(agents ...cinderline.TeamAgent) config.HostLevel {
+	levels := []config.HostLevel{{Policy: p.HostPolicy, From: "runner"}, {Policy: p.Config.HostPolicy, From: "project " + p.Config.Key}}
+	for _, a := range agents {
+		if pr, ok := p.turnProvider(a); ok {
+			levels = append(levels, config.HostLevel{Policy: pr.HostPolicy, From: "provider " + pr.Name})
+		}
+	}
+	return config.StrictestHosts(levels...)
+}
 
 // AddOpened keeps a host on no allowlist that the log-only host policy let
 // run ref reach (CLR-341), as AddRefused keeps a refused one: the first
@@ -748,10 +760,10 @@ func (p *Project) takeOpened(ref string) []string {
 
 // takeRefused returns the hosts run ref refused since its last call and
 // forgets them. A host the step's allowHosts named that the proxy found on
-// no allowlist was dropped by the runner: on a strict runner as strict,
+// no allowlist was dropped by the runner: under a strict policy as strict,
 // otherwise as the private address allowHosts drops (decision
 // 2026-11-19-app-host-addresses).
-func (p *Project) takeRefused(ref string, allowHosts []string) []cinderline.RefusedHost {
+func (p *Project) takeRefused(ref string, allowHosts []string, strict bool) []cinderline.RefusedHost {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	hosts := p.hosts[ref]
@@ -759,7 +771,7 @@ func (p *Project) takeRefused(ref string, allowHosts []string) []cinderline.Refu
 	for i, h := range hosts {
 		if h.Reason == cinderline.RefusedNotAllowed && slices.ContainsFunc(allowHosts, func(a string) bool { return strings.EqualFold(a, h.Host) }) {
 			hosts[i].Reason = cinderline.RefusedPrivateAddress
-			if p.strictHosts() {
+			if strict {
 				hosts[i].Reason = cinderline.RefusedStrict
 			}
 		}
@@ -768,15 +780,16 @@ func (p *Project) takeRefused(ref string, allowHosts []string) []cinderline.Refu
 }
 
 // allowHosts are the hosts a person allowed in Cinderline for issue's runs,
-// for a step's allowlist: none on a strict runner, and only those that pass
-// as an allow_hosts entry and do not name a private network address.
-func (p *Project) allowHosts(issue string, hosts []string) []string {
+// for a step's allowlist: none under the step's host policy strict, and
+// only those that pass as an allow_hosts entry and do not name a private
+// network address.
+func (p *Project) allowHosts(issue string, hosts []string, policy config.HostLevel) []string {
 	if len(hosts) == 0 {
 		return nil
 	}
 	log := p.Log.With("project", p.Config.Key, "issue", issue)
-	if p.strictHosts() {
-		log.Info("hosts allowed in Cinderline ignored: the host policy is strict", "hosts", hosts)
+	if policy.Policy == config.HostsStrict {
+		log.Info("hosts allowed in Cinderline ignored: the host policy is strict", "hosts", hosts, "host_policy", policy.String())
 		return nil
 	}
 	var out []string

@@ -176,18 +176,19 @@ func (c *CLI) Run(ctx context.Context, t Turn) (Result, error) {
 		}
 	}
 	out, err := c.Env.Run(runCtx, environment.Spec{
-		Issue:    path.Base(t.Dir), // the clone is RunsPath/<REF>
-		Dir:      t.Dir,
-		Mounts:   mounts,
-		Env:      slices.Concat(mount.Env, libs, k.env(c, t), workspace.Identity(t.Author)),
-		Cmd:      k.cmd(c, t, session),
-		Stdin:    stdin,
-		Timeout:  time.Duration(t.MaxMinutes) * time.Minute,
-		Idle:     t.Idle,
-		Allow:    k.hosts(c, t),
-		AppAllow: t.Allow,
-		OnLine:   onLine,
-		OnStart:  t.OnStart,
+		Issue:     path.Base(t.Dir), // the clone is RunsPath/<REF>
+		Dir:       t.Dir,
+		Mounts:    mounts,
+		Env:       slices.Concat(mount.Env, libs, k.env(c, t), workspace.Identity(t.Author)),
+		Cmd:       k.cmd(c, t, session),
+		Stdin:     stdin,
+		Timeout:   time.Duration(t.MaxMinutes) * time.Minute,
+		Idle:      t.Idle,
+		Allow:     k.hosts(c, t),
+		AppAllow:  t.Allow,
+		OpenHosts: t.OpenHosts,
+		OnLine:    onLine,
+		OnStart:   t.OnStart,
 	})
 	ended := time.Now()
 	if err != nil {

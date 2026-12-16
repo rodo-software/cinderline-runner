@@ -24,7 +24,7 @@ func TestSetHostPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, on := range []string{config.HostsStrict, config.HostsLog, config.HostsConsent} {
-		if err := SetHostPolicy(p, on); err != nil {
+		if err := SetHostPolicy(p, Project{}, "", on); err != nil {
 			t.Fatal(err)
 		}
 		cfg, err := config.Load(p.File) // Load validates
@@ -35,9 +35,50 @@ func TestSetHostPolicy(t *testing.T) {
 			t.Errorf("%s: policy %q, %d projects, allow_hosts %q", on, cfg.HostPolicy, len(cfg.Projects), cfg.AllowHosts)
 		}
 	}
-	for _, bad := range []string{"open", ""} {
-		if err := SetHostPolicy(p, bad); !errors.As(err, &Refused{}) {
+	for _, bad := range []string{"open", "Strict"} {
+		if err := SetHostPolicy(p, Project{}, "", bad); !errors.As(err, &Refused{}) {
 			t.Errorf("%q = %v, want Refused", bad, err)
+		}
+	}
+}
+
+// CLR-446: SetHostPolicy sets a project's or a provider's own policy,
+// consent too, and clears it with "", leaving the runner-wide one; it
+// refuses an unknown project or provider, or both at once.
+func TestSetHostPolicyPerLevel(t *testing.T) {
+	p := paths(t)
+	web := config.Project{Workspace: "default", URL: "https://a.example.com", Key: "WEB", Repository: "https://git.example.com/o/web"}
+	lan := config.Provider{Name: "lan", BaseURL: "http://localhost:11434/v1"}
+	if err := (&config.Config{Projects: []config.Project{web}, Providers: []config.Provider{lan}, HostPolicy: config.HostsLog}).Save(p.File); err != nil {
+		t.Fatal(err)
+	}
+	load := func() *config.Config {
+		t.Helper()
+		cfg, err := config.Load(p.File)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	for _, on := range []string{config.HostsStrict, config.HostsConsent, ""} {
+		if err := SetHostPolicy(p, Project{Key: "WEB"}, "", on); err != nil {
+			t.Fatal(err)
+		}
+		if err := SetHostPolicy(p, Project{}, "lan", on); err != nil {
+			t.Fatal(err)
+		}
+		if cfg := load(); cfg.Projects[0].HostPolicy != on || cfg.Providers[0].HostPolicy != on || cfg.HostPolicy != config.HostsLog {
+			t.Errorf("%q: project %q, provider %q, runner %q", on, cfg.Projects[0].HostPolicy, cfg.Providers[0].HostPolicy, cfg.HostPolicy)
+		}
+	}
+	for name, err := range map[string]error{
+		"no project":  SetHostPolicy(p, Project{Key: "NOPE"}, "", config.HostsStrict),
+		"no provider": SetHostPolicy(p, Project{}, "nope", config.HostsStrict),
+		"both":        SetHostPolicy(p, Project{Key: "WEB"}, "lan", config.HostsStrict),
+		"open":        SetHostPolicy(p, Project{Key: "WEB"}, "", "open"),
+	} {
+		if !errors.As(err, &Refused{}) {
+			t.Errorf("%s = %v, want Refused", name, err)
 		}
 	}
 }
@@ -68,7 +109,7 @@ func TestSetAutoUpdate(t *testing.T) {
 // SetHostPolicy writes a new config when there is none yet, as the CLI did.
 func TestSetHostPolicyWithoutAConfig(t *testing.T) {
 	p := paths(t)
-	if err := SetHostPolicy(p, config.HostsStrict); err != nil {
+	if err := SetHostPolicy(p, Project{}, "", config.HostsStrict); err != nil {
 		t.Fatal(err)
 	}
 	if cfg, err := config.Load(p.File); err != nil || cfg.Hosts() != config.HostsStrict {

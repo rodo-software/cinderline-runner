@@ -64,6 +64,8 @@ type job struct {
 	// the code that does the step to write to; nil writes nothing.
 	transcript *transcript.Run
 	tstep      *transcript.Step
+	// hosts is the host policy of the step in flight (hostPolicy).
+	hosts config.HostLevel
 	// clock times the step in flight, for its report; the code that does
 	// the step times its parts on it.
 	clock stepClock
@@ -331,6 +333,10 @@ func (p *Project) step(ctx context.Context, c *cinderline.Client, j *job, h *hel
 	// The clock and the transcript take the step at the same points, so the
 	// runner's page and Cinderline agree.
 	j.clock = stepClock{start: now()}
+	j.hosts = p.hostPolicy()
+	if a, ok := entry(j, step); ok && (step.Kind == "run" || step.Kind == "resolve") {
+		j.hosts = p.hostPolicy(a)
+	}
 	j.tstep = j.transcript.Step(step.Kind, stepStart(j, step))
 	defer func() { // after the recovery below, which sets err
 		took := j.clock.time()
@@ -356,11 +362,11 @@ func (p *Project) step(ctx context.Context, c *cinderline.Client, j *job, h *hel
 		return nil, malformed(c, step.Kind, "a Project Manager run is never checked, published or merged")
 	}
 	if step.Kind == "run" || step.Kind == "resolve" || step.Kind == "check" {
-		p.takeRefused(j.ref, nil) // what an earlier step left is not this one's
+		p.takeRefused(j.ref, nil, false) // what an earlier step left is not this one's
 		p.takeOpened(j.ref)
 		defer func() {
 			if last != nil {
-				last.Refused = p.takeRefused(j.ref, step.AllowHosts)
+				last.Refused = p.takeRefused(j.ref, step.AllowHosts, j.hosts.Policy == config.HostsStrict)
 				for _, r := range last.Refused {
 					j.tstep.Refused(r.Host, r.Reason, deref(r.Method), deref(r.URL))
 				}
@@ -397,6 +403,9 @@ func (p *Project) step(ctx context.Context, c *cinderline.Client, j *job, h *hel
 // the step names with its client and model on the team.
 func stepStart(j *job, step cinderline.Step) transcript.Start {
 	st := transcript.Start{Manager: j.manager}
+	if step.Kind == "run" || step.Kind == "resolve" || step.Kind == "check" {
+		st.HostPolicy = j.hosts.String()
+	}
 	if step.Kind == "run" || step.Kind == "resolve" {
 		st.Agent = step.Agent
 		if a, ok := entry(j, step); ok {
@@ -620,7 +629,7 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 		setError(last, err)
 		return last, nil
 	}
-	turn := client.Turn{Dir: j.dir, Isolated: j.isolate, Attachments: attachmentsDir(p.State, p.Config, j.ref), Prompt: step.Prompt, MaxTurns: j.team.MaxTurns, MaxMinutes: j.team.MaxMinutes, Skills: j.skills, Library: j.library, LibrarySkills: j.librarySkills, Idle: j.idle, Allow: p.allowHosts(issue, step.AllowHosts), Tools: j.tools}
+	turn := client.Turn{Dir: j.dir, Isolated: j.isolate, Attachments: attachmentsDir(p.State, p.Config, j.ref), Prompt: step.Prompt, MaxTurns: j.team.MaxTurns, MaxMinutes: j.team.MaxMinutes, Skills: j.skills, Library: j.library, LibrarySkills: j.librarySkills, Idle: j.idle, Allow: p.allowHosts(issue, step.AllowHosts, j.hosts), OpenHosts: j.hosts.Policy == config.HostsLog, Tools: j.tools}
 	var prev *client.Usage // the resumed session's usage total before the turn
 	var s session          // the session resumed
 	switch step.Session {
@@ -1004,7 +1013,7 @@ func (p *Project) checkStep(ctx context.Context, c *cinderline.Client, j *job, h
 	}
 	cctx, end := p.stoppable(ctx, j.ref)
 	ready := lap(&j.clock.setup) // until the container starts; all of the check, if it never did
-	failed, tail, err := p.runCheck(cctx, j.dir, j.isolate, check, j.team.MaxMinutes, p.allowHosts(issue, step.AllowHosts), j.tstep.Out, ready)
+	failed, tail, err := p.runCheck(cctx, j.dir, j.isolate, check, j.team.MaxMinutes, p.allowHosts(issue, step.AllowHosts, j.hosts), j.hosts.Policy == config.HostsLog, j.tstep.Out, ready)
 	ready()
 	var oom *environment.OutOfMemoryError
 	switch {

@@ -706,7 +706,6 @@ func (d *daemon) build(p config.Project, first *run.Project) (*run.Project, *env
 		Project: p.ID(), Log: log, Exec: projectExec, Memory: p.MemoryLimit(),
 		Allow:     environment.ProjectHosts(p.URL, slices.Concat(cfg.AllowHosts, p.AllowHosts)),
 		OnRefused: func(issue string, r environment.Refusal) { proj.AddRefused(issue, r) },
-		OpenHosts: cfg.Hosts() == config.HostsLog,
 		OnOpened:  func(issue, host string) { proj.AddOpened(issue, host) },
 		CA:        ca.Dir(d.o.Paths.State),
 	}
@@ -714,7 +713,7 @@ func (d *daemon) build(p config.Project, first *run.Project) (*run.Project, *env
 	if err != nil {
 		return nil, nil, err
 	}
-	proj.KeepFor, proj.MinFree, proj.Others, proj.Models, proj.HostPolicy, proj.Budget, proj.Turns = cfg.KeepSessions(), cfg.MinFree(), cfg.Projects, d.models, cfg.Hosts(), d.budget, d.turns
+	proj.KeepFor, proj.MinFree, proj.Others, proj.Models, proj.HostPolicy, proj.Budget, proj.Turns = cfg.KeepSessions(), cfg.MinFree(), cfg.Projects, d.models, cfg.HostPolicy, d.budget, d.turns
 	proj.MaxParallelRuns = cfg.MaxParallelRuns
 	proj.Subscriptions = d.subs
 	proj.Docker = d.dockerState

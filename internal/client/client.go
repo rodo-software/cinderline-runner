@@ -58,6 +58,8 @@ type Turn struct {
 	// turn's issue, which the caller has checked, for the run's allowlist
 	// next to the provider's (decision 2026-11-17-hosts-from-cinderline).
 	Allow []string
+	// OpenHosts is the log-only host policy, as environment.Spec's.
+	OpenHosts bool
 	// Attachments is the host folder of the run's attachments, mounted
 	// read-only at workspace.AttachmentsPath; "": the run has none.
 	Attachments string

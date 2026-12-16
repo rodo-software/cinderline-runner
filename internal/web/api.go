@@ -69,7 +69,10 @@ func configRoutes(mux *http.ServeMux, h *Handlers) {
 	writeRoute(mux, "PUT /api/settings/host-policy", h, func(_ *http.Request, b struct {
 		Policy string `json:"policy"`
 	}) error {
-		return manage.SetHostPolicy(h.Paths, b.Policy)
+		if b.Policy == "" { // the page sets one of the three, never clears
+			return manage.Refused{Err: errors.New("policy must be log, consent or strict")}
+		}
+		return manage.SetHostPolicy(h.Paths, manage.Project{}, "", b.Policy)
 	})
 	writeRoute(mux, "PUT /api/settings/auto-update", h, func(_ *http.Request, b struct {
 		On *bool `json:"on"`

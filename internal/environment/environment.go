@@ -65,6 +65,10 @@ type Spec struct {
 	// AppAllow holds app-approved host:port pairs. Unlike local config and
 	// provider hosts, these may connect only to public addresses.
 	AppAllow []string
+	// OpenHosts is the log-only host policy: the run's proxy lets the agent
+	// reach any public host (CLR-341). It is per run, as a provider's own
+	// policy may make a run stricter than its project (CLR-446).
+	OpenHosts bool
 	// OnLine is called with each line of the output as it comes, the last
 	// one without its newline too; nil: none.
 	OnLine func(line string)

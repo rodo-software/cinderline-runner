@@ -503,7 +503,9 @@ func (l *loop) report() cinderline.Report {
 			errs = append(errs, *h.notStarted)
 		}
 	}
-	r := cinderline.Report{RunnerVersion: l.c.Version(), Clients: clients, Environments: Environments, Errors: errs, RefusedConnections: refused, ModelProviders: providers, FreeProviders: free, ProviderModels: p.Models.Get(openRouter), StrictHosts: p.strictHosts(), HostPolicy: p.HostPolicy}
+	// Per project: a provider's own policy reaches the app per step, as a refusal's reason strict (CLR-446).
+	hosts := p.hostPolicy()
+	r := cinderline.Report{RunnerVersion: l.c.Version(), Clients: clients, Environments: Environments, Errors: errs, RefusedConnections: refused, ModelProviders: providers, FreeProviders: free, ProviderModels: p.Models.Get(openRouter), StrictHosts: hosts.Policy == config.HostsStrict, HostPolicy: hosts.Policy}
 	// No error: config.json's repository is one forge.Kind reads.
 	r.Forge, _ = forge.Kind(l.forge, p.Config.Repository)
 	if p.Update != nil {

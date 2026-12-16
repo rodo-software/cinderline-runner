@@ -711,6 +711,55 @@ func TestHostPolicy(t *testing.T) {
 	}
 }
 
+// CLR-446: a project and a provider may set their own host_policy, one of
+// the three or none, and nothing else.
+func TestHostPolicyPerLevel(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	web := Project{Workspace: "default", URL: "https://a.example.com", Key: "WEB", Repository: "https://git.example.com/o/web", HostPolicy: HostsStrict}
+	lan := Provider{Name: "lan", BaseURL: "http://localhost:11434/v1", HostPolicy: HostsStrict}
+	if err := (&Config{Projects: []Project{web}, Providers: []Provider{lan}}).Save(path); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(path)
+	if err != nil || got.Projects[0].HostPolicy != HostsStrict || got.Providers[0].HostPolicy != HostsStrict {
+		t.Fatalf("Load = %+v, %v; want both strict", got, err)
+	}
+	web.HostPolicy, lan.HostPolicy = "open", ""
+	if err := (&Config{Projects: []Project{web}}).Validate(); err == nil || !strings.Contains(err.Error(), "host_policy") {
+		t.Errorf("project host_policy open = %v", err)
+	}
+	web.HostPolicy, lan.HostPolicy = "", "open"
+	if err := (&Config{Projects: []Project{web}, Providers: []Provider{lan}}).Validate(); err == nil || !strings.Contains(err.Error(), "provider lan: host_policy") {
+		t.Errorf("provider host_policy open = %v", err)
+	}
+}
+
+// CLR-446: a run takes the strictest host policy set, log < consent <
+// strict; an unset one does not count, and none set is consent.
+func TestStrictestHosts(t *testing.T) {
+	runner := func(p string) HostLevel { return HostLevel{p, "runner"} }
+	project := func(p string) HostLevel { return HostLevel{p, "project SBAH"} }
+	provider := func(p string) HostLevel { return HostLevel{p, "provider lan"} }
+	for _, c := range []struct {
+		levels []HostLevel
+		want   string
+	}{
+		{[]HostLevel{runner(HostsLog), project(HostsLog), provider(HostsStrict)}, "strict (provider lan)"},
+		{[]HostLevel{runner(""), project(""), provider("")}, "consent (default)"},
+		{nil, "consent (default)"},
+		{[]HostLevel{runner(HostsStrict), project(HostsLog), provider(HostsLog)}, "strict (runner)"},
+		{[]HostLevel{runner(HostsLog), project(HostsStrict)}, "strict (project SBAH)"},
+		{[]HostLevel{runner(HostsConsent), project(HostsLog)}, "consent (runner)"},
+		{[]HostLevel{runner(""), project(HostsLog)}, "log (project SBAH)"},
+		{[]HostLevel{runner(""), project(""), provider(HostsLog)}, "log (provider lan)"},
+		{[]HostLevel{runner(HostsStrict), project(HostsStrict)}, "strict (runner)"},
+	} {
+		if got := StrictestHosts(c.levels...).String(); got != c.want {
+			t.Errorf("%v = %s, want %s", c.levels, got, c.want)
+		}
+	}
+}
+
 // CLR-212: runner-wide allow_hosts applies to every current and future
 // project and follows the same host:port and local-machine rules.
 func TestConfigAllowHosts(t *testing.T) {

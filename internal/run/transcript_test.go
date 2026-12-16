@@ -87,8 +87,8 @@ func TestARunLeavesOneTranscriptFilePerStep(t *testing.T) {
 		t.Fatalf("files = %v, want %v", names, want)
 	}
 	starts := []string{
-		`{"agent":"Coder","client":"claude","kind":"run","model":"opus","type":"start"}`,
-		`{"kind":"check","type":"start"}`,
+		`{"agent":"Coder","client":"claude","host_policy":"consent (default)","kind":"run","model":"opus","type":"start"}`,
+		`{"host_policy":"consent (default)","kind":"check","type":"start"}`,
 		`{"kind":"publish","type":"start"}`,
 		`{"kind":"stop","type":"start"}`,
 	}
@@ -184,7 +184,7 @@ func TestAManagerRunsTranscriptIsMarked(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, lines := transcriptSteps(t, s)
-	if want := `{"agent":"Project Manager","client":"claude","kind":"run","manager":true,"type":"start"}`; jsonOf(lines[0][0]) != want {
+	if want := `{"agent":"Project Manager","client":"claude","host_policy":"consent (default)","kind":"run","manager":true,"type":"start"}`; jsonOf(lines[0][0]) != want {
 		t.Errorf("start = %s, want %s", jsonOf(lines[0][0]), want)
 	}
 }

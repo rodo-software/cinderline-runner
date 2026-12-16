@@ -45,7 +45,8 @@ type Config struct {
 	Providers []Provider `json:"providers,omitempty"`
 	// HostPolicy is what agents may reach besides the allowlists, for
 	// every project: HostsLog, HostsConsent ("" too) or HostsStrict (see
-	// Hosts; CLR-341).
+	// Hosts; CLR-341). A project's or provider's own may make a run
+	// stricter, never looser (StrictestHosts, CLR-446).
 	HostPolicy string `json:"host_policy,omitempty"`
 	// AllowHosts are extra host:port pairs runs of every current and future
 	// project on this runner may reach (CLR-212).
@@ -135,8 +136,40 @@ const (
 	HostsStrict = "strict"
 )
 
-// Hosts is the host policy, HostsConsent when unset.
+// Hosts is the runner-wide host policy, HostsConsent when unset.
 func (c *Config) Hosts() string { return cmp.Or(c.HostPolicy, HostsConsent) }
+
+// hostOrder are the host policies from loosest to strictest.
+var hostOrder = []string{HostsLog, HostsConsent, HostsStrict}
+
+// HostLevel is a host policy and where it is set: "runner", "project KEY",
+// "provider NAME", or "default" (CLR-446).
+type HostLevel struct{ Policy, From string }
+
+// String is how a transcript names it, such as "strict (project SBAH)".
+func (l HostLevel) String() string { return l.Policy + " (" + l.From + ")" }
+
+// StrictestHosts is the strictest of levels, log < consent < strict, the
+// first of equals. A level without a policy does not count; with none set
+// it is HostsConsent, the default (CLR-446).
+func StrictestHosts(levels ...HostLevel) HostLevel {
+	out, best := HostLevel{HostsConsent, "default"}, -1
+	for _, l := range levels {
+		if i := slices.Index(hostOrder, l.Policy); i > best {
+			out, best = l, i
+		}
+	}
+	return out
+}
+
+// checkHostPolicy reports a host_policy that is not "" or a Hosts* policy;
+// "" means none.
+func checkHostPolicy(p string) string {
+	if p != "" && !slices.Contains(hostOrder, p) {
+		return fmt.Sprintf("host_policy %q must be %s, %s or %s", p, HostsLog, HostsConsent, HostsStrict)
+	}
+	return ""
+}
 
 // AutoUpdateOn says whether the runner may update itself.
 func (c *Config) AutoUpdateOn() bool { return c.AutoUpdate != "off" }
@@ -346,6 +379,9 @@ type Project struct {
 	// AllowSkills are the skill packages this project's runs may load on a
 	// runner with host_policy strict (CLR-257).
 	AllowSkills []AllowedSkill `json:"allow_skills,omitempty"`
+	// HostPolicy is the project's own host policy, one of the Hosts*
+	// policies; "": none. A run takes the strictest one set (CLR-446).
+	HostPolicy string `json:"host_policy,omitempty"`
 	// Memory is the memory limit of the project's agent containers, also
 	// their swap limit, such as "8g" or "512m"; empty is DefaultMemory. A
 	// mem_limit on the agent service of its compose file wins (decision
@@ -380,6 +416,10 @@ type Provider struct {
 	MaxAgents int      `json:"max_agents,omitempty"`
 	Lookahead int      `json:"lookahead,omitempty"`
 	More      []Server `json:"more_servers,omitempty"`
+	// HostPolicy is the host policy of runs whose agent uses the provider,
+	// one of the Hosts* policies; "": none. A run takes the strictest one
+	// set (CLR-446).
+	HostPolicy string `json:"host_policy,omitempty"`
 }
 
 // Server is one OpenAI-compatible endpoint of a provider, known by its base
@@ -407,7 +447,7 @@ var providerName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,49}$`)
 
 // Validate reports a name that is not lower-case letters, digits and dashes
 // or is openrouter, which OpenCode already has, a server it reports, or two
-// servers with one base URL.
+// servers with one base URL, or an unknown host_policy.
 func (p Provider) Validate() error {
 	urls := map[string]bool{}
 	for i, s := range p.Servers() {
@@ -425,6 +465,9 @@ func (p Provider) Validate() error {
 			return fmt.Errorf("provider %s has the server %s twice", p.Name, s.BaseURL)
 		}
 		urls[s.BaseURL] = true
+	}
+	if problem := checkHostPolicy(p.HostPolicy); problem != "" {
+		return fmt.Errorf("provider %s: %s", p.Name, problem)
 	}
 	return nil
 }
@@ -696,8 +739,8 @@ func (c *Config) Validate() error {
 	if problem := checkParallel(c.MaxParallelRuns); problem != "" {
 		return errors.New(problem)
 	}
-	if !slices.Contains([]string{"", HostsLog, HostsConsent, HostsStrict}, c.HostPolicy) {
-		return fmt.Errorf("host_policy %q must be %s, %s or %s", c.HostPolicy, HostsLog, HostsConsent, HostsStrict)
+	if problem := checkHostPolicy(c.HostPolicy); problem != "" {
+		return errors.New(problem)
 	}
 	if problem := checkAllowSkills(c.AllowSkills); problem != "" {
 		return errors.New(problem)
@@ -763,6 +806,8 @@ func (c *Config) Validate() error {
 		} else if errMsg := checkParallel(p.MaxParallelRuns); errMsg != "" {
 			problem = errMsg
 		} else if errMsg := checkAllowSkills(p.AllowSkills); errMsg != "" {
+			problem = errMsg
+		} else if errMsg := checkHostPolicy(p.HostPolicy); errMsg != "" {
 			problem = errMsg
 		} else if errMsg := checkTranscriptDays(p.TranscriptDays); errMsg != "" {
 			problem = errMsg

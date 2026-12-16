@@ -431,13 +431,13 @@ func TestRefusedHostsArePerRun(t *testing.T) {
 	f.p.AddRefused("CSR-1", notAllowed("a.example:443"))
 	f.p.AddRefused("CSR-2", notAllowed("b.example:443"))
 	f.p.AddRefused("CSR-1", notAllowed("A.example:443"))
-	if got := hostsOf(f.p.takeRefused("CSR-1", nil)); !slices.Equal(got, []string{"a.example:443"}) {
+	if got := hostsOf(f.p.takeRefused("CSR-1", nil, false)); !slices.Equal(got, []string{"a.example:443"}) {
 		t.Errorf("CSR-1 refused %q", got)
 	}
-	if got := f.p.takeRefused("CSR-1", nil); got != nil {
+	if got := f.p.takeRefused("CSR-1", nil, false); got != nil {
 		t.Errorf("CSR-1 refused %v again", got)
 	}
-	if got := hostsOf(f.p.takeRefused("CSR-2", nil)); !slices.Equal(got, []string{"b.example:443"}) {
+	if got := hostsOf(f.p.takeRefused("CSR-2", nil, false)); !slices.Equal(got, []string{"b.example:443"}) {
 		t.Errorf("CSR-2 refused %q", got)
 	}
 	if f.p.refused != 3 {

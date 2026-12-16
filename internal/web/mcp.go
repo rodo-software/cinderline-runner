@@ -381,6 +381,7 @@ func getStep(h *Handlers, a struct {
 		var l struct {
 			T                                                                   time.Time
 			Type, Client, Line, Text, Host, Reason, Method, URL, Outcome, Error string
+			HostPolicy                                                          string `json:"host_policy"`
 		}
 		if json.Unmarshal(b, &l) != nil { // only in a damaged file
 			continue
@@ -395,7 +396,7 @@ func getStep(h *Handlers, a struct {
 		switch l.Type {
 		case "start":
 			client = l.Client
-			evs = []Event{{Kind: "start"}}
+			evs = []Event{{Kind: "start", Text: l.HostPolicy}} // CLR-446
 		case "prompt":
 			evs = []Event{{Kind: "prompt", Text: l.Text}}
 		case "refused":

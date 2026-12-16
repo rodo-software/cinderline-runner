@@ -14,24 +14,26 @@ import (
 
 // runCheck runs check in dir, with the agent's clone mounts (isolated: an
 // isolated clone's) but without its client state, tools or credentials,
-// limited to maxMinutes; it reaches the project's hosts and allow, hands
+// limited to maxMinutes; it reaches the project's hosts and allow, or with
+// open any public host (the log host policy), hands
 // each line it prints to onLine and calls onStart as its container starts.
 // failed is why a check that ran failed, with the tail of its output; err
 // is a stop or a check that could not run.
-func (p *Project) runCheck(ctx context.Context, dir string, isolated bool, check string, maxMinutes int, allow []string, onLine func(line string), onStart func()) (failed error, tail string, err error) {
+func (p *Project) runCheck(ctx context.Context, dir string, isolated bool, check string, maxMinutes int, allow []string, open bool, onLine func(line string), onStart func()) (failed error, tail string, err error) {
 	mounts, err := workspace.CloneMounts(p.Config.ID(), dir, isolated)
 	if err != nil {
 		return nil, "", notRun(err)
 	}
 	out, err := p.Env.Run(ctx, environment.Spec{
-		Issue:    path.Base(dir),
-		Dir:      dir,
-		Mounts:   mounts,
-		Cmd:      []string{"sh", "-c", check},
-		Timeout:  time.Duration(maxMinutes) * time.Minute,
-		AppAllow: allow,
-		OnLine:   onLine,
-		OnStart:  onStart,
+		Issue:     path.Base(dir),
+		Dir:       dir,
+		Mounts:    mounts,
+		Cmd:       []string{"sh", "-c", check},
+		Timeout:   time.Duration(maxMinutes) * time.Minute,
+		AppAllow:  allow,
+		OpenHosts: open,
+		OnLine:    onLine,
+		OnStart:   onStart,
 	})
 	var exit interface{ ExitCode() int }
 	switch {

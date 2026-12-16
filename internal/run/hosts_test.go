@@ -151,7 +151,7 @@ func TestAStepReportsEachHostsReasonAndFirstRequest(t *testing.T) {
 	for i := range 30 {
 		refuse(fmt.Sprintf("h%d.example:443", i), cinderline.RefusedNotAllowed, "", "")
 	}
-	got := f.p.takeRefused("CSR-1", nil)
+	got := f.p.takeRefused("CSR-1", nil, false)
 	if len(got) != cinderline.MaxRefused || got[19].Host != "h16.example:443" {
 		t.Fatalf("refused %q, want the first 20 hosts", hostsOf(got))
 	}
@@ -240,7 +240,70 @@ func TestAnAppApprovalNeverOpensTheWebPort(t *testing.T) {
 	f := newFixture(t)
 	web := strconv.Itoa(config.DefaultWebPort)
 	hosts := []string{"host.docker.internal:" + web, "127.0.0.1:" + web, "localhost:" + web, "[::1]:" + web}
-	if got := f.p.allowHosts("CSR-1", hosts); got != nil {
+	if got := f.p.allowHosts("CSR-1", hosts, f.p.hostPolicy()); got != nil {
 		t.Errorf("allowHosts(%q) = %q, want none", hosts, got)
+	}
+}
+
+// CLR-446: a step takes the strictest host policy of the runner, the
+// project and, for a turn, its agent's runner provider. A provider strict
+// under a runner and project on log holds the turns of its agent: no open
+// proxy, no hosts from Cinderline, a dropped one reported as strict, and
+// the transcript names it; the turn of another agent and the check stay on
+// log. Skills are refused when any agent of the team is on it.
+func TestAStrictProviderHoldsItsAgentsTurns(t *testing.T) {
+	f := newFixture(t)
+	s := withTranscripts(t, f)
+	f.p.HostPolicy, f.p.Config.HostPolicy = config.HostsLog, config.HostsLog
+	f.p.Providers = []config.Provider{{Name: "lan", BaseURL: "http://localhost:11434/v1", HostPolicy: config.HostsStrict}}
+	f.cl.Runs = []client.RunReply{ok("s1", "Done."), ok("s2", "Done.")}
+	f.env.Runs = []environment.RunReply{{}}
+	fl := &fills{}
+	f.p.fillSkill = fl.fill
+	f.p.Clients["opencode"] = refusingClient{f.cl, func() { f.p.AddRefused("CSR-1", notAllowed("pypi.org:443")) }}
+	allow := `"allow_hosts":["pypi.org:443"],`
+	local := strings.Replace(runNew, `"prompt"`, allow+`"prompt"`, 1)
+	other := strings.Replace(strings.Replace(runNew, `"Coder"`, `"Other"`, 1), `"prompt"`, allow+`"prompt"`, 1)
+	check := strings.Replace(checkStep, `"issue"`, allow+`"issue"`, 1)
+	app := &fakeApp{onNext: stepsOf(local, other, check)}
+	model := "lan/qwen3"
+	jb := soloJob()
+	jb.Team.Agents = []cinderline.TeamAgent{{Name: "Coder", Client: "opencode", Model: &model}, {Name: "Other", Client: "claude"}}
+	jb.Skills = []cinderline.Skill{{Name: "pony", URL: "https://github.com/o/pony", Commit: strings.Repeat("a", 40)}}
+	if _, err := f.p.run(context.Background(), app.client(t), proj, jb, 0); err != nil {
+		t.Fatal(err)
+	}
+	ts := turns(f.cl)
+	if len(ts) != 2 || ts[0].OpenHosts || ts[0].Allow != nil || !ts[1].OpenHosts || !slices.Equal(ts[1].Allow, []string{"pypi.org:443"}) {
+		t.Fatalf("turns open %v %v, allow %q %q; want the provider's held, the other open", ts[0].OpenHosts, ts[1].OpenHosts, ts[0].Allow, ts[1].Allow)
+	}
+	if spec := f.env.Calls()[0].Args[0].(environment.Spec); !spec.OpenHosts || len(spec.AppAllow) != 1 {
+		t.Errorf("check open %v, allow %q; want log", spec.OpenHosts, spec.AppAllow)
+	}
+	lasts := app.lasts()
+	if len(lasts) != 3 || len(lasts[0].Refused) != 1 || lasts[0].Refused[0].Reason != cinderline.RefusedStrict {
+		t.Errorf("lasts = %+v; want the provider's turn to report pypi.org as strict", lasts)
+	}
+	if len(fl.calls) != 0 {
+		t.Errorf("skills fetched %q; want them refused under the provider's strict", fl.calls)
+	}
+	_, lines := transcriptSteps(t, s)
+	for i, want := range []string{"strict (provider lan)", "log (runner)", "log (runner)"} {
+		if got := lines[i][0]["host_policy"]; got != want {
+			t.Errorf("step %d host_policy %v, want %s", i+1, got, want)
+		}
+	}
+}
+
+// CLR-446: the poll reports the runner's and the project's policy merged,
+// a project's strict over a runner's log; none set is consent.
+func TestHostPolicyOfTheProject(t *testing.T) {
+	f := newFixture(t)
+	if got := f.p.hostPolicy(); got != (config.HostLevel{Policy: config.HostsConsent, From: "default"}) {
+		t.Errorf("unset = %v, want consent (default)", got)
+	}
+	f.p.HostPolicy, f.p.Config.HostPolicy = config.HostsLog, config.HostsStrict
+	if got := f.p.hostPolicy(); got.String() != "strict (project CSR)" {
+		t.Errorf("project strict over runner log = %s", got)
 	}
 }

@@ -57,20 +57,39 @@ func save(paths config.Paths, cfg *config.Config) error {
 	return cfg.Save(paths.File)
 }
 
-// SetHostPolicy sets the host policy of the whole runner, one of the
-// config.Hosts* policies (CLR-341). Consent, the default, is written as no
-// field.
-func SetHostPolicy(paths config.Paths, policy string) error {
-	if !slices.Contains([]string{config.HostsLog, config.HostsConsent, config.HostsStrict}, policy) {
+// SetHostPolicy sets the host policy, one of the config.Hosts* policies
+// (CLR-341), of the whole runner, or of the project which names or the
+// provider named provider (CLR-446); "" clears it. The runner-wide consent,
+// the default, is written as no field; a project's or provider's is kept,
+// as it is not the same as none: it keeps a runner-wide log from its runs.
+func SetHostPolicy(paths config.Paths, which Project, provider, policy string) error {
+	if policy != "" && !slices.Contains([]string{config.HostsLog, config.HostsConsent, config.HostsStrict}, policy) {
 		return Refused{fmt.Errorf("host policy %q must be %s, %s or %s", policy, config.HostsLog, config.HostsConsent, config.HostsStrict)}
+	}
+	if which.Key != "" && provider != "" {
+		return Refused{errors.New("a host policy is set for a project or a provider, not both")}
 	}
 	cfg, err := Load(paths)
 	if err != nil {
 		return err
 	}
-	cfg.HostPolicy = policy
-	if policy == config.HostsConsent {
+	p, err := find(cfg, which)
+	if err != nil {
+		return err
+	}
+	switch {
+	case p != nil:
+		p.HostPolicy = policy
+	case provider != "":
+		j, err := findProvider(cfg, provider)
+		if err != nil {
+			return err
+		}
+		cfg.Providers[j].HostPolicy = policy
+	case policy == config.HostsConsent:
 		cfg.HostPolicy = ""
+	default:
+		cfg.HostPolicy = policy
 	}
 	return save(paths, cfg)
 }
