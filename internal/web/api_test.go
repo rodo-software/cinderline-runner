@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -679,7 +680,7 @@ func TestAPIProviders(t *testing.T) {
 	}
 	ps := got.Config.Providers
 	want := []config.Provider{{Name: "lan", BaseURL: "http://provider.example:8080/v1", Free: true, MaxAgents: 2, Lookahead: 1}, {Name: "nokey", BaseURL: "http://other.example/v1"}}
-	if len(ps) != 2 || ps[0].Provider != want[0] || ps[1].Provider != want[1] || ps[0].HasKey == nil || !*ps[0].HasKey || ps[1].HasKey == nil || *ps[1].HasKey {
+	if len(ps) != 2 || !reflect.DeepEqual(ps[0].Provider, want[0]) || !reflect.DeepEqual(ps[1].Provider, want[1]) || ps[0].HasKey == nil || !*ps[0].HasKey || ps[1].HasKey == nil || *ps[1].HasKey {
 		t.Fatalf("providers %+v, want %v with has_key true, false", ps, want)
 	}
 

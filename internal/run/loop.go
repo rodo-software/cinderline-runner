@@ -665,9 +665,7 @@ func (l *loop) logFull(places []cinderline.ProviderPlace) {
 		}
 		full[pl.Provider] = true
 		if !l.full[pl.Provider] {
-			i := slices.IndexFunc(l.p.Providers, func(pr config.Provider) bool { return pr.Name == pl.Provider })
-			pr := l.p.Providers[i]
-			l.p.Log.Info("no free place on model provider: the app starts no run on it", "project", l.p.Config.Key, "provider", pr.Name, "max_agents", pr.MaxAgents, "lookahead", pr.Lookahead)
+			l.p.Log.Info("no free place on model provider: the app starts no run on it", "project", l.p.Config.Key, "provider", pl.Provider)
 		}
 	}
 	l.full = full
@@ -684,10 +682,13 @@ func (p *Project) release(slot int) {
 // at once, so no poll can miss it, and a job that names a provider of the
 // poll's places is in play on it at once.
 func (l *loop) start(proj cinderline.Project, jb cinderline.Job, slot int, places []cinderline.ProviderPlace) {
-	if slices.ContainsFunc(places, func(pl cinderline.ProviderPlace) bool { return pl.Provider == jb.Provider }) {
-		l.p.Turns.enter(l.p.slot(slot), jb.Provider)
-	}
 	ref, manager, began := jb.Issue.Ref, slot == managerSlot, time.Now()
+	if i := slices.IndexFunc(l.p.Providers, func(pr config.Provider) bool { return pr.Name == jb.Provider }); i >= 0 &&
+		slices.ContainsFunc(places, func(pl cinderline.ProviderPlace) bool { return pl.Provider == jb.Provider }) {
+		pr := l.p.Providers[i]
+		s, _ := l.p.Turns.enter(l.p.slot(slot), pr)
+		l.p.Log.Info("run gets a server", "project", l.p.Config.Key, "issue", ref, "provider", pr.Name, "server", s.BaseURL, "why", "its job names the provider")
+	}
 	if manager {
 		l.manager = ref
 		l.p.setStatus(func(s *localapi.ProjectStatus) { s.Manager = ref })

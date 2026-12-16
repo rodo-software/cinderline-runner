@@ -370,53 +370,90 @@ type Project struct {
 // Provider is an OpenAI-compatible model endpoint an OpenCode agent names
 // as "<Name>/<model id>". Free says its models cost nothing per token, as
 // whoever added it marked it (decision 2026-11-19-free-model-providers).
-// MaxAgents is the most agent turns on it at once, over every project of
-// the runner, 0 to MaxProviderAgents; 0 is no limit (CLR-243). Lookahead
-// is how many runs past MaxAgents may be in play on it, 0 to
-// MaxProviderAgents; 0, the default, is one run per place (CLR-253).
+// BaseURL, MaxAgents and Lookahead are its first server, so a config of one
+// server per provider reads and writes as before; More are its other
+// servers (decision 2026-12-16-provider-servers).
 type Provider struct {
-	Name      string `json:"name"`
+	Name      string   `json:"name"`
+	BaseURL   string   `json:"base_url"`
+	Free      bool     `json:"free,omitempty"`
+	MaxAgents int      `json:"max_agents,omitempty"`
+	Lookahead int      `json:"lookahead,omitempty"`
+	More      []Server `json:"more_servers,omitempty"`
+}
+
+// Server is one OpenAI-compatible endpoint of a provider, known by its base
+// URL, unique within the provider. MaxAgents is the most agent turns on it
+// at once, over every project of the runner, 0 to MaxProviderAgents; 0 is
+// no limit (CLR-243). Lookahead is how many runs past MaxAgents may be in
+// play on it, 0 to MaxProviderAgents; 0, the default, is one run per place
+// (CLR-253).
+type Server struct {
 	BaseURL   string `json:"base_url"`
-	Free      bool   `json:"free,omitempty"`
 	MaxAgents int    `json:"max_agents,omitempty"`
 	Lookahead int    `json:"lookahead,omitempty"`
 }
 
-// MaxProviderAgents is the most a provider's max_agents, and its lookahead, may be.
+// Servers are p's servers in config order, its first one first.
+func (p Provider) Servers() []Server {
+	return append([]Server{{p.BaseURL, p.MaxAgents, p.Lookahead}}, p.More...)
+}
+
+// MaxProviderAgents is the most a server's max_agents, and its lookahead, may be.
 const MaxProviderAgents = 100
 
 // providerName is what a provider's name may be; the report caps names at 50.
 var providerName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,49}$`)
 
 // Validate reports a name that is not lower-case letters, digits and dashes
-// or is openrouter, which OpenCode already has, a base URL that is not
-// http(s)://host[:port][/path], without user info, query or fragment, a
-// max_agents or lookahead out of range, or a lookahead without max_agents.
+// or is openrouter, which OpenCode already has, a server it reports, or two
+// servers with one base URL.
 func (p Provider) Validate() error {
-	if p.MaxAgents < 0 || p.MaxAgents > MaxProviderAgents {
-		return fmt.Errorf("provider %s: max_agents must be 0 (no limit) to %d", p.Name, MaxProviderAgents)
+	urls := map[string]bool{}
+	for i, s := range p.Servers() {
+		who := "provider " + p.Name
+		if i > 0 {
+			who += " server " + strconv.Itoa(i+1)
+		}
+		if err := s.validate(who); err != nil {
+			return err
+		}
+		if i == 0 && (!providerName.MatchString(p.Name) || p.Name == "openrouter") {
+			return fmt.Errorf("provider name %q must be up to 50 lower-case letters, digits and dashes, and not openrouter", p.Name)
+		}
+		if urls[s.BaseURL] {
+			return fmt.Errorf("provider %s has the server %s twice", p.Name, s.BaseURL)
+		}
+		urls[s.BaseURL] = true
 	}
-	if p.Lookahead < 0 || p.Lookahead > MaxProviderAgents {
-		return fmt.Errorf("provider %s: lookahead must be 0 (none) to %d", p.Name, MaxProviderAgents)
+	return nil
+}
+
+// validate reports a base URL that is not http(s)://host[:port][/path],
+// without user info, query or fragment, a max_agents or lookahead out of
+// range, or a lookahead without max_agents; who names the server.
+func (s Server) validate(who string) error {
+	if s.MaxAgents < 0 || s.MaxAgents > MaxProviderAgents {
+		return fmt.Errorf("%s: max_agents must be 0 (no limit) to %d", who, MaxProviderAgents)
 	}
-	if p.Lookahead > 0 && p.MaxAgents == 0 {
-		return fmt.Errorf("provider %s: a lookahead needs max_agents: it is the runs past that limit", p.Name)
+	if s.Lookahead < 0 || s.Lookahead > MaxProviderAgents {
+		return fmt.Errorf("%s: lookahead must be 0 (none) to %d", who, MaxProviderAgents)
 	}
-	if !providerName.MatchString(p.Name) || p.Name == "openrouter" {
-		return fmt.Errorf("provider name %q must be up to 50 lower-case letters, digits and dashes, and not openrouter", p.Name)
+	if s.Lookahead > 0 && s.MaxAgents == 0 {
+		return fmt.Errorf("%s: a lookahead needs max_agents: it is the runs past that limit", who)
 	}
-	u, err := url.Parse(p.BaseURL)
+	u, err := url.Parse(s.BaseURL)
 	if err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.User == nil && u.Opaque == "" &&
-		!strings.ContainsAny(p.BaseURL, "?# \t\r\n") && (hostChars.MatchString(u.Hostname()) || net.ParseIP(u.Hostname()) != nil) &&
+		!strings.ContainsAny(s.BaseURL, "?# \t\r\n") && (hostChars.MatchString(u.Hostname()) || net.ParseIP(u.Hostname()) != nil) &&
 		(u.Port() == "" || ValidHostPort(net.JoinHostPort("h", u.Port()))) {
 		return nil
 	}
-	s := p.BaseURL
+	str := s.BaseURL
 	if err == nil && u.User != nil {
 		u.User = nil // never a password in an error text
-		s = u.String()
+		str = u.String()
 	}
-	return fmt.Errorf("provider %s: base URL %q must be http or https, a host, an optional port and path such as /v1, without a user name or password", p.Name, s)
+	return fmt.Errorf("%s: base URL %q must be http or https, a host, an optional port and path such as /v1, without a user name or password", who, str)
 }
 
 // DefaultWorkspace is the slug of a project on a Cinderline that sends no
@@ -695,8 +732,10 @@ func (c *Config) Validate() error {
 	// it must never be the page's, whether the page is on or not (CLR-273).
 	webPort := strconv.Itoa(cmp.Or(c.WebPort, DefaultWebPort))
 	for _, p := range c.Providers {
-		if u, _ := url.Parse(p.BaseURL); runnersMachine(u.Host) && u.Port() == webPort {
-			return fmt.Errorf("provider %s: base URL is the runner's own machine on port %s, the web page's port, which agents must never reach; move the provider or the page (`%s web port N`)", p.Name, webPort, name.Name)
+		for _, s := range p.Servers() {
+			if u, _ := url.Parse(s.BaseURL); runnersMachine(u.Host) && u.Port() == webPort {
+				return fmt.Errorf("provider %s: base URL %s is the runner's own machine on port %s, the web page's port, which agents must never reach; move the provider or the page (`%s web port N`)", p.Name, s.BaseURL, webPort, name.Name)
+			}
 		}
 	}
 	type id struct{ url, workspace, key string }

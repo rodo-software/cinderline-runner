@@ -39,3 +39,9 @@ The runner's domain terms, as code, issues and decisions use them.
 **Judge** (of a comparison): a blind review run of a comparison's entries, in the Project Manager's slot. Its job carries the `start_commit` and the `entries`, each a neutral name (`entry-a`, …) and its real branch; its checkout holds each entry as one neutral commit on the start commit under its neutral name, and nothing else that tells whose work it is (decision 2026-12-15-comparison-entries point 8).
 
 **Entry** (of a lineup): a client, a model and an effort an agent runs on, one of its lineup's first choice and fallbacks. A `run` or `resolve` step names the entry when Cinderline moved the agent to another one during the run; without one the agent runs as the job's team names it (CL-766, CLR-428).
+
+**Server** (of a model provider): one OpenAI-compatible endpoint of a provider, known by its base URL, with its own optional key, `max_agents` and lookahead. A provider's `base_url` is its first server; `more_servers` holds the others (decision 2026-12-16-provider-servers).
+
+**Place** (on a server): room for one run in play: a server has `max_agents + lookahead` of them, and a provider the sum of its servers' free ones, which the poll sends as `provider_places`; a place is in one outstanding poll at a time (app decision 2026-11-25-provider-places, decision 2026-12-16-provider-servers).
+
+**In play**: a run on a provider's server, from its job naming the provider or its first turn on it until it ends, also while it waits for a turn; it keeps that server and takes one of its places (decision 2026-12-16-provider-servers).

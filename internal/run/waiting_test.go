@@ -103,7 +103,7 @@ func TestThePollReportsTheRunWaitingForItsProvider(t *testing.T) {
 func TestAStoppedWaitIsNoLongerReported(t *testing.T) {
 	turns := &ProviderTurns{}
 	f := placesProject(t, "CSR", turns, []config.Provider{{Name: "lan", MaxAgents: 1}}, newGate("/runs/CSR-1"))
-	if err := turns.take(context.Background(), "elsewhere", "lan", 1, nil); err != nil { // another project's turn
+	if err := turns.takeAs(context.Background(), "elsewhere", "lan", 1, nil); err != nil { // another project's turn
 		t.Fatal(err)
 	}
 	app := &fakeApp{onNext: perRef(map[string][]string{"CSR-1": {runNew}})}
@@ -194,7 +194,7 @@ func TestAWaitStartAndEndPollAtOnce(t *testing.T) {
 	turns := &ProviderTurns{}
 	g := newGate("/runs/CSR-1")
 	f := placesProject(t, "CSR", turns, []config.Provider{{Name: "lan", MaxAgents: 1}}, g)
-	if err := turns.take(context.Background(), "elsewhere", "lan", 1, nil); err != nil { // another project's turn
+	if err := turns.takeAs(context.Background(), "elsewhere", "lan", 1, nil); err != nil { // another project's turn
 		t.Fatal(err)
 	}
 	app := &fakeApp{onNext: perRef(map[string][]string{"CSR-1": {runNew}})}
@@ -213,7 +213,7 @@ func TestAWaitStartAndEndPollAtOnce(t *testing.T) {
 	if next := polls.waitPolls(t, 0, 2)[1]; !slices.Equal(next.Waiting, waitingOn("CSR-1")) {
 		t.Errorf("the poll when the wait began: waiting %+v, want CSR-1 on lan", next.Waiting)
 	}
-	turns.done("lan") // the other turn ends: CSR-1's turn takes its place
+	turns.done("lan", "") // the other turn ends: CSR-1's turn takes its place
 	if next := polls.waitPolls(t, 2, 1)[0]; next.Waiting != nil {
 		t.Errorf("the poll when the wait ended: waiting %+v, want none", next.Waiting)
 	}

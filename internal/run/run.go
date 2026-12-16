@@ -21,6 +21,7 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/forge"
 	"github.com/rodo-software/cinderline-runner/internal/redact"
+	"github.com/rodo-software/cinderline-runner/internal/secrets"
 	"github.com/rodo-software/cinderline-runner/internal/text"
 	"github.com/rodo-software/cinderline-runner/internal/tools"
 	"github.com/rodo-software/cinderline-runner/internal/transcript"
@@ -675,14 +676,23 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 	tctx, end := p.stoppable(ctx, j.ref)
 	res, err := func() (client.Result, error) {
 		if pr, ok := p.turnProvider(agent); ok && p.Turns != nil {
+			s, picked := p.Turns.enter(j.slot, pr)
+			if picked {
+				p.Log.Info("run gets a server", "project", p.Config.Key, "issue", issue, "provider", pr.Name, "server", s.BaseURL, "why", "its first turn on the provider")
+			}
+			key, _, err := p.Secrets.Get(secrets.Runner, secrets.ServerKey(pr, s.BaseURL))
+			if err != nil && !errors.Is(err, secrets.ErrNotFound) {
+				return client.Result{}, err
+			}
+			turn.Server = &client.Provider{BaseURL: s.BaseURL, Key: key}
 			waited := false
 			waiting := func() {
-				p.Log.Info("turn waits for its model provider", "project", p.Config.Key, "issue", issue, "agent", agent.Name, "provider", pr.Name, "max_agents", pr.MaxAgents)
+				p.Log.Info("turn waits for its model provider", "project", p.Config.Key, "issue", issue, "agent", agent.Name, "provider", pr.Name, "server", s.BaseURL, "max_agents", s.MaxAgents)
 				p.setWaiting(j.ref, pr.Name)
 				waited = true
 			}
 			placed := lap(&j.clock.wait)
-			err := p.Turns.take(tctx, j.slot, pr.Name, pr.MaxAgents, waiting)
+			err = p.Turns.take(tctx, pr.Name, s, waiting)
 			if waited {
 				placed()
 				p.setWaiting(j.ref, "") // with a place, or ended by the stop or ctx
@@ -690,7 +700,7 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 			if err != nil {
 				return client.Result{}, err
 			}
-			defer p.Turns.done(pr.Name)
+			defer p.Turns.done(pr.Name, s.BaseURL)
 		}
 		p.Log.Info("turn started", "project", p.Config.Key, "issue", issue, "agent", agent.Name, "session", turn.SessionID)
 		// Setup until the container starts; all of the turn, if it never did.

@@ -266,7 +266,7 @@ func TestNewProjectOpenCodeProviders(t *testing.T) {
 	if c.Credential != "" || !reflect.DeepEqual(c.Providers, want) {
 		t.Errorf("opencode client = %+v", c)
 	}
-	if !slices.Equal(p.Providers, providers) {
+	if !reflect.DeepEqual(p.Providers, providers) {
 		t.Errorf("project providers = %v", p.Providers)
 	}
 }

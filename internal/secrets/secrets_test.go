@@ -290,3 +290,19 @@ func TestProviderKey(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// Decision 2026-12-16-provider-servers: a provider's first server keeps the
+// provider's key; each other server has its own, by its base URL.
+func TestServerKey(t *testing.T) {
+	p := config.Provider{Name: "lan", BaseURL: "http://a:1/v1", More: []config.Server{{BaseURL: "http://b:1/v1"}}}
+	if k := ServerKey(p, "http://a:1/v1"); k != ProviderKey("lan") {
+		t.Errorf("first server's key %q, want the provider's", k)
+	}
+	b := ServerKey(p, "http://b:1/v1")
+	if b == ProviderKey("lan") || strings.ContainsAny(string(b), " \t") {
+		t.Errorf("second server's key %q", b)
+	}
+	if ks := ServerKeys(p); !slices.Equal(ks, []Kind{ProviderKey("lan"), b}) {
+		t.Errorf("ServerKeys = %q", ks)
+	}
+}

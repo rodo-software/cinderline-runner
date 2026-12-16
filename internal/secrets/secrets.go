@@ -47,6 +47,26 @@ func ExtraGitToken(repoURL string) Kind { return Kind("git-token:" + repoURL) }
 // provider name, held under Runner (decision 2026-11-17-local-model-providers).
 func ProviderKey(provider string) Kind { return Kind("provider-key:" + provider) }
 
+// ServerKey is the kind of the key of p's server at baseURL: the provider's
+// for its first server, which an existing provider's key stays, and one per
+// base URL for each other (decision 2026-12-16-provider-servers). Config has
+// checked the URL holds no whitespace, as entry needs.
+func ServerKey(p config.Provider, baseURL string) Kind {
+	if baseURL == p.BaseURL {
+		return ProviderKey(p.Name)
+	}
+	return Kind("provider-key:" + p.Name + "@" + baseURL)
+}
+
+// ServerKeys are the kinds of the keys of all p's servers, for removing them.
+func ServerKeys(p config.Provider) []Kind {
+	var ks []Kind
+	for _, s := range p.Servers() {
+		ks = append(ks, ServerKey(p, s.BaseURL))
+	}
+	return ks
+}
+
 // Runner is the owner of the runner's own secrets, which belong to no
 // project: the providers' keys and the clients' model keys for every
 // project without its own (decision 2026-11-30-runner-wide-credentials). Its empty URL keeps its entries apart from

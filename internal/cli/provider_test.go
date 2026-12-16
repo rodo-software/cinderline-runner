@@ -1,7 +1,7 @@
 package cli
 
 import (
-	"slices"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -51,7 +51,7 @@ func TestAddListRemoveProvider(t *testing.T) {
 		t.Error("a second provider with one name was added")
 	}
 	want := []config.Provider{{Name: "cerebellum", BaseURL: "http://localhost:8080/v1"}, {Name: "lan", BaseURL: "http://provider.example:8080/v1"}}
-	if got := providers(t, c); !slices.Equal(got, want) {
+	if got := providers(t, c); !reflect.DeepEqual(got, want) {
 		t.Fatalf("providers %v, want %v", got, want)
 	}
 	if len(projects(t, c)) != 1 {
@@ -86,7 +86,7 @@ func TestAddListRemoveProvider(t *testing.T) {
 	if code := c.Run([]string{"remove-provider", "cerebellum"}); code != 0 {
 		t.Fatalf("remove-provider: code %d, stderr %q", code, errb.String())
 	}
-	if got := providers(t, c); !slices.Equal(got, want[1:]) {
+	if got := providers(t, c); !reflect.DeepEqual(got, want[1:]) {
 		t.Errorf("after remove: %v", got)
 	}
 	if v := secret(t, c, secrets.Runner, secrets.ProviderKey("cerebellum")); v != "" {
@@ -119,7 +119,7 @@ func TestSetProviderFreePreservesKey(t *testing.T) {
 	check := func(free bool) {
 		t.Helper()
 		want := []config.Provider{{Name: "lan", BaseURL: url, Free: free}}
-		if got := providers(t, c); !slices.Equal(got, want) {
+		if got := providers(t, c); !reflect.DeepEqual(got, want) {
 			t.Fatalf("providers %v, want %v", got, want)
 		}
 		out.Reset()
@@ -246,7 +246,7 @@ func TestProviderMaxAgents(t *testing.T) {
 	check := func(free bool, maxAgents int, list string) {
 		t.Helper()
 		want := []config.Provider{{Name: "lan", BaseURL: url, Free: free, MaxAgents: maxAgents}}
-		if got := providers(t, c); !slices.Equal(got, want) {
+		if got := providers(t, c); !reflect.DeepEqual(got, want) {
 			t.Fatalf("providers %v, want %v", got, want)
 		}
 		out.Reset()
@@ -292,7 +292,7 @@ func TestProviderLookahead(t *testing.T) {
 	check := func(maxAgents, lookahead int, list string) {
 		t.Helper()
 		want := []config.Provider{{Name: "lan", BaseURL: url, MaxAgents: maxAgents, Lookahead: lookahead}}
-		if got := providers(t, c); !slices.Equal(got, want) {
+		if got := providers(t, c); !reflect.DeepEqual(got, want) {
 			t.Fatalf("providers %v, want %v", got, want)
 		}
 		out.Reset()
@@ -321,4 +321,61 @@ func TestProviderLookahead(t *testing.T) {
 	run(1, "set-provider", "lan", "--max-agents", "0")
 	run(0, "set-provider", "lan", "--max-agents", "0", "--lookahead", "0")
 	check(0, 0, "")
+}
+
+// Decision 2026-12-16-provider-servers: add-server, set-server and
+// remove-server manage a provider's servers, each with its own key, which
+// key set provider:NAME@URL sets; list-providers shows a line per server;
+// no key is ever printed.
+func TestProviderServers(t *testing.T) {
+	c, out, errb := newCLI(t, lines("sk-a"))
+	run := func(code int, args ...string) {
+		t.Helper()
+		if got := c.Run(args); got != code {
+			t.Fatalf("%v: code %d, want %d; stderr %q", args, got, code, errb.String())
+		}
+	}
+	const a, b = "http://a.example:8080/v1", "http://b.example:8080/v1"
+	run(0, "add-provider", "--free", "--max-agents", "1", "lan", a)
+	c.Stdin = strings.NewReader(lines("sk-b"))
+	run(0, "add-server", "--max-agents", "1", "lan", b)
+	c.Stdin = strings.NewReader(lines("x"))
+	run(1, "add-server", "lan", b)                                   // the same URL
+	run(1, "add-server", "--lookahead", "1", "lan", "http://c:1/v1") // a lookahead without max_agents
+	run(1, "add-server", "nope", "http://c:1/v1")
+	want := []config.Provider{{Name: "lan", BaseURL: a, Free: true, MaxAgents: 1, More: []config.Server{{BaseURL: b, MaxAgents: 1}}}}
+	if got := providers(t, c); !reflect.DeepEqual(got, want) {
+		t.Fatalf("providers %+v, want %+v", got, want)
+	}
+	if secret(t, c, secrets.Runner, secrets.ServerKey(want[0], b)) != "sk-b" || secret(t, c, secrets.Runner, secrets.ProviderKey("lan")) != "sk-a" {
+		t.Fatal("not a key per server")
+	}
+
+	run(0, "set-server", "lan", b, "--max-agents", "4", "--lookahead", "1")
+	run(1, "set-server", "lan", "http://c:1/v1", "--max-agents", "1")
+	out.Reset()
+	run(0, "list-providers")
+	if got := out.String(); got != "lan\t"+a+"\tkey set\tfree\tmax 1 agent\nlan\t"+b+"\tkey set\tfree\tmax 4 agents\tlookahead 1\n" {
+		t.Errorf("list-providers: %q", got)
+	}
+
+	c.Stdin = strings.NewReader(lines("sk-b2"))
+	run(0, "key", "set", "provider:lan@"+b)
+	if v := secret(t, c, secrets.Runner, secrets.ServerKey(want[0], b)); v != "sk-b2" {
+		t.Errorf("server b's key %q", v)
+	}
+	run(1, "key", "set", "provider:lan@http://c:1/v1")
+	run(0, "key", "delete", "provider:lan@"+b)
+	if v := secret(t, c, secrets.Runner, secrets.ServerKey(want[0], b)); v != "" {
+		t.Errorf("server b's key %q after delete", v)
+	}
+
+	run(0, "remove-server", "lan", a)
+	if got := providers(t, c); !reflect.DeepEqual(got, []config.Provider{{Name: "lan", BaseURL: b, Free: true, MaxAgents: 4, Lookahead: 1}}) {
+		t.Errorf("after removing a: %+v", got)
+	}
+	run(1, "remove-server", "lan", b) // the last one goes with remove-provider
+	if s := out.String() + errb.String(); strings.Contains(s, "sk-") {
+		t.Errorf("output shows a key: %q", s)
+	}
 }

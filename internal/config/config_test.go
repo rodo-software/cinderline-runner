@@ -980,3 +980,46 @@ func TestWebLanguage(t *testing.T) {
 		}
 	}
 }
+
+// Decision 2026-12-16-provider-servers: a provider's base_url, max_agents
+// and lookahead are its first server, and more_servers holds the others,
+// each with the rules a provider has; a URL is once per provider, and no
+// server is on the page's port. An old config is one server, unchanged.
+func TestProviderServers(t *testing.T) {
+	path := writeFile(t, `{"version":1,"providers":[{"name":"old","base_url":"http://a:1/v1","max_agents":1},{"name":"two","base_url":"http://a:1/v1","free":true,"max_agents":1,"more_servers":[{"base_url":"http://b:1/v1","max_agents":4,"lookahead":1}]}],"projects":[]}`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Providers[0].Servers(); len(got) != 1 || got[0] != (Server{BaseURL: "http://a:1/v1", MaxAgents: 1}) {
+		t.Errorf("old provider's servers = %+v, want its one", got)
+	}
+	if got := cfg.Providers[1].Servers(); len(got) != 2 || got[0] != (Server{BaseURL: "http://a:1/v1", MaxAgents: 1}) || got[1] != (Server{BaseURL: "http://b:1/v1", MaxAgents: 4, Lookahead: 1}) {
+		t.Errorf("servers = %+v", got)
+	}
+	if err := cfg.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(path); strings.Count(string(data), "more_servers") != 1 {
+		t.Errorf("more_servers written for a provider of one server: %s", data)
+	}
+
+	two := func(more Server) []Provider {
+		return []Provider{{Name: "two", BaseURL: "http://a:1/v1", MaxAgents: 1, More: []Server{more}}}
+	}
+	for name, bad := range map[string][]Provider{
+		"same URL":              two(Server{BaseURL: "http://a:1/v1"}),
+		"lookahead without max": two(Server{BaseURL: "http://b:1/v1", Lookahead: 1}),
+		"max too high":          two(Server{BaseURL: "http://b:1/v1", MaxAgents: MaxProviderAgents + 1}),
+		"negative lookahead":    two(Server{BaseURL: "http://b:1/v1", MaxAgents: 1, Lookahead: -1}),
+		"bad URL":               two(Server{BaseURL: "ftp://b/v1"}),
+		"page's port":           two(Server{BaseURL: "http://localhost:7420/v1"}),
+	} {
+		if err := (&Config{Providers: bad}).Validate(); err == nil || !strings.Contains(err.Error(), "provider two") {
+			t.Errorf("%s: err = %v, want refused", name, err)
+		}
+	}
+	if err := (&Config{Providers: two(Server{BaseURL: "http://b:1/v1", MaxAgents: 2, Lookahead: 3})}).Validate(); err != nil {
+		t.Errorf("a good second server: %v", err)
+	}
+}
