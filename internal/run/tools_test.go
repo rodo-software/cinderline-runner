@@ -55,7 +55,7 @@ func TestCheckTools(t *testing.T) {
 func TestProjectCheckToolsListsTheListed(t *testing.T) {
 	p := &Project{shared: &shared{
 		clients: []cinderline.ReportClient{{Name: "claude", State: "ready"}, {Name: "codex", State: "ready"}, {Name: "gemini", State: "missing_credential"}},
-		models:  map[string]modelList{"claude": {"claude", []string{"m"}, time.Now()}, "gemini": {"gemini", []string{"g"}, time.Now()}},
+		models:  map[string]modelList{"claude": {"claude", "", []string{"m"}, time.Now()}, "gemini": {"gemini", "", []string{"g"}, time.Now()}},
 	}}
 	var listed []string
 	p.checkTools = func(_ context.Context, _ tools.Versions, l []string) ([]string, error) { listed = l; return nil, nil }

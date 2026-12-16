@@ -408,15 +408,19 @@ func TestServerPick(t *testing.T) {
 func TestARunKeepsItsServer(t *testing.T) {
 	f := newFixture(t)
 	f.p.Clients["opencode"] = f.cl
-	lan := twoServers(1, 1)
+	// Real servers: the ask before the run asks the server the run took
+	// (decision 2026-12-16-provider-servers), which a fake URL cannot answer.
+	first, _ := modelServer(t, 200, openAIList)
+	second, _ := modelServer(t, 200, openAIList)
+	lan := config.Provider{Name: "lan", BaseURL: first.URL + "/v1", MaxAgents: 1, More: []config.Server{{BaseURL: second.URL + "/v1", MaxAgents: 1}}}
 	f.p.Providers = []config.Provider{lan}
 	f.p.Turns = &ProviderTurns{}
-	for kind, key := range map[secrets.Kind]string{secrets.ServerKey(lan, "http://a:1/v1"): "sk-a", secrets.ServerKey(lan, "http://b:1/v1"): "sk-b"} {
+	for kind, key := range map[secrets.Kind]string{secrets.ServerKey(lan, first.URL+"/v1"): "sk-a", secrets.ServerKey(lan, second.URL+"/v1"): "sk-b"} {
 		if _, err := f.p.Secrets.Set(secrets.Runner, kind, key); err != nil {
 			t.Fatal(err)
 		}
 	}
-	f.p.Turns.enter("elsewhere", lan) // a run of another project holds a
+	f.p.Turns.enter("elsewhere", lan) // a run of another project holds the first
 	model := "lan/qwen3"
 	jb := soloJob()
 	jb.Team.Agents = append(jb.Team.Agents, cinderline.TeamAgent{Name: "Local", Client: "opencode", Model: &model})
@@ -430,8 +434,8 @@ func TestARunKeepsItsServer(t *testing.T) {
 		t.Fatalf("turns %d, first on %+v; want 3, the first on no server", len(ts), ts[0].Server)
 	}
 	for i, tn := range ts[1:] {
-		if tn.Server == nil || *tn.Server != (client.Provider{BaseURL: "http://b:1/v1", Key: "sk-b"}) {
-			t.Errorf("turn %d on %+v, want b with its key", i+2, tn.Server)
+		if tn.Server == nil || *tn.Server != (client.Provider{BaseURL: second.URL + "/v1", Key: "sk-b"}) {
+			t.Errorf("turn %d on %+v, want the second server with its key", i+2, tn.Server)
 		}
 	}
 }

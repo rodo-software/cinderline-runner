@@ -686,8 +686,25 @@ func (l *loop) start(proj cinderline.Project, jb cinderline.Job, slot int, place
 	if i := slices.IndexFunc(l.p.Providers, func(pr config.Provider) bool { return pr.Name == jb.Provider }); i >= 0 &&
 		slices.ContainsFunc(places, func(pl cinderline.ProviderPlace) bool { return pl.Provider == jb.Provider }) {
 		pr := l.p.Providers[i]
-		s, _ := l.p.Turns.enter(l.p.slot(slot), pr)
-		l.p.Log.Info("run gets a server", "project", l.p.Config.Key, "issue", ref, "provider", pr.Name, "server", s.BaseURL, "why", "its job names the provider")
+		p := l.p // the ask keeps the project version the run starts with
+		run := p.slot(slot)
+		s, _ := p.Turns.enter(run, pr)
+		logs := func(s config.Server) {
+			p.Log.Info("run gets a server", "project", p.Config.Key, "issue", ref, "provider", pr.Name, "server", s.BaseURL, "why", "its job names the provider")
+		}
+		if len(pr.Servers()) > 1 {
+			// The server is asked once before the run's first turn, beside
+			// the loop, so a server being asked delays no poll; the turn
+			// waits for that ask (decision 2026-12-16-provider-servers).
+			ch := p.Turns.beginAsk(run, pr)
+			ctx := l.ctx
+			go func() {
+				defer p.Turns.askDone(run, pr, ch)
+				logs(p.askServer(ctx, ref, run, pr, s, ch))
+			}()
+		} else {
+			logs(s)
+		}
 	}
 	if manager {
 		l.manager = ref

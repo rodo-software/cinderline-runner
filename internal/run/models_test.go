@@ -157,7 +157,7 @@ func TestASlowProviderDoesNotDelayTheReport(t *testing.T) {
 	defer slow.Close()
 	f := newFixture(t)
 	last := []cinderline.ProviderModels{{Provider: "slow", Models: []string{"old"}, ModelsAge: age(0)}}
-	f.p.Models = &Models{list: []modelList{{"slow", []string{"old"}, time.Now()}}}
+	f.p.Models = &Models{list: []modelList{{"slow", "", []string{"old"}, time.Now()}}}
 	refreshed := make(chan struct{})
 	go func() {
 		f.p.Models.refresh(context.Background(), sources(config.Provider{Name: "slow", BaseURL: slow.URL}), discard())
@@ -430,7 +430,7 @@ func TestClientsReportTheirLastGoodModelList(t *testing.T) {
 	}
 
 	f.p.mu.Lock()
-	f.p.models["claude"] = modelList{"claude", answer["claude"], time.Now().Add(-15 * time.Minute)}
+	f.p.models["claude"] = modelList{"claude", "", answer["claude"], time.Now().Add(-15 * time.Minute)}
 	f.p.mu.Unlock()
 	answer = map[string][]string{} // every client fails
 	f.p.ListModels(context.Background())

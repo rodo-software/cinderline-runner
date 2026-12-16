@@ -644,7 +644,7 @@ func (p *Project) ListModels(ctx context.Context) {
 	}
 	for name, ids := range got {
 		if ids != nil {
-			p.models[name] = modelList{name, ids, now}
+			p.models[name] = modelList{name, "", ids, now}
 		}
 	}
 }

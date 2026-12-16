@@ -186,7 +186,7 @@ func Run(ctx context.Context, o Options) error {
 	defer lf.Close()
 	f, isFile := o.Verbose.(*os.File)
 	log := logger(lf, o.Verbose, isFile && term.IsTerminal(int(f.Fd())))
-	d := &daemon{ctx: ctx, log: log, o: o, slots: map[string]*slot{}, ended: make(chan *slot), stopModels: func() {}, stopTools: func() {}, budget: run.NewBudget(dockerMemory), turns: &run.ProviderTurns{},
+	d := &daemon{ctx: ctx, log: log, o: o, slots: map[string]*slot{}, ended: make(chan *slot), stopModels: func() {}, stopTools: func() {}, budget: run.NewBudget(dockerMemory), turns: &run.ProviderTurns{Out: &run.ServerOut{}},
 		docker: localapi.Docker{State: "checking"}, instance: rand.Text(), restarted: make(chan struct{})}
 	d.transcript = &transcript.Store{Dir: filepath.Join(o.Paths.State, "transcripts"), Log: log}
 	d.subs = map[string]*run.Subscription{}
@@ -395,7 +395,9 @@ func warnDropped(log *slog.Logger, cfg *config.Config) {
 // ID no loop holds now. A project that cannot run gets its error in the status.
 func (d *daemon) apply(cfg *config.Config) {
 	d.stopModels()
-	d.models = &run.Models{}
+	// The left-out servers outlive a reload, as the turns in flight do: the
+	// fetch of the new config asks them again (decision 2026-12-16-provider-servers).
+	d.models = &run.Models{Out: d.turns.Out}
 	sec := secrets.New(d.o.Paths.State)
 	openRouter := run.OpenRouterKeyed(sec, cfg.Projects)
 	if len(cfg.Projects) > 0 && (len(cfg.Providers) > 0 || openRouter) {

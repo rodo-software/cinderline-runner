@@ -45,3 +45,5 @@ The runner's domain terms, as code, issues and decisions use them.
 **Place** (on a server): room for one run in play: a server has `max_agents + lookahead` of them, and a provider the sum of its servers' free ones, which the poll sends as `provider_places`; a place is in one outstanding poll at a time (app decision 2026-11-25-provider-places, decision 2026-12-16-provider-servers).
 
 **In play**: a run on a provider's server, from its job naming the provider or its first turn on it until it ends, also while it waits for a turn; it keeps that server and takes one of its places (decision 2026-12-16-provider-servers).
+
+**Left out** (of a server): a server whose last model fetch, or the ask before a run, failed: it gets no new run, its places are not counted and its list is not needed for its provider's models, until a fetch answers again (decision 2026-12-16-provider-servers).

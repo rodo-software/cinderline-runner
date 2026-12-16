@@ -676,7 +676,14 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 	tctx, end := p.stoppable(ctx, j.ref)
 	res, err := func() (client.Result, error) {
 		if pr, ok := p.turnProvider(agent); ok && p.Turns != nil {
+			// The ask before the run's first turn: a server asked where the
+			// job put the run in play may still be answering, and the turn
+			// waits for that ask (decision 2026-12-16-provider-servers).
+			p.Turns.awaitAsk(tctx, j.slot, pr)
 			s, picked := p.Turns.enter(j.slot, pr)
+			if picked && len(pr.Servers()) > 1 {
+				s = p.askServer(tctx, issue, j.slot, pr, s, nil)
+			}
 			if picked {
 				p.Log.Info("run gets a server", "project", p.Config.Key, "issue", issue, "provider", pr.Name, "server", s.BaseURL, "why", "its first turn on the provider")
 			}

@@ -42,20 +42,26 @@ type Models struct {
 	mu      sync.Mutex
 	list    []modelList       // one entry per fetched server, openrouter first, then the config's order
 	partial map[string]string // provider to the models some of its servers lack, as last logged
+	// Out says which servers are left out, shared with the turns in flight
+	// (ProviderTurns); nil leaves every server in.
+	Out *ServerOut
 }
 
 // modelList is the last good fetch of one server's, provider's or client's
 // models; ids nil and at zero: none yet.
 type modelList struct {
-	name string   // the provider or client
-	ids  []string // never changed once stored
-	at   time.Time
+	name   string   // the provider or client
+	server string   // the fetch's server base URL, "" for OpenRouter and clients
+	ids    []string // never changed once stored
+	at     time.Time
 }
 
 // Get is the last good lists with their age, openrouter's only for a
 // project whose OpenRouter key is usable; never nil. A provider's list is
-// the models every one of its servers lists (decision
-// 2026-12-16-provider-servers); its age the oldest of those lists'.
+// the models every one of its servers not left out lists (decision
+// 2026-12-16-provider-servers); its age the oldest of those lists'. With
+// every server left out, the provider reports as one dead provider does
+// today: its last good lists, whose age grows.
 func (m *Models) Get(openRouter bool) []cinderline.ProviderModels {
 	out := []cinderline.ProviderModels{}
 	if m == nil {
@@ -76,6 +82,9 @@ func (m *Models) Get(openRouter bool) []cinderline.ProviderModels {
 	}
 	for _, name := range order {
 		ls := groups[name]
+		if kept := m.keptLists(name, ls); len(kept) > 0 {
+			ls = kept
+		}
 		pm := cinderline.ProviderModels{Provider: name, Models: []string{}}
 		if ids, ok := sharedModels(ls); ok {
 			pm.Models = ids
@@ -90,6 +99,22 @@ func (m *Models) Get(openRouter bool) []cinderline.ProviderModels {
 		out = append(out, pm)
 	}
 	return out
+}
+
+// keptLists are the lists of provider's servers not left out; nil when
+// every one is, or the lists name no server, and the provider then reports
+// its last good lists, as one dead provider does today.
+func (m *Models) keptLists(provider string, ls []modelList) []modelList {
+	var kept []modelList
+	for _, l := range ls {
+		if l.server == "" || !m.Out.isOut(provider, l.server) {
+			kept = append(kept, l)
+		}
+	}
+	if len(kept) == len(ls) {
+		return nil
+	}
+	return kept
 }
 
 // sharedModels are the ids every list in ls has, in the first list's order;
@@ -162,8 +187,9 @@ func serverKey(sec *secrets.Secrets, p config.Provider, baseURL string) (string,
 }
 
 // refresh asks every server at once. A server that answers gets its new
-// list; one that fails keeps its last good list, whose age grows, and a log
-// line: never an error of the runner.
+// list; one that fails keeps its last good list, whose age grows, and is
+// left out until a fetch answers again (decision 2026-12-16-provider-
+// servers); a failure is a log line, never an error of the runner.
 func (m *Models) refresh(ctx context.Context, sources []modelSource, log *slog.Logger) {
 	got := make([]modelList, len(sources))
 	var wg sync.WaitGroup
@@ -173,10 +199,18 @@ func (m *Models) refresh(ctx context.Context, sources []modelSource, log *slog.L
 			if err != nil {
 				if ctx.Err() == nil {
 					log.Info("models of a provider not fetched", "provider", s.provider, "server", s.server, "err", err)
+					// OpenRouter is not a server of a provider and is never
+					// left out: as one dead provider it keeps its last list.
+					if s.server != "" && m.Out.drop(s.provider, s.server) {
+						log.Info("a server is left out", "provider", s.provider, "server", s.server, "err", err)
+					}
 				}
 				return
 			}
-			got[i] = modelList{s.provider, ids, time.Now()}
+			if s.server != "" && m.Out.back(s.provider, s.server) {
+				log.Info("a server is back", "provider", s.provider, "server", s.server)
+			}
+			got[i] = modelList{s.provider, s.server, ids, time.Now()}
 		})
 	}
 	wg.Wait()
@@ -189,7 +223,7 @@ func (m *Models) refresh(ctx context.Context, sources []modelSource, log *slog.L
 			if i < len(m.list) && m.list[i].name == s.provider {
 				got[i] = m.list[i]
 			} else {
-				got[i].name = s.provider
+				got[i].name, got[i].server = s.provider, s.server
 			}
 		}
 	}
