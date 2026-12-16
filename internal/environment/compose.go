@@ -50,14 +50,15 @@ func (d *Docker) SetCompose(c *Compose) { d.compose.Store(c) }
 // pulled or built, or the default image. Memory is what one run takes of
 // the runner's memory budget (decision 2026-11-24-agent-memory-limit): the
 // agent container's limit plus, with a compose file, each other service's
-// mem_limit, or SideServiceMemory for one that sets none.
-func (d *Docker) AgentImage(ctx context.Context) (image string, memory int64, err error) {
+// mem_limit, or SideServiceMemory for one that sets none. onLine, if not
+// nil, gets the build's or pull's output a line at a time as it comes.
+func (d *Docker) AgentImage(ctx context.Context, onLine func(string)) (image string, memory int64, err error) {
 	c := d.compose.Load()
 	if c == nil {
 		image, err = d.Image(ctx)
 		return image, d.Memory, err
 	}
-	p, err := d.composeProject(ctx, "", c)
+	p, err := d.composeProject(ctx, "", c, onLine)
 	if p != nil {
 		defer os.RemoveAll(p.dir)
 	}
@@ -85,8 +86,8 @@ type composed struct {
 // runner's override and pulls or builds the agent service's image. The
 // override puts every service on the issue's internal network, made by up,
 // and labels them for Cleanup. On an error the caller still removes p.dir
-// when p is not nil.
-func (d *Docker) composeProject(ctx context.Context, issue string, c *Compose) (*composed, error) {
+// when p is not nil. onLine is as AgentImage's.
+func (d *Docker) composeProject(ctx context.Context, issue string, c *Compose, onLine func(string)) (*composed, error) {
 	file := filepath.FromSlash(c.File)
 	if !filepath.IsLocal(file) || c.Service == "" {
 		return nil, fmt.Errorf("compose file %q, agent service %q: the file must be a path inside the repository", c.File, c.Service)
@@ -224,10 +225,28 @@ func (d *Docker) composeProject(ctx context.Context, issue string, c *Compose) (
 	}
 	p.args = append(p.args, "--file", overrideFile)
 
+	say := func(line string) {
+		if onLine != nil {
+			onLine(line)
+		}
+	}
 	if agent.Build != nil {
-		_, err = d.composeExec(ctx, append(slices.Clip(p.args), "build", c.Service)...)
+		say("docker compose build " + c.Service)
+		var out io.Writer
+		if onLine != nil {
+			l := &lines{log: d.log(), onLine: onLine}
+			defer l.flush()
+			out = l
+		}
+		_, err = composeRun(ctx, composeEnv(os.Environ()), out, append(slices.Clip(p.args), "build", c.Service)...)
 	} else if _, ierr := d.exec(ctx, "docker", "image", "inspect", "--format", "{{.Id}}", p.image); ierr != nil {
-		_, err = d.exec(ctx, "docker", "pull", "--quiet", p.image)
+		say("docker pull " + p.image)
+		// shortcut: a pull shows its digest only when done, through the one Exec seam; stream it like the build if large pulls need it.
+		var digest string
+		digest, err = d.exec(ctx, "docker", "pull", "--quiet", p.image)
+		if err == nil {
+			say(strings.TrimSpace(digest))
+		}
 	}
 	if err != nil {
 		return p, fmt.Errorf("agent service %s: %w", c.Service, err)
@@ -533,17 +552,22 @@ func composeEnv(environ []string) []string {
 // composeExec runs a docker compose command with composeEnv as its whole
 // environment.
 func (d *Docker) composeExec(ctx context.Context, argv ...string) (string, error) {
-	return composeRun(ctx, composeEnv(os.Environ()), argv...)
+	return composeRun(ctx, composeEnv(os.Environ()), nil, argv...)
 }
 
 // composeRun runs argv with env as its whole environment. Not d.Exec: that
 // adds env to the runner's environment, which would reach the compose
-// file's interpolation (CLR-223). Tests swap it.
-var composeRun = func(ctx context.Context, env []string, argv ...string) (string, error) {
+// file's interpolation (CLR-223). Tests swap it. With out, standard output
+// and error also go there as they come, and the output returned holds both.
+var composeRun = func(ctx context.Context, env []string, out io.Writer, argv ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Env = append([]string{}, env...) // never nil: nil means the runner's environment
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if out != nil {
+		w := io.MultiWriter(&stdout, out)
+		cmd.Stdout, cmd.Stderr = w, w // one writer, so os/exec writes from one goroutine at a time
+	}
 	if err := cmd.Run(); err != nil {
 		// A CommandError, as from d.Exec, so a run's report shortens the argv (CLR-219).
 		return stdout.String(), &workspace.CommandError{Argv: argv, Err: err, Output: tail(stdout.String()+stderr.String(), 20, 2000)}

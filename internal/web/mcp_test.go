@@ -227,7 +227,7 @@ func writeLines(t *testing.T, path string, lines ...string) {
 //
 //	CLR-1, run at 10:00:00: prepare 30 s, a run step of 600 s with its time,
 //	  5 s until a check of 120 s without output for 100 s;
-//	  run at 11:00:00: prepare 10 s, a publish of 1200 s.
+//	  run at 11:00:00: a prepare step of 10 s (CLR-445), a publish of 1200 s.
 //	WEB-2, run at 09:00:00 by an older runner (no step time): a run step in flight.
 //
 // and a log of two files.
@@ -263,7 +263,11 @@ func debugHandler(t *testing.T) (tok string, h http.Handler) {
 		`{"t":"`+at(740)+`","type":"out","line":"FAIL"}`,
 		`{"t":"`+at(745)+`","type":"opened","host":"any.example:443"}`,
 		`{"t":"`+at(755)+`","type":"end","outcome":"failed","error":"exit status 1","time":{"seconds":120,"setup_seconds":5}}`)
-	step("CLR", "CLR-1", 3600, "01-publish.ndjson",
+	step("CLR", "CLR-1", 3600, "01-prepare.ndjson",
+		`{"t":"`+at(3600)+`","type":"start","kind":"prepare"}`,
+		`{"t":"`+at(3601)+`","type":"out","line":"docker compose build agent"}`,
+		`{"t":"`+at(3610)+`","type":"end","outcome":"ok","error":""}`)
+	step("CLR", "CLR-1", 3600, "02-publish.ndjson",
 		`{"t":"`+at(3610)+`","type":"start","kind":"publish"}`,
 		`{"t":"`+at(4810)+`","type":"end","outcome":"ok","error":"","time":{"seconds":1200,"merge_wait_seconds":1100}}`)
 	step("WEB", "WEB-2", -3600, "01-run.ndjson",
@@ -325,7 +329,7 @@ func TestDebugListIssues(t *testing.T) {
 		first.StepSeconds["run"] != 600 || first.StepSeconds["check"] != 120 || first.Live {
 		t.Errorf("first run = %+v", first)
 	}
-	if second.Seconds != 1210 || *second.PrepareSeconds != 10 || second.StepSeconds["publish"] != 1200 {
+	if second.Seconds != 1210 || *second.PrepareSeconds != 10 || second.StepSeconds["publish"] != 1200 || len(second.StepSeconds) != 1 || second.BetweenStepsSeconds != 0 {
 		t.Errorf("second run = %+v", second)
 	}
 	// An older runner's run has no step time, so its prepare is not known;

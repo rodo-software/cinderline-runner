@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/rodo-software/cinderline-runner/internal/ansi"
 	"github.com/rodo-software/cinderline-runner/internal/transcript"
 )
 
@@ -19,6 +20,7 @@ const activityTail = 64 << 10
 
 // stepWords says what a step of each kind does, for a step without output.
 var stepWords = map[string]string{
+	"prepare": "preparing the run",
 	"run":     "agent turn",
 	"resolve": "resolving a merge conflict",
 	"check":   "running the check command",
@@ -28,8 +30,8 @@ var stepWords = map[string]string{
 
 // activity is one line of what a run does now, from its last step: for an
 // agent turn its newest tool call or text, as its client's parser reads the
-// out lines at the end of its file, else the step's kind in words. Empty for
-// a run without steps.
+// out lines at the end of its file, for a prepare its last out line
+// (CLR-445), else the step's kind in words. Empty for a run without steps.
 func activity(s transcript.Store, project, issue, run string) string {
 	steps := s.Steps(project, issue, run)
 	if len(steps) == 0 {
@@ -37,10 +39,16 @@ func activity(s transcript.Store, project, issue, run string) string {
 	}
 	st := steps[len(steps)-1]
 	now := cmp.Or(stepWords[st.Kind], st.Kind)
-	if st.Kind == "run" || st.Kind == "resolve" {
+	if st.Kind == "run" || st.Kind == "resolve" || st.Kind == "prepare" {
 		for line := range bytes.Lines(s.Tail(project, issue, run, st.N, activityTail)) {
 			var l struct{ Type, Line string }
 			if json.Unmarshal(line, &l) != nil || l.Type != "out" {
+				continue
+			}
+			if st.Kind == "prepare" {
+				if l := strings.TrimSpace(ansi.Clean(l.Line, false)); l != "" {
+					now = l
+				}
 				continue
 			}
 			for _, e := range parseOut(st.Client, l.Line) {

@@ -89,9 +89,9 @@ func TestADivergedBranchIsPushedAgainOnlyOnceTheForgeMoved(t *testing.T) {
 	}
 }
 
-// A job whose branch the forge refuses is dropped without a hold: the app
-// offers the issue no job once the poll reported it, and the queue goes on.
-// While the fact holds, the next offer does not push again.
+// A job whose branch the forge refuses is given back without a hold
+// (CL-805): the app offers the issue no job once the poll reported it, and
+// the queue goes on. While the fact holds, the next offer does not push again.
 func TestAJobOfADivergedBranchIsDropped(t *testing.T) {
 	f := newFixture(t)
 	f.ws.Clones = []string{clone1.Dir}
@@ -104,8 +104,9 @@ func TestAJobOfADivergedBranchIsDropped(t *testing.T) {
 			t.Fatalf("run = %v, %v; want dropped", started, err)
 		}
 	}
-	if len(app.requests()) != 0 || len(calls(f.ws, "Push")) != 1 || slices.Contains(methods(f.ws), "Prepare") {
-		t.Errorf("next %d, calls %v", len(app.requests()), methods(f.ws))
+	l := app.lasts()
+	if len(l) != 2 || l[0].Outcome != "diverged" || l[1].Outcome != "diverged" || len(calls(f.ws, "Push")) != 1 || slices.Contains(methods(f.ws), "Prepare") {
+		t.Errorf("lasts %+v, calls %v", l, methods(f.ws))
 	}
 	if got := factsHeld(f.p); !slices.Equal(got, []string{"CSR-1@f"}) {
 		t.Errorf("held %v", got)
@@ -117,8 +118,8 @@ func TestAJobOfADivergedBranchIsDropped(t *testing.T) {
 // on it; keep_forge pushes the head to a rescue branch, and only once that
 // went deletes the clone, so the run starts from the forge's head; combine
 // merges the forge's branch in and pushes. A forge that moved, or a lease it
-// refused, reports the fact again and drops the job; a refusal on the same
-// forge commit, such as conflict markers, does not start the run.
+// refused, reports the fact again and gives the job back; a refusal on the
+// same forge commit, such as conflict markers, fails the run's prepare.
 func TestAJobCarriesOutTheChoice(t *testing.T) {
 	branch, rescue := "cinderline/CSR-1", "cinderline/rescue/CSR-1-aaaaaaa"
 	for _, tc := range []struct {
@@ -126,7 +127,7 @@ func TestAJobCarriesOutTheChoice(t *testing.T) {
 		choice  string
 		setup   func(*workspace.Fake)
 		started bool
-		failed  bool     // the run did not start, with an error
+		failed  bool     // the prepare failed
 		held    []string // the facts after
 		want    []workspace.Call
 	}{
@@ -186,8 +187,11 @@ func TestAJobCarriesOutTheChoice(t *testing.T) {
 			jb.DivergedChoice = &cinderline.DivergedChoice{Choice: tc.choice, Forge: forgeHead}
 			app := &fakeApp{onNext: stepsOf()}
 			started, err := f.p.run(context.Background(), app.client(t), proj, jb, 0)
-			if started != tc.started || (err != nil) != tc.failed {
+			if started != (tc.started || tc.failed) || err != nil {
 				t.Errorf("run = %v, %v", started, err)
+			}
+			if l := app.lasts(); tc.failed != (len(l) == 1 && l[0].Outcome == "failed") {
+				t.Errorf("lasts %+v, want the prepare failed %v", l, tc.failed)
 			}
 			if got := factsHeld(f.p); !slices.Equal(got, tc.held) {
 				t.Errorf("held %v, want %v", got, tc.held)

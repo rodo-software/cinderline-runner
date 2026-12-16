@@ -24,6 +24,8 @@ func TestActivity(t *testing.T) {
 		{"publish", "publish", "", nil, "pushing and opening the pull request"},
 		{"stop", "stop", "", nil, "stopping"},
 		{"a kind it does not know", "wait", "", nil, "wait"},
+		{"prepare without output", "prepare", "", nil, "preparing the run"},
+		{"prepare, its last line", "prepare", "", []string{"docker compose build agent", "#5 [2/4] RUN apt-get install -y git\x1b[0m", " "}, "#5 [2/4] RUN apt-get install -y git"},
 		{"claude, last a tool call", "run", "claude", []string{text, call, res}, `coder: Bash {"command":"go test ./..."}`},
 		{"claude, last text", "run", "claude", []string{call, res, text}, "coder: Tests pass."},
 		{"resolve, last a tool call", "resolve", "claude", []string{call}, `coder: Bash {"command":"go test ./..."}`},

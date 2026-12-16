@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "fe8b163c31ba6417d43d96e169c562ebb1c72b449e809aa1ae93ee89e20129b0"
+const contractSHA256 = "b7f95c2b681efc8d8cf042ce9a1b69effa8522b098975f16a74aa80e86536f5c"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -507,6 +507,10 @@ type RunWorkspace struct {
 	// Start is, on the run's first request only and when the run created
 	// the issue's branch, the full hash of the commit it started from.
 	Start *string `json:"start,omitempty"`
+	// Prepared is, on the run's first request only, false: the request only
+	// claims the job, before the workspace is prepared, and is answered
+	// `prepare` (CL-805); nil leaves it out.
+	Prepared *bool `json:"prepared,omitempty"`
 }
 
 // SkillState is whether the run loaded a skill package the job named: one of
@@ -540,7 +544,7 @@ type WorkspaceLink struct {
 // LastStep is the step the runner just did and how it ended. Report, Tail,
 // Error, Conflicts and Commits are untrusted.
 type LastStep struct {
-	Step        string  `json:"step"` // run, resolve, check, merge, publish or stop
+	Step        string  `json:"step"` // run, resolve, check, merge, publish, stop or prepare
 	Issue       string  `json:"issue"`
 	Agent       *string `json:"agent"`
 	Outcome     string  `json:"outcome"`

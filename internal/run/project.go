@@ -277,8 +277,8 @@ type Project struct {
 	Restarted <-chan struct{}
 
 	// Set only by NewProject; nil in tests.
-	deleteSession func(ctx context.Context, ref, session string) error                                                         // a session's files on the state volume
-	prepare       func(ctx context.Context, proj cinderline.Project, base string) (memory int64, mount tools.Mount, err error) // the environment and the run's tools mount; memory as environment.Docker.AgentImage
+	deleteSession func(ctx context.Context, ref, session string) error                                                                              // a session's files on the state volume
+	prepare       func(ctx context.Context, proj cinderline.Project, base string, onLine func(string)) (memory int64, mount tools.Mount, err error) // the environment and the run's tools mount; memory and onLine as environment.Docker.AgentImage
 	fetchExtras   func(ctx context.Context, path string, repos []workspace.Extra) map[string]error
 	fillSkill     func(ctx context.Context, url, commit, path string, downloads []cinderline.SkillDownload) (volume string, contents tools.SkillContents, err error) // a skill package's shared volume, as tools.Skills.Fill
 	tidySkills    func(ctx context.Context)                                                                                                                          // removes the skill package volumes unused for long, as tools.Skills.Tidy
@@ -445,10 +445,11 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 	p.Forge = func(kind string) (forge.Forge, error) {
 		return forge.New(kind, cfg.Repository, gitToken)
 	}
-	p.prepare = func(ctx context.Context, proj cinderline.Project, base string) (int64, tools.Mount, error) {
+	p.prepare = func(ctx context.Context, proj cinderline.Project, base string, onLine func(string)) (int64, tools.Mount, error) {
 		var compose *environment.Compose
 		// Any environment other than docker is the default one.
 		if proj.Environment == "docker" {
+			onLine("fetching the repository for its compose file on " + base)
 			// The file is read from the repo volume's base branch: fetch it first.
 			// p's, not ws: a successor (Renew) fetches with the first's lock.
 			if err := p.Workspace.(*workspace.Docker).Fetch(ctx); err != nil {
@@ -461,7 +462,7 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 			}
 		}
 		env.SetCompose(compose)
-		image, memory, err := env.AgentImage(ctx)
+		image, memory, err := env.AgentImage(ctx, onLine)
 		if err != nil {
 			return 0, tools.Mount{}, err
 		}

@@ -16,7 +16,9 @@ import (
 func TestRunKeepsItsToolsMount(t *testing.T) {
 	f := newFixture(t)
 	mount := tools.Mount{Args: []string{"-v", "cinderline-tools-0123456789ab:/opt/cinderline:ro"}}
-	f.p.prepare = func(context.Context, cinderline.Project, string) (int64, tools.Mount, error) { return 0, mount, nil }
+	f.p.prepare = func(context.Context, cinderline.Project, string, func(string)) (int64, tools.Mount, error) {
+		return 0, mount, nil
+	}
 	f.cl.Runs = []client.RunReply{ok("s1", "Planned."), ok("w1", "Part done.")}
 	app := &fakeApp{onNext: stepsOf(runNew, `{"kind":"run","issue":{"ref":"CSR-1.2","title":"Part"},"agent":"Coder","session":"new","token":null,"prompt":"Part."}`, `{"kind":"done","session":"kept"}`)}
 	if started, err := f.p.run(context.Background(), app.client(t), proj, soloJob(), 0); !started || err != nil {

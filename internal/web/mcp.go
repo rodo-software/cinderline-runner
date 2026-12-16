@@ -70,10 +70,10 @@ type debugTool struct {
 const runArgs = `"project":{"type":"string","description":"The project's key, as list_issues gives it."},"issue":{"type":"string","description":"The issue's ref, such as CLR-12."},"run":{"type":"string","description":"The run, as list_issues gives it."}`
 
 var debugTools = []debugTool{
-	{"list_issues", `The issues the runner ran last, newest first, each with its runs, oldest first. Per issue: wall_seconds from its first run's start to its last run's end, run_seconds inside runs, and between_runs_seconds when no run of it was going. Per run: seconds, prepare_seconds (from the job taken to the first step: fetching, cloning, the environment; left out for a run kept by an older runner), between_steps_seconds (reporting a step and waiting for Cinderline to name the next) and step_seconds per kind of step (run and resolve: agent turns; check: the project's check command; publish: push, pull request, and the wait for CI and the merge; stop).`,
+	{"list_issues", `The issues the runner ran last, newest first, each with its runs, oldest first. Per issue: wall_seconds from its first run's start to its last run's end, run_seconds inside runs, and between_runs_seconds when no run of it was going. Per run: seconds, prepare_seconds (from the job taken to the end of its prepare step: the claim in Cinderline, fetching, cloning, the environment; left out for a run kept by an older runner), between_steps_seconds (reporting a step and waiting for Cinderline to name the next) and step_seconds per kind of step (run and resolve: agent turns; check: the project's check command; publish: push, pull request, and the wait for CI and the merge; stop).`,
 		json.RawMessage(`{"type":"object","properties":{"limit":{"type":"integer","description":"How many issues, 1 to 50. Default 10."},"project":{"type":"string","description":"Only this project's, by its key."}}}`),
 		call(listIssues)},
-	{"get_run", `One run's steps in order, each with its agent, client, model (asked for), served_model (the model the turn's own output named; absent when it named none), start, end, seconds, outcome and error, and gap_seconds: the time since the step before ended (before step 1: the run's prepare). time is the runner's own split of the step, as it reported it to Cinderline: setup_seconds (the container and its services starting, attachments), wait_seconds (for a place on a model provider), merge_wait_seconds (publish: for CI and the forge to merge), command_seconds (an agent turn's time inside its tool calls, overlapping ones counted once) and commands (its tool calls of 30 seconds or more). What is left of an agent turn is the model's time. A step kept by an older runner has no time.`,
+	{"get_run", `One run's steps in order, each with its agent, client, model (asked for), served_model (the model the turn's own output named; absent when it named none), start, end, seconds, outcome and error, and gap_seconds: the time since the step before ended. Step 1 is the run's prepare, from the job taken (the claim in Cinderline, fetching, cloning, the environment); a run kept by an older runner has none, and its gap before step 1 is the prepare. time is the runner's own split of the step, as it reported it to Cinderline: setup_seconds (the container and its services starting, attachments), wait_seconds (for a place on a model provider), merge_wait_seconds (publish: for CI and the forge to merge), command_seconds (an agent turn's time inside its tool calls, overlapping ones counted once) and commands (its tool calls of 30 seconds or more). What is left of an agent turn is the model's time. A step kept by an older runner has no time.`,
 		json.RawMessage(`{"type":"object","properties":{` + runArgs + `},"required":["project","issue","run"]}`),
 		call(getRun)},
 	{"get_step", `What happened inside one step, in order: its prompt, the agent's texts and tool calls (Claude Code and Codex; another client's output and a check's are raw lines), refused hosts, the hosts the log-only host policy opened, and its end. Each event has at, the seconds since the step started, and seconds: for a tool_call the time until its result (until the step's last line when none came), for any other event the time until the next line. So after a tool_result it is the model's time to answer, unless another tool call was still running; after the prompt it is the container's start and the model's first answer; after a raw line of a check it is how long the command stayed silent. by_tool adds up every tool's calls over the whole step. Texts are cut to 200 characters.`,
@@ -230,7 +230,12 @@ func debugSteps(ri transcript.RunInfo, steps []transcript.StepInfo, now time.Tim
 			out[i].Seconds, out[i].GapSeconds = 0, 0
 			continue
 		}
-		r.StepSeconds[st.Kind] += out[i].Seconds
+		if i == 0 && st.Kind == "prepare" { // a run's prepare is its own step since CLR-445
+			prep := round1(out[i].GapSeconds + out[i].Seconds)
+			r.PrepareSeconds = &prep
+		} else {
+			r.StepSeconds[st.Kind] += out[i].Seconds
+		}
 		if i > 0 {
 			r.BetweenStepsSeconds += out[i].GapSeconds
 		}
@@ -239,7 +244,7 @@ func debugSteps(ri transcript.RunInfo, steps []transcript.StepInfo, now time.Tim
 	// Before CLR-359 a run's folder was named after its prepare, so the
 	// time before its first step says nothing; such a run has no step time,
 	// as a run whose first step has not ended yet.
-	if timed {
+	if timed && r.PrepareSeconds == nil {
 		r.PrepareSeconds = &out[0].GapSeconds
 	}
 	r.Seconds = secs(end.Sub(ri.Start))

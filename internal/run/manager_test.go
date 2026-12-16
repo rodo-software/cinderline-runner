@@ -103,13 +103,13 @@ func callsOn(ws *workspace.Fake, dir string) []string {
 	return out
 }
 
-// lastsOf are the last facts of ref's next requests.
+// lastsOf are the last facts of ref's next requests, as fakeApp.lasts.
 func lastsOf(app *fakeApp, ref string) []cinderline.LastStep {
 	app.mu.Lock()
 	defer app.mu.Unlock()
 	var out []cinderline.LastStep
 	for _, n := range app.nexts {
-		if n.ref == ref && n.req.Last != nil {
+		if n.ref == ref && n.req.Last != nil && !(n.req.Last.Step == "prepare" && n.req.Last.Outcome == "prepared") {
 			out = append(out, *n.req.Last)
 		}
 	}
@@ -285,7 +285,7 @@ func TestAManagerRunsStopDoesNotPush(t *testing.T) {
 		t.Fatalf("run = %v, %v", started, err)
 	}
 	reqs := app.requests()
-	if len(reqs) != 3 || reqs[0].Workspace.Branch != "cinderline/CSR-2" || reqs[0].Workspace.Base != "main" || reqs[0].Last != nil {
+	if len(reqs) != 3 || reqs[0].Workspace.Branch != "cinderline/CSR-2" || reqs[0].Workspace.Base != "main" || reqs[0].Last.Step != "prepare" {
 		t.Fatalf("requests = %+v", reqs)
 	}
 	stop := reqs[2].Last

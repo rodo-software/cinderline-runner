@@ -10,7 +10,7 @@
   const maxLines = 20000; // out lines of one step kept in the page, and entries of its timeline
   const turns = ["run", "resolve"]; // the steps that are an agent turn
   // The steps' words, by their kind in the contract; one it does not have shows as its kind.
-  const stepWords = { run: t("run"), resolve: t("resolve"), check: t("check"), merge: t("merge"), publish: t("publish"), stop: t("stop") };
+  const stepWords = { prepare: t("prepare"), run: t("run"), resolve: t("resolve"), check: t("check"), merge: t("merge"), publish: t("publish"), stop: t("stop") };
 
   const missing = (text) => {
     $("missing").textContent = text;

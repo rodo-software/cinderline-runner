@@ -313,12 +313,12 @@ func TestOversizedRunStartsAlone(t *testing.T) {
 }
 
 // A run whose prepare finds the base's compose file grown past what is left
-// of the budget drops its job before claiming it, and the slot is not
-// offered again until its new size fits; the status shows the new size.
+// of the budget gives its job back (CL-805), and the slot is not offered
+// again until its new size fits; the status shows the new size.
 func TestRunThatGrewPastTheBudgetDropsItsJob(t *testing.T) {
 	b := budgetOf(6 << 30)
 	f := budgetProject(t, "CSR", b)
-	f.p.prepare = func(context.Context, cinderline.Project, string) (int64, tools.Mount, error) {
+	f.p.prepare = func(context.Context, cinderline.Project, string, func(string)) (int64, tools.Mount, error) {
 		return 5 << 30, tools.Mount{}, nil
 	}
 	if ok, _ := b.reserve(context.Background(), "other", 2<<30); !ok {
@@ -340,8 +340,8 @@ func TestRunThatGrewPastTheBudgetDropsItsJob(t *testing.T) {
 		}
 		return answer(t, proj, "")
 	})
-	if len(app.requests()) != 0 {
-		t.Errorf("the dropped job called next %d times", len(app.requests()))
+	if l := app.lasts(); len(app.requests()) != 1 || len(l) != 1 || l[0].Step != "prepare" || l[0].Outcome != "no_memory" {
+		t.Errorf("the job given back reported %+v, want its prepare with no_memory", l)
 	}
 	for _, req := range after {
 		if req.Idle || req.ManagerIdle || len(req.Report.Errors) != 0 {

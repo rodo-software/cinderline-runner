@@ -20,6 +20,7 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/forge"
+	"github.com/rodo-software/cinderline-runner/internal/name"
 	"github.com/rodo-software/cinderline-runner/internal/redact"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
 	"github.com/rodo-software/cinderline-runner/internal/text"
@@ -206,44 +207,63 @@ func malformed(c *cinderline.Client, kind, why string) error {
 	return fmt.Errorf("runner %s cannot do the %q step Cinderline asked for: %s; update the runner", c.Version(), kind, why)
 }
 
-// run prepares and does one job in the slot, following next until done. It reports
-// started false when the run did not start; err then says why, or is nil
-// when the app took the job back (a 409 or a 423 on the first call). Nothing is
-// claimed before the first call, so a run that did not start wrote nothing.
+// run claims, prepares and does one job in the slot, following next until
+// done. It claims the job before it prepares, with a first call that only
+// claims (CL-805), and reports the prepare to the app: a prepare that drops
+// the job gives it back, one that failed ends the run. It reports started
+// false when the run did not start: nothing was claimed, or the job was given
+// back; err then says why, or is nil when the app took the job back (a 409
+// or a 423 on the claim) or the run gave it back. Its transcript begins with
+// the job taken, its first step the prepare (CLR-445).
 func (p *Project) run(ctx context.Context, c *cinderline.Client, proj cinderline.Project, jb cinderline.Job, slot int) (started bool, err error) {
 	began := now() // the job is taken; its prepare may wait behind another slot's
+	ref := jb.Issue.Ref
+	log := p.Log.With("project", p.Config.Key, "issue", ref)
+	var tr *transcript.Run
+	if p.Transcripts != nil {
+		tr = p.Transcripts.Begin(p.Config.Key, ref, began)
+		if p.DiscardTranscripts {
+			defer tr.Discard() // after steps, whose last step has ended
+		}
+	}
+	prep := tr.Step("prepare", transcript.Start{Manager: slot == managerSlot})
 	defer func() {
 		if r := recover(); r != nil {
-			p.Log.Error("panic", "project", p.Config.Key, "issue", jb.Issue.Ref, "stack", string(debug.Stack()))
+			log.Error("panic", "stack", string(debug.Stack()))
+			prep.End("failed", fmt.Sprintf("panic: %v", r)) // nothing once it ended
 			if !started {
 				err = fmt.Errorf("panic: %v", r)
 			}
 		}
 	}()
-	j, cf, h, err := p.prepareRun(ctx, proj, jb, slot)
-	if errors.Is(err, errNoMemory) {
-		// Nothing is claimed yet, so the job is dropped as one taken back; the next poll offers no slot it does not fit.
-		p.Log.Info("job dropped: the base's compose file makes the run larger than the memory left", "project", p.Config.Key, "issue", jb.Issue.Ref, "err", err)
-		return false, nil
-	}
-	if d := (*workspace.DivergedError)(nil); errors.As(err, &d) && (jb.DivergedChoice == nil || jb.DivergedChoice.Forge != d.Forge) {
-		// The next poll reports the fact; the app offers the issue no job
-		// until a person chose for this forge commit, so the queue goes on
-		// without a hold. A choice refused on the same forge commit is an
-		// error instead: the app keeps it, so the hold spaces the tries.
-		p.Log.Info("job dropped: its branch diverged from the forge's", "project", p.Config.Key, "issue", jb.Issue.Ref, "err", err)
-		return false, nil
-	}
+	fg, base, err := p.checkJob(ctx, proj, jb)
 	if err != nil {
+		prep.End(stepEnd(ctx, nil, err))
 		return false, err
 	}
-	if p.Transcripts != nil {
-		// From the job taken, so the time before the first step is the run's
-		// prepare (CLR-359); its folder comes with the first step.
-		j.transcript = p.Transcripts.Begin(p.Config.Key, j.ref, began)
-		if p.DiscardTranscripts {
-			defer j.transcript.Discard() // after steps, whose last step has ended
-		}
+	state, err := p.claim(ctx, c, ref, base)
+	var taken *cinderline.ConflictError
+	switch {
+	case ctx.Err() != nil:
+		prep.End("stopped", "")
+		return false, nil
+	case errors.As(err, &taken) || cinderline.AnotherInstance(err):
+		// A 423: another instance of the runner is active on the token (decision 2026-12-05-one-active-runner).
+		log.Info("job taken back, dropped", "err", err)
+		prep.End("not_started", err.Error())
+		return false, nil
+	case err != nil:
+		prep.End("failed", err.Error())
+		return false, err // not claimed, or claimed with an answer the runner cannot follow
+	}
+	started = true // claimed: the app follows the run from here
+	req := cinderline.NextRequest{ID: rand.Text(), State: &state, Sessions: []cinderline.Session{},
+		Last: &cinderline.LastStep{Step: "prepare", Issue: ref, Outcome: "prepared"}}
+	j, cf, h, err := p.prepareRun(ctx, proj, jb, slot, fg, base, prep.Out)
+	if err != nil {
+		req.Workspace = runWorkspace(name.Name+"/"+ref, base, nil, nil, nil, nil)
+		req.Workspace.SetupSeconds = ptr(seconds(now().Sub(began)))
+		return p.notPrepared(ctx, c, ref, jb, req, prep, err)
 	}
 	// A manager run never commits or pushes: its clone is only read.
 	if j.manager {
@@ -252,37 +272,94 @@ func (p *Project) run(ctx context.Context, c *cinderline.Client, proj cinderline
 	j.library, j.librarySkills, j.ws.LibrarySkills = p.writeLibrarySkills(ctx, c, j.ref, jb.LibrarySkills, j.skills)
 	defer p.dropLibrarySkills(j.ref)
 	j.ws.SetupSeconds = ptr(seconds(now().Sub(began)))
-	return p.steps(ctx, c, j, cf, h)
+	prep.End("ok", "")
+	j.transcript = tr
+	req.Workspace = j.ws
+	if cf != nil {
+		req.Last = &cf.last // the merge's conflict instead of the prepare
+	}
+	return p.steps(ctx, c, j, cf, h, req)
+}
+
+// claim sends the run's first call, which only claims the job (CL-805), and
+// returns the state of its prepare answer.
+func (p *Project) claim(ctx context.Context, c *cinderline.Client, ref, base string) (string, error) {
+	ws := runWorkspace(name.Name+"/"+ref, base, nil, nil, nil, nil)
+	ws.Prepared = ptr(false)
+	ans, err := p.next(ctx, c, ref, cinderline.NextRequest{ID: rand.Text(), Sessions: []cinderline.Session{}, Workspace: ws})
+	if err == nil && ans.Step.Kind != "prepare" {
+		err = malformed(c, ans.Step.Kind, "the claim's answer is prepare")
+	}
+	return ans.State, err
+}
+
+// notPrepared reports a prepare that ended in err: a job the run gives back,
+// for too little memory or a diverged branch without a person's choice for
+// its forge commit, or a failure, which the app blocks the issue with. The
+// app answers done; the run held no session yet, so none changes.
+func (p *Project) notPrepared(ctx context.Context, c *cinderline.Client, ref string, jb cinderline.Job, req cinderline.NextRequest, prep *transcript.Step, err error) (started bool, _ error) {
+	log := p.Log.With("project", p.Config.Key, "issue", ref)
+	d := (*workspace.DivergedError)(nil)
+	switch {
+	case ctx.Err() != nil:
+		prep.End("stopped", "")
+		return true, nil // a plain stop: the app blocks the issue after the restart
+	case errors.Is(err, errNoMemory):
+		// The next poll offers no slot it does not fit.
+		log.Info("job given back: the base's compose file makes the run larger than the memory left", "err", err)
+		req.Last.Outcome = "no_memory"
+	case errors.As(err, &d) && (jb.DivergedChoice == nil || jb.DivergedChoice.Forge != d.Forge):
+		// The next poll reports the fact; the app offers the issue no job
+		// until a person chose for this forge commit. A choice refused on
+		// the same forge commit fails the run instead.
+		log.Info("job given back: its branch diverged from the forge's", "err", err)
+		req.Last.Outcome = "diverged"
+	default:
+		log.Error("run not prepared", "err", err)
+		req.Last.Outcome, started = "failed", true
+		setError(req.Last, err)
+		req.Last.Error = ptr(notStartedMessage(err)) // a command's argv shortened, as the poll's not_started had it (CLR-219)
+	}
+	if started {
+		prep.End("failed", err.Error())
+	} else {
+		prep.End("not_started", err.Error())
+	}
+	ans, nerr := p.next(ctx, c, ref, req)
+	switch {
+	case cinderline.Unavailable(nerr) || cinderline.AnotherInstance(nerr):
+		log.Warn("prepare's report not delivered, queued", "err", nerr)
+		c.Queue(ref, req)
+	case nerr != nil:
+		log.Error("next refused the prepare's report", "err", nerr)
+	case ans.Step.Kind != "done":
+		log.Warn("run ended after its prepare", "kind", ans.Step.Kind)
+	}
+	return started, nil
 }
 
 // steps asks next at every step boundary and does the step it gets, until
 // done. It holds no policy: it sends facts and echoes state.
-func (p *Project) steps(ctx context.Context, c *cinderline.Client, j *job, cf *conflict, h *held) (started bool, err error) {
+func (p *Project) steps(ctx context.Context, c *cinderline.Client, j *job, cf *conflict, h *held, req cinderline.NextRequest) (started bool, err error) {
 	log := p.Log.With("project", p.Config.Key, "issue", j.ref)
-	req := cinderline.NextRequest{Workspace: j.ws}
-	pending := cf // the conflict the request reports, for a resolve step
-	if cf != nil {
-		req.Last = &cf.last
-	}
+	pending := cf    // the conflict the request reports, for a resolve step
 	failing := false // the last request was the runner's own stop
 	for first := true; ; first = false {
 		req.ID = rand.Text()
 		req.Sessions = h.sessions()
 		ans, err := p.next(ctx, c, j.ref, req)
-		var taken *cinderline.ConflictError
 		switch {
 		case ctx.Err() != nil:
-			return !first, nil // a plain stop: the app blocks the issue after the restart
+			return true, nil // a plain stop: the app blocks the issue after the restart
 		case err == nil:
-		case first && (errors.As(err, &taken) || cinderline.AnotherInstance(err)):
-			// A 423: another instance of the runner is active on the token and nothing was claimed (decision 2026-12-05-one-active-runner).
-			log.Info("job taken back, dropped", "err", err)
-			p.keepResumed(j, h)
-			return false, nil
 		case first:
-			// Never queued: nothing was claimed, so the run did not start.
+			// No turn ran yet, so the sessions are kept as they were and nothing is pushed.
+			log.Warn("the prepare's report not delivered, run ended", "err", err)
 			p.keepResumed(j, h)
-			return false, err
+			if cinderline.Unavailable(err) || cinderline.AnotherInstance(err) {
+				c.Queue(j.ref, req)
+			}
+			return true, nil
 		case cinderline.Unavailable(err) || cinderline.AnotherInstance(err):
 			log.Warn("next step not reached, run paused and its report queued", "err", err)
 			p.pause(ctx, j, h)
@@ -299,7 +376,11 @@ func (p *Project) steps(ctx context.Context, c *cinderline.Client, j *job, cf *c
 		log.Info("step", "kind", step.Kind, "reason", step.Reason)
 
 		if step.Kind == "done" && (step.Session == "paused" || step.Session == "kept") {
-			p.keepSessions(j, h, step.Session)
+			if first {
+				p.keepResumed(j, h) // the answer to the prepare, such as a person moved the issue: no turn ran
+			} else {
+				p.keepSessions(j, h, step.Session)
+			}
 			return true, nil
 		}
 		if failing && step.Kind != "stop" {

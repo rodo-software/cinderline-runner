@@ -101,18 +101,21 @@ func TestAnEntryWithoutChangesIsUnchanged(t *testing.T) {
 	}
 }
 
-// CL-771: a start commit the repository lacks is reported as not started
-// with the code start_commit_missing and the commit, the one code the app
-// acts on.
+// CL-771: a start commit the repository lacks is reported as a failed
+// prepare (CL-805) with the code start_commit_missing and the commit, the
+// one code the app acts on.
 func TestAMissingStartCommitIsReported(t *testing.T) {
 	f := newFixture(t)
 	f.ws.Prepares = []workspace.PrepareReply{{Err: text.Wrap(errors.New("the repository has no commit deadbee, the start commit of the comparison"),
 		"start_commit_missing", text.Values{"commit": "deadbee"})}}
-	polls := runLoop(t, f, &fakeApp{}, nil, nil, stopAt(2, answer(t, proj, jobJSON)))
-	errs := polls[2].Report.Errors
-	if len(errs) != 1 || errs[0].Kind != cinderline.KindNotStarted || errs[0].Issue != "CSR-1" ||
-		errs[0].MessageCode != "start_commit_missing" || !maps.Equal(errs[0].MessageValues, map[string]any{"commit": "deadbee"}) {
-		t.Errorf("report errors %+v; want start_commit_missing for deadbee", errs)
+	app := &fakeApp{onNext: stepsOf()}
+	if started, err := f.run(t, app); !started || err != nil {
+		t.Fatalf("run = %v, %v; want a run the app ends", started, err)
+	}
+	l := app.lasts()
+	if len(l) != 1 || l[0].Step != "prepare" || l[0].Outcome != "failed" || l[0].Issue != "CSR-1" ||
+		l[0].ErrorCode != "start_commit_missing" || !maps.Equal(l[0].ErrorValues, map[string]any{"commit": "deadbee"}) {
+		t.Errorf("lasts %+v; want the prepare failed with start_commit_missing for deadbee", l)
 	}
 }
 

@@ -209,7 +209,7 @@ func (d *Docker) Run(ctx context.Context, s Spec) (string, error) {
 	}()
 	env, memory := ProxyEnv, d.Memory
 	if compose != nil {
-		if p, err = d.composeProject(ctx, s.Issue, compose); err != nil {
+		if p, err = d.composeProject(ctx, s.Issue, compose, nil); err != nil {
 			return "", err
 		}
 		if err := d.composeUp(ctx, p); err != nil {

@@ -168,44 +168,54 @@ func runWorkspace(branch, base string, extras []config.ExtraRepository, links []
 	return w
 }
 
-// prepareRun prepares the run's environment and clone. What it could not
-// prepare but the run can do without goes into the workspace's notes; an
-// error means the run did not start. A manager run (CLR-194) reads a clone
-// of the base, its earlier one refreshed in place (CLR-411), or a judge's
-// checkout of a comparison's entries: it does not keep an earlier clone's
-// work or merge the base into it, though it may resume its session.
-func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb cinderline.Job, slot int) (*job, *conflict, *held, error) {
-	ref, team, manager := jb.Issue.Ref, jb.Team, slot == managerSlot
+// checkJob checks what the run needs before it claims the job, and returns
+// its forge and base branch: an error means the run did not start and
+// nothing was claimed.
+func (p *Project) checkJob(ctx context.Context, proj cinderline.Project, jb cinderline.Job) (forge.Forge, string, error) {
 	// The ref becomes a branch, a folder and a file name.
-	if !workspace.IssueRef.MatchString(ref) {
-		return nil, nil, nil, fmt.Errorf("%q is not an issue reference", ref)
+	if !workspace.IssueRef.MatchString(jb.Issue.Ref) {
+		return nil, "", fmt.Errorf("%q is not an issue reference", jb.Issue.Ref)
 	}
-	if len(team.Agents) == 0 {
-		return nil, nil, nil, errors.New("the team has no agents")
+	if len(jb.Team.Agents) == 0 {
+		return nil, "", errors.New("the team has no agents")
 	}
-	lead := team.Agents[0]
-	if p.Clients[lead.Client] == nil {
-		return nil, nil, nil, fmt.Errorf("agent %s runs on %s, which this runner does not run", lead.Name, lead.Client)
+	if lead := jb.Team.Agents[0]; p.Clients[lead.Client] == nil {
+		return nil, "", fmt.Errorf("agent %s runs on %s, which this runner does not run", lead.Name, lead.Client)
 	}
 	fg, err := p.Forge(proj.Forge)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, "", err
 	}
 	base, err := baseBranch(ctx, proj, fg)
-	if err != nil {
-		return nil, nil, nil, err
-	}
+	return fg, base, err
+}
+
+// prepareRun prepares the run's environment and clone. What it could not
+// prepare but the run can do without goes into the workspace's notes; an
+// error ends the run before its first step. A manager run (CLR-194) reads a clone
+// of the base, its earlier one refreshed in place (CLR-411), or a judge's
+// checkout of a comparison's entries: it does not keep an earlier clone's
+// work or merge the base into it, though it may resume its session. say
+// gets a line of what it does now, for the run's prepare step (CLR-445).
+func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb cinderline.Job, slot int, fg forge.Forge, base string, say func(string)) (*job, *conflict, *held, error) {
+	ref, team, manager := jb.Issue.Ref, jb.Team, slot == managerSlot
+	lead := team.Agents[0]
+	var err error
 	// Before anything reads the base: an empty repository has none yet.
 	if pushed, err := p.Workspace.InitBase(ctx, base); err != nil {
 		return nil, nil, nil, err
 	} else if pushed {
 		p.Log.Info("empty repository: pushed an initial commit to the base", "project", p.Config.Key, "issue", ref, "base", base)
 	}
-	p.prepMu.Lock()
+	if !p.prepMu.TryLock() {
+		say("waiting for another run's preparation")
+		p.prepMu.Lock()
+	}
 	defer p.prepMu.Unlock()
 	var mount *tools.Mount
 	if p.prepare != nil {
-		memory, m, err := p.prepare(ctx, proj, base)
+		say("preparing the environment")
+		memory, m, err := p.prepare(ctx, proj, base, say)
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("the run's environment could not be prepared: %w", err)
 		}
@@ -218,7 +228,13 @@ func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb ci
 		ref: ref, title: jb.Issue.Title, body: jb.Issue.Body, slot: p.slot(slot), branch: name.Name + "/" + ref, base: base,
 		ciAllowed: jb.CIFilesAllowed, start: jb.StartCommit, isolate: jb.IsolateBranches, team: team, check: proj.CheckCommand, idle: time.Duration(max(proj.IdleMinutes, 0)) * time.Minute, mergeWait: mergeWait(proj), fg: fg, manager: manager, tools: mount,
 	}
+	if len(p.Config.ExtraRepositories) > 0 {
+		say("fetching the extra repositories")
+	}
 	extras, notes := p.extraRepositories(ctx, ref)
+	if len(proj.LinkedProjects) > 0 {
+		say("fetching the linked projects' repositories")
+	}
 	// Fetched on every run, so a resume and a follow-up read fresh code too.
 	links, more := p.linkedProjects(ctx, ref, proj.LinkedProjects)
 	notes = append(notes, more...)
@@ -239,6 +255,7 @@ func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb ci
 			return nil, nil, nil, err
 		}
 		if len(jb.Entries) == 0 {
+			say("refreshing the clone to " + base)
 			j.dir, err = p.Workspace.Refresh(ctx, j.branch, base)
 		} else {
 			// A judge reads the entries blind, so its clone holds them under
@@ -249,6 +266,7 @@ func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb ci
 			for i, e := range jb.Entries {
 				entries[i] = workspace.Entry{Name: e.Name, Branch: e.Branch}
 			}
+			say(fmt.Sprintf("checking out %s with the %d entries", jb.StartCommit, len(entries)))
 			j.dir, err = p.Workspace.Judge(ctx, j.branch, jb.StartCommit, entries)
 		}
 		if err != nil {
@@ -261,6 +279,7 @@ func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb ci
 	}
 	var chosen *conflict // a combine's conflict, for the run's merge and resolve steps
 	if ch := jb.DivergedChoice; ch != nil {
+		say("applying the choice for the diverged branch")
 		if chosen, err = p.choose(ctx, ref, leadAuthor(team), base, j.ciAllowed, j.isolate, *ch); err != nil {
 			return nil, nil, nil, err
 		}
@@ -280,6 +299,7 @@ func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb ci
 	var from string // the full hash Prepare started a new branch from
 	switch {
 	case resumed:
+		say("continuing the earlier session's clone")
 		j.dir, h.lead.id, h.lead.origin, h.lead.total = n.Dir, n.Session, n.Origin, n.Total
 		h.lead.cl, h.lead.model = n.Client, cmp.Or(n.Model, deref(lead.Model))
 		for _, o := range n.Others {
@@ -291,8 +311,14 @@ func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb ci
 		if err := p.keepWork(ctx, ref, leadAuthor(team), ref+": "+j.title, base, j.ciAllowed); err != nil {
 			return nil, nil, nil, err
 		}
+		say("preparing the clone of " + j.branch + " from " + cmp.Or(jb.StartCommit, base))
 		if j.dir, from, err = p.Workspace.Prepare(ctx, j.branch, base, jb.StartCommit, j.isolate); err != nil {
 			return nil, nil, nil, err
+		}
+		if from != "" {
+			say("new branch " + j.branch + " at " + from)
+		} else {
+			say(j.branch + " continues the forge's branch")
 		}
 	}
 	j.ws = runWorkspace(j.branch, base, extras, links, notes, skills)
@@ -306,6 +332,7 @@ func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb ci
 	if chosen != nil || jb.StartCommit != "" || from != "" {
 		return j, chosen, h, nil
 	}
+	say("merging " + base + " into " + j.branch)
 	return j, p.catchUp(ctx, j), h, nil
 }
 

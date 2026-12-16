@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -159,12 +158,9 @@ func TestDrainLetsTheRunFinish(t *testing.T) {
 		}
 		return answer(t, proj, jobJSON) // offered again and again
 	})
-	runs := 0
-	for _, r := range app.requests() {
-		if r.State == nil {
-			runs++
-		}
-	}
+	app.mu.Lock()
+	runs := len(app.claims)
+	app.mu.Unlock()
 	if runs != 1 {
 		t.Errorf("%d runs, want 1", runs)
 	}
@@ -276,7 +272,7 @@ func TestARunThatDoesNotStartIsReported(t *testing.T) {
 }
 
 // A run whose environment fails on a git command reports git's own reason,
-// not the helper's docker command line (CLR-219).
+// not the helper's docker command line (CLR-219), in its failed prepare (CL-805).
 func TestANotStartedReportCarriesGitsReason(t *testing.T) {
 	f := newFixture(t)
 	fatal := "fatal: Authentication failed for 'https://git.example.com/o/r.git/'"
@@ -287,15 +283,17 @@ func TestANotStartedReportCarriesGitsReason(t *testing.T) {
 			}
 			return "", nil
 		}}
-	f.p.prepare = func(ctx context.Context, _ cinderline.Project, _ string) (int64, tools.Mount, error) {
+	f.p.prepare = func(ctx context.Context, _ cinderline.Project, _ string, _ func(string)) (int64, tools.Mount, error) {
 		return 0, tools.Mount{}, ws.Fetch(ctx)
 	}
-	polls := runLoop(t, f, &fakeApp{}, nil, nil, stopAt(2, answer(t, proj, jobJSON)))
-	errs := polls[2].Report.Errors
-	want := "the run's environment could not be prepared: git fetch: exit status 128\n" + fatal
-	if len(errs) != 1 || errs[0].Kind != cinderline.KindNotStarted || errs[0].Message != want ||
-		errs[0].MessageCode != "not_started" || !maps.Equal(errs[0].MessageValues, map[string]any{"error": want}) {
-		t.Errorf("report errors %+v, want the message %q, as not_started's error too", errs, want)
+	app := &fakeApp{onNext: stepsOf()}
+	if _, err := f.run(t, app); err != nil {
+		t.Fatal(err)
+	}
+	// A next request's text has its URLs redacted, as every step's error.
+	want := "the run's environment could not be prepared: git fetch: exit status 128\nfatal: Authentication failed for '<URL>'"
+	if l := app.lasts(); len(l) != 1 || l[0].Step != "prepare" || l[0].Outcome != "failed" || deref(l[0].Error) != want {
+		t.Errorf("lasts %+v (error %q), want the prepare failed with %q", l, deref(l[0].Error), want)
 	}
 }
 

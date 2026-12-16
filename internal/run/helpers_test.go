@@ -79,6 +79,10 @@ type fakeApp struct {
 	onUpload func(n int) reply
 	// instances are the Cinderline-Runner-Instance headers of every request.
 	instances []string
+	// claims are the next requests that only claim (CL-805), kept apart from
+	// nexts and answered by onClaim, or prepare without one.
+	claims  []nextCall
+	onClaim func(ref string, req cinderline.NextRequest) reply
 }
 
 func (a *fakeApp) client(t *testing.T) *cinderline.Client {
@@ -100,9 +104,18 @@ func (a *fakeApp) client(t *testing.T) *cinderline.Client {
 			var req cinderline.NextRequest
 			_ = json.NewDecoder(r.Body).Decode(&req)
 			ref := strings.TrimSuffix(strings.TrimPrefix(path, "/runs/"), "/next")
-			a.nexts = append(a.nexts, nextCall{ref, req})
-			if a.onNext != nil {
-				rep = a.onNext(len(a.nexts)-1, ref, req)
+			switch {
+			case req.Workspace.Prepared != nil && !*req.Workspace.Prepared:
+				a.claims = append(a.claims, nextCall{ref, req})
+				rep = reply{200, `{"state":"claimed","step":{"kind":"prepare"}}`}
+				if a.onClaim != nil {
+					rep = a.onClaim(ref, req)
+				}
+			default:
+				a.nexts = append(a.nexts, nextCall{ref, req})
+				if a.onNext != nil {
+					rep = a.onNext(len(a.nexts)-1, ref, req)
+				}
 			}
 		case r.Method == "POST" && strings.HasPrefix(path, "/issues/") && strings.HasSuffix(path, "/attachments"):
 			u := upload{ref: strings.TrimSuffix(strings.TrimPrefix(path, "/issues/"), "/attachments"), afterNexts: len(a.nexts)}
@@ -172,11 +185,12 @@ func (a *fakeApp) pollsSoFar() []cinderline.PollRequest {
 	return append([]cinderline.PollRequest{}, a.polls...)
 }
 
-// lasts are the last facts of the next requests, nil ones left out.
+// lasts are the last facts of the next requests, nil ones and the report
+// of a prepare that went fine left out (CL-805: the first request's own).
 func (a *fakeApp) lasts() []cinderline.LastStep {
 	var out []cinderline.LastStep
 	for _, r := range a.requests() {
-		if r.Last != nil {
+		if r.Last != nil && !(r.Last.Step == "prepare" && r.Last.Outcome == "prepared") {
 			out = append(out, *r.Last)
 		}
 	}

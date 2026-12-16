@@ -3,6 +3,7 @@ package run
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/client"
 	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/forge"
+	"github.com/rodo-software/cinderline-runner/internal/tools"
 	"github.com/rodo-software/cinderline-runner/internal/transcript"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
@@ -29,7 +31,7 @@ func withTranscripts(t *testing.T, f *fixture) *transcript.Store {
 }
 
 // transcriptSteps returns the one run's step file names and, per step, its
-// lines without their time.
+// lines without their time, after its prepare (CLR-445), which it checks ended ok.
 func transcriptSteps(t *testing.T, s *transcript.Store) ([]string, [][]map[string]any) {
 	t.Helper()
 	runs := s.List()
@@ -61,7 +63,10 @@ func transcriptSteps(t *testing.T, s *transcript.Store) ([]string, [][]map[strin
 		}
 		names, lines = append(names, fmt.Sprintf("%02d-%s.ndjson", st.N, st.Kind)), append(lines, ls)
 	}
-	return names, lines
+	if len(names) == 0 || names[0] != "01-prepare.ndjson" || lines[0][len(lines[0])-1]["outcome"] != "ok" {
+		t.Fatalf("steps %v, first %v; want a prepare that ended ok first", names, lines[:min(len(lines), 1)])
+	}
+	return names[1:], lines[1:]
 }
 
 func jsonOf(m map[string]any) string { b, _ := json.Marshal(m); return string(b) }
@@ -83,7 +88,7 @@ func TestARunLeavesOneTranscriptFilePerStep(t *testing.T) {
 		t.Errorf("run = %+v", r)
 	}
 	names, lines := transcriptSteps(t, s)
-	if want := []string{"01-run.ndjson", "02-check.ndjson", "03-publish.ndjson", "04-stop.ndjson"}; strings.Join(names, " ") != strings.Join(want, " ") {
+	if want := []string{"02-run.ndjson", "03-check.ndjson", "04-publish.ndjson", "05-stop.ndjson"}; strings.Join(names, " ") != strings.Join(want, " ") {
 		t.Fatalf("files = %v, want %v", names, want)
 	}
 	starts := []string{
@@ -124,8 +129,8 @@ func TestTheServedModelGoesWithTheUsageAndTheTranscript(t *testing.T) {
 	if end := lines[0][len(lines[0])-1]; end["type"] != "end" || end["served_model"] != "claude-opus-4-5-20251101" {
 		t.Errorf("end line = %v", end)
 	}
-	if st := s.Steps(s.List()[0].Project, s.List()[0].Issue, s.List()[0].Run); st[0].Model != "opus" || st[0].ServedModel != "claude-opus-4-5-20251101" {
-		t.Errorf("step = %+v", st[0])
+	if st := s.Steps(s.List()[0].Project, s.List()[0].Issue, s.List()[0].Run); st[1].Model != "opus" || st[1].ServedModel != "claude-opus-4-5-20251101" {
+		t.Errorf("step = %+v", st[1])
 	}
 }
 
@@ -186,6 +191,9 @@ func TestAManagerRunsTranscriptIsMarked(t *testing.T) {
 	_, lines := transcriptSteps(t, s)
 	if want := `{"agent":"Project Manager","client":"claude","host_policy":"consent (default)","kind":"run","manager":true,"type":"start"}`; jsonOf(lines[0][0]) != want {
 		t.Errorf("start = %s, want %s", jsonOf(lines[0][0]), want)
+	}
+	if r := s.List(); !r[0].Manager {
+		t.Errorf("run = %+v, want it marked a manager's from its prepare", r[0])
 	}
 }
 
@@ -303,5 +311,150 @@ func TestDaysZeroDiscardsTheTranscriptWhenTheRunEnds(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(s.Dir, "CSR", "CSR-1")); err != nil {
 		t.Errorf("the run's issue folder, which its steps made: %v", err)
+	}
+}
+
+// prepareStep returns the one run's first step, its kind and lines without
+// their time.
+func prepareStep(t *testing.T, s *transcript.Store) (kind string, lines []string) {
+	t.Helper()
+	runs := s.List()
+	if len(runs) != 1 {
+		t.Fatalf("runs = %+v, want one", runs)
+	}
+	r := runs[0]
+	st := s.Steps(r.Project, r.Issue, r.Run)
+	if len(st) == 0 {
+		t.Fatal("no steps")
+	}
+	rc, err := s.Open(r.Project, r.Issue, r.Run, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	b, _ := io.ReadAll(rc)
+	for l := range strings.Lines(string(b)) {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(l), &m); err != nil {
+			t.Fatalf("line %q: %v", l, err)
+		}
+		delete(m, "t")
+		lines = append(lines, jsonOf(m))
+	}
+	return st[0].Kind, lines
+}
+
+// CLR-445: the transcript begins when the job is taken, so the run is on the
+// Runs page while it prepares, its first step the prepare with a line for
+// each thing it does and the environment's own output. The job is claimed
+// in Cinderline before it prepares (CL-805).
+func TestThePrepareIsTheRunsFirstStep(t *testing.T) {
+	f := newFixture(t)
+	s := withTranscripts(t, f)
+	f.cl.Runs = fill(1, ok("sess-1", "Done."))
+	app := &fakeApp{onNext: stepsOf(runNew, `{"kind":"stop"}`)}
+	f.p.prepare = func(_ context.Context, _ cinderline.Project, _ string, onLine func(string)) (int64, tools.Mount, error) {
+		if r := s.List(); len(r) != 1 || r[0].Ended || r[0].Steps != 1 {
+			t.Errorf("runs while preparing = %+v, want one in flight", r)
+		}
+		app.mu.Lock()
+		if len(app.claims) != 1 || len(app.nexts) != 0 {
+			t.Errorf("claims %d, requests %d while preparing; want the claim only", len(app.claims), len(app.nexts))
+		}
+		app.mu.Unlock()
+		onLine("#5 [2/4] RUN apt-get install -y git")
+		return 0, tools.Mount{}, nil
+	}
+	if started, err := f.run(t, app); !started || err != nil {
+		t.Fatalf("run = %v, %v", started, err)
+	}
+	kind, lines := prepareStep(t, s)
+	want := []string{
+		`{"kind":"prepare","type":"start"}`,
+		`{"line":"preparing the environment","type":"out"}`,
+		`{"line":"#5 [2/4] RUN apt-get install -y git","type":"out"}`,
+		`{"line":"preparing the clone of cinderline/CSR-1 from main","type":"out"}`,
+		`{"line":"cinderline/CSR-1 continues the forge's branch","type":"out"}`,
+		`{"line":"merging main into cinderline/CSR-1","type":"out"}`,
+		`{"error":"","outcome":"ok","type":"end"}`,
+	}
+	if kind != "prepare" || strings.Join(lines, "\n") != strings.Join(want, "\n") {
+		t.Errorf("first step %s =\n%s\nwant\n%s", kind, strings.Join(lines, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A prepare that gives the job back ends the run as not started with the
+// reason and reports it (CL-805); an error ends it as failed; a claim the
+// app refuses with a 409 or a 423 is a run that did not start, another
+// refusal one that failed, and nothing is prepared.
+func TestAPrepareThatDoesNotStartTheRunEndsIt(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		set      func(*fixture)
+		claim    int    // the claim's status; 0: answered
+		reported string // the prepare's outcome reported; "": none
+		outcome  string
+		errText  string
+	}{
+		{"not enough memory", func(f *fixture) {
+			f.p.Budget = budgetOf(6 << 30)
+			if ok, _ := f.p.Budget.reserve(context.Background(), "other", 2<<30); !ok {
+				t.Fatal("other not reserved")
+			}
+			f.p.prepare = func(context.Context, cinderline.Project, string, func(string)) (int64, tools.Mount, error) {
+				return 5 << 30, tools.Mount{}, nil
+			}
+		}, 0, "no_memory", "not_started", "not enough memory"},
+		{"a diverged branch without a choice", func(f *fixture) {
+			f.ws.Clones = []string{clone1.Dir}
+			f.ws.Strandeds = fill(2, workspace.StrandedReply{Clones: []workspace.Clone{clone1}})
+			f.ws.Pushes = []error{divergedAt(forgeHead)}
+			f.ws.ForgeHeads = []workspace.HeadReply{{Commit: forgeHead}}
+		}, 0, "diverged", "not_started", "diverged from the forge's"},
+		{"an error", func(f *fixture) {
+			f.p.prepare = func(context.Context, cinderline.Project, string, func(string)) (int64, tools.Mount, error) {
+				return 0, tools.Mount{}, errors.New("compose build failed")
+			}
+		}, 0, "failed", "failed", "could not be prepared: compose build failed"},
+		{"taken back", func(*fixture) {}, 409, "", "not_started", "no"},
+		{"another instance", func(*fixture) {}, 423, "", "not_started", "no"},
+		{"refused", func(*fixture) {}, 422, "", "failed", "no"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			s := withTranscripts(t, f)
+			tc.set(f)
+			app := &fakeApp{onNext: stepsOf()}
+			if tc.claim != 0 {
+				app.onClaim = func(string, cinderline.NextRequest) reply { return reply{tc.claim, `{"message":"no"}`} }
+			}
+			_, _ = f.run(t, app)
+			if l := app.lasts(); tc.reported != "" && (len(l) != 1 || l[0].Step != "prepare" || l[0].Outcome != tc.reported) || tc.reported == "" && len(app.requests()) != 0 {
+				t.Errorf("lasts %+v, want the prepare %q reported", l, tc.reported)
+			}
+			r := s.List()
+			if len(r) != 1 || !r[0].Ended || r[0].Steps != 1 || r[0].Outcome != tc.outcome {
+				t.Fatalf("runs = %+v, want one ended %s after its prepare", r, tc.outcome)
+			}
+			if st := s.Steps(r[0].Project, r[0].Issue, r[0].Run); st[0].Kind != "prepare" || !strings.Contains(st[0].Error, tc.errText) {
+				t.Errorf("step = %+v, want the prepare with %q", st[0], tc.errText)
+			}
+		})
+	}
+}
+
+// A project that keeps no transcripts removes one whose prepare failed too.
+func TestADroppedRunsTranscriptIsDiscarded(t *testing.T) {
+	f := newFixture(t)
+	s := withTranscripts(t, f)
+	f.p.DiscardTranscripts = true
+	f.p.prepare = func(context.Context, cinderline.Project, string, func(string)) (int64, tools.Mount, error) {
+		return 0, tools.Mount{}, errors.New("no")
+	}
+	if _, err := f.run(t, &fakeApp{onNext: stepsOf()}); err != nil {
+		t.Fatal(err)
+	}
+	if r := s.List(); len(r) != 0 {
+		t.Errorf("runs = %+v, want none kept", r)
 	}
 }

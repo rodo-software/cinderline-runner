@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -96,13 +97,27 @@ func TestComposeCommandSeesOnlyComposeEnv(t *testing.T) {
 	}
 }
 
+// With a writer, a compose command's output and errors go to it too, as
+// they come (CLR-445).
+func TestComposeRunStreams(t *testing.T) {
+	var w strings.Builder
+	out, err := composeRun(t.Context(), []string{}, &w, "/bin/sh", "-c", "echo built; echo warned >&2")
+	if err != nil || out != "built\nwarned\n" || w.String() != out {
+		t.Errorf("composeRun = %q, %v, wrote %q", out, err, w.String())
+	}
+}
+
 // composeVia sends compose commands through d.Exec, read at each call, for
 // the rest of the test.
 func composeVia(t *testing.T, d *Docker) {
 	saved := composeRun
 	t.Cleanup(func() { composeRun = saved })
-	composeRun = func(ctx context.Context, env []string, argv ...string) (string, error) {
-		return d.Exec(ctx, env, argv...)
+	composeRun = func(ctx context.Context, env []string, w io.Writer, argv ...string) (string, error) {
+		out, err := d.Exec(ctx, env, argv...)
+		if w != nil {
+			io.WriteString(w, out)
+		}
+		return out, err
 	}
 }
 
@@ -432,7 +447,7 @@ func TestRunInComposeRefused(t *testing.T) {
 func TestSetComposeNilIsTheDefault(t *testing.T) {
 	d, _, _ := composeRunner(t, "")
 	d.SetCompose(nil)
-	got, memory, err := d.AgentImage(context.Background())
+	got, memory, err := d.AgentImage(context.Background(), nil)
 	if err != nil || got != imageTag() || memory != d.Memory {
 		t.Errorf("AgentImage = %q, %d, %v, want the default image and the project's memory", got, memory, err)
 	}
@@ -441,7 +456,7 @@ func TestSetComposeNilIsTheDefault(t *testing.T) {
 func TestComposeFileMustBeInTheRepository(t *testing.T) {
 	d, _, _ := composeRunner(t, "")
 	d.SetCompose(&Compose{Base: "main", File: "../compose.yml", Service: "agent"})
-	if _, _, err := d.AgentImage(context.Background()); err == nil {
+	if _, _, err := d.AgentImage(context.Background(), nil); err == nil {
 		t.Error("a file outside the repository was accepted")
 	}
 }
@@ -542,9 +557,45 @@ func TestAgentImageMemory(t *testing.T) {
 	} {
 		d, _, _ := composeRunner(t, tt.config)
 		d.Memory = 8 << 30
-		image, memory, err := d.AgentImage(context.Background())
+		image, memory, err := d.AgentImage(context.Background(), nil)
 		if err != nil || image != "php:8.4" || memory != tt.want {
 			t.Errorf("%s: AgentImage = %q, %d, %v, want php:8.4, %d", tt.config, image, memory, err, tt.want)
+		}
+	}
+}
+
+// CLR-445: AgentImage hands the run's prepare step the build's output a line
+// at a time, and names the pull and its digest; without onLine it is quiet.
+func TestAgentImageSaysWhatItBuildsAndPulls(t *testing.T) {
+	for _, tt := range []struct {
+		config string
+		want   []string
+	}{
+		{`{"services": {"agent": {"build": {"context": "SRC"}}}}`, []string{"docker compose build agent", "#1 [1/2] FROM alpine", "#2 DONE 0.1s"}},
+		{`{"services": {"agent": {"image": "php:8.4"}}}`, []string{"docker pull php:8.4", "sha256:abc"}},
+	} {
+		d, _, _ := composeRunner(t, tt.config)
+		exec := d.Exec
+		d.Exec = func(ctx context.Context, env []string, argv ...string) (string, error) {
+			out, err := exec(ctx, env, argv...)
+			switch a := strings.Join(argv, " "); {
+			case argv[1] == "compose" && slices.Contains(argv, "config"):
+				return strings.ReplaceAll(out, "SRC", filepath.ToSlash(filepath.Dir(argv[5]))), err // as TestRunInCompose
+			case strings.HasSuffix(a, " build agent"):
+				return "#1 [1/2] FROM alpine\n#2 DONE 0.1s", err
+			case strings.HasPrefix(a, "docker image inspect"):
+				return "", errors.New("no such image")
+			case strings.HasPrefix(a, "docker pull"):
+				return "sha256:abc\n", err
+			}
+			return out, err
+		}
+		var got []string
+		if _, _, err := d.AgentImage(context.Background(), func(l string) { got = append(got, l) }); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("%s: lines %q, want %q", tt.config, got, tt.want)
 		}
 	}
 }

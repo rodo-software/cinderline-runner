@@ -123,7 +123,26 @@ paths:
         `ref` is a top-level issue. The runner sends this before the first
         step and after every step, and does the step it gets, until it gets
         `done`. The first request (`state` null) claims the issue: To do to
-        In progress. The app keeps the answer to the run's latest request for
+        In progress.
+
+        A runner claims the job before it prepares the workspace (clone,
+        start commit, compose image) by sending the first request at once,
+        with `workspace.prepared: false` (CL-805). That request only claims:
+        the app writes the run's first lines, a line that it prepares, and
+        answers `prepare`. The runner prepares, then sends the next request
+        with the facts of the workspace and `last` the `prepare` step, or the
+        conflict of its merge (`merge`); the answer is then the first step,
+        as for a first request without the marker. A run whose preparation
+        ends in an error reports `prepare` with `failed` and `error`: the
+        app moves the issue to Blocked with it. A job the runner gives back
+        reports `prepare` with `no_memory` or `diverged`: the issue returns to
+        To do with a line that says why, and no failed run is counted. Both
+        are answered `done` with session `kept`; the runner keeps the sessions
+        it held on the issue as they were, as no turn ran. A run under
+        preparation is in the poll's `running`, as any run. Without the
+        marker the first request claims and starts at once, as before.
+
+        The app keeps the answer to the run's latest request for
         a day and gives it again for the same `id` without doing anything
         twice; a request with another `id` replaces it. A request's
         writes happen all together or not at all. A `state` that is not of
@@ -1505,7 +1524,7 @@ components:
           oneOf:
             - $ref: '#/components/schemas/LastStep'
             - type: 'null'
-          description: The step the runner just did. Null on the first request, unless the merge of the base into continued work, or of the forge's branch for a `combine`, conflicted, which is then the first `last`.
+          description: The step the runner just did. Null on the first request, unless the merge of the base into continued work, or of the forge's branch for a `combine`, conflicted, which is then the first `last`. Null always on a claim alone (`workspace.prepared` false); its next request reports the `prepare` step, or that conflict instead.
         sessions:
           type: array
           maxItems: 21
@@ -1566,7 +1585,7 @@ components:
             notes:
               type: array
               maxItems: 20
-              description: Lines for the person watching, about what the runner could not prepare. The app writes those of the first request as progress lines. Each is the English fallback of its entry in `note_codes`.
+              description: Lines for the person watching, about what the runner could not prepare. The app writes those of the first request, or of the request after `prepare`, as progress lines. Each is the English fallback of its entry in `note_codes`.
               items:
                 type: string
                 maxLength: 1000
@@ -1631,15 +1650,18 @@ components:
                 On the run's first request: the seconds from the runner taking
                 the job to this request (fetch or clone, image, tools, skill
                 packages, the merge of the base), for the issue's time ledger
-                (decision 2026-11-29-time-per-prompt). Optional; read only on
-                the first request. Read as `StepTime.seconds` is: not an
+                (decision 2026-11-29-time-per-prompt). After a claim alone, on
+                the request after `prepare` instead, from the job taken to
+                that request; the `prepare` step's own `time` is not read.
+                Optional; read only on that request. Read as `StepTime.seconds` is: not an
                 integer is `422`, a value outside the range counts as the
                 nearest bound.
             start:
               type: [string, 'null']
               pattern: '^([0-9a-f]{40}|[0-9a-f]{64})$'
               description: |
-                On the run's first request, when the runner has just created
+                On the run's first request, or after a claim alone on the request
+                after `prepare`, when the runner has just created
                 the issue's branch: the full hash of the commit the branch
                 started from. The app reads it only for an entry of a
                 comparison (decision 2026-12-13-agent-comparisons): when the
@@ -1647,6 +1669,12 @@ components:
                 an abbreviation of this one, it becomes the comparison's start
                 commit, once; a later report never changes it. Left out or
                 null: the branch existed already. Optional.
+            prepared:
+              type: boolean
+              description: |
+                On the run's first request only: false claims the job before
+                the workspace is prepared, and the answer is `prepare` (CL-805).
+                Left out or true: the workspace is prepared, as before.
 
     LastStep:
       type: object
@@ -1662,6 +1690,7 @@ components:
         | `merge` | `conflict` | `conflicts`, `commits`, `merged` |
         | `publish` | `published`, `unchanged` (nothing to push), `failed`, `ci_files` (nothing pushed) | `pull_request`, `conflicts`, `merge`, `commit`, `error`, `checks`, `reason`, `ci_files`; with `push_only`, `compare_url` and `diff` |
         | `stop` | `pushed`, `not_pushed`, `ci_files` (nothing pushed) | `commit`, `error`, `ci_files` |
+        | `prepare` | `prepared`, `failed` (an error), `no_memory` (the run does not fit the memory left, given back), `diverged` (the branch diverged from the forge's with no choice for it, given back) | `error` |
 
         Every step may also carry `time`, how long it took (`StepTime`).
 
@@ -1745,7 +1774,7 @@ components:
       properties:
         step:
           type: string
-          enum: [run, resolve, check, merge, publish, stop]
+          enum: [run, resolve, check, merge, publish, stop, prepare]
         issue:
           type: string
           maxLength: 30
@@ -1755,7 +1784,7 @@ components:
           maxLength: 100
         outcome:
           type: string
-          enum: [finished, failed, turn_limit, time_limit, usage_limit, out_of_memory, signed_out, stopped, idle, not_started, not_verified, passed, conflict, published, unchanged, pushed, not_pushed, ci_files]
+          enum: [finished, failed, turn_limit, time_limit, usage_limit, out_of_memory, signed_out, stopped, idle, not_started, not_verified, passed, conflict, published, unchanged, pushed, not_pushed, ci_files, prepared, no_memory, diverged]
         resets_at:
           type: [string, 'null']
           format: date-time
@@ -2075,6 +2104,7 @@ components:
         - $ref: '#/components/schemas/PublishStep'
         - $ref: '#/components/schemas/StopStep'
         - $ref: '#/components/schemas/DoneStep'
+        - $ref: '#/components/schemas/PrepareStep'
       discriminator:
         propertyName: kind
 
@@ -2247,6 +2277,14 @@ components:
           const: stop
         reason:
           $ref: '#/components/schemas/Reason'
+
+    PrepareStep:
+      type: object
+      description: The answer to a claim alone (`workspace.prepared` false, CL-805). The runner prepares the workspace, then reports it with the `prepare` step.
+      required: [kind]
+      properties:
+        kind:
+          const: prepare
 
     DoneStep:
       type: object

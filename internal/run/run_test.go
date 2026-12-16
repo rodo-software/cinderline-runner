@@ -29,9 +29,11 @@ func (f *fixture) run(t *testing.T, app *fakeApp) (bool, error) {
 	return f.p.run(context.Background(), app.client(t), proj, soloJob(), 0)
 }
 
-// A solo run: the first request carries the run's facts and nothing else;
-// each later one the state echoed, a new id and the step just done; the
-// run ends with the lead's session kept as the done step says.
+// A solo run: the claim carries the branch and base and that it is not
+// prepared (CL-805); the first request after it the claim's state, the
+// run's facts and the prepare; each later one the state echoed, a new id
+// and the step just done; the run ends with the lead's session kept as the
+// done step says.
 func TestARunFollowsNextToDone(t *testing.T) {
 	f := newFixture(t)
 	reply := ok("sess-1", "Done.")
@@ -47,8 +49,18 @@ func TestARunFollowsNextToDone(t *testing.T) {
 	if len(reqs) != 3 {
 		t.Fatalf("%d next requests, want 3", len(reqs))
 	}
+	if len(app.claims) != 1 {
+		t.Fatalf("claims = %+v, want one", app.claims)
+	}
+	claim := app.claims[0].req
+	if claim.State != nil || claim.Last != nil || claim.Sessions == nil || len(claim.Sessions) != 0 || claim.Workspace.Branch != "cinderline/CSR-1" || claim.Workspace.Base != "main" ||
+		claim.Workspace.SetupSeconds != nil || claim.ID == "" {
+		t.Errorf("claim = %+v", claim)
+	}
 	first := reqs[0]
-	if first.State != nil || first.Last != nil || len(first.Sessions) != 0 || first.Workspace.Branch != "cinderline/CSR-1" || first.Workspace.Base != "main" || first.ID == "" {
+	if deref(first.State) != "claimed" || first.Last == nil || first.Last.Step != "prepare" || first.Last.Issue != "CSR-1" || first.Last.Outcome != "prepared" || first.Last.Error != nil ||
+		len(first.Sessions) != 0 || first.Workspace.Branch != "cinderline/CSR-1" || first.Workspace.Base != "main" || first.Workspace.SetupSeconds == nil ||
+		first.Workspace.Prepared != nil || first.ID == "" || first.ID == claim.ID {
 		t.Errorf("first request = %+v", first)
 	}
 	if reqs[1].ID == first.ID || deref(reqs[1].State) != "s1" || deref(reqs[2].State) != "s2" {
@@ -340,17 +352,17 @@ func TestAnUnreachableNextPausesAndQueues(t *testing.T) {
 	}
 }
 
-// A 409 on the first call drops the job quietly, and so does a 423
-// (decision 2026-12-05-one-active-runner); another refusal is a run that
-// did not start. Either way a resumed note is put back.
-func TestAFirstNextThatIsRefused(t *testing.T) {
+// A 409 on the claim drops the job quietly, and so does a 423 (decision
+// 2026-12-05-one-active-runner); another refusal is a run that did not
+// start. Either way nothing is prepared and a resumed note stays.
+func TestAClaimThatIsRefused(t *testing.T) {
 	for _, tc := range []struct {
 		status  int
 		wantErr bool
 	}{{409, false}, {423, false}, {422, true}} {
 		f := newFixture(t)
 		f.p.saveNote("CSR-1", Note{Dir: t.TempDir(), Session: "s0", Client: "claude", Origin: "paused"})
-		app := &fakeApp{onNext: func(int, string, cinderline.NextRequest) reply {
+		app := &fakeApp{onClaim: func(string, cinderline.NextRequest) reply {
 			return reply{tc.status, `{"message":"no","status":"done"}`}
 		}}
 		started, err := f.run(t, app)
@@ -358,7 +370,37 @@ func TestAFirstNextThatIsRefused(t *testing.T) {
 			t.Errorf("%d: run = %v, %v", tc.status, started, err)
 		}
 		if n, ok := f.p.readNote("CSR-1"); !ok || n.Session != "s0" || n.Origin != "paused" {
-			t.Errorf("%d: note = %+v, %v; want it back", tc.status, n, ok)
+			t.Errorf("%d: note = %+v, %v; want it kept", tc.status, n, ok)
+		}
+		if got := methods(f.ws); !slices.Equal(got, []string(nil)) || len(app.requests()) != 0 {
+			t.Errorf("%d: workspace calls %v, %d requests; want nothing after the claim", tc.status, got, len(app.requests()))
+		}
+	}
+}
+
+// The request after the prepare is refused, or the app answers it done:
+// no turn ran, so the run ends with the resumed note as it was, nothing
+// pushed, and a report the app did not get queued (CL-805).
+func TestTheFirstRequestAfterThePrepareEndsTheRun(t *testing.T) {
+	for _, tc := range []struct {
+		reply  reply
+		queued bool
+	}{{reply{409, `{"message":"no"}`}, false}, {reply{423, `{"message":"another runner"}`}, true}, {reply{200, `{"state":"s1","step":{"kind":"done","session":"kept","reason":"moved"}}`}, false}} {
+		f := newFixture(t)
+		f.p.saveNote("CSR-1", Note{Dir: t.TempDir(), Session: "s0", Client: "claude", Origin: "paused"})
+		app := &fakeApp{onNext: func(int, string, cinderline.NextRequest) reply { return tc.reply }}
+		c := app.client(t)
+		if started, err := f.p.run(context.Background(), c, proj, soloJob(), 0); !started || err != nil {
+			t.Errorf("%d: run = %v, %v", tc.reply.status, started, err)
+		}
+		if n, ok := f.p.readNote("CSR-1"); !ok || n.Session != "s0" || n.Origin != "paused" {
+			t.Errorf("%d: note = %+v, %v; want it as it was", tc.reply.status, n, ok)
+		}
+		if slices.Contains(methods(f.ws), "Push") {
+			t.Errorf("%d: workspace calls %v; want no push", tc.reply.status, methods(f.ws))
+		}
+		if q := c.Queued(); (len(q) == 1) != tc.queued {
+			t.Errorf("%d: queued %v", tc.reply.status, q)
 		}
 	}
 }
@@ -393,7 +435,7 @@ func TestALaterNextRefusedWithA423Pauses(t *testing.T) {
 	if q := c.Queued(); !slices.Equal(q, []string{"CSR-1"}) {
 		t.Errorf("queued = %v", q)
 	}
-	if !slices.Equal(app.instances, []string{"instance-1", "instance-1"}) {
+	if !slices.Equal(app.instances, []string{"instance-1", "instance-1", "instance-1"}) { // the claim too
 		t.Errorf("instances %v", app.instances)
 	}
 }
@@ -641,22 +683,24 @@ func TestAPrunedSessionIsANote(t *testing.T) {
 	}
 }
 
-// What stops preparation means the run did not start, and nothing is sent.
-func TestARunThatCannotPrepareDoesNotStart(t *testing.T) {
+// What stops preparation fails the claimed run's prepare, with its error
+// (CL-805), and no step follows.
+func TestARunThatCannotPrepareReportsIt(t *testing.T) {
 	f := newFixture(t)
 	f.ws.Prepares = []workspace.PrepareReply{{Err: errors.New("disk full")}}
 	app := &fakeApp{onNext: stepsOf()}
-	if started, err := f.run(t, app); started || err == nil || !strings.Contains(err.Error(), "disk full") {
+	if started, err := f.run(t, app); !started || err != nil {
 		t.Errorf("run = %v, %v", started, err)
 	}
-	if len(app.requests()) != 0 {
-		t.Error("a run that did not start called next")
+	if l := app.lasts(); len(app.requests()) != 1 || len(l) != 1 || l[0].Step != "prepare" || l[0].Outcome != "failed" || !strings.Contains(deref(l[0].Error), "disk full") ||
+		app.requests()[0].Workspace.Branch != "cinderline/CSR-1" || app.requests()[0].Workspace.SetupSeconds == nil {
+		t.Errorf("requests %+v, want the prepare failed with the error", app.requests())
 	}
 }
 
 // An empty repository gets its base before anything reads it (decision
 // 2026-12-07-empty-repository): InitBase is the run's first workspace call,
-// and when it fails the run does not start, with no environment or clone
+// and when it fails the prepare fails, with no environment or clone
 // prepared. A manager run's order is in manager_test.go.
 func TestTheBaseIsInitialisedBeforeTheRunPrepares(t *testing.T) {
 	f := newFixture(t)
@@ -670,16 +714,19 @@ func TestTheBaseIsInitialisedBeforeTheRunPrepares(t *testing.T) {
 	f = newFixture(t)
 	f.ws.InitBaseErr = errors.New("protected branch")
 	prepared := false
-	f.p.prepare = func(context.Context, cinderline.Project, string) (int64, tools.Mount, error) {
+	f.p.prepare = func(context.Context, cinderline.Project, string, func(string)) (int64, tools.Mount, error) {
 		prepared = true
 		return 0, tools.Mount{}, nil
 	}
 	app := &fakeApp{onNext: stepsOf()}
-	if started, err := f.run(t, app); started || err == nil || !strings.Contains(err.Error(), "protected branch") {
-		t.Errorf("run = %v, %v; want not started with InitBase's error", started, err)
+	if started, err := f.run(t, app); !started || err != nil {
+		t.Errorf("run = %v, %v", started, err)
 	}
-	if got := methods(f.ws); prepared || !slices.Equal(got, []string{"InitBase"}) || len(app.requests()) != 0 {
-		t.Errorf("environment prepared %v, workspace calls %v, %d requests; want nothing after InitBase", prepared, got, len(app.requests()))
+	if l := app.lasts(); len(l) != 1 || l[0].Outcome != "failed" || !strings.Contains(deref(l[0].Error), "protected branch") {
+		t.Errorf("lasts %+v, want the prepare failed with InitBase's error", l)
+	}
+	if got := methods(f.ws); prepared || !slices.Equal(got, []string{"InitBase"}) {
+		t.Errorf("environment prepared %v, workspace calls %v; want nothing after InitBase", prepared, got)
 	}
 }
 
@@ -733,22 +780,21 @@ func TestInTree(t *testing.T) {
 	}
 }
 
-// A first request the app does not answer is tried three times and never
-// queued: the run did not start, a resumed kept session stays kept, and
-// nothing is pushed.
-func TestAFirstNextTheAppDoesNotAnswerIsNotQueued(t *testing.T) {
+// A claim the app does not answer is tried three times and never queued:
+// the run did not start, a resumed kept session stays kept, and nothing is
+// prepared or pushed.
+func TestAClaimTheAppDoesNotAnswerIsNotQueued(t *testing.T) {
 	f := newFixture(t)
-	f.ws.FastForwards = []error{nil}
 	f.p.saveNote("CSR-1", Note{Dir: t.TempDir(), Session: "s0", Client: "claude", Origin: "kept"})
-	app := &fakeApp{onNext: func(int, string, cinderline.NextRequest) reply { return reply{503, `{"message":"deploying"}`} }}
+	app := &fakeApp{onClaim: func(string, cinderline.NextRequest) reply { return reply{503, `{"message":"deploying"}`} }}
 	c := app.client(t)
 	c.Outbox = filepath.Join(t.TempDir(), "outbox.json")
 	started, err := f.p.run(context.Background(), c, proj, soloJob(), 0)
 	if started || err == nil {
 		t.Errorf("run = %v, %v; want not started with the error", started, err)
 	}
-	if n := len(app.requests()); n != 3 {
-		t.Errorf("%d requests, want 3 tries", n)
+	if n := len(app.claims); n != 3 || len(app.requests()) != 0 {
+		t.Errorf("%d claims, %d requests, want 3 tries of the claim", n, len(app.requests()))
 	}
 	if q := c.Queued(); len(q) != 0 {
 		t.Errorf("queued %v", q)
@@ -919,8 +965,8 @@ func TestTheMergeWaitIsTheProjects(t *testing.T) {
 }
 
 // Before a fresh clone replaces the issue's clone, what it holds is
-// committed and pushed; when the push fails the clone stays and the run
-// does not start, also when the CI files guard refused it.
+// committed and pushed; when the push fails the clone stays and the prepare
+// fails, also when the CI files guard refused it.
 func TestAFreshCloneKeepsTheWorkOfTheOldOne(t *testing.T) {
 	for _, pushErr := range []error{nil, errors.New("denied"), errCIFiles} {
 		f := newFixture(t)
@@ -937,8 +983,8 @@ func TestAFreshCloneKeepsTheWorkOfTheOldOne(t *testing.T) {
 		if pushErr == nil && (!started || err != nil || !prepared) {
 			t.Errorf("run = %v, %v, prepared %v; want a fresh clone after the push", started, err, prepared)
 		}
-		if pushErr != nil && (started || err == nil || !strings.Contains(err.Error(), "kept") || prepared) {
-			t.Errorf("run = %v, %v, prepared %v; want the clone kept and no run", started, err, prepared)
+		if l := app.lasts(); pushErr != nil && (!started || err != nil || len(l) != 1 || l[0].Outcome != "failed" || !strings.Contains(deref(l[0].Error), "kept") || prepared) {
+			t.Errorf("run = %v, %v, lasts %+v, prepared %v; want the clone kept and the prepare failed", started, err, l, prepared)
 		}
 	}
 }
