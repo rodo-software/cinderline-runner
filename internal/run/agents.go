@@ -324,11 +324,10 @@ func (p *Project) askServer(ctx context.Context, issue, run string, pr config.Pr
 		if p.Turns.Out.isOut(pr.Name, s.BaseURL) {
 			return s, why // every server is left out: the run takes the server the pick gives
 		}
-		key, err := serverKey(p.Secrets, pr, s.BaseURL)
-		if err != nil {
-			return s, why // the key is the runner's own trouble, not the server's
-		}
-		_, err = FetchModels(ctx, ProviderURL(s.BaseURL, "models"), key)
+		// The key of the config version the run started with (CLR-457): the
+		// ask goes with the key the turn will go with, not the keychain's.
+		key := p.serverKeys[serverID{pr.Name, s.BaseURL}]
+		_, err := FetchModels(ctx, ProviderURL(s.BaseURL, "models"), key)
 		if err == nil || ctx.Err() != nil {
 			return s, why // it answers, or the ask ended with the run, not with the server
 		}

@@ -277,6 +277,13 @@ type Project struct {
 	Restarted <-chan struct{}
 
 	// Set only by NewProject; nil in tests.
+	// serverKeys are the keys of every server of the providers, read once
+	// where the project is built, by provider and base URL (CLR-457): a run
+	// in flight keeps the keys of the config version it started with, so
+	// removing a server cannot send another server's key to a turn, nor
+	// leave one without a key the keychain holds under another name
+	// (decision 2026-12-09-reload-in-place).
+	serverKeys    map[serverID]string
 	deleteSession func(ctx context.Context, ref, session string) error                                                                              // a session's files on the state volume
 	prepare       func(ctx context.Context, proj cinderline.Project, base string, onLine func(string)) (memory int64, mount tools.Mount, err error) // the environment and the run's tools mount; memory and onLine as environment.Docker.AgentImage
 	fetchExtras   func(ctx context.Context, path string, repos []workspace.Extra) map[string]error
@@ -362,25 +369,29 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 	// One Exec for all the project's docker and git commands, set here.
 	exec := workspace.OnceVolumes(env.Exec)
 	ws := &workspace.Docker{Project: cfg.ID(), Repository: cfg.Repository, Token: gitToken, Exec: exec, Logger: log}
-	p := &Project{
-		shared:    &shared{detected: make(chan struct{}), renewed: make(chan struct{}, 1)},
-		accounts:  map[string]string{},
-		credKinds: map[string]string{},
-		accesses:  map[string]map[string]onAccess{},
-		Config:    cfg,
-		Providers: providers,
-		Secrets:   sec,
-		State:     state,
-		Env:       env,
-		Log:       log,
-		Clients:   map[string]client.Client{},
-		Workspace: ws,
-	}
-	mcpURL := strings.TrimRight(cfg.URL, "/") + "/mcp"
-	clientProviders, err := modelProviders(providers, sec)
+	// The keys of every server, read once here: a run in flight keeps them
+	// also when a server is removed (CLR-457).
+	serverKeys, err := providerServerKeys(providers, sec)
 	if err != nil {
 		return nil, err
 	}
+	p := &Project{
+		shared:     &shared{detected: make(chan struct{}), renewed: make(chan struct{}, 1)},
+		accounts:   map[string]string{},
+		credKinds:  map[string]string{},
+		accesses:   map[string]map[string]onAccess{},
+		Config:     cfg,
+		Providers:  providers,
+		Secrets:    sec,
+		State:      state,
+		Env:        env,
+		Log:        log,
+		Clients:    map[string]client.Client{},
+		Workspace:  ws,
+		serverKeys: serverKeys,
+	}
+	mcpURL := strings.TrimRight(cfg.URL, "/") + "/mcp"
+	clientProviders := modelProviders(providers, serverKeys)
 	var clis []*client.CLI // the real clients
 	// Bounds the sign-in checks of modelCredential; a login reloads the
 	// runner, so what they find holds until the next NewProject.
@@ -605,15 +616,29 @@ func (p *Project) Current() *Project {
 }
 
 // modelProviders are the runner's providers with their optional runner-wide
-// keys (decision 2026-11-17-local-model-providers).
-func modelProviders(providers []config.Provider, sec *secrets.Secrets) (map[string]client.Provider, error) {
+// keys (decision 2026-11-17-local-model-providers), from the keys read once
+// where the project is built.
+func modelProviders(providers []config.Provider, keys map[serverID]string) map[string]client.Provider {
 	m := map[string]client.Provider{}
 	for _, p := range providers {
-		key, _, err := sec.Get(secrets.Runner, secrets.ProviderKey(p.Name))
-		if err != nil && !errors.Is(err, secrets.ErrNotFound) {
-			return nil, err
+		m[p.Name] = client.Provider{BaseURL: p.BaseURL, Key: keys[serverID{p.Name, p.BaseURL}]}
+	}
+	return m
+}
+
+// providerServerKeys are the keys of every server of the providers, by
+// provider and base URL, read once where the project is built (CLR-457), so
+// a run in flight keeps the keys of its own config version.
+func providerServerKeys(providers []config.Provider, sec *secrets.Secrets) (map[serverID]string, error) {
+	m := map[serverID]string{}
+	for _, pr := range providers {
+		for _, s := range pr.Servers() {
+			key, err := serverKey(sec, pr, s.BaseURL)
+			if err != nil {
+				return nil, err
+			}
+			m[serverID{pr.Name, s.BaseURL}] = key
 		}
-		m[p.Name] = client.Provider{BaseURL: p.BaseURL, Key: key}
 	}
 	return m, nil
 }

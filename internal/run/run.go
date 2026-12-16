@@ -22,7 +22,6 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/forge"
 	"github.com/rodo-software/cinderline-runner/internal/name"
 	"github.com/rodo-software/cinderline-runner/internal/redact"
-	"github.com/rodo-software/cinderline-runner/internal/secrets"
 	"github.com/rodo-software/cinderline-runner/internal/text"
 	"github.com/rodo-software/cinderline-runner/internal/tools"
 	"github.com/rodo-software/cinderline-runner/internal/transcript"
@@ -796,11 +795,10 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 				p.Log.Info("run gets a server", "project", p.Config.Key, "issue", issue, "provider", pr.Name, "server", s.BaseURL, "why", why)
 			}
 			h.server(pr.Name, s.BaseURL)
-			key, _, err := p.Secrets.Get(secrets.Runner, secrets.ServerKey(pr, s.BaseURL))
-			if err != nil && !errors.Is(err, secrets.ErrNotFound) {
-				return client.Result{}, err
-			}
-			turn.Server = &client.Provider{BaseURL: s.BaseURL, Key: key}
+			// The key of the config version the run started with, read once
+			// at NewProject (CLR-457), not the keychain's: removing a server
+			// must not send another server's key to it.
+			turn.Server = &client.Provider{BaseURL: s.BaseURL, Key: p.serverKeys[serverID{pr.Name, s.BaseURL}]}
 			waited := false
 			waiting := func() {
 				p.Log.Info("turn waits for its model provider", "project", p.Config.Key, "issue", issue, "agent", agent.Name, "provider", pr.Name, "server", s.BaseURL, "max_agents", s.MaxAgents)
@@ -808,7 +806,7 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 				waited = true
 			}
 			placed := lap(&j.clock.wait)
-			err = p.Turns.take(tctx, pr.Name, s, waiting)
+			err := p.Turns.take(tctx, pr.Name, s, waiting)
 			if waited {
 				placed()
 				p.setWaiting(j.ref, "") // with a place, or ended by the stop or ctx

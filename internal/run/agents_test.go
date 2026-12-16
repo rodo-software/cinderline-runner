@@ -420,6 +420,12 @@ func TestARunKeepsItsServer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The snapshot NewProject takes (CLR-457); the run keeps it.
+	var err error
+	f.p.serverKeys, err = providerServerKeys(f.p.Providers, f.p.Secrets)
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.p.Turns.enter("elsewhere", lan, "") // a run of another project holds the first
 	model := "lan/qwen3"
 	jb := soloJob()
@@ -437,6 +443,79 @@ func TestARunKeepsItsServer(t *testing.T) {
 		if tn.Server == nil || *tn.Server != (client.Provider{BaseURL: second.URL + "/v1", Key: "sk-b"}) {
 			t.Errorf("turn %d on %+v, want the second server with its key", i+2, tn.Server)
 		}
+	}
+}
+
+// CLR-457: removing the provider's first server moves the next one's key to
+// the provider's name and deletes the removed server's; a run in flight
+// keeps the keys of the config version it started with, so its next turn
+// still goes with the key of the server it is on, whichever one that is.
+func TestARunKeepsItsServerKeyAfterARemoval(t *testing.T) {
+	for _, onFirst := range []bool{true, false} {
+		what := "on the second server"
+		if onFirst {
+			what = "on the first server"
+		}
+		t.Run(what, func(t *testing.T) {
+			f := newFixture(t)
+			f.p.Clients["opencode"] = f.cl
+			// Real servers: the ask before the run asks the server the run took.
+			first, _ := modelServer(t, 200, openAIList)
+			second, _ := modelServer(t, 200, openAIList)
+			lan := config.Provider{Name: "lan", BaseURL: first.URL + "/v1", MaxAgents: 1, More: []config.Server{{BaseURL: second.URL + "/v1", MaxAgents: 1}}}
+			f.p.Providers = []config.Provider{lan}
+			f.p.Turns = &ProviderTurns{}
+			for kind, key := range map[secrets.Kind]string{secrets.ServerKey(lan, lan.BaseURL): "sk-a", secrets.ServerKey(lan, second.URL+"/v1"): "sk-b"} {
+				if _, err := f.p.Secrets.Set(secrets.Runner, kind, key); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// The snapshot NewProject takes; the run keeps it.
+			var err error
+			f.p.serverKeys, err = providerServerKeys(f.p.Providers, f.p.Secrets)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantURL, wantKey := lan.BaseURL, "sk-a"
+			if !onFirst {
+				// A run of another project holds the first: this one takes the second.
+				f.p.Turns.enter("elsewhere", lan, "")
+				wantURL, wantKey = second.URL+"/v1", "sk-b"
+			}
+			model := "lan/qwen3"
+			jb := soloJob()
+			jb.Team.Agents = append(jb.Team.Agents, cinderline.TeamAgent{Name: "Local", Client: "opencode", Model: &model})
+			f.cl.Runs = []client.RunReply{ok("s1", "Done."), ok("s2", "Done."), ok("s3", "Done.")}
+			removed := false
+			f.cl.OnRun = func(tn client.Turn) {
+				if removed || tn.Server == nil {
+					return
+				}
+				removed = true
+				// As manage.RemoveServer does when it removes the first
+				// server: the next one's key moves to the provider's name,
+				// and the removed server's own key goes.
+				if _, err := f.p.Secrets.Set(secrets.Runner, secrets.ProviderKey("lan"), "sk-b"); err != nil {
+					t.Error(err)
+				}
+				if err := f.p.Secrets.Delete(secrets.Runner, secrets.ServerKey(lan, second.URL+"/v1")); err != nil {
+					t.Error(err)
+				}
+			}
+			local := `{"kind":"run","issue":{"ref":"CSR-1","title":"Fix it"},"agent":"Local","session":"new","prompt":"Do it."}`
+			if _, err := f.p.run(context.Background(), (&fakeApp{onNext: stepsOf(runNew, local, local)}).client(t), proj, jb, 0); err != nil {
+				t.Fatal(err)
+			}
+			ts := turns(f.cl)
+			if len(ts) != 3 {
+				t.Fatalf("turns %d, want 3", len(ts))
+			}
+			for i, tn := range ts[1:] {
+				if tn.Server == nil || tn.Server.BaseURL != wantURL || tn.Server.Key != wantKey {
+					t.Errorf("turn %d on %+v, want the server %s with its key %q", i+2, tn.Server, wantURL, wantKey)
+				}
+			}
+		})
 	}
 }
 
