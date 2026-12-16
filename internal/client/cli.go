@@ -59,6 +59,11 @@ type Provider struct{ BaseURL, Key string }
 // missing: no container ran.
 var ErrNotStarted = errors.New("turn not started")
 
+// limitGrace is how long a turn at the usage limit keeps running after its
+// limit line, for the CLI's result line with the usage and cost to arrive
+// (CLR-459). Var for tests.
+var limitGrace = 15 * time.Second
+
 // kind is what differs between the agent CLIs.
 type kind struct {
 	env   func(c *CLI, t Turn) []string                 // the CLI's own environment
@@ -69,9 +74,12 @@ type kind struct {
 	// output at a time, as the line arrived (app decision 2026-11-29-time-per-prompt).
 	timeLine func(cs *calls, at time.Time, line string)
 	// limited makes a turn's watcher of its JSON lines as they arrive, true
-	// once the CLI gave up at its usage limit: the runner ends the turn
-	// there, as the CLI may not exit by itself (CLR-435); nil: the CLI exits
-	// at its limit.
+	// once the CLI gave up at its usage limit and true again when the
+	// CLI's output is done (Claude Code's result line, which holds the
+	// usage and cost the turn is kept for, CLR-459). The runner ends the
+	// turn at the second true or after limitGrace, whichever comes first,
+	// as the CLI may not exit by itself (CLR-435); nil: the CLI exits at
+	// its limit.
 	limited func() func(line string) bool
 	// hosts are the provider host:port pairs a turn needs, for its network
 	// allowlist. Without a key the turn uses the stored sign-in (CSR-58),
@@ -163,12 +171,22 @@ func (c *CLI) Run(ctx context.Context, t Turn) (Result, error) {
 	runCtx, endTurn := context.WithCancel(ctx)
 	defer endTurn()
 	atLimit := false // set by onLine, read after Env.Run has returned
+	var grace *time.Timer
 	onLine := func(line string) {
 		if strings.HasPrefix(line, "{") {
 			k.timeLine(&cs, time.Now(), line)
 			if limited != nil && limited(line) {
-				atLimit = true
-				endTurn()
+				if !atLimit {
+					atLimit = true
+					// Not at once: the CLI's result line, which follows
+					// the limit message and holds the usage and cost
+					// (CLR-459), ends the turn itself; the grace ends it
+					// when the CLI never prints one.
+					grace = time.AfterFunc(limitGrace, endTurn)
+				} else {
+					grace.Stop()
+					endTurn()
+				}
 			}
 		}
 		if t.OnLine != nil {
@@ -190,6 +208,9 @@ func (c *CLI) Run(ctx context.Context, t Turn) (Result, error) {
 		OnLine:    onLine,
 		OnStart:   t.OnStart,
 	})
+	if grace != nil {
+		grace.Stop()
+	}
 	ended := time.Now()
 	if err != nil {
 		c.forgetState()

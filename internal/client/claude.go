@@ -281,9 +281,13 @@ func (r *RateLimit) refused() bool {
 // a refused rate-limit event: it gave up at the usage limit, yet a background
 // task or another agent can keep it from exiting until the turn's idle or
 // time limit (CLR-435). A refused event alone is not the end: Claude Code
-// may still fall back to another model.
+// may still fall back to another model. It returns true again on the turn's
+// result line, which follows the message and holds the tokens and cost the
+// turn is reported with (CLR-459): the runner then ends the turn at once,
+// the result is read.
 func claudeLimited() func(line string) bool {
 	var info RateLimit
+	limited := false
 	return func(line string) bool {
 		var e struct {
 			Type, Error   string
@@ -292,10 +296,18 @@ func claudeLimited() func(line string) bool {
 		if json.Unmarshal([]byte(line), &e) != nil {
 			return false
 		}
-		if e.Type == "rate_limit_event" {
+		switch e.Type {
+		case "rate_limit_event":
 			info = e.RateLimitInfo
+		case "assistant":
+			if !limited && e.Error != "" && info.refused() {
+				limited = true // it stays: the turn is at its limit
+				return true
+			}
+		case "result":
+			return limited
 		}
-		return e.Type == "assistant" && e.Error != "" && info.refused()
+		return false
 	}
 }
 

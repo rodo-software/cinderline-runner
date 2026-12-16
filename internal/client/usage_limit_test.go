@@ -173,22 +173,30 @@ func TestParseClaudeRateLimit(t *testing.T) {
 	}
 }
 
-// hangingEnv prints its output and then, as a Claude Code kept alive by a
-// background task or another agent, waits until the turn's context ends.
-type hangingEnv struct {
+// cutEnv hands its output over a line at a time and stops delivering when
+// the turn's context ends, as the docker client's stream does when the
+// runner cancels it: the lines not yet handed over are lost (CLR-459).
+// Then, as a Claude Code kept alive by a background task or another agent,
+// it waits until the context ends.
+type cutEnv struct {
 	environment.Fake
 	out string
 }
 
-func (h *hangingEnv) Run(ctx context.Context, s environment.Spec) (string, error) {
+func (h *cutEnv) Run(ctx context.Context, s environment.Spec) (string, error) {
+	var got strings.Builder
 	for l := range strings.Lines(h.out) {
+		if ctx.Err() != nil {
+			return got.String(), ctx.Err()
+		}
+		got.WriteString(l)
 		s.OnLine(strings.TrimSuffix(l, "\n"))
 	}
 	select {
 	case <-ctx.Done():
-		return h.out, ctx.Err()
-	case <-time.After(100 * time.Millisecond): // the runner cancels within OnLine, before this
-		return h.out, errors.New("turn not ended at the limit")
+		return got.String(), ctx.Err()
+	case <-time.After(limitGrace + 500*time.Millisecond): // the runner ends the turn within its grace
+		return got.String(), errors.New("turn not ended at the limit")
 	}
 }
 
@@ -196,6 +204,7 @@ func (h *hangingEnv) Run(ctx context.Context, s environment.Spec) (string, error
 // there, as a usage limit with its reset; an error message under an allowed
 // or overage event is not (CLR-435).
 func TestClaudeTurnEndsAtUsageLimit(t *testing.T) {
+	shortenGrace(t)
 	msg := `{"type":"assistant","error":"rate_limit","is_api_error_message":true,"message":{"id":"msg_1","model":"<synthetic>","content":[{"type":"text","text":"You've hit your limit · resets 3pm (UTC)"}]},"session_id":"s1"}`
 	event := func(info string) string {
 		return `{"type":"rate_limit_event","rate_limit_info":{` + info + `},"session_id":"s1"}`
@@ -210,7 +219,7 @@ func TestClaudeTurnEndsAtUsageLimit(t *testing.T) {
 		{"refused, no message yet", event(`"status":"rejected","rateLimitType":"five_hour"`), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env := &hangingEnv{out: tc.out}
+			env := &cutEnv{out: tc.out}
 			c := &CLI{Name: "claude", Project: "CSR", Env: env, Exec: func(context.Context, []string, ...string) (string, error) { return "", nil }}
 			got, err := c.Run(context.Background(), Turn{Dir: "/runs/CSR-1"})
 			if !tc.ended {
@@ -224,4 +233,38 @@ func TestClaudeTurnEndsAtUsageLimit(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A turn ended at the usage limit keeps its result line, which follows the
+// limit message and holds the usage, the cost and the session (CLR-459):
+// the turn is ended when that line arrives, not at the message.
+func TestClaudeLimitTurnKeepsResult(t *testing.T) {
+	shortenGrace(t)
+	out := `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour","resetsAt":1795084800},"session_id":"s1"}` + "\n" +
+		`{"type":"assistant","message":{"id":"msg_0","model":"claude","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}}]},"session_id":"s1"}` + "\n" +
+		`{"type":"assistant","error":"rate_limit","is_api_error_message":true,"message":{"id":"msg_1","model":"<synthetic>","content":[{"type":"text","text":"You've hit your limit · resets 3pm (UTC)"}]},"session_id":"s1"}` + "\n" +
+		`{"type":"result","is_error":true,"api_error_status":429,"api_error":"usage_limit_reached","result":"You've hit your 5-hour limit","session_id":"s1","total_cost_usd":1.25,"usage":{"input_tokens":100,"output_tokens":50,"cache_read_input_tokens":10,"cache_creation_input_tokens":5}}`
+	env := &cutEnv{out: out}
+	c := &CLI{Name: "claude", Project: "CSR", Env: env, Exec: func(context.Context, []string, ...string) (string, error) { return "", nil }}
+	got, err := c.Run(context.Background(), Turn{Dir: "/runs/CSR-1"})
+	if !got.HitUsageLimit || text.Of(err).Code != "usage_limit" {
+		t.Fatalf("Run = %+v, %v; want a usage limit", got, err)
+	}
+	if got.Usage == nil || got.Usage.InputTokens != 100 || got.Usage.OutputTokens != 50 ||
+		got.Usage.CacheReadTokens != 10 || got.Usage.CacheWriteTokens != 5 ||
+		got.Usage.CostUSD == nil || *got.Usage.CostUSD != 1.25 {
+		t.Errorf("usage = %+v; want the result line's tokens and cost", got.Usage)
+	}
+	if got.Tools["Bash"] != 1 {
+		t.Errorf("tools = %v; want the tool call counted", got.Tools)
+	}
+}
+
+// shortenGrace shortens the grace period of a limit turn so a test does not
+// wait it out.
+func shortenGrace(t *testing.T) {
+	t.Helper()
+	old := limitGrace
+	limitGrace = 20 * time.Millisecond
+	t.Cleanup(func() { limitGrace = old })
 }
