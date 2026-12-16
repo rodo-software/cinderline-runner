@@ -33,8 +33,11 @@ const maxListBody = 4 << 20
 // askScript is node's part in a listing: it starts the CLI (its argv), writes
 // the request lines of $REQ to it and prints the CLI's JSON lines that
 // answer them: a control_response to "models", or the JSON-RPC answer to
-// each request of $REQ with an id above 0, in the order they come. The CLI
-// is stopped then; it runs no turn. Once a line is printed, a time-out or
+// each request of $REQ with an id above 0, in the order they come. Then its
+// input ends and it exits by itself, so it runs no turn: killed, it would
+// leave an OAuth refresh it started half done, holding its refresh lock
+// (CLR-452). Claude Code and Codex app-server both exit on EOF; the
+// time-out stops one that does not. Once a line is printed, a time-out or
 // an early exit of the CLI is no failure: a missing rate-limit answer must
 // not fail the model list; nor is a CLI that ends before reading the
 // requests, whose close says the rest. The child gets no LD_LIBRARY_PATH:
@@ -47,7 +50,7 @@ setTimeout(()=>{c.kill();process.exit(n?0:2)},60000);
 let buf='';
 c.stdout.on('data',d=>{buf+=d;let i;while((i=buf.indexOf('\n'))>=0){const l=buf.slice(0,i);buf=buf.slice(i+1);let o;try{o=JSON.parse(l)}catch{continue}
 const models=o.response&&o.response.request_id==='models';
-if(models||want.delete(o.id)){console.log(l);n++;if(models||!want.size){c.kill();process.exit(0)}}}});
+if(models||want.delete(o.id)){console.log(l);n++;if(models||!want.size)c.stdin.end()}}});
 c.on('close',()=>process.exit(n?0:3));
 c.stdin.on('error',()=>{});
 c.stdin.write(process.env.REQ);`

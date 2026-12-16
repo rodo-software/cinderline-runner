@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -189,8 +190,8 @@ func TestParseCodexWindowsFailsSafe(t *testing.T) {
 }
 
 // askScript prints every answer it asked for, in the order they come, and
-// stops the CLI once it has them all, or a Claude Code answer; a CLI that
-// ends after some answers is no failure, one that ends before any is
+// ends the CLI's input once it has them all, or a Claude Code answer; a CLI
+// that ends after some answers is no failure, one that ends before any is
 // (decision 2026-12-08-codex-usage-limits). It runs node, so it is skipped
 // where node is not installed.
 func TestAskScript(t *testing.T) {
@@ -198,31 +199,57 @@ func TestAskScript(t *testing.T) {
 	if err != nil {
 		t.Skip("no node")
 	}
-	ask := func(req, cli string) (string, error) {
+	ask := func(script, req, cli string) (string, error) {
 		t.Helper()
-		cmd := exec.CommandContext(t.Context(), node, "-e", askScript, "sh", "-c", cli)
+		cmd := exec.CommandContext(t.Context(), node, "-e", script, "sh", "-c", cli)
 		cmd.Env = append(os.Environ(), "REQ="+req)
 		out, err := cmd.Output()
 		return string(out), err
 	}
-	// The fake CLI answers out of order and waits to be stopped: exec, so
-	// the stop ends the process that holds stdout.
-	const answers = `cat >/dev/null & echo '{"id":0,"result":{}}'; echo '{"method":"account/updated"}'; echo '{"id":2,"result":{"rateLimits":{}}}'; echo '{"id":1,"result":{"data":[]}}'; exec sleep 30`
-	out, err := ask(codexAsk+codexLimitsAsk, answers)
+	// The fake CLI answers out of order, then reads its input to the end and
+	// exits, as Claude Code and Codex app-server do.
+	const answers = `echo '{"id":0,"result":{}}'; echo '{"method":"account/updated"}'; echo '{"id":2,"result":{"rateLimits":{}}}'; echo '{"id":1,"result":{"data":[]}}'; cat >/dev/null`
+	out, err := ask(askScript, codexAsk+codexLimitsAsk, answers)
 	if want := "{\"id\":2,\"result\":{\"rateLimits\":{}}}\n{\"id\":1,\"result\":{\"data\":[]}}\n"; err != nil || out != want {
 		t.Errorf("both: %q, %v; want %q", out, err, want)
 	}
-	if out, err := ask(codexAsk, answers); err != nil || out != "{\"id\":1,\"result\":{\"data\":[]}}\n" {
+	if out, err := ask(askScript, codexAsk, answers); err != nil || out != "{\"id\":1,\"result\":{\"data\":[]}}\n" {
 		t.Errorf("model/list alone: %q, %v; want its answer alone", out, err)
 	}
-	if out, err := ask(codexAsk+codexLimitsAsk, `cat >/dev/null & echo '{"id":1,"result":{"data":[]}}'`); err != nil || !strings.Contains(out, `"id":1`) {
+	if out, err := ask(askScript, codexAsk+codexLimitsAsk, `cat >/dev/null & echo '{"id":1,"result":{"data":[]}}'`); err != nil || !strings.Contains(out, `"id":1`) {
 		t.Errorf("no rate-limit answer: %q, %v; want the model list and no failure", out, err)
 	}
-	if out, err := ask(codexAsk+codexLimitsAsk, `cat >/dev/null & echo '{"id":0,"result":{}}'`); err == nil {
+	if out, err := ask(askScript, codexAsk+codexLimitsAsk, `cat >/dev/null & echo '{"id":0,"result":{}}'`); err == nil {
 		t.Errorf("no answer: %q, want a failure", out)
 	}
-	if out, err := ask(claudeAsk, `cat >/dev/null & echo '{"type":"control_response","response":{"request_id":"models"}}'; exec sleep 30`); err != nil || !strings.Contains(out, "control_response") {
+
+	// Claude Code is not killed once it answered: it may be refreshing its
+	// sign-in, under a lock a kill would leave behind (CLR-452). The fake
+	// finishes such work after its input ends, and askScript waits for it.
+	done := filepath.Join(t.TempDir(), "done")
+	claude := `echo '{"type":"control_response","response":{"request_id":"models"}}'; cat >/dev/null; sleep 0.3; touch ` + done
+	if out, err := ask(askScript, claudeAsk, claude); err != nil || !strings.Contains(out, "control_response") {
 		t.Errorf("claude: %q, %v", out, err)
+	}
+	if _, err := os.Stat(done); err != nil {
+		t.Errorf("claude did not finish after its input ended: %v", err)
+	}
+
+	// A CLI that does not exit on EOF is stopped after the time-out, without
+	// failing once it answered; shortened here from 60 seconds.
+	quick := strings.Replace(askScript, "},60000);", "},500);", 1)
+	if quick == askScript {
+		t.Fatal("askScript's time-out not found")
+	}
+	start := time.Now()
+	if out, err := ask(quick, claudeAsk, `echo '{"type":"control_response","response":{"request_id":"models"}}'; exec sleep 30`); err != nil || !strings.Contains(out, "control_response") {
+		t.Errorf("hanging claude: %q, %v; want its answer", out, err)
+	}
+	if out, err := ask(quick, claudeAsk, `exec sleep 30`); err == nil {
+		t.Errorf("hanging without an answer: %q, want a failure", out)
+	}
+	if d := time.Since(start); d > 10*time.Second {
+		t.Errorf("hanging CLIs stopped after %v, want the time-out", d)
 	}
 }
 
