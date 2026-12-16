@@ -46,11 +46,11 @@ func newGitWorld(t *testing.T) *gitWorld {
 	return w
 }
 
-// hostGit is an Exec that runs the host's git for the helper's and the
-// agent side's git commands, with the repo volume at repo and the runs
-// volume at runs. A volume is a folder made beforehand; the other shell
-// scripts (the bare clone's, a clone's folder, a refresh in -w's clone) run
-// on the host, without the chown that needs root.
+// hostGit is an Exec that runs the host's git for the helper's git
+// commands, with the repo volume at repo and the runs volume at runs. A
+// volume is a folder made beforehand; the shell scripts (the bare clone's,
+// a clone's folder, the agent side's git and refresh in -w's clone) run on
+// the host, without the chown that needs root.
 func hostGit(t *testing.T, repo, runs string) Exec {
 	return func(ctx context.Context, _ []string, argv ...string) (string, error) {
 		if slices.Equal(argv[:3], []string{"docker", "volume", "create"}) {
@@ -64,11 +64,10 @@ func hostGit(t *testing.T, repo, runs string) Exec {
 		case i > 0 && argv[i-1] == "sh": // a script as root, or in -w's clone
 			script := strings.Replace(argv[i+2], "chown "+AgentUser, "true", 1)
 			if w := slices.Index(argv, "-w"); w > 0 {
-				script = "cd '" + runs + strings.TrimPrefix(argv[w+1], RunsPath) + "' && " + strings.ReplaceAll(script, " "+RepoPath+" ", " '"+repo+"' ")
+				// Never on in the test's own folder, which may be in a git repository.
+				script = "cd '" + runs + strings.TrimPrefix(argv[w+1], RunsPath) + "' || exit 125\n" + strings.ReplaceAll(script, " "+RepoPath+" ", " '"+repo+"' ")
 			}
 			args = append([]string{"sh", "-c", script}, argv[i+3:]...)
-		case i > 0 && argv[i-1] == "git": // the agent side, in -w's dir
-			args = append([]string{"git", "-C", argv[slices.Index(argv, "-w")+1]}, argv[i+1:]...)
 		default:
 			t.Fatalf("not a git command: %q", argv)
 		}

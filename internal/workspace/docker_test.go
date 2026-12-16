@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -35,7 +36,17 @@ func recorder(fail map[int]error) (*Docker, *[]execCall) {
 			return "", fail[len(calls)-1]
 		},
 	}
+	shared(d)
 	return d, &calls
+}
+
+// shared tells d that every clone of these tests, /runs/CSR-1 to
+// /runs/CSR-99, is a shared one, so its git looks up no marker; a test of
+// the markers asks for itself.
+func shared(d *Docker) {
+	for i := 1; i < 100; i++ {
+		d.knowIsolated(RunsPath+"/CSR-"+strconv.Itoa(i), false, true)
+	}
 }
 
 // helperArgv is the argv of a helper container running git args.
@@ -257,6 +268,7 @@ func scripted(outs []string, errs map[int]error) (*Docker, *[]execCall) {
 			return out, errs[i]
 		},
 	}
+	shared(d)
 	return d, &calls
 }
 
@@ -264,26 +276,24 @@ const dir = "/runs/CSR-30"
 
 // agentArgv is the argv of a token-free, networkless git container running
 // git in the clone at dir as the agent's user.
-func agentArgv(git ...string) []string {
-	argv := []string{"docker", "run", "--rm", "--label", "cinderline.project=CSR", "--label", "cinderline.issue=CSR-30",
-		"--network", "none", "--user", "1000:1000",
-		"-e", "GIT_CONFIG_NOSYSTEM=1", "-e", "GIT_CONFIG_GLOBAL=/dev/null",
-		"-v", "cinderline-CSR-repo:/repo:ro", "-v", "cinderline-CSR-runs:/runs",
-		"-w", dir, "--entrypoint", "git", GitImage,
-		"-c", "safe.directory=/repo", "-c", "core.autocrlf=false", "-c", "core.fileMode=true",
-		"-c", "core.hooksPath=/dev/null", "-c", "user.name=cinderline runner", "-c", "user.email=" + Email}
-	return append(argv, git...)
+func agentArgv(git ...string) []string { return agentArgvGit(dir, "CSR-30", git...) }
+
+// agentArgvGit is like agentArgv but parameterised by dir and the issue
+// label: a shared clone's, with the repo volume read-only and only the
+// clone's folder of the runs volume.
+func agentArgvGit(dir, issue string, git ...string) []string {
+	return gitArgv(dir, issue, []string{"-v", "cinderline-CSR-repo:/repo:ro"}, git...)
 }
 
-// agentArgvGit is like agentArgv but parameterised by dir and the issue label.
-func agentArgvGit(dir, issue string, git ...string) []string {
+func gitArgv(dir, issue string, repo []string, git ...string) []string {
 	argv := []string{"docker", "run", "--rm", "--label", "cinderline.project=CSR", "--label", "cinderline.issue=" + issue,
 		"--network", "none", "--user", "1000:1000",
-		"-e", "GIT_CONFIG_NOSYSTEM=1", "-e", "GIT_CONFIG_GLOBAL=/dev/null",
-		"-v", "cinderline-CSR-repo:/repo:ro", "-v", "cinderline-CSR-runs:/runs",
-		"-w", dir, "--entrypoint", "git", GitImage,
+		"-e", "GIT_CONFIG_NOSYSTEM=1", "-e", "GIT_CONFIG_GLOBAL=/dev/null"}
+	argv = append(argv, repo...)
+	argv = append(argv, "--mount", "type=volume,src=cinderline-CSR-runs,dst="+dir+",volume-subpath="+filepath.Base(dir),
+		"-w", dir, "--entrypoint", "sh", GitImage, "-c", cleanConfig+`exec "$@"`, "sh", "git",
 		"-c", "safe.directory=/repo", "-c", "core.autocrlf=false", "-c", "core.fileMode=true",
-		"-c", "core.hooksPath=/dev/null", "-c", "user.name=cinderline runner", "-c", "user.email=" + Email}
+		"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "user.name=cinderline runner", "-c", "user.email="+Email)
 	return append(argv, git...)
 }
 
@@ -370,7 +380,8 @@ func TestDockerPrepare(t *testing.T) {
 				// As root, a fresh dir for the clone, owned by the agent's user.
 				execCall{nil, []string{"docker", "run", "--rm", "--label", "cinderline.project=CSR", "--label", "cinderline.issue=CSR-30",
 					"--network", "none", "-v", "cinderline-CSR-runs:/runs", "--entrypoint", "sh", GitImage,
-					"-c", `rm -rf -- "$1" && mkdir -- "$1" && chown 1000:1000 -- "$1"`, "sh", dir}},
+					"-c", `if [ "$3" ]; then mkdir -p -- "${2%/*}" && : > "$2"; fi && rm -rf -- "$1" && mkdir -- "$1" && chown 1000:1000 -- "$1" && { [ "$3" ] || rm -f -- "$2"; }`,
+					"sh", dir, "/runs/.isolated/CSR-30", ""}},
 				execCall{nil, agentArgv("clone", "--quiet", "--shared", "--no-checkout", "/repo", ".")},
 				execCall{nil, agentArgv("rev-parse", "--verify", "--quiet", "refs/remotes/origin/cinderline/CSR-30")},
 			)
@@ -561,7 +572,7 @@ func TestDockerCommit(t *testing.T) {
 
 func TestDockerMergeBase(t *testing.T) {
 	merge := execCall{nil, asAuthor(agentArgv("merge", "--quiet", "--no-edit", "origin/main"))}
-	fetch := execCall{nil, agentArgv("fetch", "--quiet", "--prune", "--no-tags", "/repo", "+refs/heads/*:refs/remotes/origin/*")}
+	fetch := execCall{nil, agentArgv("fetch", "--quiet", "--prune", "--no-tags", "--recurse-submodules=no", "/repo", "+refs/heads/*:refs/remotes/origin/*")}
 
 	d, calls := scripted(nil, nil)
 	conflicts, err := d.MergeBase(context.Background(), dir, "main", "Solo / Coder", false)
@@ -632,7 +643,7 @@ func TestDockerSameTree(t *testing.T) {
 }
 
 func TestDockerInBase(t *testing.T) {
-	fetch := execCall{nil, agentArgv("fetch", "--quiet", "--prune", "--no-tags", "/repo", "+refs/heads/*:refs/remotes/origin/*")}
+	fetch := execCall{nil, agentArgv("fetch", "--quiet", "--prune", "--no-tags", "--recurse-submodules=no", "/repo", "+refs/heads/*:refs/remotes/origin/*")}
 	mergeTree := execCall{nil, agentArgv("merge-tree", "--write-tree", "HEAD", "refs/remotes/origin/main")}
 	tree := execCall{nil, agentArgv("rev-parse", "refs/remotes/origin/main^{tree}")}
 	for _, tt := range []struct {
@@ -771,7 +782,7 @@ func TestDockerStranded(t *testing.T) {
 	if !strings.Contains(joined, "GIT_CONFIG_NOSYSTEM=1") {
 		t.Error("missing GIT_CONFIG_NOSYSTEM")
 	}
-	if !strings.Contains(joined, "GIT_CONFIG_COUNT=6") {
+	if !strings.Contains(joined, "GIT_CONFIG_COUNT=7") {
 		t.Error("missing GIT_CONFIG_COUNT")
 	}
 	if !strings.Contains(joined, "GIT_CONFIG_KEY_0=safe.directory") {
@@ -945,7 +956,7 @@ func TestDockerRemove(t *testing.T) {
 	if err := d.Remove(context.Background(), dir); err != nil {
 		t.Fatal(err)
 	}
-	checkCalls(t, *calls, runsShellCalls("CSR-30", `rm -rf -- "$1"`, dir))
+	checkCalls(t, *calls, runsShellCalls("CSR-30", `rm -rf -- "$1" && rm -f -- "$2"`, dir, "/runs/.isolated/CSR-30"))
 	if err := d.Remove(context.Background(), "/runs/../etc"); err == nil {
 		t.Fatal("Remove accepted a dir outside the runs volume")
 	}
@@ -966,7 +977,7 @@ func TestDockerFree(t *testing.T) {
 func TestDockerFastForward(t *testing.T) {
 	status := execCall{nil, agentArgv("status", "--porcelain")}
 	merging := execCall{nil, agentArgv("rev-parse", "--verify", "--quiet", "MERGE_HEAD")}
-	fetch := execCall{nil, agentArgv("fetch", "--quiet", "--prune", "--no-tags", "/repo", "+refs/heads/*:refs/remotes/origin/*")}
+	fetch := execCall{nil, agentArgv("fetch", "--quiet", "--prune", "--no-tags", "--recurse-submodules=no", "/repo", "+refs/heads/*:refs/remotes/origin/*")}
 	remote := execCall{nil, agentArgv("rev-parse", "--verify", "--quiet", "refs/remotes/origin/cinderline/CSR-30")}
 	merge := execCall{nil, agentArgv("merge", "--quiet", "--ff-only", "origin/cinderline/CSR-30")}
 	clean := append([]execCall{status, merging}, fetchCalls()...)

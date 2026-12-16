@@ -150,6 +150,11 @@ type Docker struct {
 	// project's team run and Project Manager run share it (CLR-194), and
 	// git refuses a ref lock another git holds.
 	repoMu sync.Mutex
+
+	// isolated caches, per clone dir, whether the clone's marker says it is
+	// isolated (isolatedMarker); a dir not in it is looked up.
+	isoMu    sync.Mutex
+	isolated map[string]bool
 }
 
 // Fetch makes the project's repo volume and bare clone if missing and
@@ -394,7 +399,7 @@ func Volume(project, kind string) string {
 }
 
 // CloneMounts mounts the clone dir (RunsPath/<REF>) of an agent's or a
-// check's container, and the repo volume its alternates point at read-only;
+// check's container, and of the runner's own git in the clone, and the repo volume its alternates point at read-only;
 // an isolated clone has no alternates and gets no repo volume (decision
 // 2026-12-15-comparison-entries point 7). Only the issue's own folder of
 // the runs volume, at the same path, so an agent cannot write another
@@ -447,6 +452,7 @@ var gitConfig = [][2]string{
 	{"core.autocrlf", "false"},
 	{"core.fileMode", "true"},
 	{"core.hooksPath", "/dev/null"},
+	{"core.fsmonitor", "false"}, // also for git in a submodule, which gets the command line's config
 	{"user.name", runnerName},
 	{"user.email", Email},
 }
@@ -549,7 +555,7 @@ func (d *Docker) fetchFor(ctx context.Context, branch string) (string, error) {
 // continued the remote branch. A start the repository lacks is the coded
 // error start_commit_missing, and no clone is left.
 func (d *Docker) clone(ctx context.Context, dir, branch, base, start string) (string, error) {
-	if err := d.emptyDir(ctx, dir); err != nil {
+	if err := d.emptyDir(ctx, dir, false); err != nil {
 		return "", err
 	}
 	if _, err := d.git(ctx, dir, "clone", "--quiet", "--shared", "--no-checkout", RepoPath, "."); err != nil {
@@ -588,13 +594,63 @@ func startMissing(start string) error {
 		"start_commit_missing", text.Values{"commit": start})
 }
 
-// emptyDir replaces dir with an empty folder the agent's user owns. The
-// volume's root belongs to root, so root makes it.
-func (d *Docker) emptyDir(ctx context.Context, dir string) error {
+// emptyDir replaces dir with an empty folder the agent's user owns, and
+// marks it isolated or not (isolatedMarker). The volume's root belongs to
+// root, so root makes it. An isolated clone's marker is made before its
+// folder and a shared one's removed after it, so a clone without alternates
+// is never left unmarked.
+func (d *Docker) emptyDir(ctx context.Context, dir string, isolated bool) error {
+	flag := ""
+	if isolated {
+		flag = "1"
+	}
 	argv := append(append([]string{"docker", "run", "--rm"}, d.labels(path.Base(dir))...),
 		"--network", "none", "-v", d.volume("runs")+":"+RunsPath, "--entrypoint", "sh", GitImage,
-		"-c", `rm -rf -- "$1" && mkdir -- "$1" && chown `+AgentUser+` -- "$1"`, "sh", dir)
-	return d.run(ctx, nil, argv...)
+		"-c", `if [ "$3" ]; then mkdir -p -- "${2%/*}" && : > "$2"; fi && rm -rf -- "$1" && mkdir -- "$1" && chown `+AgentUser+` -- "$1" && { [ "$3" ] || rm -f -- "$2"; }`,
+		"sh", dir, isolatedMarker(dir), flag)
+	err := d.run(ctx, nil, argv...)
+	d.knowIsolated(dir, isolated, err == nil)
+	return err
+}
+
+// isolatedMarker is the file that says the clone at dir is isolated
+// (decision 2026-12-16-runner-git-in-clones): in the runs volume's root,
+// which belongs to root and which no agent's container mounts, so no agent
+// can make or remove it. The runner's git in an isolated clone gets no repo
+// volume. A clone made before the marker has none and gets it, as before.
+func isolatedMarker(dir string) string { return RunsPath + "/.isolated/" + path.Base(dir) }
+
+// knowIsolated caches whether dir is isolated; with known false it forgets
+// it, so the next use looks it up.
+func (d *Docker) knowIsolated(dir string, isolated, known bool) {
+	d.isoMu.Lock()
+	defer d.isoMu.Unlock()
+	if d.isolated == nil {
+		d.isolated = map[string]bool{}
+	}
+	if known {
+		d.isolated[dir] = isolated
+	} else {
+		delete(d.isolated, dir)
+	}
+}
+
+// isIsolated reports whether the clone at dir is isolated: from the cache,
+// else from its marker, once per dir and process.
+func (d *Docker) isIsolated(ctx context.Context, dir string) (bool, error) {
+	d.isoMu.Lock()
+	isolated, ok := d.isolated[dir]
+	d.isoMu.Unlock()
+	if ok {
+		return isolated, nil
+	}
+	_, err := d.runsShell(ctx, path.Base(dir), `test -e "$1"`, isolatedMarker(dir))
+	isolated, err = ExitedZero(err)
+	if err != nil {
+		return false, err
+	}
+	d.knowIsolated(dir, isolated, true)
+	return isolated, nil
 }
 
 // isolatedClone is clone for an entry of a comparison (decision
@@ -629,29 +685,68 @@ func (d *Docker) isolatedClone(ctx context.Context, dir, branch, base, start str
 // checkoutFresh makes dir a fresh clone with only commit, under ref, and
 // checks branch out on it.
 func (d *Docker) checkoutFresh(ctx context.Context, dir, branch, commit, ref string) error {
-	if err := d.freshClone(ctx, dir, "+"+commit+":"+ref); err != nil {
+	if err := d.freshClone(ctx, dir, [2]string{ref, commit}); err != nil {
 		return err
 	}
 	_, err := d.git(ctx, dir, "checkout", "--quiet", "--no-track", "-B", branch, commit)
 	return err
 }
 
-// freshClone replaces dir with a new repository that holds only what
-// refspecs fetch from the helper's clone: no alternates and no remote, so
-// no other ref or object of the bare clone is in it, and its container
-// needs no repo volume. A refspec's source may be a full commit hash, which
-// git's protocol v2 fetches whether a branch names it or not. For an
+// freshClone replaces dir with a new, isolated repository that holds only
+// refs, each a ref and the full hash of a commit of the helper's clone with
+// its history: no alternates and no remote, so no other ref or object of
+// the bare clone is in it, and its containers need no repo volume. For an
 // entry's clone and the judge's checkout of a comparison.
-func (d *Docker) freshClone(ctx context.Context, dir string, refspecs ...string) error {
-	if err := d.emptyDir(ctx, dir); err != nil {
+func (d *Docker) freshClone(ctx context.Context, dir string, refs ...[2]string) error {
+	if err := d.emptyDir(ctx, dir, true); err != nil {
 		return err
 	}
 	if _, err := d.git(ctx, dir, "init", "--quiet"); err != nil {
 		return err
 	}
-	// No FETCH_HEAD and no reflog of the fetch: both would name the bare clone.
-	_, err := d.git(ctx, dir, append([]string{"-c", "core.logAllRefUpdates=false", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", RepoPath}, refspecs...)...)
-	return err
+	commits := make([]string, len(refs))
+	for i, r := range refs {
+		commits[i] = r[1]
+	}
+	if err := d.fetchObjects(ctx, dir, commits...); err != nil {
+		return err
+	}
+	for _, r := range refs {
+		// No reflog: nothing in the clone names the bare clone.
+		if _, err := d.git(ctx, dir, "-c", "core.logAllRefUpdates=false", "update-ref", r[0], r[1]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// objectsScript fetches the commits $3... with their history from the bare
+// clone at $2 into the objects of the clone at $1, through a throwaway
+// repository of its own: no config, ref or attribute of the clone is read
+// while the repo volume is mounted. A commit's full hash is fetched whether
+// a branch names it or not (git's protocol v2). No gc or maintenance: they
+// would see only the throwaway's refs and could prune the clone's objects.
+const objectsScript = `dir=$1 repo=$2 && shift 2 && t=$(mktemp -d) && git init --quiet --bare "$t" &&
+GIT_OBJECT_DIRECTORY="$dir/.git/objects" git -C "$t" -c gc.auto=0 -c maintenance.auto=false fetch --quiet --no-tags --no-write-fetch-head "$repo" "$@"
+s=$?; rm -rf -- "$t"; exit $s`
+
+// fetchObjects runs objectsScript as the agent's user, without token or
+// network, with the repo volume read-only and only dir's folder of the runs
+// volume (decision 2026-12-16-runner-git-in-clones): the one runner command
+// in an isolated clone that needs the repo volume.
+func (d *Docker) fetchObjects(ctx context.Context, dir string, commits ...string) error {
+	mounts, err := CloneMounts(d.Project, dir, false)
+	if err != nil {
+		return err
+	}
+	argv := append([]string{"docker", "run", "--rm"}, d.labels(path.Base(dir))...)
+	argv = append(argv, "--network", "none", "--user", AgentUser)
+	argv = append(append(append(argv, gitConfigEnv()...), mounts...),
+		"--entrypoint", "sh", GitImage, "-c", objectsScript, "sh", dir, RepoPath)
+	for i, c := range commits {
+		argv = append(argv, "+"+c+":refs/fetched/"+strconv.Itoa(i))
+	}
+	return d.run(ctx, nil, argv...)
 }
 
 // Entry is an entry a judge of a comparison reviews: the neutral branch
@@ -730,15 +825,15 @@ func (d *Docker) Judge(ctx context.Context, branch, start string, entries []Entr
 	if len(commits) != len(entries) {
 		return "", fmt.Errorf("judge: %d commits made for %d entries", len(commits), len(entries))
 	}
-	refspecs := []string{"+" + full + ":refs/heads/" + JudgeStart}
+	refs := [][2]string{{"refs/heads/" + JudgeStart, full}}
 	for i, c := range commits {
 		if !hash.MatchString(c) {
 			log.Warn("entry branch not on the forge", "entry", entries[i].Name, "branch", entries[i].Branch)
 			return "", fmt.Errorf("the forge has no branch for %s, an entry of the comparison", entries[i].Name)
 		}
-		refspecs = append(refspecs, "+"+c+":refs/heads/"+entries[i].Name)
+		refs = append(refs, [2]string{"refs/heads/" + entries[i].Name, c})
 	}
-	if err := d.freshClone(ctx, dir, refspecs...); err != nil {
+	if err := d.freshClone(ctx, dir, refs...); err != nil {
 		return "", err
 	}
 	_, err = d.git(ctx, dir, "checkout", "--quiet", JudgeStart)
@@ -758,7 +853,7 @@ func (d *Docker) repoCommit(ctx context.Context, labels []string, rev string) (s
 // refreshScript brings the clone in the working directory to $1, started
 // as clone does: from origin/$1 if the remote has it, else origin/$2. The
 // last line deletes every branch but $1, every tag and the stash.
-const refreshScript = `git fetch --quiet --prune --no-tags ` + RepoPath + ` '+refs/heads/*:refs/remotes/origin/*' &&
+const refreshScript = cleanConfig + `git fetch --quiet --prune --no-tags --recurse-submodules=no ` + RepoPath + ` '+refs/heads/*:refs/remotes/origin/*' &&
 start="origin/$1" && { git rev-parse --verify --quiet "refs/remotes/$start" >/dev/null || start="origin/$2"; } &&
 git checkout --quiet --force --no-track -B "$1" "$start" &&
 git reset --quiet --hard &&
@@ -780,6 +875,39 @@ func (d *Docker) refresh(ctx context.Context, dir, branch, base string) error {
 		"-w", dir, "--entrypoint", "sh", GitImage, "-c", refreshScript, "sh", branch, base)
 	return d.run(ctx, nil, argv...)
 }
+
+// cleanConfig starts every shell script the runner runs git in a clone
+// with, ending in && (decision 2026-12-16-runner-git-in-clones): it removes
+// from the clone's .git/config, which the agent can write, every key that
+// makes git run a command or read other config (cleanKeys), and refuses a
+// .git that is no folder or shares another's config (a gitfile, a
+// commondir). The image's system and global config are off, so the
+// clone's config is then the only one with keys of its own. A folder
+// without .git is left to git, as for a clone not made yet. Config of a
+// repository nested in the clone is not cleaned: git status and add run
+// git in a submodule there, which may run what it plants, in a container
+// no stronger than the agent's own (the same mounts, user and no network).
+const cleanConfig = `{ if [ -e .git ]; then
+  if [ ! -d .git ] || [ -e .git/commondir ]; then echo ".git is not the clone's own repository" >&2; exit 128; fi
+  if [ -e .git/config ]; then
+    keys=$(git config --file .git/config --name-only --list) || exit 128
+    printf '%s\n' "$keys" | grep -iE '` + cleanKeys + `' | sort -u | while IFS= read -r k; do git config --file .git/config --unset-all "$k" || exit; done || exit 128
+  fi
+fi; } &&
+`
+
+// cleanKeys are the config keys cleanConfig removes, as an extended regular
+// expression on git's lower-case names: commands git may run (fsmonitor,
+// filters, diff and merge drivers, pagers, editors, signing programs,
+// credential helpers, config hooks, ssh, askpass, alternate refs), other
+// config pulled in (include, includeIf, a worktree's config), and what makes
+// a fetch from a path run something (url rewrites, protocols, remote
+// programs) or recurse into submodules.
+const cleanKeys = `^(include|includeif|alias|credential|filter|gpg|hook|pager|protocol|url|uploadpack|receivepack|difftool|mergetool)\.|` +
+	`^core\.(fsmonitor|sshcommand|pager|editor|askpass|gitproxy|alternaterefscommand)$|` +
+	`^diff\.external$|^diff\..+\.(command|textconv)$|^merge\..+\.driver$|` +
+	`^(commit|tag|push)\.gpgsign$|^sequence\.editor$|^extensions\.worktreeconfig$|` +
+	`^remote\..+\.(uploadpack|receivepack|vcs)$|^submodule\.recurse$`
 
 // gitConfigEnv is gitConfig as environment flags for a container that runs
 // git from a script, with the image's system and global config ignored.
@@ -839,26 +967,35 @@ func (d *Docker) MergeBase(ctx context.Context, dir, base, author string, isolat
 }
 
 // fetchClone fetches into the helper's clone and from there into the
-// agent's remote branches. An isolated clone gets branch's head only, by
-// its hash, so no other branch's ref or object enters it (decision
-// 2026-12-15-comparison-entries point 7); none when the remote lacks branch.
+// agent's remote branches. An isolated clone, by isolate or by its marker,
+// gets branch's head only, by its hash, so no other branch's ref or object
+// enters it (decision 2026-12-15-comparison-entries point 7); none when the
+// remote lacks branch. Its objects come through fetchObjects, so the runner's
+// git in it needs no repo volume (decision 2026-12-16-runner-git-in-clones).
 func (d *Docker) fetchClone(ctx context.Context, dir, branch string, isolate bool) error {
 	if err := checkDir(dir); err != nil {
+		return err
+	}
+	marked, err := d.isIsolated(ctx, dir)
+	if err != nil {
 		return err
 	}
 	if err := d.Fetch(ctx); err != nil {
 		return err
 	}
-	refspec := "+refs/heads/*:refs/remotes/origin/*"
-	if isolate {
+	if isolate || marked {
 		head, err := d.repoCommit(ctx, d.labels(path.Base(dir)), "refs/heads/"+branch)
 		if head == "" || err != nil {
 			return err
 		}
-		refspec = "+" + head + ":refs/remotes/origin/" + branch
+		if err := d.fetchObjects(ctx, dir, head); err != nil {
+			return err
+		}
+		_, err = d.git(ctx, dir, "update-ref", "refs/remotes/origin/"+branch, head)
+		return err
 	}
 	// From the path, never the clone's remote, which the agent can change.
-	_, err := d.git(ctx, dir, "fetch", "--quiet", "--prune", "--no-tags", RepoPath, refspec)
+	_, err = d.git(ctx, dir, "fetch", "--quiet", "--prune", "--no-tags", "--recurse-submodules=no", RepoPath, "+refs/heads/*:refs/remotes/origin/*")
 	return err
 }
 
@@ -988,11 +1125,14 @@ func ExitedZero(err error) (bool, error) {
 	return err == nil, err
 }
 
-// git runs git with args in the clone at dir, in a container with no token,
-// no network and the repo volume read-only. The runner's own config is given
-// on the command line, which wins over the clone's, and the image's system
-// and global config are ignored, so the host's never applies. Hooks are off:
-// the git image lacks the project's toolchain, and the agent can write them.
+// git runs git with args in the clone at dir, in a container with no token
+// and no network that mounts what the agent's own container does
+// (CloneMounts): only the clone's folder, and the repo volume read-only
+// unless the clone is isolated (decision 2026-12-16-runner-git-in-clones).
+// cleanConfig runs first. The runner's own config is given on the command
+// line, which wins over the clone's, and the image's system and global
+// config are ignored, so the host's never applies. Hooks are off: the git
+// image lacks the project's toolchain, and the agent can write them.
 func (d *Docker) git(ctx context.Context, dir string, args ...string) (string, error) {
 	return d.gitAs(ctx, dir, "", args...)
 }
@@ -1003,14 +1143,21 @@ func (d *Docker) gitAs(ctx context.Context, dir, author string, args ...string) 
 	if err := checkDir(dir); err != nil {
 		return "", err
 	}
+	isolated, err := d.isIsolated(ctx, dir)
+	if err != nil {
+		return "", err
+	}
+	mounts, err := CloneMounts(d.Project, dir, isolated)
+	if err != nil {
+		return "", err
+	}
 	argv := append([]string{"docker", "run", "--rm"}, d.labels(path.Base(dir))...)
 	for _, kv := range Identity(author) {
 		argv = append(argv, "-e", kv)
 	}
 	argv = append(argv, "--network", "none", "--user", AgentUser,
-		"-e", "GIT_CONFIG_NOSYSTEM=1", "-e", "GIT_CONFIG_GLOBAL=/dev/null",
-		"-v", d.volume("repo")+":"+RepoPath+":ro", "-v", d.volume("runs")+":"+RunsPath,
-		"-w", dir, "--entrypoint", "git", GitImage)
+		"-e", "GIT_CONFIG_NOSYSTEM=1", "-e", "GIT_CONFIG_GLOBAL=/dev/null")
+	argv = append(append(argv, mounts...), "-w", dir, "--entrypoint", "sh", GitImage, "-c", cleanConfig+`exec "$@"`, "sh", "git")
 	for _, kv := range gitConfig {
 		argv = append(argv, "-c", kv[0]+"="+kv[1])
 	}
@@ -1144,7 +1291,8 @@ func (d *Docker) Remove(ctx context.Context, dir string) error {
 	if err := checkDir(dir); err != nil {
 		return fmt.Errorf("remove: %w", err)
 	}
-	_, err := d.runsShell(ctx, path.Base(dir), `rm -rf -- "$1"`, dir)
+	_, err := d.runsShell(ctx, path.Base(dir), `rm -rf -- "$1" && rm -f -- "$2"`, dir, isolatedMarker(dir))
+	d.knowIsolated(dir, false, err == nil)
 	return err
 }
 
