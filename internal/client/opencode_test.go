@@ -103,6 +103,8 @@ func TestOpenCodeEnv(t *testing.T) {
 	want := []string{
 		"XDG_DATA_HOME=/state/opencode/data",
 		"XDG_CONFIG_HOME=/state/opencode/config",
+		"XDG_STATE_HOME=/state/opencode/state",
+		"XDG_CACHE_HOME=/state/opencode/cache",
 		"OPENCODE_DISABLE_MODELS_FETCH=1",
 		"OPENROUTER_API_KEY=sk-or-k",
 		"OPENCODE_CONFIG_CONTENT=" + opencodeConfig(Turn{MaxTurns: 3, Token: "tok"}, "u", nil),
@@ -116,6 +118,8 @@ func TestOpenCodeEnv(t *testing.T) {
 	want = []string{
 		"XDG_DATA_HOME=/state/opencode/data",
 		"XDG_CONFIG_HOME=/state/opencode/config",
+		"XDG_STATE_HOME=/state/opencode/state",
+		"XDG_CACHE_HOME=/state/opencode/cache",
 		"OPENCODE_DISABLE_MODELS_FETCH=1",
 		"OPENROUTER_API_KEY=sk-or-k",
 		"OPENCODE_CONFIG_CONTENT=" + opencodeConfig(Turn{MaxTurns: 3}, "u", nil),
