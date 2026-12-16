@@ -245,12 +245,12 @@ const describe = (n, id, on) => {
   else n.removeAttribute("aria-describedby");
 };
 
-// send sends body as JSON with method to url, for button, which is disabled
-// while it runs. A refusal shows the answer's error under button's form, or
-// beside button when it has none, tied to its fields with aria-describedby;
-// one whose answer names a field of the form, by its name, is shown under
-// that field's label instead, and the field, marked invalid, gets the focus,
-// which reads it out. The next answer of 2xx takes it away. It resolves to
+// send sends body as JSON with method to url, for button, which, unless a
+// select, is disabled while it runs. A refusal shows the answer's error
+// under button's form, or beside button when it has none, tied to its
+// fields with aria-describedby; one whose answer names a field of the
+// form, by its name, is shown under that field's label instead, and the
+// field, marked invalid, gets the focus, which reads it out. The next answer of 2xx takes it away. It resolves to
 // the answer when it was 2xx, else false: the page then loads its data
 // again. The browser checks nothing itself: what the daemon refuses, it says.
 const sendErrors = new WeakMap(); // a form's or a lone button's error line
@@ -280,7 +280,10 @@ const send = async (button, method, url, body) => {
   line.textContent = "";
   at.after(line);
   const focused = document.activeElement === button;
-  button.disabled = true;
+  // A select stays enabled: disabled from its own change, its list did not
+  // open again until a reload (CLR-447). The daemon takes writes one at a time.
+  const hold = button.tagName !== "SELECT";
+  if (hold) button.disabled = true;
   try {
     const r = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     if (r.status === 401) location.reload();
@@ -295,7 +298,7 @@ const send = async (button, method, url, body) => {
   } catch {
     show(t("The runner did not answer."));
   } finally {
-    button.disabled = false;
+    if (hold) button.disabled = false;
     // A disabled button loses the focus; it gets it back.
     if (focused && document.activeElement === document.body) button.focus();
   }
