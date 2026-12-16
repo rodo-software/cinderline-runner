@@ -271,7 +271,7 @@ func TestClaudeRunFresh(t *testing.T) {
 	want := environment.Spec{
 		Issue:    "CSR-7",
 		Dir:      "/runs/CSR-7",
-		Mounts:   []string{"-v", "cinderline-CSR-repo:/repo:ro", "--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-7,volume-subpath=CSR-7", "-v", "cinderline-CSR-state-claude:/state", "-v", "tools:/opt/cinderline:ro", "-v", "/state/attachments/CSR-7:/attachments:ro", "-v", "/state/agent-outbox/CSR-7:/outbox"},
+		Mounts:   []string{"-v", "cinderline-CSR-repo:/repo:ro", "--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-7,volume-subpath=CSR-7,volume-nocopy", "-v", "cinderline-CSR-state-claude:/state", "-v", "tools:/opt/cinderline:ro", "-v", "/state/attachments/CSR-7:/attachments:ro", "-v", "/state/agent-outbox/CSR-7:/outbox"},
 		Env:      slices.Concat([]string{"DISABLE_AUTOUPDATER=1"}, claudeEnv("sk-ant-api03-k", Turn{Token: "tok"}), wantIdentity),
 		Cmd:      append([]string{"/opt/cinderline/bin/claude"}, claudeArgs(Turn{Model: "m", MaxTurns: 5, Token: "tok"}, session, "https://cs.example/mcp")...),
 		Stdin:    "do it",
@@ -300,7 +300,7 @@ func TestIsolatedTurnMountsNoRepo(t *testing.T) {
 	if _, err := c.Run(context.Background(), Turn{Dir: "/runs/CSR-7", Isolated: true, MaxTurns: 1}); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-7,volume-subpath=CSR-7", "-v", "cinderline-CSR-state-claude:/state", "-v", "tools:" + tools.Path + ":ro"}
+	want := []string{"--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-7,volume-subpath=CSR-7,volume-nocopy", "-v", "cinderline-CSR-state-claude:/state", "-v", "tools:" + tools.Path + ":ro"}
 	if got := turnSpec(env.Calls()[0]).Mounts; !slices.Equal(got, want) {
 		t.Errorf("mounts\n got %q\nwant %q", got, want)
 	}
@@ -320,7 +320,7 @@ func TestClaudeRunnerLoginMount(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := turnSpec(env.Calls()[0])
-		mounts := []string{"-v", "cinderline-CSR-repo:/repo:ro", "--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-7,volume-subpath=CSR-7", "-v", "cinderline-CSR-state-claude:/state"}
+		mounts := []string{"-v", "cinderline-CSR-repo:/repo:ro", "--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-7,volume-subpath=CSR-7,volume-nocopy", "-v", "cinderline-CSR-state-claude:/state"}
 		if runner {
 			mounts = append(mounts, "--mount", signIn)
 		}

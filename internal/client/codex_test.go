@@ -224,7 +224,7 @@ func TestCodexRunFresh(t *testing.T) {
 	want := environment.Spec{
 		Issue:   "CSR-7",
 		Dir:     "/runs/CSR-7",
-		Mounts:  []string{"-v", "cinderline-CSR-repo:/repo:ro", "--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-7,volume-subpath=CSR-7", "-v", "cinderline-CSR-state-codex:/state", "-v", "tools:/opt/cinderline:ro"},
+		Mounts:  []string{"-v", "cinderline-CSR-repo:/repo:ro", "--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-7,volume-subpath=CSR-7,volume-nocopy", "-v", "cinderline-CSR-state-codex:/state", "-v", "tools:/opt/cinderline:ro"},
 		Env:     slices.Concat([]string{"DISABLE_AUTOUPDATER=1"}, codexEnv("sk-oa", turn), wantIdentity),
 		Cmd:     append([]string{"sh", "-c", `mkdir -p "$CODEX_HOME" && export PATH="/opt/cinderline/rg:$PATH" && exec "$0" "$@"`, "/opt/cinderline/bin/codex"}, codexArgs(turn, "https://cs.example/mcp", "")...),
 		Stdin:   "do it",
@@ -286,7 +286,7 @@ func TestCodexRunnerLogin(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := turnSpec(env.Calls()[0])
-		mounts, shell := []string{"-v", "cinderline-CSR-repo:/repo:ro", "--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-7,volume-subpath=CSR-7", "-v", "cinderline-CSR-state-codex:/state"}, plain
+		mounts, shell := []string{"-v", "cinderline-CSR-repo:/repo:ro", "--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-7,volume-subpath=CSR-7,volume-nocopy", "-v", "cinderline-CSR-state-codex:/state"}, plain
 		if runner {
 			mounts, shell = append(mounts, "-v", "cinderline-signin-codex:/signin"), link
 		}

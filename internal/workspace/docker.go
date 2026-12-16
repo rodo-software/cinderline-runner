@@ -404,12 +404,13 @@ func Volume(project, kind string) string {
 // 2026-12-15-comparison-entries point 7). Only the issue's own folder of
 // the runs volume, at the same path, so an agent cannot write another
 // issue's clone (CLR-207); volume-subpath needs Docker Engine 26 (decision
-// 2026-11-19-docker-26).
+// 2026-11-19-docker-26). volume-nocopy, or Docker gives an empty clone
+// folder the image's root-owned mount point and git cannot write it (CLR-451).
 func CloneMounts(project, dir string, isolated bool) ([]string, error) {
 	if err := checkDir(dir); err != nil {
 		return nil, err
 	}
-	runs := []string{"--mount", "type=volume,src=" + Volume(project, "runs") + ",dst=" + dir + ",volume-subpath=" + path.Base(dir)}
+	runs := []string{"--mount", "type=volume,src=" + Volume(project, "runs") + ",dst=" + dir + ",volume-subpath=" + path.Base(dir) + ",volume-nocopy"}
 	if isolated {
 		return runs, nil
 	}

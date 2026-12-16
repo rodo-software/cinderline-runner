@@ -290,7 +290,7 @@ func gitArgv(dir, issue string, repo []string, git ...string) []string {
 		"--network", "none", "--user", "1000:1000",
 		"-e", "GIT_CONFIG_NOSYSTEM=1", "-e", "GIT_CONFIG_GLOBAL=/dev/null"}
 	argv = append(argv, repo...)
-	argv = append(argv, "--mount", "type=volume,src=cinderline-CSR-runs,dst="+dir+",volume-subpath="+filepath.Base(dir),
+	argv = append(argv, "--mount", "type=volume,src=cinderline-CSR-runs,dst="+dir+",volume-subpath="+filepath.Base(dir)+",volume-nocopy",
 		"-w", dir, "--entrypoint", "sh", GitImage, "-c", cleanConfig+`exec "$@"`, "sh", "git",
 		"-c", "safe.directory=/repo", "-c", "core.autocrlf=false", "-c", "core.fileMode=true",
 		"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "user.name=cinderline runner", "-c", "user.email="+Email)
@@ -413,7 +413,7 @@ func TestDockerRefresh(t *testing.T) {
 	}
 	refresh := slices.Concat([]string{"docker", "run", "--rm", "--label", "cinderline.project=CSR", "--label", "cinderline.issue=CSR-30",
 		"--network", "none", "--user", "1000:1000"}, gitConfigEnv(),
-		[]string{"-v", "cinderline-CSR-repo:/repo:ro", "--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-30,volume-subpath=CSR-30",
+		[]string{"-v", "cinderline-CSR-repo:/repo:ro", "--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-30,volume-subpath=CSR-30,volume-nocopy",
 			"-w", dir, "--entrypoint", "sh", GitImage, "-c", refreshScript, "sh", "cinderline/CSR-30", "main"})
 	want := append(fetchCalls(),
 		execCall{nil, []string{"docker", "volume", "create", "--label", "cinderline.project=CSR", "cinderline-CSR-runs"}},
@@ -867,7 +867,7 @@ func TestCloneMountsOnlyTheIssuesFolder(t *testing.T) {
 	got, err := CloneMounts("CSR", "/runs/CSR-7", false)
 	want := []string{
 		"-v", "cinderline-CSR-repo:/repo:ro",
-		"--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-7,volume-subpath=CSR-7",
+		"--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-7,volume-subpath=CSR-7,volume-nocopy",
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("CloneMounts = %q, %v; want %q", got, err, want)
