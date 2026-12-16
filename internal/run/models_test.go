@@ -1,7 +1,9 @@
 package run
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -271,6 +273,128 @@ func TestOpenRouterModelsGoToProjectsWithItsKey(t *testing.T) {
 	l := &loop{p: f.p, c: cinderline.New("http://x", "t", "0")}
 	if got := l.report().ProviderModels; len(got) != 2 || got[0].Provider != "openrouter" {
 		t.Errorf("report provider_models = %+v", got)
+	}
+}
+
+// serverSources are the model sources of one provider's servers, as Watch
+// makes them (decision 2026-12-16-provider-servers).
+func serverSources(name string, servers ...*httptest.Server) []modelSource {
+	var s []modelSource
+	for _, sv := range servers {
+		s = append(s, modelSource{provider: name, server: sv.URL + "/v1", url: ProviderURL(sv.URL+"/v1", "models")})
+	}
+	return s
+}
+
+// Decision 2026-12-16-provider-servers (CLR-440): a provider offers the
+// models that every one of its servers lists under the same id, in the first
+// server's order.
+func TestAProviderOffersTheModelsAllItsServersList(t *testing.T) {
+	first, _ := modelServer(t, 200, `{"data":[{"id":"b"},{"id":"a"},{"id":"c"}]}`)
+	second, _ := modelServer(t, 200, `{"data":[{"id":"a"},{"id":"b"},{"id":"d"}]}`)
+	m := &Models{}
+	m.refresh(context.Background(), serverSources("p", first, second), discard())
+	got := m.Get(false)
+	if len(got) != 1 || got[0].Provider != "p" || !slices.Equal(got[0].Models, []string{"b", "a"}) || got[0].ModelsAge == nil {
+		t.Errorf("models = %+v, want p with b and a, in the first server's order", got)
+	}
+}
+
+// Two servers with the same list report it once, with the older fetch's age,
+// so the app's 40-minute rule holds for each server.
+func TestTwoServersWithTheSameListReportItOnceWithTheOlderFetchsAge(t *testing.T) {
+	s1, _ := modelServer(t, 200, openAIList)
+	s2, _ := modelServer(t, 200, openAIList)
+	m := &Models{}
+	m.refresh(context.Background(), serverSources("p", s1, s2), discard())
+	m.mu.Lock()
+	m.list[1].at = time.Now().Add(-25 * time.Minute) // that server fetched 25 minutes ago
+	m.mu.Unlock()
+	got := m.Get(false)
+	if len(got) != 1 || !slices.Equal(got[0].Models, []string{"llama3.1:8b", "qwen/qwen3-coder"}) || got[0].ModelsAge == nil || *got[0].ModelsAge < 25*60 || *got[0].ModelsAge > 25*60+5 {
+		t.Errorf("models = %+v, want the list once with the older fetch's age about 1500 s", got)
+	}
+}
+
+// A server that fails keeps its last good list, whose age grows, as a
+// provider of one server does today; the provider's list is still the
+// intersection, and its age the oldest of the servers'.
+func TestAFailedServerKeepsItsLastGoodList(t *testing.T) {
+	var mu sync.Mutex
+	status := 200
+	s2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(openAIList))
+	}))
+	defer s2.Close()
+	s1, _ := modelServer(t, 200, openAIList)
+	src := serverSources("p", s1, s2)
+	m := &Models{}
+	m.refresh(context.Background(), src, discard())
+	m.mu.Lock()
+	m.list[1].at = time.Now().Add(-10 * time.Minute)
+	m.mu.Unlock()
+	mu.Lock()
+	status = 503
+	mu.Unlock()
+	m.refresh(context.Background(), src, discard())
+	got := m.Get(false)
+	if len(got) != 1 || !slices.Equal(got[0].Models, []string{"llama3.1:8b", "qwen/qwen3-coder"}) || got[0].ModelsAge == nil || *got[0].ModelsAge < 10*60 {
+		t.Fatalf("after a failed server: %+v, want the last lists' intersection about 600 s old", got)
+	}
+}
+
+// A model that only some servers list is logged once, not at every fetch,
+// naming the provider, the model and the servers that lack it.
+func TestAModelSomeServersLackIsLoggedOnce(t *testing.T) {
+	var logs bytes.Buffer
+	var logMu sync.Mutex
+	log := slog.New(slog.NewTextHandler(&lockedWriter{w: &logs, mu: &logMu}, nil))
+	s1, _ := modelServer(t, 200, `{"data":[{"id":"x"},{"id":"y"}]}`)
+	s2, _ := modelServer(t, 200, `{"data":[{"id":"y"}]}`)
+	m := &Models{}
+	src := serverSources("studio", s1, s2)
+	m.refresh(context.Background(), src, log)
+	m.refresh(context.Background(), src, log)
+	logMu.Lock()
+	defer logMu.Unlock()
+	got := logs.String()
+	if n := strings.Count(got, "model=x"); n != 1 {
+		t.Errorf("model x logged %d times, want once:\n%s", n, got)
+	}
+	if !strings.Contains(got, "provider=studio") || !strings.Contains(got, "lacking="+s2.URL+"/v1\n") {
+		t.Errorf("the log line lacks the provider or the server that lacks x:\n%s", got)
+	}
+}
+
+// Watch asks each server of a provider with its own key.
+func TestWatchAsksEachServerWithItsOwnKey(t *testing.T) {
+	first, firstAuth := modelServer(t, 200, `{"data":[{"id":"qwen4"}]}`)
+	second, secondAuth := modelServer(t, 200, `{"data":[{"id":"qwen4"}]}`)
+	f := newFixture(t)
+	pr := config.Provider{Name: "studio", BaseURL: first.URL + "/v1", More: []config.Server{{BaseURL: second.URL + "/v1"}}}
+	for name, key := range map[secrets.Kind]string{secrets.ProviderKey("studio"): "sk-first", secrets.ServerKey(pr, second.URL+"/v1"): "sk-second"} {
+		if _, err := f.p.Secrets.Set(secrets.Runner, name, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := &Models{}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { m.Watch(ctx, []config.Provider{pr}, false, f.p.Secrets, discard()); close(done) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(m.Get(false)) == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if got := m.Get(false); len(got) != 1 || !slices.Equal(got[0].Models, []string{"qwen4"}) {
+		t.Errorf("models = %+v, want qwen4 once", got)
+	}
+	if firstAuth() != "Bearer sk-first" || secondAuth() != "Bearer sk-second" {
+		t.Errorf("authorization %q and %q, want each server's own key", firstAuth(), secondAuth())
 	}
 }
 

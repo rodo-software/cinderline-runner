@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/ansi"
+	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/name"
 	"github.com/rodo-software/cinderline-runner/internal/redact"
 	"github.com/rodo-software/cinderline-runner/internal/run"
@@ -47,7 +48,9 @@ func (e statusError) Error() string {
 // checkProvider asks a runner's provider, from the runner's own machine,
 // which model answers under an id: whether its /models lists the id, and
 // the model, fingerprint and provider of one small chat completion (CLR-418).
-// It exits 1 when the answer names another id, so a script can use it.
+// A provider with several servers is asked on each, and the one that fails
+// is named (decision 2026-12-16-provider-servers). It exits 1 when the
+// answer names another id, so a script can use it.
 func (c *CLI) checkProvider(args []string) int {
 	cfg, rest, code := c.providerFlags("check-provider", "NAME MODEL", args, 2, nil, nil, nil)
 	if code != 0 {
@@ -58,37 +61,15 @@ func (c *CLI) checkProvider(args []string) int {
 		return c.fail(err)
 	}
 	pr, model := cfg.Providers[j], rest[1]
-	key, _, err := c.Secrets.Get(secrets.Runner, secrets.ProviderKey(pr.Name)) // registers it with redact
-	if err != nil && !errors.Is(err, secrets.ErrNotFound) {
+	if len(pr.Servers()) > 1 {
+		return c.checkEachServer(pr, model)
+	}
+	chk, err := c.checkServer(pr, pr.BaseURL, model)
+	if err != nil {
 		return c.fail(err)
 	}
-	ctx := context.Background()
-	ids, listErr := run.FetchModels(ctx, run.ProviderURL(pr.BaseURL, "models"), key)
-	listed := "no"
-	switch {
-	case listErr != nil:
-		listed = "unknown, its models were not fetched: " + listErr.Error()
-	case slices.Contains(ids, model):
-		listed = "yes"
-	}
-	start := time.Now()
-	a, err := askModel(ctx, run.ProviderURL(pr.BaseURL, "chat/completions"), key, model)
-	took := time.Since(start).Round(time.Millisecond)
-	if err != nil {
-		var se statusError
-		answered := errors.As(err, &se)
-		refused := answered && (se.code == http.StatusUnauthorized || se.code == http.StatusForbidden)
-		switch {
-		case refused && key == "":
-			err = fmt.Errorf("%s wants an API key (%v); set it with %s key set provider:%s", pr.Name, err, name.Name, pr.Name)
-		case refused:
-			err = fmt.Errorf("%s refused its API key (%v); replace it with %s key set provider:%s", pr.Name, err, name.Name, pr.Name)
-		case answered && (se.code == http.StatusNotFound || listed == "no"):
-			err = fmt.Errorf("%s does not know model %s (%v)", pr.Name, model, err)
-		default:
-			err = fmt.Errorf("%s %v", pr.Name, err)
-		}
-		return c.fail(errors.New(redact.String(err.Error())))
+	if chk.err != nil {
+		return c.fail(errors.New(redact.String(chk.err.Error())))
 	}
 	var b strings.Builder
 	line := func(label, v string) {
@@ -98,16 +79,16 @@ func (c *CLI) checkProvider(args []string) int {
 	}
 	line("Provider", pr.Name+" at "+pr.BaseURL)
 	line("Asked for", model)
-	line("Listed", listed)
-	answered := a.Model
+	line("Listed", chk.listed)
+	answered := chk.id
 	if answered == "" {
 		answered = "(no model id)"
 	}
 	line("Answered as", answered)
-	line("Fingerprint", a.Fingerprint)
-	line("Served by", a.Provider)
-	line("Took", took.String())
-	same := a.Model == model
+	line("Fingerprint", chk.fingerprint)
+	line("Served by", chk.servedBy)
+	line("Took", chk.took)
+	same := chk.id == model
 	if !same {
 		fmt.Fprintf(&b, "The answer names %s, not %s: %s serves another model under that id\n", answered, model, pr.Name)
 	}
@@ -116,6 +97,114 @@ func (c *CLI) checkProvider(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// serverCheck is what check-provider found on one of a provider's servers.
+type serverCheck struct {
+	listed          string // "yes", "no", or why the models were not fetched
+	id, fingerprint string
+	servedBy, took  string
+	err             error // the completion's failure, phrased for this server
+}
+
+// checkServer asks one server of pr: whether its /models lists model, and
+// the answer of one small chat completion. The error is a failing read of
+// the server's key; the check's own failure is in serverCheck.err.
+func (c *CLI) checkServer(pr config.Provider, base, model string) (serverCheck, error) {
+	key, _, err := c.Secrets.Get(secrets.Runner, secrets.ServerKey(pr, base)) // registers it with redact
+	if err != nil && !errors.Is(err, secrets.ErrNotFound) {
+		return serverCheck{}, err
+	}
+	ctx := context.Background()
+	ids, listErr := run.FetchModels(ctx, run.ProviderURL(base, "models"), key)
+	listed := "no"
+	switch {
+	case listErr != nil:
+		listed = "unknown, its models were not fetched: " + listErr.Error()
+	case slices.Contains(ids, model):
+		listed = "yes"
+	}
+	start := time.Now()
+	a, err := askModel(ctx, run.ProviderURL(base, "chat/completions"), key, model)
+	took := time.Since(start).Round(time.Millisecond)
+	if err != nil {
+		return serverCheck{listed: listed, err: phraseCheckErr(pr, base, key, model, listed, err)}, nil
+	}
+	return serverCheck{listed: listed, id: a.Model, fingerprint: a.Fingerprint, servedBy: a.Provider, took: took.String()}, nil
+}
+
+// checkEachServer checks every server of a provider and prints what each
+// found, naming any server that failed and how.
+func (c *CLI) checkEachServer(pr config.Provider, model string) int {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%-13s%s\nAsked for:  %s\n", "Provider:", pr.Name, model)
+	failed := false
+	for _, s := range pr.Servers() {
+		chk, err := c.checkServer(pr, s.BaseURL, model)
+		if err != nil {
+			return c.fail(err)
+		}
+		fmt.Fprintf(&b, "\nServer %s\n", s.BaseURL)
+		fmt.Fprintf(&b, "  %-13s%s\n", "Listed:", chk.listed)
+		if chk.err != nil {
+			failed = true
+			fmt.Fprintf(&b, "  %-13s%v\n", "Failed:", chk.err)
+			continue
+		}
+		answered := chk.id
+		if answered == "" {
+			answered = "(no model id)"
+		}
+		fmt.Fprintf(&b, "  %-13s%s\n", "Answered as:", answered)
+		if chk.fingerprint != "" {
+			fmt.Fprintf(&b, "  %-13s%s\n", "Fingerprint:", chk.fingerprint)
+		}
+		if chk.servedBy != "" {
+			fmt.Fprintf(&b, "  %-13s%s\n", "Served by:", chk.servedBy)
+		}
+		fmt.Fprintf(&b, "  %-13s%s\n", "Took:", chk.took)
+		if chk.id != model {
+			failed = true
+			fmt.Fprintf(&b, "  The answer names %s, not %s: %s serves another model under that id\n", answered, model, s.BaseURL)
+		}
+	}
+	io.WriteString(c.Stdout, redact.String(b.String()))
+	if failed {
+		return 1
+	}
+	return 0
+}
+
+// phraseCheckErr words a completion's failure on one of a provider's
+// servers; who names the server when the provider has several.
+func phraseCheckErr(pr config.Provider, base, key, model, listed string, err error) error {
+	who := pr.Name
+	if base != pr.BaseURL {
+		who = fmt.Sprintf("%s server %s", pr.Name, base)
+	}
+	var se statusError
+	answered := errors.As(err, &se)
+	refused := answered && (se.code == http.StatusUnauthorized || se.code == http.StatusForbidden)
+	switch {
+	case refused && key == "":
+		return fmt.Errorf("%s wants an API key (%v); set it with %s key set %s", who, err, name.Name, keyEntry(pr, base))
+	case refused:
+		return fmt.Errorf("%s refused its API key (%v); replace it with %s key set %s", who, err, name.Name, keyEntry(pr, base))
+	case answered && (se.code == http.StatusNotFound || listed == "no"):
+		return fmt.Errorf("%s does not know model %s (%v)", who, model, err)
+	default:
+		return fmt.Errorf("%s %v", who, err)
+	}
+}
+
+// keyEntry is the key entry of a server: provider:NAME for the provider's
+// first server, and provider:NAME@URL for another (decision
+// 2026-12-16-provider-servers).
+func keyEntry(pr config.Provider, base string) string {
+	if base == pr.BaseURL {
+		return "provider:" + pr.Name
+	}
+	return "provider:" + pr.Name + "@" + base
 }
 
 // askModel sends one chat completion of a few tokens, without tools, to url.
