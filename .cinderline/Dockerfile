@@ -3,7 +3,7 @@
 # CLR-185, without PHP, Composer and Node. Agent CLIs come from the tools
 # volume. The golang bookworm image already holds git, and gcc and libc6-dev
 # for go test -race.
-FROM golang:1.27.4-bookworm
+FROM golang:1.27.5-bookworm
 
 # GOTOOLCHAIN=local makes a newer go line in go.mod fail loudly instead of
 # silently downloading another toolchain; bump the Go version here.
