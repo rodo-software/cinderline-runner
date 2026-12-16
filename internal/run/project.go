@@ -761,12 +761,26 @@ func (p *Project) hostPolicy(agents ...cinderline.TeamAgent) config.HostLevel {
 
 // AddOpened keeps a host on no allowlist that the log-only host policy let
 // run ref reach (CLR-341), as AddRefused keeps a refused one: the first
-// MaxOpened, each once, in lower case, and only a well-formed one.
-func (p *Project) AddOpened(ref, host string) {
+// MaxOpened, each once, in lower case, and only one that parses as a host
+// and port. host and port come apart because the proxy logs them apart
+// (CLR-461): joined with a colon an IPv6 host would not parse back, and
+// the allowlist's hostChars would refuse a trailing dot or an underscore
+// though the proxy reached the host anyway. One trailing dot is trimmed
+// and an IPv6 address is bracketed, so the value fits the app's host:port
+// pattern (its ProjectRules::HOST_PORT_PATTERN).
+func (p *Project) AddOpened(ref, host, port string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	hp := strings.ToLower(host)
-	if !config.ValidHostPort(hp) || len(p.opened[ref]) >= cinderline.MaxOpened || slices.Contains(p.opened[ref], hp) {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	n, err := strconv.Atoi(port)
+	if host == "" || err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
+		return
+	}
+	hp := net.JoinHostPort(host, port)
+	if _, _, err := net.SplitHostPort(hp); err != nil {
+		return
+	}
+	if len(p.opened[ref]) >= cinderline.MaxOpened || slices.Contains(p.opened[ref], hp) {
 		return
 	}
 	if p.opened == nil {

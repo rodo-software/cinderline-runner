@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -111,9 +112,10 @@ type Docker struct {
 	// and the run's issue; nil: none.
 	OnRefused func(issue string, r Refusal)
 	// OnOpened is called with each host on no allowlist the proxy of a run
-	// with Spec.OpenHosts let through, as host:port, and the run's issue;
-	// nil: none.
-	OnOpened func(issue, host string)
+	// with Spec.OpenHosts let through, as the host and port the proxy logged
+	// apart (CLR-461: an IPv6 host would not survive joining), and the run's
+	// issue; nil: none.
+	OnOpened func(issue, host, port string)
 	// OnFetch is called before the default image is pulled or built, a slow
 	// first-time step; nil: none.
 	OnFetch func()
@@ -368,9 +370,9 @@ func (d *Docker) refused(ctx context.Context, issue string) {
 			continue
 		}
 		if e.Msg == "opened" {
-			log.Info("host opened", "host", e.Host+":"+e.Port, "at", e.Time)
+			log.Info("host opened", "host", net.JoinHostPort(e.Host, e.Port), "at", e.Time)
 			if d.OnOpened != nil {
-				d.OnOpened(issue, e.Host+":"+e.Port)
+				d.OnOpened(issue, e.Host, e.Port)
 			}
 			continue
 		}

@@ -706,7 +706,7 @@ func (d *daemon) build(p config.Project, first *run.Project) (*run.Project, *env
 		Project: p.ID(), Log: log, Exec: projectExec, Memory: p.MemoryLimit(),
 		Allow:     environment.ProjectHosts(p.URL, slices.Concat(cfg.AllowHosts, p.AllowHosts)),
 		OnRefused: func(issue string, r environment.Refusal) { proj.AddRefused(issue, r) },
-		OnOpened:  func(issue, host string) { proj.AddOpened(issue, host) },
+		OnOpened:  func(issue, host, port string) { proj.AddOpened(issue, host, port) },
 		CA:        ca.Dir(d.o.Paths.State),
 	}
 	proj, err := run.NewProject(p, cfg.Providers, sec, d.o.Paths.State, env, log)

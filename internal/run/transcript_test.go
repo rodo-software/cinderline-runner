@@ -256,14 +256,14 @@ func TestAStepHoldsItsRefusedHostsBeforeItsEnd(t *testing.T) {
 	f := newFixture(t)
 	s := withTranscripts(t, f)
 	f.cl.Runs = []client.RunReply{ok("s", "Done."), ok("s", "Done.")}
-	f.p.AddOpened("CSR-1", "before.example:443") // not the step's own
+	f.p.AddOpened("CSR-1", "before.example", "443") // not the step's own
 	first := true
 	f.p.Clients["claude"] = refusingClient{f.cl, func() {
 		if first {
 			f.p.AddRefused("CSR-1", environment.Refusal{Host: "pypi.org:443", Reason: cinderline.RefusedNotAllowed, Method: "GET", URL: "https://pypi.org/simple/"})
 			f.p.AddRefused("CSR-1", environment.Refusal{Host: "localhost:8080", Reason: cinderline.RefusedRunnerMachine})
-			for _, hp := range []string{"Any.Example:443", "any.example:443", "garbage:"} {
-				f.p.AddOpened("CSR-1", hp)
+			for _, hp := range [][2]string{{"Any.Example", "443"}, {"any.example", "443"}, {"garbage", ""}} {
+				f.p.AddOpened("CSR-1", hp[0], hp[1])
 			}
 		}
 		first = false

@@ -206,16 +206,17 @@ func TestAStepReportsWhyItDroppedAnAllowedHost(t *testing.T) {
 
 // CLR-398: a step reports the hosts the log host policy opened during it
 // as last.opened, once each in lower case; an earlier step's are not its
-// own, and a step that opened none reports none.
+// own, and a step that opened none reports none. CLR-461: a host with an
+// underscore or a trailing dot is reported too, the dot trimmed.
 func TestAStepReportsTheHostsItOpened(t *testing.T) {
 	f := newFixture(t)
 	f.cl.Runs = []client.RunReply{ok("s", "Done."), ok("s", "Done.")}
-	f.p.AddOpened("CSR-1", "before.example:443")
+	f.p.AddOpened("CSR-1", "before.example", "443")
 	first := true
 	f.p.Clients["claude"] = refusingClient{f.cl, func() {
 		if first {
-			for _, hp := range []string{"Any.Example:443", "any.example:443", "other.example:8080"} {
-				f.p.AddOpened("CSR-1", hp)
+			for _, hp := range [][2]string{{"Any.Example", "443"}, {"any.example", "443"}, {"other.example", "8080"}, {"odd_host.example.", "443"}} {
+				f.p.AddOpened("CSR-1", hp[0], hp[1])
 			}
 		}
 		first = false
@@ -226,11 +227,41 @@ func TestAStepReportsTheHostsItOpened(t *testing.T) {
 		t.Fatal(err)
 	}
 	lasts := app.lasts()
-	if want := []string{"any.example:443", "other.example:8080"}; !slices.Equal(lasts[0].Opened, want) {
+	if want := []string{"any.example:443", "other.example:8080", "odd_host.example:443"}; !slices.Equal(lasts[0].Opened, want) {
 		t.Errorf("first step opened %q, want %q", lasts[0].Opened, want)
 	}
 	if lasts[1].Opened != nil {
 		t.Errorf("second step opened %q, want none", lasts[1].Opened)
+	}
+}
+
+// CLR-461: AddOpened keeps a host the proxy logged with a spelling the
+// allowlist pattern refuses: one trailing dot is trimmed, an underscore is
+// kept, an IPv6 address is reported bracketed, and only a value that does
+// not parse as a host and port is dropped. Each host is still reported
+// once, at most MaxOpened.
+func TestAddOpenedKeepsOddHostSpellings(t *testing.T) {
+	f := newFixture(t)
+	f.p.AddOpened("CSR-1", "Attacker.Example.", "443")
+	f.p.AddOpened("CSR-1", "attacker.example", "443") // the same once the dot is trimmed: reported once
+	f.p.AddOpened("CSR-1", "a_b.attacker.example", "443")
+	f.p.AddOpened("CSR-1", "2001:DB8::1", "443")
+	f.p.AddOpened("CSR-1", "", "443")        // no host
+	f.p.AddOpened("CSR-1", "x.example", "")  // no port
+	f.p.AddOpened("CSR-1", "x.example", "0") // port not in 1-65535
+	f.p.AddOpened("CSR-1", "x.example", "65536")
+	f.p.AddOpened("CSR-1", "x.example", "44x")
+	f.p.AddOpened("CSR-1", "x.example", "0443") // the app's port pattern refuses a leading zero
+	for i := range 30 {
+		f.p.AddOpened("CSR-1", fmt.Sprintf("h%d.example", i), "443")
+	}
+	want := []string{"attacker.example:443", "a_b.attacker.example:443", "[2001:db8::1]:443"}
+	want = append(want, []string{"h0.example:443", "h1.example:443", "h2.example:443", "h3.example:443", "h4.example:443",
+		"h5.example:443", "h6.example:443", "h7.example:443", "h8.example:443", "h9.example:443",
+		"h10.example:443", "h11.example:443", "h12.example:443", "h13.example:443", "h14.example:443",
+		"h15.example:443", "h16.example:443"}...) // the first MaxOpened, odd spellings included
+	if got := f.p.takeOpened("CSR-1"); !slices.Equal(got, want) {
+		t.Errorf("opened %q, want %q", got, want)
 	}
 }
 

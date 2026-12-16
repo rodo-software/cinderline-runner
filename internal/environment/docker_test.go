@@ -501,7 +501,7 @@ func TestRunLogsAndCountsRefusedHosts(t *testing.T) {
 	d.OnRefused = func(issue string, r Refusal) {
 		refused = append(refused, issue+" "+r.Host+" "+r.Reason+" "+r.Method+" "+r.URL)
 	}
-	d.OnOpened = func(issue, host string) { opened = append(opened, issue+" "+host) }
+	d.OnOpened = func(issue, host, port string) { opened = append(opened, issue+" "+host+" "+port) }
 	if _, err := d.Run(context.Background(), turn); err != nil {
 		t.Fatal(err)
 	}
@@ -509,7 +509,7 @@ func TestRunLogsAndCountsRefusedHosts(t *testing.T) {
 		t.Errorf("OnRefused got %q, want %q", refused, want)
 	}
 	// CLR-341: a host log mode let through is logged and handed to OnOpened.
-	if want := []string{"CSR-31 open.example:443"}; !reflect.DeepEqual(opened, want) {
+	if want := []string{"CSR-31 open.example 443"}; !reflect.DeepEqual(opened, want) {
 		t.Errorf("OnOpened got %q, want %q", opened, want)
 	}
 	if !strings.Contains(logs.String(), `msg="host opened" project=CSR issue=CSR-31 host=open.example:443`) {
