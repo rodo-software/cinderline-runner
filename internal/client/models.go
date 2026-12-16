@@ -111,7 +111,12 @@ func (c *CLI) Models(ctx context.Context, image string) (ids []string, w *Window
 		}
 	case "gemini":
 		var out string
-		argv := []string{"sh", "-c", geminiShell, tools.Path + "/bin/node", tools.Path + "/gemini/bundle/gemini.js", "models", "list", "--output-format", "json"}
+		// No settings file here, which a turn writes to the shared state
+		// volume (CLR-460): the CLI takes its auth from the environment
+		// (getAuthTypeFromEnv in 0.67.0: GEMINI_API_KEY, or Vertex's two
+		// variables, which geminiEnv always sets), and models list reads
+		// no MCP servers and no turn settings.
+		argv := []string{tools.Path + "/bin/node", tools.Path + "/gemini/bundle/gemini.js", "models", "list", "--output-format", "json"}
 		if out, err = c.list(ctx, image, argv, ""); err == nil {
 			ids, err = parseGeminiModels(out)
 		}

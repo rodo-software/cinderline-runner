@@ -283,7 +283,9 @@ func TestGeminiWithAVertexKeyListsTheCLIsModels(t *testing.T) {
 	if want := []string{"auto-gemini-3", "gemini-3-pro-preview", "gemini-2.5-pro"}; !slices.Equal(got, want) {
 		t.Errorf("models = %q, want %q", got, want)
 	}
-	if argv := strings.Join(x.argv, " "); !strings.HasSuffix(argv, "/gemini/bundle/gemini.js models list --output-format json") {
+	// The CLI runs bare, without a shell that would write a settings file
+	// over the shared state volume (CLR-460).
+	if argv := strings.Join(x.argv, " "); !strings.HasSuffix(argv, "/gemini/bundle/gemini.js models list --output-format json") || strings.Contains(argv, "settings") {
 		t.Errorf("argv %q", argv)
 	}
 	if !slices.ContainsFunc(x.env, func(kv string) bool { return strings.Contains(kv, `"vertex-ai"`) }) {

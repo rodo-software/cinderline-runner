@@ -342,8 +342,9 @@ func TestNewProjectCredentialOrder(t *testing.T) {
 					t.Errorf("%s turn mounts %q: the runner's sign-in %v, want %v", name, s.Mounts, got, want)
 				}
 				// Codex reaches the runner's sign-in by a link its turn makes;
-				// Antigravity CLI links its MCP config in every turn.
-				if got, want := strings.Contains(strings.Join(s.Cmd, " "), "ln -sfn"), name == "codex" && c.wantFor(name) == "runner sign-in"; name != "agy" && got != want {
+				// Antigravity CLI links its MCP config and Gemini CLI its
+				// settings file in every turn.
+				if got, want := strings.Contains(strings.Join(s.Cmd, " "), "ln -sfn"), name == "codex" && c.wantFor(name) == "runner sign-in" || name == "agy" || name == "gemini"; got != want {
 					t.Errorf("%s turn cmd %q: links the runner's sign-in %v, want %v", name, s.Cmd, got, want)
 				}
 			}

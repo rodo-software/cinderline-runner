@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"os/exec"
 	"reflect"
 	"slices"
 	"strings"
@@ -101,6 +103,51 @@ func TestGeminiEnv(t *testing.T) {
 	}
 }
 
+// The shell, run with sh as the container does it (CLR-460): the turn's
+// settings go to the container's own /tmp behind a link from GEMINI_CLI_HOME,
+// the link is made once and left, so a second turn reads its own settings
+// through it, and a settings file an older runner left is replaced by it.
+func TestGeminiShellSettingsLink(t *testing.T) {
+	t.Cleanup(func() { os.Remove(geminiSettingsFile) })
+	home := t.TempDir() + "/gemini"
+	link := home + "/.gemini/settings.json"
+	run := func(settings string) string {
+		// The CLI stands in for "$0": it reads the settings file.
+		cmd := exec.Command("sh", "-c", geminiShell, "sh", "-c", `cat "$GEMINI_CLI_HOME/.gemini/settings.json"`)
+		cmd.Env = append(os.Environ(), "GEMINI_CLI_HOME="+home, geminiSettingsVar+"="+settings)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("shell: %v (%s)", err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if got := run(`{"a":1}`); got != `{"a":1}` {
+		t.Errorf("first turn read %q, want its own settings", got)
+	}
+	if to, err := os.Readlink(link); err != nil || to != geminiSettingsFile {
+		t.Errorf("link = %q, %v, want %q", to, err, geminiSettingsFile)
+	}
+	if got := run(`{"b":2}`); got != `{"b":2}` {
+		t.Errorf("second turn read %q, want its own settings", got)
+	}
+	if to, err := os.Readlink(link); err != nil || to != geminiSettingsFile {
+		t.Errorf("link after a second turn = %q, %v, want it left", to, err)
+	}
+	// An older runner left a real file: the shell replaces it with the link.
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(link, []byte(`{"legacy":true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(`{"c":3}`); got != `{"c":3}` {
+		t.Errorf("turn over a legacy file read %q, want its own settings", got)
+	}
+	if to, err := os.Readlink(link); err != nil || to != geminiSettingsFile {
+		t.Errorf("link over a legacy file = %q, %v, want %q", to, err, geminiSettingsFile)
+	}
+}
+
 // Recorded from 0.67.0 (-o stream-json) with a tool call and a report the
 // API streamed in two chunks, with warnings on stderr in between. The
 // session is init's session_id; the report the assistant text after the last
@@ -188,10 +235,11 @@ func geminiTools() tools.Mount {
 	}
 }
 
-// Run: a fresh turn writes the settings to GEMINI_CLI_HOME/.gemini through
-// sh, then runs the tools volume's gemini bundle with its node, with the
-// prompt on stdin, the musl libraries node needs, only the key and the token,
-// the state volume prepared and the team's time limit.
+// Run: a fresh turn links the CLI's settings file to the turn's own settings
+// in the container's /tmp through sh, then runs the tools volume's gemini
+// bundle with its node, with the prompt on stdin, the musl libraries node
+// needs, only the key and the token, the state volume prepared and the team's
+// time limit.
 func TestGeminiRunFresh(t *testing.T) {
 	out := `{"type":"init","session_id":"s-1","model":"gemini-2.5-pro"}` + "\n" +
 		`{"type":"message","role":"assistant","content":"Done.","delta":true}` + "\n" +
@@ -220,7 +268,7 @@ func TestGeminiRunFresh(t *testing.T) {
 		Mounts: []string{"-v", "cinderline-CSR-repo:/repo:ro", "--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-7,volume-subpath=CSR-7,volume-nocopy", "-v", "cinderline-CSR-state-gemini:/state", "-v", "tools:/opt/cinderline:ro"},
 		Env:    slices.Concat([]string{"DISABLE_AUTOUPDATER=1", "LD_LIBRARY_PATH=/opt/cinderline/lib"}, geminiEnv("AIza-key", false, turn, "https://cs.example/mcp"), wantIdentity),
 		Cmd: append([]string{
-			"sh", "-c", `mkdir -p "$GEMINI_CLI_HOME/.gemini" && printf '%s' "$CINDERLINE_GEMINI_SETTINGS" > "$GEMINI_CLI_HOME/.gemini/settings.json" && exec "$0" "$@"`,
+			"sh", "-c", `mkdir -p "$GEMINI_CLI_HOME/.gemini" && printf '%s' "$CINDERLINE_GEMINI_SETTINGS" > /tmp/cinderline-gemini-settings.json && { [ -L "$GEMINI_CLI_HOME/.gemini/settings.json" ] || ln -sfn /tmp/cinderline-gemini-settings.json "$GEMINI_CLI_HOME/.gemini/settings.json"; } && exec "$0" "$@"`,
 			"/opt/cinderline/bin/node", "/opt/cinderline/gemini/bundle/gemini.js",
 		}, geminiArgs(turn)...),
 		Stdin:   "do it",
