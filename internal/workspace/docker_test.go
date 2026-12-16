@@ -564,14 +564,14 @@ func TestDockerMergeBase(t *testing.T) {
 	fetch := execCall{nil, agentArgv("fetch", "--quiet", "--prune", "--no-tags", "/repo", "+refs/heads/*:refs/remotes/origin/*")}
 
 	d, calls := scripted(nil, nil)
-	conflicts, err := d.MergeBase(context.Background(), dir, "main", "Solo / Coder")
+	conflicts, err := d.MergeBase(context.Background(), dir, "main", "Solo / Coder", false)
 	if err != nil || conflicts != nil {
 		t.Fatalf("MergeBase = %q, %v; want merged", conflicts, err)
 	}
 	checkCalls(t, *calls, append(fetchCalls(), fetch, merge))
 
 	d, calls = scripted([]string{5: "a.go\x00dir/b c.go\x00"}, map[int]error{4: exitErr(1)})
-	conflicts, err = d.MergeBase(context.Background(), dir, "main", "Solo / Coder")
+	conflicts, err = d.MergeBase(context.Background(), dir, "main", "Solo / Coder", false)
 	if err != nil || !reflect.DeepEqual(conflicts, []string{"a.go", "dir/b c.go"}) {
 		t.Fatalf("MergeBase = %q, %v; want the two conflicts", conflicts, err)
 	}
@@ -582,7 +582,7 @@ func TestDockerMergeBase(t *testing.T) {
 
 	// A failed merge without conflicts is an error, not "merged".
 	d, _ = scripted(nil, map[int]error{4: exitErr(1)})
-	if _, err := d.MergeBase(context.Background(), dir, "main", "Solo / Coder"); err == nil {
+	if _, err := d.MergeBase(context.Background(), dir, "main", "Solo / Coder", false); err == nil {
 		t.Error("MergeBase = nil error for a failed merge without conflicts")
 	}
 }

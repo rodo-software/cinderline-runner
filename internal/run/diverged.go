@@ -93,7 +93,9 @@ func divergedCommits(cs []workspace.Commit) []cinderline.DivergedCommit {
 // so the next one starts from the forge's head; combine merges the forge's
 // branch in and pushes, or returns the conflict for the merge and resolve
 // steps. Without a fact or a clone there is nothing to choose between.
-func (p *Project) choose(ctx context.Context, ref, author, base, allowed string, ch cinderline.DivergedChoice) (*conflict, error) {
+// With isolate, an entry of a comparison, combine fetches its own branch
+// only (decision 2026-12-15-comparison-entries point 7).
+func (p *Project) choose(ctx context.Context, ref, author, base, allowed string, isolate bool, ch cinderline.DivergedChoice) (*conflict, error) {
 	switch ch.Choice {
 	case "keep_runner", "keep_forge", "combine":
 	default:
@@ -128,7 +130,7 @@ func (p *Project) choose(ctx context.Context, ref, author, base, allowed string,
 		return nil, err
 	}
 	if ch.Choice == "combine" {
-		cf, err := updateBranch(ctx, p.Workspace, ref, dir, branch, author)
+		cf, err := updateBranch(ctx, p.Workspace, ref, dir, branch, author, isolate)
 		if err != nil {
 			return nil, err
 		}

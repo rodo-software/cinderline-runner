@@ -261,7 +261,7 @@ func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb ci
 	}
 	var chosen *conflict // a combine's conflict, for the run's merge and resolve steps
 	if ch := jb.DivergedChoice; ch != nil {
-		if chosen, err = p.choose(ctx, ref, leadAuthor(team), base, j.ciAllowed, *ch); err != nil {
+		if chosen, err = p.choose(ctx, ref, leadAuthor(team), base, j.ciAllowed, j.isolate, *ch); err != nil {
 			return nil, nil, nil, err
 		}
 		if chosen != nil {
@@ -404,7 +404,7 @@ func (p *Project) catchUp(ctx context.Context, j *job) *conflict {
 		log.Warn("base not merged in", "err", err)
 		return nil
 	}
-	cf, err := updateBranch(ctx, p.Workspace, j.ref, j.dir, j.base, author)
+	cf, err := updateBranch(ctx, p.Workspace, j.ref, j.dir, j.base, author, j.isolate)
 	switch {
 	case err != nil:
 		log.Warn("base not merged in", "err", err)

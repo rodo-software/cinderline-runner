@@ -39,7 +39,8 @@ type Workspace interface {
 	// MergeBase fetches and merges base into the clone's branch and returns
 	// the conflicting files; none means the merge succeeded. A conflicted
 	// merge is aborted, so the clone is as it was. A merge commit is author's.
-	MergeBase(ctx context.Context, dir, base, author string) ([]string, error)
+	// An isolated clone (Prepare's isolate) fetches base and no other branch.
+	MergeBase(ctx context.Context, dir, base, author string, isolate bool) ([]string, error)
 	// IsAncestor reports whether commit ancestor is an ancestor of
 	// descendant. A branch name other than the clone's own means the
 	// remote's branch as last fetched.

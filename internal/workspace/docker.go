@@ -814,9 +814,10 @@ func (d *Docker) Commit(ctx context.Context, dir, author, message string) (bool,
 }
 
 // MergeBase fetches into the helper's clone and from there into the agent's,
-// then merges the base as author. A conflicted merge is aborted.
-func (d *Docker) MergeBase(ctx context.Context, dir, base, author string) ([]string, error) {
-	if err := d.fetchClone(ctx, dir); err != nil {
+// then merges the base as author. A conflicted merge is aborted. An isolated
+// clone fetches base's head only.
+func (d *Docker) MergeBase(ctx context.Context, dir, base, author string, isolate bool) ([]string, error) {
+	if err := d.fetchClone(ctx, dir, base, isolate); err != nil {
 		return nil, err
 	}
 	_, err := d.gitAs(ctx, dir, author, "merge", "--quiet", "--no-edit", "origin/"+base)
@@ -838,16 +839,26 @@ func (d *Docker) MergeBase(ctx context.Context, dir, base, author string) ([]str
 }
 
 // fetchClone fetches into the helper's clone and from there into the
-// agent's remote branches.
-func (d *Docker) fetchClone(ctx context.Context, dir string) error {
+// agent's remote branches. An isolated clone gets branch's head only, by
+// its hash, so no other branch's ref or object enters it (decision
+// 2026-12-15-comparison-entries point 7); none when the remote lacks branch.
+func (d *Docker) fetchClone(ctx context.Context, dir, branch string, isolate bool) error {
 	if err := checkDir(dir); err != nil {
 		return err
 	}
 	if err := d.Fetch(ctx); err != nil {
 		return err
 	}
+	refspec := "+refs/heads/*:refs/remotes/origin/*"
+	if isolate {
+		head, err := d.repoCommit(ctx, d.labels(path.Base(dir)), "refs/heads/"+branch)
+		if head == "" || err != nil {
+			return err
+		}
+		refspec = "+" + head + ":refs/remotes/origin/" + branch
+	}
 	// From the path, never the clone's remote, which the agent can change.
-	_, err := d.git(ctx, dir, "fetch", "--quiet", "--prune", "--no-tags", RepoPath, "+refs/heads/*:refs/remotes/origin/*")
+	_, err := d.git(ctx, dir, "fetch", "--quiet", "--prune", "--no-tags", RepoPath, refspec)
 	return err
 }
 
@@ -855,7 +866,7 @@ func (d *Docker) fetchClone(ctx context.Context, dir string) error {
 // which writes a tree but no commit, and compares that tree with base's.
 // A conflicting merge (exit 1) is not in base.
 func (d *Docker) InBase(ctx context.Context, dir, base string) (bool, error) {
-	if err := d.fetchClone(ctx, dir); err != nil {
+	if err := d.fetchClone(ctx, dir, base, false); err != nil {
 		return false, err
 	}
 	merged, err := d.git(ctx, dir, "merge-tree", "--write-tree", "HEAD", rev(base))
@@ -1118,18 +1129,7 @@ func (d *Docker) FastForward(ctx context.Context, dir, branch string, isolate bo
 	} else if !clean {
 		return errors.New("the clone has uncommitted changes")
 	}
-	if err := d.Fetch(ctx); err != nil {
-		return err
-	}
-	refspec := "+refs/heads/*:refs/remotes/origin/*"
-	if isolate {
-		head, err := d.repoCommit(ctx, d.labels(path.Base(dir)), "refs/heads/"+branch)
-		if head == "" || err != nil {
-			return err
-		}
-		refspec = "+" + head + ":refs/remotes/origin/" + branch
-	}
-	if _, err := d.git(ctx, dir, "fetch", "--quiet", "--prune", "--no-tags", RepoPath, refspec); err != nil {
+	if err := d.fetchClone(ctx, dir, branch, isolate); err != nil {
 		return err
 	}
 	if ok, err := d.succeeds(ctx, dir, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+branch); !ok || err != nil {

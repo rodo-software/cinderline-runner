@@ -126,7 +126,7 @@ func (p *Project) keepCurrent(ctx context.Context, fg forge.Forge, base string, 
 	if ch := it.DivergedChoice; ch != nil && p.divergedOf(it.Ref) != nil {
 		// A person's choice for the diverged branch (app decision
 		// 2026-12-02-diverged-branch-choices) replaces the stranded push.
-		cf, err := p.choose(ctx, it.Ref, "", base, it.CIFilesAllowed, *ch)
+		cf, err := p.choose(ctx, it.Ref, "", base, it.CIFilesAllowed, false, *ch) // review items are no entries: the app leaves out an entry not adopted
 		if err != nil || cf != nil {
 			if err != nil {
 				log.Warn("choice for the diverged branch not carried out", "choice", ch.Choice, "err", err)
@@ -231,7 +231,7 @@ func (p *Project) updateReviewBranch(ctx context.Context, it cinderline.ReviewIt
 	if current, err := ws.IsAncestor(ctx, dir, base, "HEAD"); current || err != nil {
 		return false, nil, err
 	}
-	cf, err := updateBranch(ctx, ws, ref, dir, base, "")
+	cf, err := updateBranch(ctx, ws, ref, dir, base, "", false)
 	if err != nil || cf != nil {
 		var files []string
 		if cf != nil {

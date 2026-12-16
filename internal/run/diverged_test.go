@@ -318,7 +318,7 @@ func TestUpkeepCarriesOutTheChoice(t *testing.T) {
 func TestAnUnknownChoiceIsRefused(t *testing.T) {
 	f := newFixture(t)
 	f.p.keepDiverged("CSR-1", divergedAt(forgeHead))
-	_, err := f.p.choose(context.Background(), "CSR-1", "", "main", "", cinderline.DivergedChoice{Choice: "rebase", Forge: forgeHead})
+	_, err := f.p.choose(context.Background(), "CSR-1", "", "main", "", false, cinderline.DivergedChoice{Choice: "rebase", Forge: forgeHead})
 	if err == nil || len(f.ws.Calls()) != 0 {
 		t.Errorf("choose = %v, calls %v", err, f.ws.Calls())
 	}

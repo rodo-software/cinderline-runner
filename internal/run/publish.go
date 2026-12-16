@@ -73,7 +73,7 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 		return last, nil
 	}
 	if step.ResolveConflicts && !step.PushOnly {
-		cf, err := updateBranch(ctx, p.Workspace, j.ref, j.dir, j.base, author)
+		cf, err := updateBranch(ctx, p.Workspace, j.ref, j.dir, j.base, author, j.isolate)
 		if err != nil {
 			log.Warn("base not merged in, publish tries again", "err", err)
 		}
@@ -253,7 +253,7 @@ func (p *Project) attempt(ctx context.Context, j *job, title string, pushOnly bo
 		return nil, false, pr, found, err
 	}
 	// Branch protection may block outdated pull requests.
-	if conflicts, err = p.Workspace.MergeBase(ctx, j.dir, j.base, leadAuthor(j.team)); err != nil {
+	if conflicts, err = p.Workspace.MergeBase(ctx, j.dir, j.base, leadAuthor(j.team), j.isolate); err != nil {
 		return nil, false, pr, nil, err
 	}
 	// Files, not history: a squash or rebase merge never makes the branch an

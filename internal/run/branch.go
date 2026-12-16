@@ -20,9 +20,9 @@ type conflict struct {
 // merge, not a rebase: the branch is pushed and continued across runs. A
 // conflicted merge is aborted, so the clone is as it was, and returned with
 // its files and the branch's commits for next, which decides who, if
-// anyone, resolves it.
-func updateBranch(ctx context.Context, ws workspace.Workspace, ref, dir, base, author string) (*conflict, error) {
-	files, err := ws.MergeBase(ctx, dir, base, author)
+// anyone, resolves it. An isolated clone fetches base only.
+func updateBranch(ctx context.Context, ws workspace.Workspace, ref, dir, base, author string, isolate bool) (*conflict, error) {
+	files, err := ws.MergeBase(ctx, dir, base, author, isolate)
 	if err != nil || len(files) == 0 {
 		return nil, err
 	}

@@ -184,6 +184,26 @@ func TestAnIsolatedEntryResumes(t *testing.T) {
 	}
 }
 
+// CLR-448: a person's combine for an isolated entry's diverged branch
+// merges the forge's branch in as an isolated clone, so the fetch before
+// the merge brings in that branch only.
+func TestAnIsolatedEntryCombines(t *testing.T) {
+	f := newFixture(t)
+	f.ws.Clones = []string{clone1.Dir}
+	f.ws.ForgeHeads = []workspace.HeadReply{{Commit: forgeHead}}
+	f.p.keepDiverged("CSR-1", divergedAt(forgeHead))
+	jb := entryJob()
+	jb.IsolateBranches = true
+	jb.DivergedChoice = &cinderline.DivergedChoice{Choice: "combine", Forge: forgeHead}
+	app := &fakeApp{onNext: stepsOf()}
+	if _, err := f.p.run(context.Background(), app.client(t), proj, jb, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := calls(f.ws, "MergeBase"); len(got) != 1 || !slices.Equal(got[0].Args, []any{clone1.Dir, "cinderline/CSR-1", "Dev / Coder", "isolate"}) {
+		t.Errorf("MergeBase calls = %+v, want one of the entry's own branch, isolated", got)
+	}
+}
+
 // CLR-433: a judge's job, a manager job with entries, gets the judge's
 // checkout instead of a refreshed clone, isolated like an entry's: its
 // turns mount no repo volume. It commits, pushes and asks the forge nothing.

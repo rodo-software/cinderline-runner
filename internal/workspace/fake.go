@@ -173,8 +173,12 @@ func (f *Fake) Commit(_ context.Context, dir, author, message string) (bool, err
 	return r.Committed, cmp.Or(err, r.Err)
 }
 
-func (f *Fake) MergeBase(_ context.Context, dir, base, author string) ([]string, error) {
-	r, err := pop(f, &f.MergeBases, "MergeBase", dir, base, author)
+func (f *Fake) MergeBase(_ context.Context, dir, base, author string, isolate bool) ([]string, error) {
+	args := []any{dir, base, author}
+	if isolate { // recorded only when set, as FastForward's
+		args = append(args, "isolate")
+	}
+	r, err := pop(f, &f.MergeBases, "MergeBase", args...)
 	return r.Conflicts, cmp.Or(err, r.Err)
 }
 

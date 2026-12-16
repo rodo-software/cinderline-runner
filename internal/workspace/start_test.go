@@ -198,6 +198,19 @@ func TestDockerPrepareIsolated(t *testing.T) {
 	if head := repoGit(t, clone, "rev-parse", "HEAD"); head != person {
 		t.Errorf("fast-forwarded to %s, want the person's %s", head, person)
 	}
+
+	// CLR-448: a person's combine for the diverged branch merges the forge's
+	// branch into the clone's own commit and still fetches nothing else.
+	own := commitFiles(t, clone, map[string]string{"own": "o"})
+	again := commitFiles(t, w.other, map[string]string{"again": "a"})
+	repoGit(t, w.other, "push", "--quiet", "origin", "HEAD:refs/heads/cinderline/CSR-3")
+	if conflicts, err := w.d.MergeBase(ctx, dir, "cinderline/CSR-3", "Team / Agent", true); err != nil || conflicts != nil {
+		t.Fatalf("MergeBase = %q, %v; want merged", conflicts, err)
+	}
+	isolated("combined", "refs/heads/cinderline/CSR-3\nrefs/remotes/origin/cinderline/CSR-3")
+	if got := repoGit(t, clone, "rev-parse", "HEAD^1", "HEAD^2"); got != own+"\n"+again {
+		t.Errorf("merge parents %q, want the clone's %s and the forge's %s", got, own, again)
+	}
 }
 
 // CLR-432: an isolated entry whose start commit the repository lacks gets
