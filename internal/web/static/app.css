@@ -294,6 +294,10 @@ details.more.danger .name { color: var(--err); }
 .card button { min-height: 1.875rem; padding: 0 var(--s3); font-size: var(--t-1); }
 .card form.row input:not([role="switch"]) { min-height: 1.875rem; font-size: var(--t-1); }
 .card form.row .switch { min-height: 1.875rem; } /* level with the fields, under their labels */
+/* One server of a provider's card: its URL, its limits and its key under a
+   thin rule, and the Add server line too (CLR-441, decision
+   2026-12-16-provider-card-servers). */
+.card .server { border-top: 1px solid var(--line); margin-top: var(--s4); padding-top: var(--s3); }
 /* The setup's cards of the AI tools: a heading, not a mono name, and the
    sign-in folded under its key. */
 .card-head h3 { margin: 0; }
