@@ -379,3 +379,33 @@ func TestRgExecPutsRgFirstOnImagePath(t *testing.T) {
 		t.Fatalf("got %q, want %q", out, want)
 	}
 }
+
+// Decision 2026-12-16-provider-servers: a turn on the run's server of a
+// provider gets that server's URL and key, and only its host is open.
+func TestOpenCodeTurnOnAServer(t *testing.T) {
+	env := &environment.Fake{Runs: []environment.RunReply{{Output: ""}}}
+	c := &CLI{
+		Name: "opencode", Project: "CSR", Env: env, MCPURL: "u",
+		Providers: map[string]Provider{"lan": {BaseURL: "http://a.example:8080/v1", Key: "sk-a"}},
+		Exec:      func(context.Context, []string, ...string) (string, error) { return "", nil },
+	}
+	turn := Turn{Dir: "/runs/CSR-7", Prompt: "p", MaxTurns: 5, Model: "lan/qwen3", Server: &Provider{BaseURL: "http://b.example:9090/v1", Key: "sk-b"}}
+	if _, err := c.Run(context.Background(), turn); err != nil {
+		t.Fatal(err)
+	}
+	s := env.Calls()[0].Args[0].(environment.Spec)
+	if !reflect.DeepEqual(s.Allow, []string{"b.example:9090"}) {
+		t.Errorf("Allow = %q, want only server b", s.Allow)
+	}
+	if !slices.Contains(s.Env, "CINDERLINE_PROVIDER_KEY=sk-b") {
+		t.Errorf("env %q lacks server b's key", s.Env)
+	}
+	for _, kv := range s.Env {
+		if strings.Contains(kv, "sk-a") || strings.Contains(kv, "a.example") {
+			t.Errorf("server a in the turn: %q", kv)
+		}
+		if v, ok := strings.CutPrefix(kv, "OPENCODE_CONFIG_CONTENT="); ok && !strings.Contains(v, `"baseURL":"http://b.example:9090/v1"`) {
+			t.Errorf("config %s, want server b's URL", v)
+		}
+	}
+}

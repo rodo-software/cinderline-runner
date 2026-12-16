@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/client"
 	"github.com/rodo-software/cinderline-runner/internal/config"
+	"github.com/rodo-software/cinderline-runner/internal/secrets"
 )
 
 // CLR-243: a provider's max_agents holds every turn past it until one on
@@ -21,15 +23,15 @@ func TestProviderTurnsLimit(t *testing.T) {
 	waits := 0
 	waiting := func() { waits++ }
 	for range 2 {
-		if err := turns.take(ctx, "CSR", "lan", 2, waiting); err != nil {
+		if err := turns.take(ctx, "lan", config.Server{MaxAgents: 2}, waiting); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := turns.take(ctx, "CSR", "other", 1, waiting); err != nil {
+	if err := turns.take(ctx, "other", config.Server{MaxAgents: 1}, waiting); err != nil {
 		t.Fatal(err)
 	}
 	for range 3 {
-		if err := turns.take(ctx, "CSR", "open", 0, waiting); err != nil {
+		if err := turns.take(ctx, "open", config.Server{MaxAgents: 0}, waiting); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -38,26 +40,26 @@ func TestProviderTurnsLimit(t *testing.T) {
 	}
 
 	got := make(chan error, 1)
-	go func() { got <- turns.take(ctx, "CSR", "lan", 2, waiting) }()
+	go func() { got <- turns.take(ctx, "lan", config.Server{MaxAgents: 2}, waiting) }()
 	select {
 	case err := <-got:
 		t.Fatalf("a third turn on lan started (%v)", err)
 	case <-time.After(50 * time.Millisecond):
 	}
-	turns.done("other") // another provider's turn frees no place on lan
+	turns.done("other", "") // another provider's turn frees no place on lan
 	select {
 	case err := <-got:
 		t.Fatalf("a third turn on lan started after another provider's ended (%v)", err)
 	case <-time.After(50 * time.Millisecond):
 	}
-	turns.done("lan")
+	turns.done("lan", "")
 	if err := <-got; err != nil {
 		t.Fatal(err)
 	}
 	if waits != 1 {
 		t.Errorf("waiting called %d times, want once", waits)
 	}
-	if n := turns.busy["lan"]; n != 2 {
+	if n := turns.busy[serverID{"lan", ""}]; n != 2 {
 		t.Errorf("lan busy %d, want 2", n)
 	}
 }
@@ -67,35 +69,38 @@ func TestProviderTurnsLimit(t *testing.T) {
 func TestProviderTurnsLowerLimitAndCancel(t *testing.T) {
 	var turns ProviderTurns
 	for range 2 {
-		if err := turns.take(context.Background(), "CSR", "lan", 2, nil); err != nil {
+		if err := turns.take(context.Background(), "lan", config.Server{MaxAgents: 2}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
 	got := make(chan error, 1)
-	go func() { got <- turns.take(context.Background(), "CSR", "lan", 1, nil) }()
-	turns.done("lan")
+	go func() { got <- turns.take(context.Background(), "lan", config.Server{MaxAgents: 1}, nil) }()
+	turns.done("lan", "")
 	select {
 	case err := <-got:
 		t.Fatalf("a turn started with 1 in flight and a limit of 1 (%v)", err)
 	case <-time.After(50 * time.Millisecond):
 	}
-	turns.done("lan")
+	turns.done("lan", "")
 	if err := <-got; err != nil {
 		t.Fatal(err)
 	}
 
 	ctx, cancel := context.WithCancelCause(context.Background())
 	why := errors.New("stopped")
-	go func() { got <- turns.take(ctx, "CSR", "lan", 1, nil) }()
+	go func() { got <- turns.take(ctx, "lan", config.Server{MaxAgents: 1}, nil) }()
 	time.Sleep(20 * time.Millisecond)
 	cancel(why)
 	if err := <-got; !errors.Is(err, why) {
 		t.Errorf("err = %v, want the cause of the cancel", err)
 	}
-	if n := turns.busy["lan"]; n != 1 {
+	if n := turns.busy[serverID{"lan", ""}]; n != 1 {
 		t.Errorf("lan busy %d after a cancelled wait, want 1", n)
 	}
 }
+
+// studio is the base URL of providerFixture's provider.
+const studio = "http://studio.local:8080/v1"
 
 // providerFixture is a project whose OpenCode agent Coder runs on the
 // runner's provider lan, at most one turn at a time, with one turn on lan
@@ -104,9 +109,9 @@ func providerFixture(t *testing.T, model string) (*fixture, cinderline.Job) {
 	t.Helper()
 	f := newFixture(t)
 	f.p.Clients["opencode"] = f.cl
-	f.p.Providers = []config.Provider{{Name: "lan", BaseURL: "http://studio.local:8080/v1", MaxAgents: 1}}
+	f.p.Providers = []config.Provider{{Name: "lan", BaseURL: studio, MaxAgents: 1}}
 	f.p.Turns = &ProviderTurns{}
-	if err := f.p.Turns.take(context.Background(), "elsewhere", "lan", 1, nil); err != nil {
+	if err := f.p.Turns.take(context.Background(), "lan", f.p.Providers[0].Servers()[0], nil); err != nil {
 		t.Fatal(err)
 	}
 	jb := soloJob()
@@ -143,14 +148,14 @@ func TestATurnWaitsForItsProvider(t *testing.T) {
 	if n := len(f.cl.Calls()); n != 0 {
 		t.Fatalf("%d turns started on a full provider", n)
 	}
-	f.p.Turns.done("lan")
+	f.p.Turns.done("lan", studio)
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
 	if lasts := app.lasts(); len(f.cl.Calls()) != 1 || len(lasts) != 1 || lasts[0].Outcome != "finished" {
 		t.Fatalf("calls %d, lasts %+v", len(f.cl.Calls()), lasts)
 	}
-	if n := f.p.Turns.busy["lan"]; n != 0 {
+	if n := f.p.Turns.busy[serverID{"lan", studio}]; n != 0 {
 		t.Errorf("lan busy %d after the turn, want 0", n)
 	}
 }
@@ -192,7 +197,7 @@ func TestAStopEndsATurnWaitingForItsProvider(t *testing.T) {
 	if lasts := app.lasts(); len(f.cl.Calls()) != 0 || len(lasts) != 1 || lasts[0].Outcome != "stopped" {
 		t.Fatalf("calls %d, lasts %+v", len(f.cl.Calls()), lasts)
 	}
-	if n := f.p.Turns.busy["lan"]; n != 1 {
+	if n := f.p.Turns.busy[serverID{"lan", studio}]; n != 1 {
 		t.Errorf("lan busy %d, want only the turn held elsewhere", n)
 	}
 }
@@ -222,13 +227,13 @@ func TestProviderPlaces(t *testing.T) {
 		}
 	}
 	check("idle", map[string]int{"lan": 1, "ahead": 2})
-	turns.enter("CSR", "lan")
-	turns.enter("CSR", "lan") // once
-	turns.enter("CSR", "ahead")
+	turns.enter("CSR", config.Provider{Name: "lan"}, "")
+	turns.enter("CSR", config.Provider{Name: "lan"}, "") // once
+	turns.enter("CSR", config.Provider{Name: "ahead"}, "")
 	check("one run on both", map[string]int{"lan": 0, "ahead": 1})
-	turns.enter("WEB", "ahead")
+	turns.enter("WEB", config.Provider{Name: "ahead"}, "")
 	check("two runs on ahead", map[string]int{"lan": 0, "ahead": 0})
-	turns.enter("APP", "ahead") // past the cap: a run that goes is never refused
+	turns.enter("APP", config.Provider{Name: "ahead"}, "") // past the cap: a run that goes is never refused
 	check("three runs on ahead", map[string]int{"lan": 0, "ahead": 0})
 	if left := turns.leave("CSR", providers); !left {
 		t.Error("CSR left lan and ahead, both limited, yet no limited place was freed")
@@ -239,7 +244,7 @@ func TestProviderPlaces(t *testing.T) {
 	if turns.leave("APP", providers) {
 		t.Error("a run that is in play nowhere freed a place")
 	}
-	turns.enter("WEB", "open")
+	turns.enter("WEB", config.Provider{Name: "open"}, "")
 	turns.leave("WEB", []config.Provider{{Name: "open"}, {Name: "ahead"}})
 	check("WEB ended", map[string]int{"lan": 1, "ahead": 2})
 
@@ -258,7 +263,7 @@ func TestProviderPlaces(t *testing.T) {
 func TestProviderPlacesReservedByOnePoll(t *testing.T) {
 	var turns ProviderTurns
 	providers := []config.Provider{{Name: "lan", MaxAgents: 2, Lookahead: 1}}
-	turns.enter("APP", "lan")
+	turns.enter("APP", config.Provider{Name: "lan"}, "")
 	if got := placesOf(&turns, "CSR", providers)["lan"]; got != 2 {
 		t.Errorf("CSR's poll: %d, want 2", got)
 	}
@@ -274,30 +279,34 @@ func TestProviderPlacesReservedByOnePoll(t *testing.T) {
 	}
 }
 
-// take puts the run in play on the provider at once, also when its turn
-// waits, and a run already in play is not counted again.
+// A run is in play on the provider from enter, also while its turn waits,
+// and a run already in play is not counted again.
 func TestATurnPutsItsRunInPlay(t *testing.T) {
 	var turns ProviderTurns
 	providers := []config.Provider{{Name: "lan", MaxAgents: 1}}
-	if err := turns.take(context.Background(), "CSR", "lan", 1, nil); err != nil {
+	take := func(run string) error {
+		s, _ := turns.enter(run, providers[0], "")
+		return turns.take(context.Background(), "lan", s, nil)
+	}
+	if err := take("CSR"); err != nil {
 		t.Fatal(err)
 	}
-	turns.done("lan")
-	if err := turns.take(context.Background(), "CSR", "lan", 1, nil); err != nil {
+	turns.done("lan", "")
+	if err := take("CSR"); err != nil {
 		t.Fatal(err)
 	}
 	got := make(chan error, 1)
-	go func() { got <- turns.take(context.Background(), "WEB", "lan", 1, nil) }()
+	go func() { got <- take("WEB") }()
 	until(t, "WEB in play", func() bool { turns.mu.Lock(); defer turns.mu.Unlock(); return len(turns.inPlay["lan"]) == 2 })
 	if p := placesOf(&turns, "X", providers)["lan"]; p != 0 {
 		t.Errorf("places %d, want 0", p)
 	}
 	turns.unreserve("X")
-	turns.done("lan")
+	turns.done("lan", "")
 	if err := <-got; err != nil {
 		t.Fatal(err)
 	}
-	turns.done("lan")
+	turns.done("lan", "")
 	turns.leave("CSR", providers)
 	turns.leave("WEB", providers)
 	if len(turns.inPlay) != 0 {
@@ -310,14 +319,14 @@ func TestATurnPutsItsRunInPlay(t *testing.T) {
 func TestLeavingAProviderWakes(t *testing.T) {
 	var turns ProviderTurns
 	freed := turns.placesFreed()
-	turns.enter("CSR", "open")
+	turns.enter("CSR", config.Provider{Name: "open"}, "")
 	turns.leave("CSR", []config.Provider{{Name: "open"}})
 	select {
 	case <-freed:
 		t.Error("woken by a provider without a limit")
 	default:
 	}
-	turns.enter("CSR", "lan")
+	turns.enter("CSR", config.Provider{Name: "lan"}, "")
 	turns.leave("CSR", []config.Provider{{Name: "lan", MaxAgents: 1}})
 	select {
 	case <-freed:
@@ -329,4 +338,111 @@ func TestLeavingAProviderWakes(t *testing.T) {
 		t.Error("the next channel is closed already")
 	default:
 	}
+}
+
+// twoServers is provider lan with servers a and b, each of max places.
+func twoServers(a, b int) config.Provider {
+	return config.Provider{Name: "lan", BaseURL: "http://a:1/v1", MaxAgents: a, More: []config.Server{{BaseURL: "http://b:1/v1", MaxAgents: b}}}
+}
+
+// Decision 2026-12-16-provider-servers: a provider's places are the sum of
+// its servers'; two runs land on two servers of one place each, and a run
+// keeps its server.
+func TestServerPlaces(t *testing.T) {
+	var turns ProviderTurns
+	lan := twoServers(1, 1)
+	providers := []config.Provider{lan}
+	if got := placesOf(&turns, "CSR", providers)["lan"]; got != 2 {
+		t.Errorf("idle: %d places, want 2", got)
+	}
+	turns.unreserve("CSR")
+	s1, why1 := turns.enter("R1", lan, "")
+	if s2, why2 := turns.enter("R2", lan, ""); why1 == "" || why2 == "" || s1.BaseURL != "http://a:1/v1" || s2.BaseURL != "http://b:1/v1" {
+		t.Errorf("servers %s and %s, want a then b", s1.BaseURL, s2.BaseURL)
+	}
+	if again, why := turns.enter("R1", lan, ""); why != "" || again != s1 {
+		t.Errorf("R1 again: %s, why %q; want it kept", again.BaseURL, why)
+	}
+	if got := placesOf(&turns, "CSR", providers)["lan"]; got != 0 {
+		t.Errorf("both taken: %d places, want 0", got)
+	}
+	turns.unreserve("CSR")
+	if !turns.leave("R1", providers) {
+		t.Error("R1 left a limited server, yet no place was freed")
+	}
+	if got := placesOf(&turns, "CSR", providers)["lan"]; got != 1 {
+		t.Errorf("R1 ended: %d places, want 1", got)
+	}
+	if got := placesOf(&turns, "WEB", providers)["lan"]; got != 0 {
+		t.Errorf("WEB's poll next to CSR's: %d, want 0", got)
+	}
+	turns.unreserve("CSR")
+	turns.unreserve("WEB")
+	if s, _ := turns.enter("R3", lan, ""); s.BaseURL != "http://a:1/v1" {
+		t.Errorf("R3 on %s, want the free a", s.BaseURL)
+	}
+	// A server without max_agents leaves the provider unlisted, as a provider without it.
+	if got := turns.reserve("CSR", []config.Provider{twoServers(1, 0)}); got != nil {
+		t.Errorf("a server without a limit: %v, want the provider unlisted", got)
+	}
+}
+
+// The pick: of the servers with a free place, the fewest runs in play,
+// ties to the first; with none free, the fewest runs of all.
+func TestServerPick(t *testing.T) {
+	var turns ProviderTurns
+	lan := twoServers(4, 1)
+	var got []string
+	for _, run := range []string{"R1", "R2", "R3", "R4", "R5", "R6"} {
+		s, _ := turns.enter(run, lan, "")
+		got = append(got, s.BaseURL[7:8])
+	}
+	if want := []string{"a", "b", "a", "a", "a", "b"}; !slices.Equal(got, want) {
+		t.Errorf("servers %v, want %v", got, want)
+	}
+}
+
+// Every turn of one run on a provider goes to the server the run took,
+// with that server's key, also on a later turn; a run whose first turn is
+// on another client takes its server at its first turn on the provider.
+func TestARunKeepsItsServer(t *testing.T) {
+	f := newFixture(t)
+	f.p.Clients["opencode"] = f.cl
+	// Real servers: the ask before the run asks the server the run took
+	// (decision 2026-12-16-provider-servers), which a fake URL cannot answer.
+	first, _ := modelServer(t, 200, openAIList)
+	second, _ := modelServer(t, 200, openAIList)
+	lan := config.Provider{Name: "lan", BaseURL: first.URL + "/v1", MaxAgents: 1, More: []config.Server{{BaseURL: second.URL + "/v1", MaxAgents: 1}}}
+	f.p.Providers = []config.Provider{lan}
+	f.p.Turns = &ProviderTurns{}
+	for kind, key := range map[secrets.Kind]string{secrets.ServerKey(lan, first.URL+"/v1"): "sk-a", secrets.ServerKey(lan, second.URL+"/v1"): "sk-b"} {
+		if _, err := f.p.Secrets.Set(secrets.Runner, kind, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.p.Turns.enter("elsewhere", lan, "") // a run of another project holds the first
+	model := "lan/qwen3"
+	jb := soloJob()
+	jb.Team.Agents = append(jb.Team.Agents, cinderline.TeamAgent{Name: "Local", Client: "opencode", Model: &model})
+	f.cl.Runs = []client.RunReply{ok("s1", "Done."), ok("s2", "Done."), ok("s3", "Done.")}
+	local := `{"kind":"run","issue":{"ref":"CSR-1","title":"Fix it"},"agent":"Local","session":"new","prompt":"Do it."}`
+	if _, err := f.p.run(context.Background(), (&fakeApp{onNext: stepsOf(runNew, local, local)}).client(t), proj, jb, 0); err != nil {
+		t.Fatal(err)
+	}
+	ts := turns(f.cl)
+	if len(ts) != 3 || ts[0].Server != nil {
+		t.Fatalf("turns %d, first on %+v; want 3, the first on no server", len(ts), ts[0].Server)
+	}
+	for i, tn := range ts[1:] {
+		if tn.Server == nil || *tn.Server != (client.Provider{BaseURL: second.URL + "/v1", Key: "sk-b"}) {
+			t.Errorf("turn %d on %+v, want the second server with its key", i+2, tn.Server)
+		}
+	}
+}
+
+// takeAs puts run in play on provider's one server of limit places and
+// takes a turn there, as a turn of the run does.
+func (t *ProviderTurns) takeAs(ctx context.Context, run, provider string, limit int, waiting func()) error {
+	s, _ := t.enter(run, config.Provider{Name: provider, MaxAgents: limit}, "")
+	return t.take(ctx, provider, s, waiting)
 }

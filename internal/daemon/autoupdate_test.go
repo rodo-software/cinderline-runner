@@ -420,3 +420,48 @@ func TestADevBuildReportsTheSettingWithNulls(t *testing.T) {
 		t.Errorf("report %s after %d release checks; want auto-update off with nulls and no check", r, requests.Load())
 	}
 }
+
+// CLR-438: `update`'s drain keeps an idle project polling, saying
+// restarting, until no project has anything in flight; then Run ends, and
+// a plain drain says nothing of it (TestDrain).
+func TestUpdateDrainKeepsPollingUntilIdle(t *testing.T) {
+	updatesTo(t, "v1.2.3", "1.2.3", time.Hour)
+	old := idleEvery
+	t.Cleanup(func() { idleEvery = old })
+	idleEvery = 5 * time.Millisecond
+	busy := busyAs(t) // another project's run, as far as the drain can tell
+	busy.Store(true)
+	a := newApp(t)
+	a.pollAfter.Store(1)
+	p := paths(t)
+	pa := project(a.url, "A")
+	if err := (&config.Config{Projects: []config.Project{pa}, AutoUpdate: "off"}).Save(p.File); err != nil {
+		t.Fatal(err)
+	}
+	setToken(t, p, pa)
+	var fine atomic.Value
+	fine.Store(environment.DockerFine)
+	c, done := startWith(t, Options{Paths: p, Version: "1.2.3", Exec: dockerAs(&fine)})
+	waitFor(t, "a first poll", func() bool { return a.count() >= 1 })
+	if r, _ := a.last(); strings.Contains(r, `"restarting"`) {
+		t.Errorf("report %s says restarting before a drain", r)
+	}
+	if err := c.DrainForUpdate(ctxT(t)); err != nil {
+		t.Fatal(err)
+	}
+	n := a.count()
+	waitFor(t, "a poll that says restarting", func() bool {
+		r, idle := a.last()
+		return a.count() > n && strings.Contains(r, `"restarting":true`) && !idle
+	})
+	wantRunning(t, done)
+	busy.Store(false)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run = %v, want nil: `update` starts the new release itself", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return once nothing was in flight")
+	}
+}

@@ -232,6 +232,7 @@ func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb ci
 		if n, ok := p.managerResume(j, lead.Client); ok {
 			h.lead.id, h.lead.origin, h.lead.total = n.Session, n.Origin, n.Total
 			h.lead.cl, h.lead.model = n.Client, cmp.Or(n.Model, deref(lead.Model))
+			h.servers = n.Servers // the ticket's own servers go on in its note (CLR-443)
 		}
 		if err := p.resetAttachments(ref); err != nil {
 			return nil, nil, nil, err
@@ -266,6 +267,9 @@ func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb ci
 			p.keepDiverged(ref, nil) // the run resolves it, then pushes as any run does
 		}
 	}
+	// The ticket's own servers, while its note names a session (CLR-443),
+	// taken before resume, which drops a solo run's note.
+	h.servers = p.noteServers(ref)
 	n, resumed, more := p.resume(ctx, j, lead.Client)
 	notes = append(notes, more...)
 	// A run's attachments come from its steps; another run's files must not linger.

@@ -238,6 +238,10 @@ func TestUpdateDrainsRunningDaemon(t *testing.T) {
 	if got := content(t, exe); got != "new" {
 		t.Errorf("binary = %q, want the new one", got)
 	}
+	// CLR-438: the daemon reports restarting while it drains.
+	if b, _ := os.ReadFile(c.Paths.Log); !strings.Contains(string(b), `"msg":"draining","update":true`) {
+		t.Errorf("log %s, want a drain for an update", b)
+	}
 }
 
 // CSR-44: after the drain, update starts the installed service again with the

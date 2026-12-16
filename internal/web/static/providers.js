@@ -1,5 +1,7 @@
 // Providers: the runner's model providers of /api/config, each a card with
-// its in-place change, its key and Remove, and the Add form in a dialog.
+// its name, Free and Remove, one block per server of the provider and the
+// Add server line, plus the Add provider form in a dialog
+// (decision 2026-12-16-provider-card-servers, CLR-441).
 (() => {
   const $ = (id) => document.getElementById(id);
   const api = (p) => "/api/providers/" + encodeURIComponent(p.name);
@@ -24,54 +26,109 @@
   // A count as sent: empty is 0, which the field shows as its placeholder.
   const count = (v) => v.trim() === "" ? 0 : number(v);
 
-  // card is one provider: its name and Remove, its URL, its in-place change,
-  // then its key, each on its own line (CLR-322).
-  const card = (p) => {
-    const free = el("input");
-    free.type = "checkbox";
-    free.setAttribute("role", "switch");
-    free.checked = !!p.free;
-    free.setAttribute("aria-label", t("Free: {name}", { name: p.name }));
-    const max = input("max_agents", p.max_agents ? String(p.max_agents) : "", t("Most agents at once of {name}", { name: p.name }));
+  // serverBlock is one server of a provider: its base URL, its limits with
+  // Save, its key with Set and Delete, and Remove while the provider has
+  // another server: its only one goes with the provider's Remove (CLR-441).
+  const serverBlock = (p, s, removable) => {
+    const where = { name: p.name, url: s.base_url };
+    const max = input("max_agents", s.max_agents ? String(s.max_agents) : "", t("Most agents at once of {name} at {url}", where));
     max.placeholder = t("no limit");
-    const look = input("lookahead", p.lookahead ? String(p.lookahead) : "", t("Lookahead of {name}", { name: p.name }));
+    const look = input("lookahead", s.lookahead ? String(s.lookahead) : "", t("Lookahead of {name} at {url}", where));
     look.placeholder = "0";
     const save = el("button", "", t("Save"));
     save.type = "submit";
-    save.setAttribute("aria-label", t("Save {name}", { name: p.name }));
-    const change = el("form", "row", el("label", "switch", free, t("Free")),
-      el("label", "", t("Most agents at once"), max), el("label", "", t("Lookahead"), look), save);
+    save.setAttribute("aria-label", t("Save {name} at {url}", where));
+    const change = el("form", "row", el("label", "", t("Most agents at once"), max), el("label", "", t("Lookahead"), look), save);
     change.method = "post";
     change.addEventListener("submit", (e) => {
       e.preventDefault();
-      act(save, "PUT", api(p), { free: free.checked, max_agents: count(max.value), lookahead: count(look.value) });
+      act(save, "PUT", api(p) + "/servers", { url: s.base_url, max_agents: count(max.value), lookahead: count(look.value) });
     });
 
     const key = el("input");
     key.type = "password";
     key.setAttribute("autocomplete", "off");
-    key.setAttribute("aria-label", t("New API key of {name}", { name: p.name }));
+    key.setAttribute("aria-label", t("New API key of {name} at {url}", where));
     const set = el("button", "", t("Set"));
     set.type = "submit";
-    set.setAttribute("aria-label", t("Set the API key of {name}", { name: p.name }));
+    set.setAttribute("aria-label", t("Set the API key of {name} at {url}", where));
     const keyForm = el("form", "row", el("label", "", el("span", "", t("API key"), " ",
-      el("span", "status" + (p.has_key ? " ok" : ""), p.has_key ? t("set") : t("not set"))), key), set);
+      el("span", "status" + (s.has_key ? " ok" : ""), s.has_key ? t("set") : t("not set"))), key), set);
     keyForm.method = "post"; // a submit before this script ran never puts the key in the URL
     keyForm.addEventListener("submit", (e) => {
       e.preventDefault();
-      secret(key, (value) => act(set, "PUT", api(p) + "/key", { value }));
+      secret(key, (value) => act(set, "PUT", api(p) + "/servers/key", { url: s.base_url, value }));
     });
-    if (p.has_key) {
-      keyForm.append(button(t("Delete"), "danger", t("Delete the API key of {name}", { name: p.name }), (b) =>
-        confirmed(t("Delete the API key of the provider {name}?", { name: p.name }), t("Delete")).then((yes) => yes && act(b, "DELETE", api(p) + "/key"))));
+    if (s.has_key) {
+      keyForm.append(button(t("Delete"), "danger", t("Delete the API key of {name} at {url}", where), (b) =>
+        confirmed(t("Delete the API key of the server {url} of {name}?", where), t("Delete"))
+          .then((yes) => yes && act(b, "DELETE", api(p) + "/servers/key", { url: s.base_url }))));
     }
 
+    const kids = [el("p", "url", el("code", "", s.base_url)), change, keyForm];
+    if (removable) {
+      kids.push(el("p", "", button(t("Remove"), "danger", t("Remove the server {url} of {name}", where), (b) =>
+        confirmed(t("Remove the server {url} of {name}?", where), t("Remove"))
+          .then((yes) => yes && act(b, "DELETE", api(p) + "/servers", { url: s.base_url })))));
+    }
+    return el("div", "server", ...kids);
+  };
+
+  // addServer is the line that adds a server to the provider: a base URL and
+  // the optional limits; its key is set on the block it adds (CLR-441).
+  const addServer = (p) => {
+    const url = el("input");
+    url.type = "text";
+    url.name = "base_url";
+    url.setAttribute("autocomplete", "off");
+    url.placeholder = "http://localhost:11434/v1";
+    url.setAttribute("aria-label", t("Base URL of a new server of {name}", { name: p.name }));
+    const max = input("max_agents", "", t("Most agents at once of a new server of {name}", { name: p.name }));
+    max.placeholder = t("no limit");
+    const look = input("lookahead", "", t("Lookahead of a new server of {name}", { name: p.name }));
+    look.placeholder = "0";
+    const add = el("button", "", t("Add server"));
+    add.type = "submit";
+    const form = el("form", "row", el("label", "", t("Base URL"), url), el("label", "", t("Most agents at once"), max),
+      el("label", "", t("Lookahead"), look), add);
+    form.method = "post";
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      act(add, "POST", api(p) + "/servers", { base_url: url.value, max_agents: count(max.value), lookahead: count(look.value) });
+    });
+    return el("div", "server", form);
+  };
+
+  // card is one provider: its name with Free and Remove, then one block per
+  // server, then the Add server line.
+  const card = (p) => {
+    const servers = p.servers || [];
+    const free = el("input");
+    free.type = "checkbox";
+    free.setAttribute("role", "switch");
+    free.checked = !!p.free;
+    free.setAttribute("aria-label", t("Free: {name}", { name: p.name }));
+    const freeSave = el("button", "", t("Save"));
+    freeSave.type = "submit";
+    freeSave.setAttribute("aria-label", t("Save {name}", { name: p.name }));
+    const freeForm = el("form", "row", el("label", "switch", free, t("Free")), freeSave);
+    freeForm.method = "post";
+    freeForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      act(freeSave, "PUT", api(p), { free: free.checked });
+    });
+
+    const keys = servers.filter((s) => s.has_key).length;
+    const remove = button(t("Remove"), "danger", t("Remove {name}", { name: p.name }), (b) => confirmed(
+      keys > 1 ? t("Remove the provider {name}? Its API keys are deleted too.", { name: p.name })
+        : keys === 1 ? t("Remove the provider {name}? Its API key is deleted too.", { name: p.name })
+          : t("Remove the provider {name}?", { name: p.name }), t("Remove"))
+      .then((yes) => yes && act(b, "DELETE", api(p))));
+
     return el("li", "card",
-      el("div", "card-head", el("h2", "", p.name),
-        button(t("Remove"), "danger", t("Remove {name}", { name: p.name }), (b) => confirmed(p.has_key
-          ? t("Remove the provider {name}? Its API key is deleted too.", { name: p.name }) : t("Remove the provider {name}?", { name: p.name }), t("Remove"))
-          .then((yes) => yes && act(b, "DELETE", api(p))))),
-      el("p", "url", el("code", "", p.base_url)), change, keyForm);
+      el("div", "card-head", el("h2", "", p.name), freeForm, remove),
+      ...servers.map((s) => serverBlock(p, s, servers.length > 1)),
+      addServer(p));
   };
 
   // Drawn again only on a change, so a field being typed and a form's error stay.

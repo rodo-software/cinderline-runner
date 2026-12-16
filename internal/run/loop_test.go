@@ -173,6 +173,33 @@ func TestDrainLetsTheRunFinish(t *testing.T) {
 	}
 }
 
+// An update's drain keeps an idle loop polling, idle and saying restarting,
+// until Restarted is closed, so the app does not show the runner offline
+// (CLR-438). A plain drain ends it at once.
+func TestUpdateDrainKeepsPollingUntilRestarted(t *testing.T) {
+	for _, update := range []bool{false, true} {
+		f := newFixture(t)
+		f.p.Update = func() cinderline.ReportUpdate { return cinderline.ReportUpdate{Restarting: update} }
+		restarted := make(chan struct{})
+		f.p.Restarted = restarted
+		drain := make(chan struct{})
+		close(drain)
+		polls := runLoop(t, f, &fakeApp{}, nil, drain, func(n int, req cinderline.PollRequest, _ func()) reply {
+			// Poll 0 may go out before the loop takes the drain: both are ready.
+			if n > 0 && (req.Idle || req.ManagerIdle || !req.Report.Update.Restarting) {
+				t.Errorf("poll %d: idle %v, manager_idle %v, restarting %v", n, req.Idle, req.ManagerIdle, req.Report.Update.Restarting)
+			}
+			if n == 2 {
+				close(restarted)
+			}
+			return answer(t, proj, "")
+		})
+		if update && len(polls) != 3 || !update && len(polls) > 1 {
+			t.Errorf("update %v: %d polls", update, len(polls))
+		}
+	}
+}
+
 // A drain that comes while a poll is out leaves the job it answers: a job
 // is an offer, and a run that starts after a reload must have the new
 // config (decision 2026-11-24-rolling-reload).

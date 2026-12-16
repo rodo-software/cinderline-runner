@@ -149,7 +149,7 @@ func TestATurnReportsItsWaitForItsProvider(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	clk.add(90 * time.Second)
-	f.p.Turns.done("lan")
+	f.p.Turns.done("lan", studio)
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}

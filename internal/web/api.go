@@ -267,6 +267,32 @@ func configRoutes(mux *http.ServeMux, h *Handlers) {
 	writeRoute(mux, "DELETE /api/providers/{name}", h, func(r *http.Request, _ struct{}) error {
 		return manage.RemoveProvider(h.Paths, h.Secrets, r.PathValue("name"))
 	})
+	// A provider's servers (decision 2026-12-16-provider-card-servers, CLR-441):
+	// a server is known by its base URL, as it has no name, and every change
+	// goes through manage as the CLI's does; the page adds no rule of its own.
+	writeRoute(mux, "POST /api/providers/{name}/servers", h, func(r *http.Request, b struct {
+		config.Server
+		Key string `json:"key"`
+	}) error {
+		_, err := manage.AddServer(h.Paths, h.Secrets, r.PathValue("name"), b.Server, b.Key)
+		return err
+	})
+	writeRoute(mux, "PUT /api/providers/{name}/servers", h, func(r *http.Request, b struct {
+		URL       string `json:"url"`
+		MaxAgents *int   `json:"max_agents"`
+		Lookahead *int   `json:"lookahead"`
+	}) error {
+		changed, err := manage.SetServer(h.Paths, r.PathValue("name"), b.URL, b.MaxAgents, b.Lookahead)
+		if err == nil && !changed {
+			return errUnchanged
+		}
+		return err
+	})
+	writeRoute(mux, "DELETE /api/providers/{name}/servers", h, func(r *http.Request, b struct {
+		URL string `json:"url"`
+	}) error {
+		return manage.RemoveServer(h.Paths, h.Secrets, r.PathValue("name"), b.URL)
+	})
 
 	// Secrets are write-only: no route answers a value, nor puts one in an
 	// error (decision 2026-11-26-local-web-page, Config management).
@@ -307,6 +333,20 @@ func configRoutes(mux *http.ServeMux, h *Handlers) {
 	})
 	writeRoute(mux, "DELETE /api/providers/{name}/key", h, func(r *http.Request, _ struct{}) error {
 		return manage.DeleteKey(h.Paths, h.Secrets, config.Project{}, "provider:"+r.PathValue("name"))
+	})
+	// A server's key, by its URL, as `key set provider:NAME@URL` sets it: the
+	// provider's key for its first server (decision 2026-12-16-provider-servers).
+	writeRoute(mux, "PUT /api/providers/{name}/servers/key", h, func(r *http.Request, b struct {
+		keyBody
+		URL string `json:"url"`
+	}) error {
+		_, err := manage.SetKey(r.Context(), h.Paths, h.Secrets, h.Version, config.Project{}, "provider:"+r.PathValue("name")+"@"+b.URL, b.Value)
+		return err
+	})
+	writeRoute(mux, "DELETE /api/providers/{name}/servers/key", h, func(r *http.Request, b struct {
+		URL string `json:"url"`
+	}) error {
+		return manage.DeleteKey(h.Paths, h.Secrets, config.Project{}, "provider:"+r.PathValue("name")+"@"+b.URL)
 	})
 	// The runner's model keys, a client's each, for every project without
 	// its own (decision 2026-11-30-runner-wide-credentials): the zero project.
@@ -381,6 +421,14 @@ type configJSON struct {
 type providerJSON struct {
 	config.Provider
 	HasKey bool `json:"has_key"`
+	// Servers are the provider's, in config order, each with whether its key
+	// is stored, never the key (decision 2026-12-16-provider-card-servers, CLR-441).
+	Servers []serverJSON `json:"servers"`
+}
+
+type serverJSON struct {
+	config.Server
+	HasKey bool `json:"has_key"`
 }
 
 // ID shadows the config's id: it is the project's ID even where the
@@ -409,7 +457,15 @@ func withTokens(cfg *config.Config, sec *secrets.Secrets) (configJSON, error) {
 		if err != nil && !errors.Is(err, secrets.ErrNotFound) {
 			return configJSON{}, err
 		}
-		out.Providers[i] = providerJSON{p, err == nil}
+		servers := make([]serverJSON, 0, len(p.Servers()))
+		for _, s := range p.Servers() {
+			_, _, err := sec.Get(secrets.Runner, secrets.ServerKey(p, s.BaseURL))
+			if err != nil && !errors.Is(err, secrets.ErrNotFound) {
+				return configJSON{}, err
+			}
+			servers = append(servers, serverJSON{s, err == nil})
+		}
+		out.Providers[i] = providerJSON{Provider: p, HasKey: err == nil, Servers: servers}
 	}
 	for i, p := range cfg.Projects {
 		out.Projects[i].Project, out.Projects[i].ID, out.Projects[i].Label = p, p.ID(), p.Label()

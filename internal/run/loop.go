@@ -114,7 +114,7 @@ type startHold struct {
 
 // Loop polls the app for the project every poll_after seconds and does
 // what it answers, until ctx is done, or drain is closed and nothing is in
-// flight any more. A plain stop (ctx) cancels a run at once; drain takes no
+// flight any more, and for an update's drain Project.Restarted is closed too. A plain stop (ctx) cancels a run at once; drain takes no
 // new job and lets the run in flight finish.
 func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan struct{}) {
 	n := p.Config.Parallel(p.MaxParallelRuns)
@@ -127,8 +127,9 @@ func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan s
 	if p.Turns != nil {
 		placesFreed = p.Turns.placesFreed()
 	}
+	restarted := p.Restarted
 	for {
-		if l.draining && !l.teamBusy() && l.manager == "" && !l.upkeep {
+		if l.draining && !l.teamBusy() && l.manager == "" && !l.upkeep && !(restarted != nil && l.restarting()) {
 			return
 		}
 		select {
@@ -155,6 +156,8 @@ func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan s
 			l.upkeep, l.upkeepRefs, l.facts, l.lastUpkeep = false, nil, facts, time.Now()
 			p.setUpkeep(false)
 			timer.Reset(0) // its facts, and a job the pass held back, need not wait for poll_after
+		case <-restarted:
+			restarted = nil
 		case <-p.renewed:
 			timer.Reset(0) // the new config's slots need not wait for poll_after
 		case <-detected:
@@ -583,6 +586,9 @@ func (l *loop) teamRefs() []string {
 // Below the slots one is free while there is room.
 func (l *loop) teamRoom() int { return l.slots - len(l.teamRefs()) }
 
+// restarting says the drain is for an update (Project.Restarted).
+func (l *loop) restarting() bool { return l.p.Update != nil && l.p.Update().Restarting }
+
 // teamBusy says a team run is in flight.
 func (l *loop) teamBusy() bool { return len(l.teamRefs()) > 0 }
 
@@ -659,9 +665,7 @@ func (l *loop) logFull(places []cinderline.ProviderPlace) {
 		}
 		full[pl.Provider] = true
 		if !l.full[pl.Provider] {
-			i := slices.IndexFunc(l.p.Providers, func(pr config.Provider) bool { return pr.Name == pl.Provider })
-			pr := l.p.Providers[i]
-			l.p.Log.Info("no free place on model provider: the app starts no run on it", "project", l.p.Config.Key, "provider", pr.Name, "max_agents", pr.MaxAgents, "lookahead", pr.Lookahead)
+			l.p.Log.Info("no free place on model provider: the app starts no run on it", "project", l.p.Config.Key, "provider", pl.Provider)
 		}
 	}
 	l.full = full
@@ -678,10 +682,35 @@ func (p *Project) release(slot int) {
 // at once, so no poll can miss it, and a job that names a provider of the
 // poll's places is in play on it at once.
 func (l *loop) start(proj cinderline.Project, jb cinderline.Job, slot int, places []cinderline.ProviderPlace) {
-	if slices.ContainsFunc(places, func(pl cinderline.ProviderPlace) bool { return pl.Provider == jb.Provider }) {
-		l.p.Turns.enter(l.p.slot(slot), jb.Provider)
-	}
 	ref, manager, began := jb.Issue.Ref, slot == managerSlot, time.Now()
+	if i := slices.IndexFunc(l.p.Providers, func(pr config.Provider) bool { return pr.Name == jb.Provider }); i >= 0 &&
+		slices.ContainsFunc(places, func(pl cinderline.ProviderPlace) bool { return pl.Provider == jb.Provider }) {
+		pr := l.p.Providers[i]
+		p := l.p // the ask keeps the project version the run starts with
+		run := p.slot(slot)
+		home := ""
+		if len(pr.Servers()) > 1 {
+			home = p.ownServer(ref, pr) // the ticket returns to its own server (CLR-443)
+		}
+		s, why := p.Turns.enter(run, pr, home)
+		logs := func(s config.Server, why string) {
+			p.Log.Info("run gets a server", "project", p.Config.Key, "issue", ref, "provider", pr.Name, "server", s.BaseURL, "why", why)
+		}
+		if len(pr.Servers()) > 1 {
+			// The server is asked once before the run's first turn, beside
+			// the loop, so a server being asked delays no poll; the turn
+			// waits for that ask (decision 2026-12-16-provider-servers).
+			ch := p.Turns.beginAsk(run, pr)
+			ctx := l.ctx
+			go func() {
+				defer p.Turns.askDone(run, pr, ch)
+				s, why = p.askServer(ctx, ref, run, pr, s, why, ch)
+				logs(s, why)
+			}()
+		} else {
+			logs(s, why)
+		}
+	}
 	if manager {
 		l.manager = ref
 		l.p.setStatus(func(s *localapi.ProjectStatus) { s.Manager = ref })

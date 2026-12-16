@@ -39,3 +39,13 @@ The runner's domain terms, as code, issues and decisions use them.
 **Judge** (of a comparison): a blind review run of a comparison's entries, in the Project Manager's slot. Its job carries the `start_commit` and the `entries`, each a neutral name (`entry-a`, …) and its real branch; its checkout holds each entry as one neutral commit on the start commit under its neutral name, and nothing else that tells whose work it is (decision 2026-12-15-comparison-entries point 8).
 
 **Entry** (of a lineup): a client, a model and an effort an agent runs on, one of its lineup's first choice and fallbacks. A `run` or `resolve` step names the entry when Cinderline moved the agent to another one during the run; without one the agent runs as the job's team names it (CL-766, CLR-428).
+
+**Server** (of a model provider): one OpenAI-compatible endpoint of a provider, known by its base URL, with its own optional key, `max_agents` and lookahead. A provider's `base_url` is its first server; `more_servers` holds the others (decision 2026-12-16-provider-servers).
+
+**Place** (on a server): room for one run in play: a server has `max_agents + lookahead` of them, and a provider the sum of its servers' free ones, which the poll sends as `provider_places`; a place is in one outstanding poll at a time (app decision 2026-11-25-provider-places, decision 2026-12-16-provider-servers).
+
+**In play**: a run on a provider's server, from its job naming the provider or its first turn on it until it ends, also while it waits for a turn; it keeps that server and takes one of its places (decision 2026-12-16-provider-servers).
+
+**Left out** (of a server): a server whose last model fetch, or the ask before a run, failed: it gets no new run, its places are not counted and its list is not needed for its provider's models, until a fetch answers again (decision 2026-12-16-provider-servers).
+
+**Own server** (of a ticket): the server of the ticket's last run on a provider, kept in its session note per provider while the runner holds a session of the ticket; the ticket's next run goes to it when it is still in the config, not left out and has a free place, else the run moves by the pick and the new server becomes the ticket's own, and it is forgotten when the note names no session any more (decision 2026-12-16-provider-servers).

@@ -2,6 +2,7 @@ package run
 
 import (
 	"os"
+	"runtime"
 	"testing"
 )
 
@@ -18,7 +19,7 @@ func TestSaveNoteReplacesItAtomically(t *testing.T) {
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("paused folder = %v, %v; want the note only", entries, err)
 	}
-	if fi, err := os.Stat(p.noteFile("CLR-1")); err != nil || fi.Mode().Perm() != 0o600 {
+	if fi, err := os.Stat(p.noteFile("CLR-1")); err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600) {
 		t.Errorf("note mode = %v, %v; want 0600", fi, err)
 	}
 }

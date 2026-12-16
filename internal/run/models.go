@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -37,20 +39,29 @@ var openRouterModels = "https://openrouter.ai/api/v1/models?supported_parameters
 // Models are the model ids of the runner's providers, openrouter's too, as
 // last fetched well, shared by every project's report. A nil *Models has none.
 type Models struct {
-	mu   sync.Mutex
-	list []modelList // openrouter first when fetched, then the config's order
+	mu      sync.Mutex
+	list    []modelList       // one entry per fetched server, openrouter first, then the config's order
+	partial map[string]string // provider to the models some of its servers lack, as last logged
+	// Out says which servers are left out, shared with the turns in flight
+	// (ProviderTurns); nil leaves every server in.
+	Out *ServerOut
 }
 
-// modelList is the last good fetch of one provider's or client's models;
-// ids nil and at zero: none yet.
+// modelList is the last good fetch of one server's, provider's or client's
+// models; ids nil and at zero: none yet.
 type modelList struct {
-	name string   // the provider or client
-	ids  []string // never changed once stored
-	at   time.Time
+	name   string   // the provider or client
+	server string   // the fetch's server base URL, "" for OpenRouter and clients
+	ids    []string // never changed once stored
+	at     time.Time
 }
 
 // Get is the last good lists with their age, openrouter's only for a
-// project whose OpenRouter key is usable; never nil.
+// project whose OpenRouter key is usable; never nil. A provider's list is
+// the models every one of its servers not left out lists (decision
+// 2026-12-16-provider-servers); its age the oldest of those lists'. With
+// every server left out, the provider reports as one dead provider does
+// today: its last good lists, whose age grows.
 func (m *Models) Get(openRouter bool) []cinderline.ProviderModels {
 	out := []cinderline.ProviderModels{}
 	if m == nil {
@@ -58,19 +69,71 @@ func (m *Models) Get(openRouter bool) []cinderline.ProviderModels {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	var order []string
+	groups := map[string][]modelList{}
 	for _, l := range m.list {
 		if l.name == "openrouter" && !openRouter {
 			continue
 		}
-		pm := cinderline.ProviderModels{Provider: l.name, Models: l.ids}
-		if l.ids == nil {
-			pm.Models = []string{}
-		} else {
-			pm.ModelsAge = ageOf(l.at)
+		if _, ok := groups[l.name]; !ok {
+			order = append(order, l.name)
+		}
+		groups[l.name] = append(groups[l.name], l)
+	}
+	for _, name := range order {
+		ls := groups[name]
+		if kept := m.keptLists(name, ls); len(kept) > 0 {
+			ls = kept
+		}
+		pm := cinderline.ProviderModels{Provider: name, Models: []string{}}
+		if ids, ok := sharedModels(ls); ok {
+			pm.Models = ids
+			oldest := ls[0].at
+			for _, l := range ls[1:] {
+				if l.at.Before(oldest) {
+					oldest = l.at
+				}
+			}
+			pm.ModelsAge = ageOf(oldest)
 		}
 		out = append(out, pm)
 	}
 	return out
+}
+
+// keptLists are the lists of provider's servers not left out; nil when
+// every one is, or the lists name no server, and the provider then reports
+// its last good lists, as one dead provider does today.
+func (m *Models) keptLists(provider string, ls []modelList) []modelList {
+	var kept []modelList
+	for _, l := range ls {
+		if l.server == "" || !m.Out.isOut(provider, l.server) {
+			kept = append(kept, l)
+		}
+	}
+	if len(kept) == len(ls) {
+		return nil
+	}
+	return kept
+}
+
+// sharedModels are the ids every list in ls has, in the first list's order;
+// ok is false when one of the lists is not there yet (a server that has
+// never answered well), for a provider then offers nothing.
+func sharedModels(ls []modelList) ([]string, bool) {
+	for _, l := range ls {
+		if l.ids == nil {
+			return nil, false
+		}
+	}
+	ids := make([]string, 0, len(ls[0].ids))
+	for _, id := range ls[0].ids {
+		if slices.ContainsFunc(ls[1:], func(l modelList) bool { return !slices.Contains(l.ids, id) }) {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	return ids, true
 }
 
 // ageOf is the whole seconds since at.
@@ -79,24 +142,29 @@ func ageOf(at time.Time) *int {
 	return &age
 }
 
-// modelSource is where one provider's models are asked for.
-type modelSource struct{ provider, url, key string }
+// modelSource is where one server's models are asked for, with the key of
+// that server; server is its base URL as configured, for the log.
+type modelSource struct{ provider, server, url, key string }
 
 // Watch fetches the providers' models at once and then every ten minutes,
-// until ctx is done, with OpenRouter's when a project has its key. A poll
-// never waits for it: the report takes the last lists.
+// until ctx is done, with OpenRouter's when a project has its key. Each
+// server of a provider is asked with its own key (decision
+// 2026-12-16-provider-servers). A poll never waits for it: the report takes
+// the last lists.
 func (m *Models) Watch(ctx context.Context, providers []config.Provider, openRouter bool, sec *secrets.Secrets, log *slog.Logger) {
-	keyed, err := modelProviders(providers, sec)
-	if err != nil {
-		log.Warn("provider keys not read, their models not fetched", "err", err)
-		return
-	}
 	var sources []modelSource
 	if openRouter {
 		sources = append(sources, modelSource{provider: "openrouter", url: openRouterModels})
 	}
 	for _, p := range providers {
-		sources = append(sources, modelSource{p.Name, ProviderURL(p.BaseURL, "models"), keyed[p.Name].Key})
+		for _, s := range p.Servers() {
+			key, err := serverKey(sec, p, s.BaseURL)
+			if err != nil {
+				log.Warn("provider keys not read, their models not fetched", "err", err)
+				return
+			}
+			sources = append(sources, modelSource{p.Name, s.BaseURL, ProviderURL(s.BaseURL, "models"), key})
+		}
 	}
 	t := time.NewTicker(ModelsEvery)
 	defer t.Stop()
@@ -109,9 +177,19 @@ func (m *Models) Watch(ctx context.Context, providers []config.Provider, openRou
 	}
 }
 
-// refresh asks every provider at once. A provider that answers gets its new
-// list; one that fails keeps its last good list, whose age grows, and a log
-// line: never an error of the runner.
+// serverKey is the key of one of p's servers; a server without one has "".
+func serverKey(sec *secrets.Secrets, p config.Provider, baseURL string) (string, error) {
+	key, _, err := sec.Get(secrets.Runner, secrets.ServerKey(p, baseURL))
+	if errors.Is(err, secrets.ErrNotFound) {
+		return "", nil
+	}
+	return key, err
+}
+
+// refresh asks every server at once. A server that answers gets its new
+// list; one that fails keeps its last good list, whose age grows, and is
+// left out until a fetch answers again (decision 2026-12-16-provider-
+// servers); a failure is a log line, never an error of the runner.
 func (m *Models) refresh(ctx context.Context, sources []modelSource, log *slog.Logger) {
 	got := make([]modelList, len(sources))
 	var wg sync.WaitGroup
@@ -120,27 +198,105 @@ func (m *Models) refresh(ctx context.Context, sources []modelSource, log *slog.L
 			ids, err := FetchModels(ctx, s.url, s.key)
 			if err != nil {
 				if ctx.Err() == nil {
-					log.Info("models of a provider not fetched", "provider", s.provider, "err", err)
+					log.Info("models of a provider not fetched", "provider", s.provider, "server", s.server, "err", err)
+					// OpenRouter is not a server of a provider and is never
+					// left out: as one dead provider it keeps its last list.
+					if s.server != "" && m.Out.drop(s.provider, s.server) {
+						log.Info("a server is left out", "provider", s.provider, "server", s.server, "err", err)
+					}
 				}
 				return
 			}
-			got[i] = modelList{s.provider, ids, time.Now()}
+			if s.server != "" && m.Out.back(s.provider, s.server) {
+				log.Info("a server is back", "provider", s.provider, "server", s.server)
+			}
+			got[i] = modelList{s.provider, s.server, ids, time.Now()}
 		})
 	}
 	wg.Wait()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	last := map[string]modelList{}
-	for _, l := range m.list {
-		last[l.name] = l
-	}
 	for i, s := range sources {
 		if got[i].ids == nil {
-			got[i] = last[s.provider]
-			got[i].name = s.provider
+			// The sources keep their order between refreshes, so the entry at
+			// i is the same server; its last good list stays.
+			if i < len(m.list) && m.list[i].name == s.provider {
+				got[i] = m.list[i]
+			} else {
+				got[i].name, got[i].server = s.provider, s.server
+			}
 		}
 	}
 	m.list = got
+	m.logPartial(sources, log)
+}
+
+// logPartial lists, once per change, each model that some of a provider's
+// servers lack while others list it, naming the servers that lack it, so a
+// naming difference is found without guessing (decision
+// 2026-12-16-provider-servers). A provider of one server, or one whose
+// servers have no list at all, says nothing.
+func (m *Models) logPartial(sources []modelSource, log *slog.Logger) {
+	var names []string
+	byName := map[string][]int{}
+	for i, s := range sources {
+		if _, ok := byName[s.provider]; !ok {
+			names = append(names, s.provider)
+		}
+		byName[s.provider] = append(byName[s.provider], i)
+	}
+	if m.partial == nil {
+		m.partial = map[string]string{}
+	}
+	for _, name := range names {
+		is := byName[name]
+		if len(is) < 2 {
+			continue
+		}
+		ls := make([]modelList, len(is))
+		ss := make([]modelSource, len(is))
+		for k, i := range is {
+			ls[k], ss[k] = m.list[i], sources[i]
+		}
+		shared, ok := sharedModels(ls)
+		if !ok {
+			continue // a server has no list yet; it would lack every model
+		}
+		lacking := map[string][]string{} // model to the servers that lack it
+		seen := map[string]bool{}
+		for _, l := range ls {
+			for _, id := range l.ids {
+				if seen[id] {
+					continue
+				}
+				seen[id] = true
+				if slices.Contains(shared, id) {
+					continue
+				}
+				for k, s := range ss {
+					if !slices.Contains(ls[k].ids, id) {
+						lacking[id] = append(lacking[id], s.server)
+					}
+				}
+			}
+		}
+		if len(lacking) == 0 {
+			delete(m.partial, name)
+			continue
+		}
+		ids := slices.Sorted(maps.Keys(lacking))
+		var key strings.Builder
+		for _, id := range ids {
+			fmt.Fprintf(&key, "%s=%s;", id, strings.Join(lacking[id], ","))
+		}
+		if key.String() == m.partial[name] {
+			continue
+		}
+		m.partial[name] = key.String()
+		for _, id := range ids {
+			log.Info("a model is on only some of a provider's servers", "provider", name, "model", id, "lacking", strings.Join(lacking[id], ", "))
+		}
+	}
 }
 
 // FetchModels is the ids of an OpenAI-style model list at url, asked with

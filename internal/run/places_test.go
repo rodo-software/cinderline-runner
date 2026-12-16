@@ -197,7 +197,7 @@ func TestARunOnAFullProviderEntersPlayAndWaits(t *testing.T) {
 	var logs bytes.Buffer
 	var logMu sync.Mutex
 	f.p.Log = slog.New(slog.NewTextHandler(&lockedWriter{w: &logs, mu: &logMu}, nil))
-	if err := turns.take(context.Background(), "elsewhere", "lan", 1, nil); err != nil { // another project's turn
+	if err := turns.takeAs(context.Background(), "elsewhere", "lan", 1, nil); err != nil { // another project's turn
 		t.Fatal(err)
 	}
 	app := &fakeApp{onNext: perRef(map[string][]string{"CSR-1": {runNew}})}
@@ -213,7 +213,12 @@ func TestARunOnAFullProviderEntersPlayAndWaits(t *testing.T) {
 	defer func() { cancel(); <-done }()
 
 	waitForStep(t, f.p, "CSR-1")
-	until(t, "CSR-1 in play", func() bool { turns.mu.Lock(); defer turns.mu.Unlock(); return turns.inPlay["lan"][f.p.slot(0)] })
+	until(t, "CSR-1 in play", func() bool {
+		turns.mu.Lock()
+		defer turns.mu.Unlock()
+		_, in := turns.inPlay["lan"][f.p.slot(0)]
+		return in
+	})
 	zero := func(what string, reqs []cinderline.PollRequest) {
 		t.Helper()
 		for _, req := range reqs {
@@ -226,7 +231,7 @@ func TestARunOnAFullProviderEntersPlayAndWaits(t *testing.T) {
 	if g.isStarted("/runs/CSR-1") {
 		t.Fatal("CSR-1's turn started on a full provider")
 	}
-	turns.done("lan") // the other turn ends; its run goes on
+	turns.done("lan", "") // the other turn ends; its run goes on
 	until(t, "CSR-1's turn", func() bool { return g.isStarted("/runs/CSR-1") })
 	zero("CSR-1's turn going", polls.waitPolls(t, polls.count(), 2))
 	turns.leave("elsewhere", providers)

@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -247,7 +248,7 @@ func TestWriteLibrarySkillsWithBundles(t *testing.T) {
 	}
 	folder := filepath.Join(dir, "skills", "tools")
 	for file, mode := range map[string]fs.FileMode{"scripts/run.sh": 0o755, "ref.md": 0o644, "SKILL.md": 0o644} {
-		if fi, err := os.Stat(filepath.Join(folder, file)); err != nil || fi.Mode().Perm() != mode {
+		if fi, err := os.Stat(filepath.Join(folder, file)); err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm() != mode) {
 			t.Errorf("%s: %v, %v; want mode %v", file, fi, err, mode)
 		}
 	}

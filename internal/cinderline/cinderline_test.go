@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -593,7 +594,7 @@ func TestOutbox(t *testing.T) {
 	if entries, _ := os.ReadDir(filepath.Dir(c.Outbox)); len(entries) != 1 {
 		t.Errorf("outbox folder = %v; want the outbox only", entries)
 	}
-	if fi, err := os.Stat(c.Outbox); err != nil || fi.Mode().Perm() != 0o600 {
+	if fi, err := os.Stat(c.Outbox); err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600) {
 		t.Errorf("outbox mode = %v, %v; want 0600", fi, err)
 	}
 	// A new client, as after a restart, reads the file.

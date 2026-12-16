@@ -57,7 +57,8 @@ type namedProvider struct {
 	name, model string
 }
 
-// provider is the runner's provider the turn's model names; nil for
+// provider is the runner's provider the turn's model names, on the turn's
+// server when it has one; nil for
 // OpenRouter, which a model without a provider uses too. The error says
 // why the turn cannot start: the runner lacks the provider or the project OpenRouter's key.
 func (c *CLI) provider(t Turn) (*namedProvider, error) {
@@ -71,6 +72,9 @@ func (c *CLI) provider(t Turn) (*namedProvider, error) {
 	p, ok := c.Providers[n]
 	if !ok {
 		return nil, fmt.Errorf("model provider %q is not configured on this runner (add-provider)", n)
+	}
+	if t.Server != nil {
+		p = *t.Server
 	}
 	return &namedProvider{p, n, model}, nil
 }

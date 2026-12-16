@@ -80,10 +80,19 @@ func keyOwner(paths config.Paths, p config.Project, kind string) (config.Project
 	if err != nil {
 		return config.Project{}, "", err
 	}
-	if _, err := findProvider(cfg, pr); err != nil {
+	// provider:NAME@URL is the key of NAME's server at URL (decision 2026-12-16-provider-servers).
+	pr, url, onServer := strings.Cut(pr, "@")
+	j, err := findProvider(cfg, pr)
+	if err != nil {
 		return config.Project{}, "", err
 	}
-	return secrets.Runner, secrets.ProviderKey(pr), nil
+	if !onServer {
+		return secrets.Runner, secrets.ProviderKey(pr), nil
+	}
+	if _, err := findServer(cfg, j, url); err != nil {
+		return config.Project{}, "", err
+	}
+	return secrets.Runner, secrets.ServerKey(cfg.Providers[j], url), nil
 }
 
 // ListKeys says which of p's secrets are set: its runner and git token,

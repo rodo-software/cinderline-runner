@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -374,7 +375,7 @@ func TestSkillInstallScript(t *testing.T) {
 	}
 	for f, mode := range map[string]os.FileMode{"bin/linux-x64/e": 0o755, "data.json": 0o644} {
 		fi, err := os.Stat(filepath.Join(tdir, "repo", "plugin", f))
-		if err != nil || fi.Mode().Perm() != mode {
+		if err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm() != mode) {
 			t.Errorf("%s: %v, %v", f, fi, err)
 		}
 	}

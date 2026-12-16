@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -679,7 +680,7 @@ func TestAPIProviders(t *testing.T) {
 	}
 	ps := got.Config.Providers
 	want := []config.Provider{{Name: "lan", BaseURL: "http://provider.example:8080/v1", Free: true, MaxAgents: 2, Lookahead: 1}, {Name: "nokey", BaseURL: "http://other.example/v1"}}
-	if len(ps) != 2 || ps[0].Provider != want[0] || ps[1].Provider != want[1] || ps[0].HasKey == nil || !*ps[0].HasKey || ps[1].HasKey == nil || *ps[1].HasKey {
+	if len(ps) != 2 || !reflect.DeepEqual(ps[0].Provider, want[0]) || !reflect.DeepEqual(ps[1].Provider, want[1]) || ps[0].HasKey == nil || !*ps[0].HasKey || ps[1].HasKey == nil || *ps[1].HasKey {
 		t.Fatalf("providers %+v, want %v with has_key true, false", ps, want)
 	}
 
@@ -751,6 +752,149 @@ func TestAPIProvidersRefuse(t *testing.T) {
 		t.Errorf("config %+v, %v, %d reloads; want it unchanged", cfg, err, *reloads)
 	}
 	if _, _, err := secrets.New(paths.State).Get(secrets.Runner, secrets.ProviderKey("x")); !errors.Is(err, secrets.ErrNotFound) {
+		t.Errorf("a refused add stored a key: %v", err)
+	}
+}
+
+// CLR-441: a provider's servers on the page. POST adds one with its optional
+// key, GET /api/config lists them with whether each has a key, PUT sets a
+// server's limits (an unchanged PUT does not reload) and its key, DELETE
+// removes the key and the server, and no answer or log holds a key.
+func TestAPIProviderServers(t *testing.T) {
+	h, tok, paths, reloads := configHandler(t, nil)
+	logged.Reset()
+	const (
+		first  = "http://provider.example:8080/v1"
+		second = "http://two.example:9090/v1"
+		third  = "http://three.example/v1"
+	)
+	if w := send(t, h, "POST", tok, "/api/providers", `{"name": "lan", "base_url": "`+first+`", "max_agents": 1, "key": "`+providerKey+`"}`); w.Code != http.StatusNoContent {
+		t.Fatalf("POST = %d %s", w.Code, w.Body)
+	}
+	if w := send(t, h, "POST", tok, "/api/providers/lan/servers", `{"base_url": "`+second+`", "max_agents": 2, "lookahead": 1, "key": "`+providerKey+`"}`); w.Code != http.StatusNoContent || strings.Contains(w.Body.String(), providerKey) {
+		t.Fatalf("POST server = %d %s", w.Code, w.Body)
+	}
+	if w := send(t, h, "POST", tok, "/api/providers/lan/servers", `{"base_url": "`+third+`"}`); w.Code != http.StatusNoContent {
+		t.Fatalf("POST server = %d %s", w.Code, w.Body)
+	}
+	var got struct {
+		Config struct {
+			Providers []struct {
+				config.Provider
+				HasKey  *bool `json:"has_key"`
+				Servers []struct {
+					config.Server
+					HasKey *bool `json:"has_key"`
+				} `json:"servers"`
+			} `json:"providers"`
+		} `json:"config"`
+	}
+	if err := json.Unmarshal([]byte(configText(t, h, tok)), &got); err != nil {
+		t.Fatal(err)
+	}
+	ps := got.Config.Providers
+	if len(ps) != 1 || ps[0].HasKey == nil || !*ps[0].HasKey || len(ps[0].Servers) != 3 {
+		t.Fatalf("providers %+v, want lan with has_key and 3 servers", ps)
+	}
+	wantServers := []config.Server{{BaseURL: first, MaxAgents: 1}, {BaseURL: second, MaxAgents: 2, Lookahead: 1}, {BaseURL: third}}
+	wantKeys := []bool{true, true, false}
+	for i, s := range ps[0].Servers {
+		if s.Server != wantServers[i] || s.HasKey == nil || *s.HasKey != wantKeys[i] {
+			t.Errorf("server %d %+v, want %v with has_key %v", i, s.Server, wantServers[i], wantKeys[i])
+		}
+	}
+
+	// The limits of a server, and a PUT that changes nothing.
+	if w := put(t, h, tok, "/api/providers/lan/servers", `{"url": "`+second+`", "max_agents": 5}`); w.Code != http.StatusNoContent {
+		t.Fatalf("PUT limits = %d %s", w.Code, w.Body)
+	}
+	if cfg, err := config.Load(paths.File); err != nil || cfg.Providers[0].More[0].MaxAgents != 5 || cfg.Providers[0].More[0].Lookahead != 1 {
+		t.Fatalf("config %+v, %v after PUT", cfg, err)
+	}
+	at := *reloads
+	if w := put(t, h, tok, "/api/providers/lan/servers", `{"url": "`+second+`", "max_agents": 5}`); w.Code != http.StatusNoContent || *reloads != at {
+		t.Fatalf("unchanged PUT = %d %s after %d reloads, want 204 and still %d", w.Code, w.Body, *reloads, at)
+	}
+
+	// A server's key, by its URL: the first server's is the provider's.
+	if w := put(t, h, tok, "/api/providers/lan/servers/key", `{"url": "`+third+`", "value": "`+providerKey+`"}`); w.Code != http.StatusNoContent || strings.Contains(w.Body.String(), providerKey) {
+		t.Fatalf("PUT key = %d %s", w.Code, w.Body)
+	}
+	if v, _, err := secrets.New(paths.State).Get(secrets.Runner, secrets.Kind("provider-key:lan@"+third)); err != nil || v != providerKey {
+		t.Errorf("key of the third server: %q %v, want it stored", v, err)
+	}
+	if w := send(t, h, "DELETE", tok, "/api/providers/lan/servers/key", `{"url": "`+third+`"}`); w.Code != http.StatusNoContent {
+		t.Fatalf("DELETE key = %d %s", w.Code, w.Body)
+	}
+	if _, _, err := secrets.New(paths.State).Get(secrets.Runner, secrets.Kind("provider-key:lan@"+third)); !errors.Is(err, secrets.ErrNotFound) {
+		t.Errorf("key after DELETE: %v, want none", err)
+	}
+	if w := put(t, h, tok, "/api/providers/lan/servers/key", `{"url": "`+first+`", "value": "`+providerKey+`"}`); w.Code != http.StatusNoContent {
+		t.Fatalf("PUT the first server's key = %d %s", w.Code, w.Body)
+	}
+	if v, _, err := secrets.New(paths.State).Get(secrets.Runner, secrets.ProviderKey("lan")); err != nil || v != providerKey {
+		t.Errorf("the provider's key: %q %v, want it stored", v, err)
+	}
+
+	// Removing a server removes its key.
+	if w := send(t, h, "DELETE", tok, "/api/providers/lan/servers", `{"url": "`+second+`"}`); w.Code != http.StatusNoContent {
+		t.Fatalf("DELETE server = %d %s", w.Code, w.Body)
+	}
+	if cfg, err := config.Load(paths.File); err != nil || len(cfg.Providers[0].More) != 1 || cfg.Providers[0].More[0].BaseURL != third {
+		t.Errorf("config %+v, %v after DELETE", cfg, err)
+	}
+	if _, _, err := secrets.New(paths.State).Get(secrets.Runner, secrets.Kind("provider-key:lan@"+second)); !errors.Is(err, secrets.ErrNotFound) {
+		t.Errorf("key after DELETE: %v, want none", err)
+	}
+	if *reloads != 8 {
+		t.Errorf("%d reloads, want 8", *reloads)
+	}
+	if strings.Contains(logged.String(), providerKey) {
+		t.Errorf("the log holds the key: %s", &logged)
+	}
+}
+
+// A refused server change is a 400 that changes and reloads nothing, and no
+// answer nor log line holds the key (CLR-441).
+func TestAPIProviderServersRefuse(t *testing.T) {
+	h, tok, paths, reloads := configHandler(t, nil)
+	const first = "http://provider.example:8080/v1"
+	if w := send(t, h, "POST", tok, "/api/providers", `{"name": "lan", "base_url": "`+first+`", "max_agents": 1, "key": "`+providerKey+`"}`); w.Code != http.StatusNoContent {
+		t.Fatalf("POST = %d %s", w.Code, w.Body)
+	}
+	*reloads = 0
+	logged.Reset()
+	add := func(extra string) string {
+		return `{"base_url": "http://h:1/v1", "key": "` + providerKey + `"` + extra + `}`
+	}
+	for what, c := range map[string]struct{ method, path, body, want string }{
+		"duplicate":       {"POST", "/api/providers/lan/servers", `{"base_url": "` + first + `", "key": "` + providerKey + `"}`, "twice"},
+		"lookahead alone": {"POST", "/api/providers/lan/servers", `{"base_url": "http://h:1/v1", "lookahead": 1}`, "needs max_agents"},
+		"web page's port": {"POST", "/api/providers/lan/servers", `{"base_url": "http://localhost:7420/v1"}`, "web page's port"},
+		"unknown field":   {"POST", "/api/providers/lan/servers", add(`, "x": 1`), "unknown field"},
+		"no provider":     {"POST", "/api/providers/nope/servers", add(""), "no provider nope"},
+		"set nothing":     {"PUT", "/api/providers/lan/servers", `{"url": "` + first + `"}`, "nothing to set"},
+		"max_agents high": {"PUT", "/api/providers/lan/servers", `{"url": "` + first + `", "max_agents": 101}`, "max_agents"},
+		"no server":       {"PUT", "/api/providers/lan/servers", `{"url": "http://nope:1/v1", "max_agents": 1}`, "has no server"},
+		"set key nowhere": {"PUT", "/api/providers/lan/servers/key", `{"url": "http://nope:1/v1", "value": "` + providerKey + `"}`, "has no server"},
+		"remove nowhere":  {"DELETE", "/api/providers/lan/servers", `{"url": "http://nope:1/v1"}`, "has no server"},
+		"remove the last": {"DELETE", "/api/providers/lan/servers", `{"url": "` + first + `"}`, "only server"},
+	} {
+		w := send(t, h, c.method, tok, c.path, c.body)
+		var e struct{ Error string }
+		if json.Unmarshal(w.Body.Bytes(), &e); w.Code != http.StatusBadRequest || !strings.Contains(e.Error, c.want) {
+			t.Errorf("%s: %d %s, want 400 containing %q", what, w.Code, w.Body, c.want)
+		}
+		if strings.Contains(w.Body.String(), providerKey) || strings.Contains(logged.String(), providerKey) {
+			t.Errorf("%s: the answer or log holds the key: %s / %s", what, w.Body, &logged)
+		}
+	}
+	configText(t, h, tok)
+	cfg, err := config.Load(paths.File)
+	if err != nil || len(cfg.Providers) != 1 || len(cfg.Providers[0].More) != 0 || cfg.Providers[0].MaxAgents != 1 || *reloads != 0 {
+		t.Errorf("config %+v, %v, %d reloads; want it unchanged", cfg, err, *reloads)
+	}
+	if _, _, err := secrets.New(paths.State).Get(secrets.Runner, secrets.Kind("provider-key:lan@http://h:1/v1")); !errors.Is(err, secrets.ErrNotFound) {
 		t.Errorf("a refused add stored a key: %v", err)
 	}
 }

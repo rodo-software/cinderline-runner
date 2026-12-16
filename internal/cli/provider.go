@@ -103,27 +103,122 @@ func (c *CLI) listProviders(args []string) int {
 		return code
 	}
 	for _, pr := range cfg.Providers {
-		key := "key set"
-		if _, _, err := c.Secrets.Get(secrets.Runner, secrets.ProviderKey(pr.Name)); errors.Is(err, secrets.ErrNotFound) {
-			key = "no key"
-		} else if err != nil {
-			return c.fail(err)
+		for _, s := range pr.Servers() { // a line per server (decision 2026-12-16-provider-servers)
+			key := "key set"
+			if _, _, err := c.Secrets.Get(secrets.Runner, secrets.ServerKey(pr, s.BaseURL)); errors.Is(err, secrets.ErrNotFound) {
+				key = "no key"
+			} else if err != nil {
+				return c.fail(err)
+			}
+			if pr.Free {
+				key += "\tfree"
+			}
+			switch s.MaxAgents {
+			case 0:
+			case 1:
+				key += "\tmax 1 agent"
+			default:
+				key += fmt.Sprintf("\tmax %d agents", s.MaxAgents)
+			}
+			if s.Lookahead > 0 {
+				key += fmt.Sprintf("\tlookahead %d", s.Lookahead)
+			}
+			fmt.Fprintf(c.Stdout, "%s\t%s\t%s\n", pr.Name, s.BaseURL, key)
 		}
-		if pr.Free {
-			key += "\tfree"
-		}
-		switch pr.MaxAgents {
-		case 0:
-		case 1:
-			key += "\tmax 1 agent"
-		default:
-			key += fmt.Sprintf("\tmax %d agents", pr.MaxAgents)
-		}
-		if pr.Lookahead > 0 {
-			key += fmt.Sprintf("\tlookahead %d", pr.Lookahead)
-		}
-		fmt.Fprintf(c.Stdout, "%s\t%s\t%s\n", pr.Name, pr.BaseURL, key)
 	}
+	return 0
+}
+
+// addServer adds a server to a provider and asks for its optional key
+// (decision 2026-12-16-provider-servers).
+func (c *CLI) addServer(args []string) int {
+	var s config.Server
+	_, rest, code := c.providerFlags("add-server", addServerUsage, args, 2, nil, &s.MaxAgents, &s.Lookahead)
+	if code != 0 {
+		return code
+	}
+	n := rest[0]
+	s.BaseURL = rest[1]
+	key, err := c.secretAsk("API key for " + n + " at " + s.BaseURL + " [empty for none]: ")
+	if err != nil {
+		return c.fail(err)
+	}
+	store, err := manage.AddServer(c.Paths, c.Secrets, n, s, key)
+	if err != nil {
+		return c.fail(err)
+	}
+	if key != "" {
+		fmt.Fprintf(c.Stdout, "Stored the key of %s at %s in %s\n", n, s.BaseURL, c.storeName(store))
+	}
+	fmt.Fprintf(c.Stdout, "Added the server %s to %s; each run on %s takes one of its servers and keeps it\n", s.BaseURL, n, n)
+	c.reload()
+	return 0
+}
+
+// addServerUsage is add-server's arguments.
+const addServerUsage = "[--max-agents N] [--lookahead N] NAME URL"
+
+// setServerUsage is set-server's arguments.
+const setServerUsage = "NAME URL [--max-agents N] [--lookahead N]"
+
+// setServer sets the agent limit and lookahead of a provider's server; its
+// key stays.
+func (c *CLI) setServer(args []string) int {
+	// NAME and URL come before the flags, as set-provider's NAME does.
+	f := c.flags("set-server", setServerUsage)
+	maxAgents := f.Int("max-agents", 0, maxAgentsHelp)
+	lookahead := f.Int("lookahead", 0, lookaheadHelp)
+	if len(args) < 2 || strings.HasPrefix(args[0], "-") || strings.HasPrefix(args[1], "-") {
+		f.Usage()
+		return 2
+	}
+	if !c.parsed(f, args[2:], 0) {
+		return 2
+	}
+	var ma, la *int
+	f.Visit(func(fl *flag.Flag) {
+		switch fl.Name {
+		case "max-agents":
+			ma = maxAgents
+		case "lookahead":
+			la = lookahead
+		}
+	})
+	if ma == nil && la == nil {
+		f.Usage()
+		return 2
+	}
+	n, url := args[0], args[1]
+	changed, err := manage.SetServer(c.Paths, n, url, ma, la)
+	if err != nil {
+		return c.fail(err)
+	}
+	if !changed {
+		fmt.Fprintf(c.Stdout, "%s at %s is already so\n", n, url)
+		return 0
+	}
+	if ma != nil {
+		fmt.Fprintf(c.Stdout, "%s at %s now has %s\n", n, url, agentLimit(*ma))
+	}
+	if la != nil {
+		fmt.Fprintf(c.Stdout, "%s at %s now has a lookahead of %d\n", n, url, *la)
+	}
+	c.reload()
+	return 0
+}
+
+// removeServer removes a server of a provider and its key; the provider's
+// last server goes only with remove-provider.
+func (c *CLI) removeServer(args []string) int {
+	_, rest, code := c.providerFlags("remove-server", "NAME URL", args, 2, nil, nil, nil)
+	if code != 0 {
+		return code
+	}
+	if err := manage.RemoveServer(c.Paths, c.Secrets, rest[0], rest[1]); err != nil {
+		return c.fail(err)
+	}
+	fmt.Fprintf(c.Stdout, "Removed the server %s of %s\n", rest[1], rest[0])
+	c.reload()
 	return 0
 }
 

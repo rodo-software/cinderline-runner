@@ -65,6 +65,10 @@ type Turn struct {
 	// for the files the agent attaches to the step's issue (CL-648); "":
 	// none, as for a resolve step.
 	Outbox string
+	// Server is the base URL and key of the server the run took on the
+	// runner's provider the turn's model names (decision
+	// 2026-12-16-provider-servers); nil: the provider's in CLI.Providers.
+	Server *Provider
 	// Tools is the run's tools mount, taken when it started, so a run keeps
 	// its CLIs while new ones go live (CLR-317); nil: the CLI's.
 	Tools *tools.Mount

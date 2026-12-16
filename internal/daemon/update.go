@@ -79,10 +79,10 @@ func (d *daemon) autoUpdateOn() bool {
 	return cfg == nil || cfg.AutoUpdateOn()
 }
 
-// reportUpdate is the poll report's update: the setting and the last
-// release check's result, nulls before the first.
+// reportUpdate is the poll report's update: the setting, the last release
+// check's result, nulls before the first, and whether it drains for an update.
 func (d *daemon) reportUpdate() cinderline.ReportUpdate {
-	u := cinderline.ReportUpdate{AutoUpdate: d.autoUpdateOn()}
+	u := cinderline.ReportUpdate{AutoUpdate: d.autoUpdateOn(), Restarting: d.updating.Load()}
 	if rel := d.releases.Latest(); rel != nil {
 		u.LatestVersion, u.PublishedAt = &rel.Latest, &rel.Published
 	}

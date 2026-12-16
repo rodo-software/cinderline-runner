@@ -140,35 +140,17 @@ func TestImageBuiltWhenNotPinned(t *testing.T) {
 	localOnly(t, d, calls)
 }
 
-// CSR-49: the workflow publishes the image the runner pulls. CLR-240: a pin
-// for the current Dockerfile needs an amd64 image too, as amd64 machines no
-// longer build when the pull fails (decision 2026-11-24-default-image-amd64).
-func TestWorkflowDraft(t *testing.T) {
+// CSR-49: the workflow publishes the image the runner pulls. CLR-240: both
+// platforms as one manifest list, attested, as amd64 machines no longer build
+// when the pull of a pinned image fails (decision 2026-11-24-default-image-amd64).
+func TestWorkflow(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "default-image.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{PublishedImage, "linux/arm64", "images/default", "attest"}
-	if publishedDigest != "" && publishedSum == dockerfileSum() {
-		want = append(want, "linux/amd64")
-	}
-	for _, s := range want {
-		if !strings.Contains(string(b), s) {
-			t.Errorf("default-image.yml lacks %q", s)
-		}
-	}
-}
-
-// CLR-240: the draft that replaces the workflow publishes both platforms as
-// one manifest list and attests it.
-func TestWorkflowDraftMultiArch(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "..", "docs", "ci", "default-image.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, s := range []string{PublishedImage, "linux/arm64", "linux/amd64", "imagetools create", "images/default", "attest"} {
 		if !strings.Contains(string(b), s) {
-			t.Errorf("docs/ci/default-image.yml lacks %q", s)
+			t.Errorf("default-image.yml lacks %q", s)
 		}
 	}
 }

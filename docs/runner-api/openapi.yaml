@@ -807,6 +807,15 @@ components:
               format: date-time
               maxLength: 40
               description: When `latest_version` was published (RFC 3339); null before its first check.
+            restarting:
+              type: boolean
+              description: >-
+                True while the runner has installed a new release and takes no
+                new work until its runs in flight have finished and it has
+                restarted with it (CL-794). It keeps polling every project
+                meanwhile, with `idle` and `manager_idle` false, so the app
+                shows the runner as updating instead of offline, and marks no
+                "Update available". Left out: false.
         forge:
           type: [string, 'null']
           enum: [github, gitlab, forgejo, bitbucket, null]

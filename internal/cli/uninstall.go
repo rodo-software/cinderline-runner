@@ -76,7 +76,7 @@ func (c *CLI) uninstall(args []string) int {
 	}
 	runnerKinds := slices.Clone(secrets.ModelCredentials)
 	for _, pr := range cfg.Providers {
-		runnerKinds = append(runnerKinds, secrets.ProviderKey(pr.Name))
+		runnerKinds = append(runnerKinds, secrets.ServerKeys(pr)...)
 	}
 	for _, k := range runnerKinds {
 		if err := c.Secrets.Delete(secrets.Runner, k); err != nil {

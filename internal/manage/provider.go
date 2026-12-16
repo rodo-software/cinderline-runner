@@ -3,6 +3,7 @@ package manage
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 
 	"github.com/rodo-software/cinderline-runner/internal/config"
@@ -95,7 +96,7 @@ func SetProvider(paths config.Paths, name string, free *bool, maxAgents, lookahe
 	if err := pr.Validate(); err != nil {
 		return false, Refused{err}
 	}
-	if *pr == old {
+	if reflect.DeepEqual(*pr, old) {
 		return false, nil
 	}
 	if err := save(paths, cfg); err != nil {
@@ -114,9 +115,161 @@ func RemoveProvider(paths config.Paths, sec *secrets.Secrets, name string) error
 	if err != nil {
 		return err
 	}
+	pr := cfg.Providers[j]
 	cfg.Providers = slices.Delete(slices.Clone(cfg.Providers), j, j+1)
 	if err := save(paths, cfg); err != nil {
 		return err
 	}
-	return sec.Delete(secrets.Runner, secrets.ProviderKey(name))
+	for _, k := range secrets.ServerKeys(pr) {
+		if err := sec.Delete(secrets.Runner, k); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// findServer is the index of the server at url in cfg's provider j, or a refusal.
+func findServer(cfg *config.Config, j int, url string) (int, error) {
+	pr := cfg.Providers[j]
+	i := slices.IndexFunc(pr.Servers(), func(s config.Server) bool { return s.BaseURL == url })
+	if i < 0 {
+		return i, Refused{fmt.Errorf("provider %s has no server %s", pr.Name, url)}
+	}
+	return i, nil
+}
+
+// AddServer adds s to the runner's provider name as its last server
+// (decision 2026-12-16-provider-servers) and stores key as the server's,
+// or deletes one left under its URL when key is empty. It returns where the
+// key went, "" for none. No error holds the key.
+func AddServer(paths config.Paths, sec *secrets.Secrets, name string, s config.Server, key string) (secrets.Store, error) {
+	cfg, err := Load(paths)
+	if err != nil {
+		return "", err
+	}
+	j, err := findProvider(cfg, name)
+	if err != nil {
+		return "", err
+	}
+	pr := &cfg.Providers[j]
+	old := pr.More
+	pr.More = append(slices.Clone(old), s)
+	if err := pr.Validate(); err != nil {
+		return "", Refused{err}
+	}
+	// The config first, so a failed save stores no secret.
+	if err := save(paths, cfg); err != nil {
+		return "", err
+	}
+	var store secrets.Store
+	kind := secrets.ServerKey(*pr, s.BaseURL)
+	if key == "" {
+		err = sec.Delete(secrets.Runner, kind)
+	} else {
+		store, err = sec.Set(secrets.Runner, kind, key)
+	}
+	if err != nil {
+		pr.More = old
+		if serr := cfg.Save(paths.File); serr != nil {
+			return "", fmt.Errorf("%w; restoring %s: %v", err, paths.File, serr)
+		}
+		return "", err
+	}
+	return store, nil
+}
+
+// SetServer sets what is not nil of the max_agents and lookahead of the
+// provider name's server at url; its key stays. It says whether that
+// changed the config.
+func SetServer(paths config.Paths, name, url string, maxAgents, lookahead *int) (bool, error) {
+	if maxAgents == nil && lookahead == nil {
+		return false, Refused{errors.New("nothing to set: give max_agents or lookahead")}
+	}
+	cfg, err := Load(paths)
+	if err != nil {
+		return false, err
+	}
+	j, err := findProvider(cfg, name)
+	if err != nil {
+		return false, err
+	}
+	i, err := findServer(cfg, j, url)
+	if err != nil {
+		return false, err
+	}
+	pr := &cfg.Providers[j]
+	s := pr.Servers()[i]
+	if maxAgents != nil {
+		s.MaxAgents = *maxAgents
+	}
+	if lookahead != nil {
+		s.Lookahead = *lookahead
+	}
+	if s == pr.Servers()[i] {
+		return false, nil
+	}
+	if i == 0 {
+		pr.MaxAgents, pr.Lookahead = s.MaxAgents, s.Lookahead
+	} else {
+		pr.More = slices.Clone(pr.More)
+		pr.More[i-1] = s
+	}
+	if err := pr.Validate(); err != nil {
+		return false, Refused{err}
+	}
+	return true, save(paths, cfg)
+}
+
+// RemoveServer removes the provider name's server at url, then its key.
+// Removing the first makes the next one the first, and moves its key to
+// the provider's. The last server goes only with RemoveProvider.
+func RemoveServer(paths config.Paths, sec *secrets.Secrets, name, url string) error {
+	cfg, err := Load(paths)
+	if err != nil {
+		return err
+	}
+	j, err := findProvider(cfg, name)
+	if err != nil {
+		return err
+	}
+	i, err := findServer(cfg, j, url)
+	if err != nil {
+		return err
+	}
+	pr := &cfg.Providers[j]
+	if len(pr.More) == 0 {
+		return Refused{fmt.Errorf("%s is the only server of provider %s; remove the provider with remove-provider", url, name)}
+	}
+	old := *pr
+	if i > 0 {
+		pr.More = slices.Delete(slices.Clone(pr.More), i-1, i)
+		if err := save(paths, cfg); err != nil {
+			return err
+		}
+		return sec.Delete(secrets.Runner, secrets.ServerKey(old, url))
+	}
+	next := pr.More[0]
+	nextKind := secrets.ServerKey(old, next.BaseURL)
+	key, _, err := sec.Get(secrets.Runner, nextKind)
+	if err != nil && !errors.Is(err, secrets.ErrNotFound) {
+		return err
+	}
+	pr.BaseURL, pr.MaxAgents, pr.Lookahead, pr.More = next.BaseURL, next.MaxAgents, next.Lookahead, slices.Clone(pr.More[1:])
+	if err := save(paths, cfg); err != nil {
+		return err
+	}
+	// The provider's key is now the next server's.
+	if key == "" {
+		err = sec.Delete(secrets.Runner, secrets.ProviderKey(name))
+	} else {
+		_, err = sec.Set(secrets.Runner, secrets.ProviderKey(name), key)
+	}
+	if err != nil {
+		*pr = old
+		if serr := cfg.Save(paths.File); serr != nil {
+			return fmt.Errorf("%w; restoring %s: %v", err, paths.File, serr)
+		}
+		return err
+	}
+	return sec.Delete(secrets.Runner, nextKind)
 }

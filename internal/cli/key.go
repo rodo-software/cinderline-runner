@@ -25,7 +25,7 @@ var modelKeys = []struct{ client, label string }{
 	{"vibe", "Mistral API key"},
 }
 
-const keyUsage = "list|set NAME|delete NAME " + projectUsage + " | list | set|delete CLIENT | set|delete provider:NAME"
+const keyUsage = "list|set NAME|delete NAME " + projectUsage + " | list | set|delete CLIENT | set|delete provider:NAME[@URL]"
 
 // modelLabel is how output names client n's key, or n when n is no client.
 func modelLabel(n string) string {
@@ -98,10 +98,16 @@ func (c *CLI) providerKey(verb, pr string, args []string) int {
 	if code != 0 {
 		return code
 	}
-	if _, err := providerIndex(cfg, pr); err != nil {
+	// pr is NAME, or NAME@URL for one of its servers (decision 2026-12-16-provider-servers).
+	n, url, onServer := strings.Cut(pr, "@")
+	if _, err := providerIndex(cfg, n); err != nil {
 		return c.fail(err)
 	}
-	return c.runnerKey(verb, "provider:"+pr, "the key of "+pr, "API key for "+pr+": ")
+	at := ""
+	if onServer {
+		at = " at " + url
+	}
+	return c.runnerKey(verb, "provider:"+pr, "the key of "+n+at, "API key for "+n+at+": ")
 }
 
 // runnerKey sets or deletes the runner's key kind, as manage takes it with

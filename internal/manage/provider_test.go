@@ -1,8 +1,9 @@
 package manage
 
 import (
+	"context"
 	"errors"
-	"slices"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -54,7 +55,7 @@ func TestAddAndRemoveProvider(t *testing.T) {
 	if err != nil || store == "" {
 		t.Fatalf("AddProvider = %q, %v", store, err)
 	}
-	if got := providersOf(t, p); !slices.Equal(got, []config.Provider{lan}) {
+	if got := providersOf(t, p); !reflect.DeepEqual(got, []config.Provider{lan}) {
 		t.Fatalf("providers %v", got)
 	}
 	if v := keyOf(t, sec, "lan"); v != providerKey {
@@ -106,7 +107,7 @@ func TestAddProviderRefuses(t *testing.T) {
 		if strings.Contains(err.Error(), providerKey) {
 			t.Errorf("%s: the error holds the key: %v", what, err)
 		}
-		if got := providersOf(t, p); !slices.Equal(got, []config.Provider{lan}) || keyOf(t, sec, c.p.Name) != "" {
+		if got := providersOf(t, p); !reflect.DeepEqual(got, []config.Provider{lan}) || keyOf(t, sec, c.p.Name) != "" {
 			t.Errorf("%s: providers %v, key %q; want nothing written", what, got, keyOf(t, sec, c.p.Name))
 		}
 	}
@@ -124,14 +125,14 @@ func TestSetProvider(t *testing.T) {
 		t.Fatalf("SetProvider = %v, %v", changed, err)
 	}
 	want := config.Provider{Name: "lan", BaseURL: lan.BaseURL, Free: true, MaxAgents: 2}
-	if got := providersOf(t, p); !slices.Equal(got, []config.Provider{want}) {
+	if got := providersOf(t, p); !reflect.DeepEqual(got, []config.Provider{want}) {
 		t.Fatalf("providers %v, want %v", got, want)
 	}
 	if changed, err := SetProvider(p, "lan", nil, nil, &one); err != nil || !changed {
 		t.Fatalf("SetProvider lookahead = %v, %v", changed, err)
 	}
 	want.Lookahead = 1
-	if got := providersOf(t, p); !slices.Equal(got, []config.Provider{want}) {
+	if got := providersOf(t, p); !reflect.DeepEqual(got, []config.Provider{want}) {
 		t.Fatalf("providers %v, want %v", got, want)
 	}
 	if changed, err := SetProvider(p, "lan", &yes, nil, nil); err != nil || changed {
@@ -162,7 +163,7 @@ func TestSetProviderRefuses(t *testing.T) {
 		if changed || !errors.As(err, new(Refused)) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, %v; want Refused containing %q", what, changed, err, c.want)
 		}
-		if got := providersOf(t, p); !slices.Equal(got, []config.Provider{withLookahead}) {
+		if got := providersOf(t, p); !reflect.DeepEqual(got, []config.Provider{withLookahead}) {
 			t.Errorf("%s: providers %v; want them unchanged", what, got)
 		}
 	}
@@ -175,5 +176,118 @@ func TestRemoveProviderRefusesAnUnknownOne(t *testing.T) {
 	}
 	if got := providersOf(t, p); len(got) != 1 {
 		t.Errorf("providers %v", got)
+	}
+}
+
+// serverKeyOf is the key of lan's server at url, "" for none.
+func serverKeyOf(t *testing.T, sec *secrets.Secrets, pr config.Provider, url string) string {
+	t.Helper()
+	v, _, err := sec.Get(secrets.Runner, secrets.ServerKey(pr, url))
+	if err != nil && !errors.Is(err, secrets.ErrNotFound) {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// Decision 2026-12-16-provider-servers: a server is added with its own key,
+// set by its URL, and removed with its key; the first one's removal makes
+// the next the first, with its key; the last one goes only with the provider.
+func TestProviderServers(t *testing.T) {
+	p, sec := providerSetup(t, lan)
+	if _, err := sec.Set(secrets.Runner, secrets.ProviderKey("lan"), providerKey); err != nil {
+		t.Fatal(err)
+	}
+	const b, c = "http://b.example:8080/v1", "http://c.example:8080/v1"
+	if store, err := AddServer(p, sec, "lan", config.Server{BaseURL: b, MaxAgents: 1}, "sk-b"); err != nil || store == "" {
+		t.Fatalf("AddServer = %q, %v", store, err)
+	}
+	two := lan
+	two.More = []config.Server{{BaseURL: b, MaxAgents: 1}}
+	if got := providersOf(t, p); !reflect.DeepEqual(got, []config.Provider{two}) {
+		t.Fatalf("providers %+v", got)
+	}
+	if serverKeyOf(t, sec, two, b) != "sk-b" || keyOf(t, sec, "lan") != providerKey {
+		t.Fatal("keys not one per server")
+	}
+	for what, err := range map[string]error{
+		"same URL":    func() error { _, err := AddServer(p, sec, "lan", config.Server{BaseURL: b}, ""); return err }(),
+		"no provider": func() error { _, err := AddServer(p, sec, "nope", config.Server{BaseURL: c}, ""); return err }(),
+		"lookahead alone": func() error {
+			_, err := AddServer(p, sec, "lan", config.Server{BaseURL: c, Lookahead: 1}, "")
+			return err
+		}(),
+		"set no server":    func() error { _, err := SetServer(p, "lan", c, nil, nil); return err }(),
+		"set nothing":      func() error { _, err := SetServer(p, "lan", b, nil, nil); return err }(),
+		"remove no server": RemoveServer(p, sec, "lan", c),
+	} {
+		if !errors.As(err, new(Refused)) {
+			t.Errorf("%s: %v, want Refused", what, err)
+		}
+	}
+	if got := providersOf(t, p); !reflect.DeepEqual(got, []config.Provider{two}) {
+		t.Fatalf("a refusal wrote %+v", got)
+	}
+
+	n2, n1 := 2, 1
+	if changed, err := SetServer(p, "lan", b, &n2, &n1); err != nil || !changed {
+		t.Fatalf("SetServer = %v, %v", changed, err)
+	}
+	if changed, err := SetServer(p, "lan", b, &n2, nil); err != nil || changed {
+		t.Errorf("SetServer to the same = %v, %v; want unchanged", changed, err)
+	}
+	if changed, err := SetServer(p, "lan", lan.BaseURL, &n1, nil); err != nil || !changed || providersOf(t, p)[0].MaxAgents != 1 {
+		t.Errorf("SetServer on the first = %v, %v", changed, err)
+	}
+
+	if err := RemoveServer(p, sec, "lan", lan.BaseURL); err != nil {
+		t.Fatal(err)
+	}
+	one := config.Provider{Name: "lan", BaseURL: b, MaxAgents: 2, Lookahead: 1}
+	if got := providersOf(t, p); !reflect.DeepEqual(got, []config.Provider{one}) {
+		t.Fatalf("after removing the first: %+v, want %+v", got, one)
+	}
+	if keyOf(t, sec, "lan") != "sk-b" || serverKeyOf(t, sec, two, b) != "" {
+		t.Errorf("the second server's key did not become the provider's: %q", keyOf(t, sec, "lan"))
+	}
+	if err := RemoveServer(p, sec, "lan", b); !errors.As(err, new(Refused)) || !strings.Contains(err.Error(), "remove-provider") {
+		t.Errorf("removing the last server: %v, want refused", err)
+	}
+
+	if _, err := AddServer(p, sec, "lan", config.Server{BaseURL: c}, "sk-c"); err != nil {
+		t.Fatal(err)
+	}
+	three := config.Provider{Name: "lan", BaseURL: b, More: []config.Server{{BaseURL: c}}}
+	if err := RemoveServer(p, sec, "lan", c); err != nil || serverKeyOf(t, sec, three, c) != "" {
+		t.Fatalf("RemoveServer = %v, key %q left", err, serverKeyOf(t, sec, three, c))
+	}
+	if _, err := AddServer(p, sec, "lan", config.Server{BaseURL: c}, "sk-c"); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveProvider(p, sec, "lan"); err != nil {
+		t.Fatal(err)
+	}
+	if keyOf(t, sec, "lan") != "" || serverKeyOf(t, sec, three, c) != "" {
+		t.Error("RemoveProvider left a server's key")
+	}
+}
+
+// key set provider:NAME@URL sets the key of that server of the provider;
+// provider:NAME stays the first one's.
+func TestServerKeyBySetKey(t *testing.T) {
+	const b = "http://b.example:8080/v1"
+	two := lan
+	two.More = []config.Server{{BaseURL: b}}
+	p, sec := providerSetup(t, two)
+	if _, err := SetKey(context.Background(), p, sec, "test", config.Project{}, "provider:lan@"+b, "sk-b"); err != nil {
+		t.Fatal(err)
+	}
+	if serverKeyOf(t, sec, two, b) != "sk-b" || keyOf(t, sec, "lan") != "" {
+		t.Errorf("keys: server %q, first %q", serverKeyOf(t, sec, two, b), keyOf(t, sec, "lan"))
+	}
+	if err := DeleteKey(p, sec, config.Project{}, "provider:lan@"+b); err != nil || serverKeyOf(t, sec, two, b) != "" {
+		t.Errorf("DeleteKey = %v", err)
+	}
+	if _, err := SetKey(context.Background(), p, sec, "test", config.Project{}, "provider:lan@http://nope/v1", "sk"); !errors.As(err, new(Refused)) {
+		t.Errorf("an unknown server: %v, want Refused", err)
 	}
 }
