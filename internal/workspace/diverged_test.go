@@ -50,7 +50,8 @@ func newGitWorld(t *testing.T) *gitWorld {
 // commands, with the repo volume at repo and the runs volume at runs. A
 // volume is a folder made beforehand; the shell scripts (the bare clone's,
 // a clone's folder, the agent side's git and refresh in -w's clone) run on
-// the host, without the chown that needs root.
+// the host, without the chown that needs root. The container's -e flags and
+// a script's /runs path apply as they do in the container.
 func hostGit(t *testing.T, repo, runs string) Exec {
 	return func(ctx context.Context, _ []string, argv ...string) (string, error) {
 		if slices.Equal(argv[:3], []string{"docker", "volume", "create"}) {
@@ -63,6 +64,7 @@ func hostGit(t *testing.T, repo, runs string) Exec {
 			args = append([]string{"git"}, argv[i+5:]...)
 		case i > 0 && argv[i-1] == "sh": // a script as root, or in -w's clone
 			script := strings.Replace(argv[i+2], "chown "+AgentUser, "true", 1)
+			script = strings.ReplaceAll(script, RunsPath, runs)
 			if w := slices.Index(argv, "-w"); w > 0 {
 				// Never on in the test's own folder, which may be in a git repository.
 				script = "cd '" + runs + strings.TrimPrefix(argv[w+1], RunsPath) + "' || exit 125\n" + strings.ReplaceAll(script, " "+RepoPath+" ", " '"+repo+"' ")
@@ -79,7 +81,13 @@ func hostGit(t *testing.T, repo, runs string) Exec {
 				args[k] = runs + strings.TrimPrefix(a, RunsPath)
 			}
 		}
-		return RunCommand(ctx, []string{"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}, args...)
+		env := []string{"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}
+		for k, a := range argv {
+			if a == "-e" && k+1 < len(argv) {
+				env = append(env, argv[k+1])
+			}
+		}
+		return RunCommand(ctx, env, args...)
 	}
 }
 

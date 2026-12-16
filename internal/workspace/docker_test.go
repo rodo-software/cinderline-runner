@@ -288,7 +288,7 @@ func agentArgvGit(dir, issue string, git ...string) []string {
 func gitArgv(dir, issue string, repo []string, git ...string) []string {
 	argv := []string{"docker", "run", "--rm", "--label", "cinderline.project=CSR", "--label", "cinderline.issue=" + issue,
 		"--network", "none", "--user", "1000:1000",
-		"-e", "GIT_CONFIG_NOSYSTEM=1", "-e", "GIT_CONFIG_GLOBAL=/dev/null"}
+		"-e", "GIT_CONFIG_NOSYSTEM=1", "-e", "GIT_CONFIG_GLOBAL=/dev/null", "-e", "GIT_NO_LAZY_FETCH=1"}
 	argv = append(argv, repo...)
 	argv = append(argv, "--mount", "type=volume,src=cinderline-CSR-runs,dst="+dir+",volume-subpath="+filepath.Base(dir)+",volume-nocopy",
 		"-w", dir, "--entrypoint", "sh", GitImage, "-c", cleanConfig+`exec "$@"`, "sh", "git",
@@ -781,6 +781,9 @@ func TestDockerStranded(t *testing.T) {
 	}
 	if !strings.Contains(joined, "GIT_CONFIG_NOSYSTEM=1") {
 		t.Error("missing GIT_CONFIG_NOSYSTEM")
+	}
+	if !strings.Contains(joined, "GIT_NO_LAZY_FETCH=1") {
+		t.Error("missing GIT_NO_LAZY_FETCH")
 	}
 	if !strings.Contains(joined, "GIT_CONFIG_COUNT=7") {
 		t.Error("missing GIT_CONFIG_COUNT")

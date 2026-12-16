@@ -911,9 +911,12 @@ const cleanKeys = `^(include|includeif|alias|credential|filter|gpg|hook|pager|pr
 	`^remote\..+\.(uploadpack|receivepack|vcs)$|^submodule\.recurse$`
 
 // gitConfigEnv is gitConfig as environment flags for a container that runs
-// git from a script, with the image's system and global config ignored.
+// git from a script, with the image's system and global config ignored and
+// lazy fetch off: a missing object in a clone with a promisor remote makes
+// git fetch it, running remote.<name>.uploadpack, a command the agent can
+// plant (decision 2026-12-16-runner-git-no-lazy-fetch).
 func gitConfigEnv() []string {
-	env := []string{"-e", "GIT_CONFIG_NOSYSTEM=1", "-e", "GIT_CONFIG_GLOBAL=/dev/null", "-e", "GIT_CONFIG_COUNT=" + strconv.Itoa(len(gitConfig))}
+	env := []string{"-e", "GIT_CONFIG_NOSYSTEM=1", "-e", "GIT_CONFIG_GLOBAL=/dev/null", "-e", "GIT_NO_LAZY_FETCH=1", "-e", "GIT_CONFIG_COUNT=" + strconv.Itoa(len(gitConfig))}
 	for i, kv := range gitConfig {
 		env = append(env, "-e", "GIT_CONFIG_KEY_"+strconv.Itoa(i)+"="+kv[0], "-e", "GIT_CONFIG_VALUE_"+strconv.Itoa(i)+"="+kv[1])
 	}
@@ -1139,7 +1142,7 @@ func (d *Docker) git(ctx context.Context, dir string, args ...string) (string, e
 }
 
 // gitAs is git with author as the author and committer of what it commits;
-// empty leaves gitConfig's.
+// empty leaves gitConfig's. Lazy fetch is off, as in gitConfigEnv.
 func (d *Docker) gitAs(ctx context.Context, dir, author string, args ...string) (string, error) {
 	if err := checkDir(dir); err != nil {
 		return "", err
@@ -1157,7 +1160,7 @@ func (d *Docker) gitAs(ctx context.Context, dir, author string, args ...string) 
 		argv = append(argv, "-e", kv)
 	}
 	argv = append(argv, "--network", "none", "--user", AgentUser,
-		"-e", "GIT_CONFIG_NOSYSTEM=1", "-e", "GIT_CONFIG_GLOBAL=/dev/null")
+		"-e", "GIT_CONFIG_NOSYSTEM=1", "-e", "GIT_CONFIG_GLOBAL=/dev/null", "-e", "GIT_NO_LAZY_FETCH=1")
 	argv = append(append(argv, mounts...), "-w", dir, "--entrypoint", "sh", GitImage, "-c", cleanConfig+`exec "$@"`, "sh", "git")
 	for _, kv := range gitConfig {
 		argv = append(argv, "-c", kv[0]+"="+kv[1])
@@ -1167,7 +1170,11 @@ func (d *Docker) gitAs(ctx context.Context, dir, author string, args ...string) 
 
 // Stranded lists clones whose branch has commits that no remote branch has
 // (decision 2026-11-07-publish-resilience). One docker run loops over every
-// directory under /runs, checking with git symbolic-ref and branch -r.
+// directory under /runs, checking with git symbolic-ref and branch -r. It
+// runs no cleanConfig, so lazy fetch is off in its container (decision
+// 2026-12-16-runner-git-no-lazy-fetch): branch -r --contains walks history,
+// and a missing object would otherwise make git run a clone's planted
+// remote.<name>.uploadpack.
 func (d *Docker) Stranded(ctx context.Context) ([]Clone, error) {
 	if err := d.runsVolume(ctx); err != nil {
 		return nil, err

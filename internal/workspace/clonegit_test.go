@@ -70,6 +70,39 @@ func TestDockerGitRunsNothingTheClonePlanted(t *testing.T) {
 	}
 }
 
+// CLR-456: Stranded runs git in every clone without cleanConfig, so lazy
+// fetch is off in its container: a clone with a planted promisor remote and
+// a missing object of HEAD's history makes branch -r --contains walk into a
+// lazy fetch, which runs remote.<name>.uploadpack. Nothing runs.
+func TestDockerStrandedRunsNoLazyFetch(t *testing.T) {
+	w := newGitWorld(t)
+	runs := filepath.Dir(w.clone)
+	mark := filepath.Join(t.TempDir(), "ran")
+	plant := filepath.Join(runs, "CSR-9")
+	repoGit(t, runs, "clone", "--quiet", w.forge, plant)
+	repoGit(t, plant, "checkout", "--quiet", "-b", "cinderline/CSR-9", "origin/main")
+	commitFiles(t, plant, map[string]string{"a": "a"})
+	for _, kv := range [][2]string{
+		{"extensions.partialClone", "x"},
+		{"remote.x.promisor", "true"},
+		{"remote.x.url", w.forge},
+		{"remote.x.uploadpack", "touch '" + mark + "'; echo"},
+	} {
+		repoGit(t, plant, "config", kv[0], kv[1])
+	}
+	parent := repoGit(t, plant, "rev-parse", "HEAD~1")
+	if err := os.Remove(filepath.Join(plant, ".git", "objects", parent[:2], parent[2:])); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := w.d.Stranded(context.Background()); err != nil {
+		t.Fatalf("Stranded = %v", err)
+	}
+	if _, err := os.Stat(mark); !os.IsNotExist(err) {
+		t.Errorf("Stranded ran the clone's planted uploadpack: %v", err)
+	}
+}
+
 // A .git that is a file pointing elsewhere, or a folder that takes its
 // config from another (commondir), is refused before git reads it.
 func TestDockerGitRefusesAForeignGitDir(t *testing.T) {
