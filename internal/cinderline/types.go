@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "b7f95c2b681efc8d8cf042ce9a1b69effa8522b098975f16a74aa80e86536f5c"
+const contractSHA256 = "e62836eb99d6df1389e771f56d93e06b1c6b725a0e09f60c07c49fb73937ef14"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -386,7 +386,9 @@ type JudgeEntry struct {
 }
 
 // Skill is a skill package a job names: a public git repository, the commit
-// the app resolved, and the package's root in it ("": the repository's root).
+// the app resolved, and the package's root in it ("": the repository's root);
+// or, with Bundle, a built-in package whose files the app holds, never
+// fetched from URL (decision 2026-12-16-bundled-skill-packages).
 type Skill struct {
 	Name   string `json:"name"`
 	URL    string `json:"url"`
@@ -395,6 +397,9 @@ type Skill struct {
 	// Downloads are files the package needs that are not in its
 	// repository, fetched into its volume once (decision 2026-11-28-skill-downloads).
 	Downloads []SkillDownload `json:"downloads"`
+	// Bundle is the zip of a built-in package's files, its root; nil: a
+	// catalog package, fetched from URL.
+	Bundle *SkillBundle `json:"bundle"`
 }
 
 // LibrarySkill is a skill people wrote in Cinderline's library: its name,
@@ -405,9 +410,10 @@ type LibrarySkill struct {
 	Bundle *SkillBundle `json:"bundle"`
 }
 
-// SkillBundle is a library skill's other files, a zip without SKILL.md the
-// runner downloads by its hash (DownloadSkillBundle). Untrusted: checked
-// before the hash becomes a path or a URL (run.checkLibrarySkill).
+// SkillBundle is a library skill's other files, a zip without SKILL.md, or a
+// built-in skill package's files, which the runner downloads by its hash
+// (DownloadSkillBundle). Untrusted: checked before the hash becomes a path or
+// a URL (run.checkLibrarySkill, run.checkSkill).
 type SkillBundle struct {
 	SHA256 string `json:"sha256"` // hex, of the whole zip
 	Size   int64  `json:"size"`   // bytes, at most MaxSkillBundleBytes

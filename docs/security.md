@@ -23,7 +23,7 @@ It reaches nothing the agent cannot. No other secret enters the container: no fo
 ### What keeps it in check
 
 - **Pinned commit.** The app resolves a package's tag or branch to a commit once, and the runner fetches exactly that commit and refuses any other (2026-11-26-skill-package-fetch). A moved tag or a force-push upstream cannot change what runs. A new commit needs an admin's refresh in Cinderline, which the app logs.
-- **Strict runners.** Under the `strict` host policy, a runner loads only the packages its owner allowed with `cinderline allow-skill`, by name and URL. A catalog entry that later points elsewhere is refused again.
+- **Strict runners.** Under the `strict` host policy, a runner loads only the catalog packages its owner allowed with `cinderline allow-skill`, by name and URL. A catalog entry that later points elsewhere is refused again. A built-in package (one the job sends with `bundle`) is the exception: it loads under every policy, because its files come from Cinderline only, see "Built-in packages" below.
 - **Read-only, never in the clone.** A package cannot change itself between turns, cannot change another issue's copy, and never ends up in the pull request. Loading it needs no install step and no network.
 - **The proxy.** Nothing is added to the allowlist for a package. A host it tries is refused and reported to Cinderline as a refused host. On a strict runner nobody can open it from Cinderline, and under the default `consent` policy a person decides. Under the `log` policy (CLR-341) it is let through and only named in the run's log and page: that runner has no egress boundary, for packages or anything else.
 - **Its own MCP servers stay off.** Claude Code runs with `--strict-mcp-config`, and Codex with `features.plugins=false`, so Codex runs no package hooks at all.
@@ -31,8 +31,12 @@ It reaches nothing the agent cannot. No other secret enters the container: no fo
 
 ### What does not keep it in check
 
-- A package's hooks run on every turn without asking, and the agents run with every permission (`--dangerously-skip-permissions`, `--yolo`, `--auto`, Codex's bypass). Whether a package's code is safe to run is decided when an admin adds it to the catalog and a member attaches it to an issue. On a strict runner it is also decided when the runner's owner allows it.
+- A package's hooks run on every turn without asking, and the agents run with every permission (`--dangerously-skip-permissions`, `--yolo`, `--auto`, Codex's bypass). Whether a package's code is safe to run is decided when an admin adds it to the catalog and a member attaches it to an issue. On a strict runner a catalog package is also decided when the runner's owner allows it; a built-in package is decided by Cinderline alone.
 - The runner does not read or check a package's code. It checks only the fields that become paths and mounts.
+
+## Built-in packages
+
+A built-in skill package (ponytail, mattpocock-skills; app decision 2026-12-16-built-in-packages-from-the-app) comes with `bundle` in the job: the zip of its files, which the app holds at the package's pinned commit. The runner downloads and checks it exactly as a library skill's bundle (see "Skill bundles" below), except that a `SKILL.md` may be at its root, and never fetches the package's `url`, not even when the download or a check fails: the package then fails and the run goes on without it. Its files reach the runner from Cinderline's own API only, so a strict runner loads it without `cinderline allow-skill` (decision 2026-12-16-bundled-skill-packages). The unpacked files are copied into a package volume named from the zip's hash, with no network, and mounted as any package is; everything above about what a package can reach holds for it, hooks included.
 
 ## Library skills
 

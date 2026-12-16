@@ -163,6 +163,23 @@ func TestExtractRefusesBadBundles(t *testing.T) {
 	}
 }
 
+// A skill package's bundle is the package's root, so its SKILL.md may be
+// there; every other rule still holds.
+func TestExtractPackage(t *testing.T) {
+	dir := t.TempDir()
+	if n, err := ExtractPackage(bundle(t, file("SKILL.md", "x"), entry{"scripts/run.sh", 0o755, []byte("#!/bin/sh\n")}), dir); err != nil || n != 2 {
+		t.Fatalf("ExtractPackage = %d, %v", n, err)
+	}
+	if fi, err := os.Stat(filepath.Join(dir, "scripts", "run.sh")); err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o755 {
+		t.Errorf("run.sh: %v, %v", fi, err)
+	}
+	dir = t.TempDir()
+	if _, err := ExtractPackage(bundle(t, file("SKILL.md", "x"), file("../evil", "x")), dir); err == nil {
+		t.Error("a path outside the root was unpacked")
+	}
+	assertEmpty(t, dir)
+}
+
 func TestCheckPath(t *testing.T) {
 	for _, c := range []struct {
 		path string

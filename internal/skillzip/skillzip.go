@@ -1,5 +1,5 @@
-// Package skillzip unpacks a library skill's bundle: a zip the app made from
-// a person's upload, unpacked on the developer's own machine, so nothing in
+// Package skillzip unpacks a library skill's bundle, a zip the app made from
+// a person's upload, or a built-in skill package's bundle, unpacked on the developer's own machine, so nothing in
 // it is trusted, not its paths, its modes nor the sizes it declares.
 package skillzip
 
@@ -23,10 +23,20 @@ const (
 	maxSegments = 8        // app: 8 segments
 )
 
-// Extract unpacks the bundle at zipPath into dir, which must exist and be
-// empty, and returns the number of files written. On any error dir is left
-// empty.
+// Extract unpacks the library skill bundle at zipPath into dir, which must
+// exist and be empty, and returns the number of files written. On any error
+// dir is left empty.
 func Extract(zipPath, dir string) (files int, err error) {
+	return extract(zipPath, dir, false)
+}
+
+// ExtractPackage is Extract for a skill package's bundle, the package's
+// root, where a SKILL.md at the root is allowed (the app's contract).
+func ExtractPackage(zipPath, dir string) (files int, err error) {
+	return extract(zipPath, dir, true)
+}
+
+func extract(zipPath, dir string, rootSkill bool) (files int, err error) {
 	if left, err := os.ReadDir(dir); err != nil {
 		return 0, err
 	} else if len(left) > 0 {
@@ -39,7 +49,7 @@ func Extract(zipPath, dir string) (files int, err error) {
 	if err != nil {
 		return 0, fmt.Errorf("skill bundle: %w", err)
 	}
-	if err := check(zr.File); err != nil {
+	if err := check(zr.File, rootSkill); err != nil {
 		return 0, err
 	}
 	root, err := os.OpenRoot(dir)
@@ -55,8 +65,9 @@ func Extract(zipPath, dir string) (files int, err error) {
 }
 
 // check walks the central directory and fails the bundle on its first entry
-// that breaks a rule, before anything is written.
-func check(entries []*zip.File) error {
+// that breaks a rule, before anything is written. rootSkill allows SKILL.md
+// at the root.
+func check(entries []*zip.File, rootSkill bool) error {
 	if len(entries) > maxEntries {
 		return fmt.Errorf("skill bundle: %d entries, more than %d", len(entries), maxEntries)
 	}
@@ -73,7 +84,7 @@ func check(entries []*zip.File) error {
 			return fmt.Errorf("skill bundle entry %q: not a regular file or folder (%s)", f.Name, f.Mode())
 		}
 		first, _, _ := strings.Cut(name, "/")
-		if strings.EqualFold(first, "SKILL.md") {
+		if !rootSkill && strings.EqualFold(first, "SKILL.md") {
 			return fmt.Errorf("skill bundle entry %q: SKILL.md at the root", f.Name)
 		}
 		key := strings.ToLower(name)

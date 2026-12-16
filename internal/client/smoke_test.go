@@ -25,9 +25,12 @@ package client_test
 // <check>: <why>", and a fail fails the test.
 
 import (
+	"archive/zip"
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -47,6 +50,7 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/ca"
 	"github.com/rodo-software/cinderline-runner/internal/client"
 	"github.com/rodo-software/cinderline-runner/internal/environment"
+	"github.com/rodo-software/cinderline-runner/internal/skillzip"
 	"github.com/rodo-software/cinderline-runner/internal/tools"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
@@ -292,17 +296,34 @@ func (s *smoke) print() { fmt.Print(strings.Join(s.lines, "\n") + "\n") }
 // as a fetched package's volume looks, and reads it the runner's way.
 func probePackage(t *testing.T, ctx context.Context, x workspace.Exec, log *slog.Logger, project, state, word string) client.SkillMount {
 	t.Helper()
-	const url, commit = "https://smoke.invalid/probe", "smoke"
-	vol := tools.SkillVolume(url, commit, "", nil)
-	if _, err := x(ctx, nil, slices.Concat([]string{"docker", "volume", "create"}, workspace.Labels(project, ""), []string{vol})...); err != nil {
+	// A bundled package, as a built-in one is (decision
+	// 2026-12-16-bundled-skill-packages): the zip unpacked and copied into
+	// its volume as a run does.
+	var b bytes.Buffer
+	w := zip.NewWriter(&b)
+	f, err := w.Create("skills/smoke-probe/SKILL.md")
+	if err == nil {
+		_, err = fmt.Fprintf(f, probeSkill, word)
+	}
+	if err == nil {
+		err = w.Close()
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
-	dir := "/t/" + workspace.SkillRepo + "/skills/smoke-probe"
-	if _, err := x(ctx, nil, "docker", "run", "--rm", "--network", "none", "-v", vol+":/t", "--entrypoint", "sh", workspace.GitImage,
-		"-c", `mkdir -p "$1" && printf '%s' "$2" > "$1/SKILL.md" && touch /t/complete`, "sh", dir, fmt.Sprintf(probeSkill, word)); err != nil {
+	zipPath := filepath.Join(t.TempDir(), "probe.zip")
+	if err := os.WriteFile(zipPath, b.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	vol, contents, err := (&tools.Skills{State: state, Exec: x, Log: log, Project: project}).Fill(ctx, url, commit, "", nil)
+	sum := sha256.Sum256(b.Bytes())
+	sumHex := hex.EncodeToString(sum[:])
+	t.Cleanup(func() {
+		_, _ = x(context.WithoutCancel(ctx), nil, "docker", "volume", "rm", "--force", tools.BundleVolume(sumHex))
+	})
+	vol, contents, err := (&tools.Skills{State: state, Exec: x, Log: log, Project: project}).FillBundle(ctx, sumHex, func(dir string) error {
+		_, err := skillzip.ExtractPackage(zipPath, dir)
+		return err
+	})
 	if err != nil || !slices.Equal(contents.Skills, []string{"smoke-probe"}) {
 		t.Fatalf("probe package = %+v, %v", contents, err)
 	}

@@ -259,7 +259,7 @@ func (p *Project) run(ctx context.Context, c *cinderline.Client, proj cinderline
 	started = true // claimed: the app follows the run from here
 	req := cinderline.NextRequest{ID: rand.Text(), State: &state, Sessions: []cinderline.Session{},
 		Last: &cinderline.LastStep{Step: "prepare", Issue: ref, Outcome: "prepared"}}
-	j, cf, h, err := p.prepareRun(ctx, proj, jb, slot, fg, base, prep.Out)
+	j, cf, h, err := p.prepareRun(ctx, c, proj, jb, slot, fg, base, prep.Out)
 	if err != nil {
 		req.Workspace = runWorkspace(name.Name+"/"+ref, base, nil, nil, nil, nil)
 		req.Workspace.SetupSeconds = ptr(seconds(now().Sub(began)))

@@ -197,7 +197,7 @@ func (p *Project) checkJob(ctx context.Context, proj cinderline.Project, jb cind
 // checkout of a comparison's entries: it does not keep an earlier clone's
 // work or merge the base into it, though it may resume its session. say
 // gets a line of what it does now, for the run's prepare step (CLR-445).
-func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb cinderline.Job, slot int, fg forge.Forge, base string, say func(string)) (*job, *conflict, *held, error) {
+func (p *Project) prepareRun(ctx context.Context, c *cinderline.Client, proj cinderline.Project, jb cinderline.Job, slot int, fg forge.Forge, base string, say func(string)) (*job, *conflict, *held, error) {
 	ref, team, manager := jb.Issue.Ref, jb.Team, slot == managerSlot
 	lead := team.Agents[0]
 	var err error
@@ -240,7 +240,7 @@ func (p *Project) prepareRun(ctx context.Context, proj cinderline.Project, jb ci
 	notes = append(notes, more...)
 	var skills []cinderline.SkillState
 	// Every turn of the run gets the packages, so a strict provider of any agent of the team refuses them (CLR-446).
-	j.skills, skills = p.skillPackages(ctx, ref, jb.Skills, p.hostPolicy(team.Agents...))
+	j.skills, skills = p.skillPackages(ctx, c, ref, jb.Skills, p.hostPolicy(team.Agents...))
 	h := &held{reports: map[string]string{}, agents: map[string]string{}}
 	h.lead = session{issue: ref, agent: lead.Name}
 	if manager {

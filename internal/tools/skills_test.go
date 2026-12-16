@@ -97,6 +97,10 @@ func (d *skillDocker) exec(_ context.Context, _ []string, argv ...string) (strin
 		}
 		d.installs = append(d.installs, files)
 		d.complete[vol] = true
+	case strings.Contains(cmd, bundleCopyScript):
+		vol := strings.TrimSuffix(argv[slices.Index(argv, "-v")+1], ":/t")
+		d.fetches = append(d.fetches, "bundle:"+vol)
+		d.complete[vol] = true
 	case cmd == "docker version --format {{.Server.Arch}}":
 		return d.arch + "\n", nil
 	default:
@@ -404,5 +408,66 @@ func TestSkillInstallScript(t *testing.T) {
 				t.Error("written outside the root")
 			}
 		})
+	}
+}
+
+// A bundled package's volume is filled from what unpack writes, with no
+// git fetch, once; a later run neither unpacks nor fills. A failed unpack
+// fills nothing.
+func TestSkillFillBundle(t *testing.T) {
+	d := &skillDocker{contents: "skills/a\n"}
+	s := &Skills{State: t.TempDir(), Exec: d.exec, Log: slog.New(slog.DiscardHandler), Project: "CSR"}
+	sum := strings.Repeat("b", 64)
+	unpacks := 0
+	unpack := func(dir string) error {
+		unpacks++
+		return os.WriteFile(filepath.Join(dir, "SKILL.md"), nil, 0o644)
+	}
+	for range 2 {
+		vol, c, err := s.FillBundle(context.Background(), sum, unpack)
+		if err != nil || vol != BundleVolume(sum) || !skillVolume.MatchString(vol) || !slices.Equal(c.Skills, []string{"a"}) {
+			t.Fatalf("FillBundle = %q, %+v, %v", vol, c, err)
+		}
+	}
+	if unpacks != 1 || !slices.Equal(d.fetches, []string{"bundle:" + BundleVolume(sum)}) {
+		t.Errorf("%d unpacks, fills %q; want one bundle fill", unpacks, d.fetches)
+	}
+	other := strings.Repeat("c", 64)
+	if _, _, err := s.FillBundle(context.Background(), other, func(string) error { return errors.New("bad zip") }); err == nil || d.complete[BundleVolume(other)] {
+		t.Errorf("a failed unpack: %v, volume complete %v", err, d.complete[BundleVolume(other)])
+	}
+	if BundleVolume(sum) == BundleVolume(other) || BundleVolume(sum) == SkillVolume(ponyURL, ponyCommit, "", nil) {
+		t.Error("volumes collide")
+	}
+}
+
+// The copy script puts the bundle's files at the package's root with their
+// modes, and the complete marker last.
+func TestBundleCopyScript(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sh")
+	}
+	dir := t.TempDir()
+	tdir, sdir := filepath.Join(dir, "t"), filepath.Join(dir, "s")
+	if err := os.MkdirAll(filepath.Join(sdir, "scripts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for f, mode := range map[string]os.FileMode{"SKILL.md": 0o644, "scripts/run.sh": 0o755} {
+		if err := os.WriteFile(filepath.Join(sdir, f), []byte(f), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := strings.NewReplacer("/t/", tdir+"/", "/s/", sdir+"/").Replace(bundleCopyScript)
+	if out, err := exec.Command("sh", "-c", script).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	for f, mode := range map[string]os.FileMode{"SKILL.md": 0o644, "scripts/run.sh": 0o755} {
+		fi, err := os.Stat(filepath.Join(tdir, "repo", f))
+		if err != nil || fi.Mode().Perm() != mode {
+			t.Errorf("%s: %v, %v", f, fi, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(tdir, "complete")); err != nil {
+		t.Error("no complete marker")
 	}
 }

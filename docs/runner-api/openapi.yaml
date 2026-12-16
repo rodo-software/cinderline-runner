@@ -308,13 +308,20 @@ paths:
         poll) or its zip is gone: the runner reports the skill `failed` and
         does not try again; the next run's job names the new hash. Anything
         but 64 lower-case hex characters is `404` too.
+
+        It also serves a built-in skill package's bundle, the zip of the
+        package's files that the app holds at its pinned commit (decision
+        2026-12-16-built-in-packages-from-the-app), to a runner token of any
+        workspace, with the same headers. Its entries follow the rules of a
+        library skill's bundle; the zip is the package's root. A job names
+        it in the `bundle` of a `skills` entry.
       parameters:
         - $ref: '#/components/parameters/RunnerVersion'
         - $ref: '#/components/parameters/RunnerInstance'
         - name: sha256
           in: path
           required: true
-          description: The `bundle.sha256` of a `library_skills` entry of the job.
+          description: The `bundle.sha256` of a `library_skills` or `skills` entry of the job.
           schema:
             type: string
             pattern: '^[0-9a-f]{64}$'
@@ -1280,7 +1287,17 @@ components:
             containers, where each client loads it its own way (Claude Code
             with `--plugin-dir`); never into the clone or the prompt. A runner
             with strict host blocking on loads only the packages allowed
-            locally with `cinderline allow-skill`. The runner checks every
+            locally with `cinderline allow-skill`. An entry with `bundle`, a
+            built-in package whose files the app holds (decision
+            2026-12-16-built-in-packages-from-the-app), is the exception: the
+            runner downloads its zip with `downloadSkillBundle`, checks its
+            hash and never fetches `url`, and loads it under every host
+            policy, strict included, without `cinderline allow-skill`, since
+            its files come from Cinderline's own API to the runner process. A
+            download or a check that fails is `failed`, with no fallback to
+            `url`; `refused_strict` remains for entries without `bundle`. A
+            runner that does not know `bundle` ignores it and fetches `url`
+            as before. The runner checks every
             entry against this schema before any of it becomes a path or an
             argument; one that fails is `failed`. It reports each entry's
             state in the next request's `workspace.skills`. Here, on the job,
@@ -1419,6 +1436,15 @@ components:
     SkillPackage:
       type: object
       required: [name, url, commit, path]
+      description: |
+        A skill package of the job. Without `bundle`, the runner fetches the
+        repository at `url` and checks out `commit`. With `bundle`, sent only
+        for a built-in package whose files the app holds at that commit
+        (decision 2026-12-16-built-in-packages-from-the-app), the runner
+        downloads the zip with `downloadSkillBundle`, checks it as a library
+        skill's bundle, uses it as the package's root and never fetches `url`.
+        A runner that does not know `bundle` ignores it and fetches `url` as
+        before.
       properties:
         name:
           type: string
@@ -1437,7 +1463,36 @@ components:
         path:
           type: [string, 'null']
           maxLength: 200
-          description: The package's root inside the repository, relative and without `..`, e.g. `plugin`; null, the repository's root.
+          description: The package's root inside the repository, relative and without `..`, e.g. `plugin`; null, the repository's root. Null with `bundle`, whose zip is the package's root.
+        bundle:
+          type: object
+          required: [sha256, size]
+          description: |
+            Left out but for a built-in package whose files the app holds at
+            `commit` (decision 2026-12-16-built-in-packages-from-the-app); a
+            catalog package never has it. `url` and `commit` then say where
+            the files came from, and `path` is null.
+
+            The runner downloads the zip with `downloadSkillBundle` (or takes
+            it from its cache by `sha256`), checks that its size is `size` and
+            its SHA-256 is `sha256`, and unpacks it as the package's root,
+            under the limits and the path rule of a library skill's `bundle`,
+            except that a `SKILL.md` at its root is allowed. It never fetches
+            `url`. It loads the package under every host policy, `strict`
+            included, without `cinderline allow-skill`: the files come from
+            Cinderline's own API to the runner process, never from a third
+            host. A download or a check that fails makes the package `failed`,
+            with no fallback to `url`.
+          properties:
+            sha256:
+              type: string
+              pattern: '^[0-9a-f]{64}$'
+              description: The zip's SHA-256, lower-case hex; the key of `downloadSkillBundle` and of the runner's cache.
+            size:
+              type: integer
+              minimum: 1
+              maximum: 8388608
+              description: The zip's bytes.
 
     LibrarySkill:
       type: object
@@ -1620,7 +1675,7 @@ components:
                   state:
                     type: string
                     enum: [loaded, refused_strict, failed]
-                    description: '`loaded`: fetched at its commit and mounted. `refused_strict`: the runner has strict host blocking on and no local `cinderline allow-skill` for it. `failed`: it failed the runner''s check of its fields, or its fetch, or its commit was not the one named.'
+                    description: '`loaded`: fetched at its commit, or its `bundle` downloaded and checked, and mounted. `refused_strict`: an entry without `bundle` while the runner has strict host blocking on and no local `cinderline allow-skill` for it; never for an entry with `bundle`. `failed`: it failed the runner''s check of its fields, or its fetch, or its commit was not the one named, or its `bundle` could not be downloaded or failed its checks.'
             library_skills:
               type: array
               maxItems: 10

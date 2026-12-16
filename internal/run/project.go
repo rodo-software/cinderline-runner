@@ -281,6 +281,7 @@ type Project struct {
 	prepare       func(ctx context.Context, proj cinderline.Project, base string, onLine func(string)) (memory int64, mount tools.Mount, err error) // the environment and the run's tools mount; memory and onLine as environment.Docker.AgentImage
 	fetchExtras   func(ctx context.Context, path string, repos []workspace.Extra) map[string]error
 	fillSkill     func(ctx context.Context, url, commit, path string, downloads []cinderline.SkillDownload) (volume string, contents tools.SkillContents, err error) // a skill package's shared volume, as tools.Skills.Fill
+	fillBundle    func(ctx context.Context, sha256 string, unpack func(dir string) error) (volume string, contents tools.SkillContents, err error)                   // a bundled skill package's shared volume, as tools.Skills.FillBundle
 	tidySkills    func(ctx context.Context)                                                                                                                          // removes the skill package volumes unused for long, as tools.Skills.Tidy
 	detect        func(ctx context.Context) (clients []cinderline.ReportClient, openRouter bool)
 	listModels    func(ctx context.Context, clients []string) map[string][]string                // each client's models; none for one that failed
@@ -486,7 +487,7 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 		return workspace.FetchExtras(ctx, exec, log, cfg.ID(), path, repos)
 	}
 	skills := &tools.Skills{State: state, Exec: exec, Log: log, Project: cfg.ID()}
-	p.fillSkill, p.tidySkills = skills.Fill, skills.Tidy
+	p.fillSkill, p.fillBundle, p.tidySkills = skills.Fill, skills.FillBundle, skills.Tidy
 	p.deleteSession = func(ctx context.Context, ref, session string) error {
 		return client.DeleteSession(ctx, exec, cfg.ID(), ref, session)
 	}

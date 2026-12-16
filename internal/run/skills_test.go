@@ -3,8 +3,12 @@ package run
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -128,7 +132,7 @@ func TestSkillChecks(t *testing.T) {
 	fl := &fills{}
 	f.p.fillSkill = fl.fill
 	bad = []cinderline.Skill{bad[0], bad[4], bad[9], bad[13], bad[19]} // within the job's ten
-	loaded, states := f.p.skillPackages(context.Background(), "CSR-1", append(bad, good...), f.p.hostPolicy())
+	loaded, states := f.p.skillPackages(context.Background(), nil, "CSR-1", append(bad, good...), f.p.hostPolicy())
 	if len(fl.calls) != len(good) || len(loaded) != len(good) || fl.downloads != 10 {
 		t.Fatalf("fetched %q, loaded %+v; want only the good ones", fl.calls, loaded)
 	}
@@ -160,7 +164,7 @@ func TestSkillFetchFailsAndLimits(t *testing.T) {
 	for i := range 8 {
 		skills = append(skills, pkg("q"+string(rune('a'+i)), "https://github.com/o/q", ""))
 	}
-	loaded, states := f.p.skillPackages(context.Background(), "CSR-1", skills, f.p.hostPolicy())
+	loaded, states := f.p.skillPackages(context.Background(), nil, "CSR-1", skills, f.p.hostPolicy())
 	got := make([]string, len(states))
 	for i, s := range states {
 		got[i] = s.State
@@ -194,7 +198,7 @@ func TestSkillStrict(t *testing.T) {
 				f.p.HostPolicy = config.HostsStrict
 			}
 			f.p.AllowSkills = []config.AllowedSkill{{Name: "ponytail", URL: "https://github.com/o/ponytail"}, {Name: "moved", URL: "https://github.com/o/moved"}, {Name: "engine", URL: "https://github.com/o/engine"}}
-			_, states := f.p.skillPackages(context.Background(), "CSR-1", skills, f.p.hostPolicy())
+			_, states := f.p.skillPackages(context.Background(), nil, "CSR-1", skills, f.p.hostPolicy())
 			var got []string
 			for _, s := range states {
 				got = append(got, s.State)
@@ -256,11 +260,119 @@ func TestSkillGeminiClashIsLogged(t *testing.T) {
 		"https://github.com/o/ext": {Skills: []string{"review"}, Extension: true},
 		"https://github.com/o/b":   {Skills: []string{"review"}},
 	}}).fill
-	loaded, _ := f.p.skillPackages(context.Background(), "CSR-1", []cinderline.Skill{pkg("a", "https://github.com/o/a", ""), pkg("ext", "https://github.com/o/ext", ""), pkg("b", "https://github.com/o/b", "")}, f.p.hostPolicy())
+	loaded, _ := f.p.skillPackages(context.Background(), nil, "CSR-1", []cinderline.Skill{pkg("a", "https://github.com/o/a", ""), pkg("ext", "https://github.com/o/ext", ""), pkg("b", "https://github.com/o/b", "")}, f.p.hostPolicy())
 	if len(loaded) != 3 {
 		t.Fatalf("loaded %+v", loaded)
 	}
 	if n := strings.Count(logs.String(), "skill not loaded in Gemini CLI turns"); n != 1 || !strings.Contains(logs.String(), "skill=b skill_folder=review earlier=a") {
 		t.Errorf("%d clashes logged:\n%s", n, logs.String())
+	}
+}
+
+// bundleFills fills a bundled package's volume as tools.Skills.FillBundle
+// does on a miss: unpack writes into a fresh folder, kept by hash.
+type bundleFills struct {
+	t    *testing.T
+	dirs map[string]string // by sha256: the folder unpacked
+}
+
+func (b *bundleFills) fill(_ context.Context, sum string, unpack func(dir string) error) (string, tools.SkillContents, error) {
+	dir := b.t.TempDir()
+	if err := unpack(dir); err != nil {
+		return "", tools.SkillContents{}, err
+	}
+	if b.dirs == nil {
+		b.dirs = map[string]string{}
+	}
+	b.dirs[sum] = dir
+	return "bundle-" + sum[:8], tools.SkillContents{}, nil
+}
+
+// bundledPkg is a built-in package with a bundle of files, and the zip's bytes.
+func bundledPkg(t *testing.T, name string, files ...zipFile) (cinderline.Skill, string) {
+	t.Helper()
+	lib, body := bundled(t, name, files...)
+	s := pkg(name, "https://github.com/o/"+name, "")
+	s.Bundle = lib.Bundle
+	return s, body
+}
+
+// Decision 2026-12-16-bundled-skill-packages: a package with a bundle is
+// loaded from Cinderline under every host policy, with no allow_skills
+// entry and never fetched from its URL; its files are the bundle's, modes
+// kept, and a second run of the hash downloads nothing. A package without a
+// bundle is still refused on a strict runner.
+func TestBundledSkillPackage(t *testing.T) {
+	for _, policy := range []string{config.HostsLog, config.HostsConsent, config.HostsStrict} {
+		t.Run(policy, func(t *testing.T) {
+			f := newFixture(t)
+			f.p.HostPolicy = policy
+			fl, bf := &fills{}, &bundleFills{t: t}
+			f.p.fillSkill, f.p.fillBundle = fl.fill, bf.fill
+			pony, body := bundledPkg(t, "ponytail", zipFile{"SKILL.md", 0o644, "---\nname: ponytail\n---\n"}, zipFile{"hooks/run.sh", 0o755, "#!/bin/sh\n"})
+			app := &fakeApp{bundles: map[string]string{pony.Bundle.SHA256: body}}
+			c := app.client(t)
+			skills := []cinderline.Skill{pony, pkg("catalog", "https://github.com/o/catalog", "")}
+			for range 2 {
+				loaded, states := f.p.skillPackages(context.Background(), c, "CSR-1", skills, f.p.hostPolicy())
+				want := []string{"ponytail=loaded", "catalog=loaded"}
+				if policy == config.HostsStrict {
+					want[1] = "catalog=refused_strict"
+				}
+				if got := stateList(states); !slices.Equal(got, want) {
+					t.Fatalf("states %q, want %q", got, want)
+				}
+				if !reflect.DeepEqual(loaded[0], client.SkillMount{Name: "ponytail", Volume: "bundle-" + pony.Bundle.SHA256[:8]}) {
+					t.Errorf("mount %+v", loaded[0])
+				}
+			}
+			if slices.ContainsFunc(fl.calls, func(c string) bool { return strings.Contains(c, "ponytail") }) {
+				t.Errorf("the bundled package was fetched from its URL: %q", fl.calls)
+			}
+			if app.downloads() != 1 {
+				t.Errorf("%d downloads over two runs, want 1", app.downloads())
+			}
+			dir := bf.dirs[pony.Bundle.SHA256]
+			for file, mode := range map[string]fs.FileMode{"SKILL.md": 0o644, "hooks/run.sh": 0o755} {
+				fi, err := os.Stat(filepath.Join(dir, file))
+				if err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != mode {
+					t.Errorf("%s: %v, %v", file, fi, err)
+				}
+			}
+		})
+	}
+}
+
+// A bundled package whose zip has the wrong hash or size, or whose download
+// fails, or that names downloads, a path or a bad hash too, is failed, with
+// no fetch of its URL; the run goes on without it.
+func TestBundledSkillPackageFails(t *testing.T) {
+	f := newFixture(t)
+	f.p.HostPolicy = config.HostsStrict
+	fl, bf := &fills{}, &bundleFills{t: t}
+	f.p.fillSkill, f.p.fillBundle = fl.fill, bf.fill
+	hash, body := bundledPkg(t, "hash", zipFile{"SKILL.md", 0o644, "x"})
+	size, sizeBody := bundledPkg(t, "size", zipFile{"SKILL.md", 0o644, "y"})
+	size.Bundle = &cinderline.SkillBundle{SHA256: size.Bundle.SHA256, Size: size.Bundle.Size + 1}
+	gone, _ := bundledPkg(t, "gone", zipFile{"SKILL.md", 0o644, "z"})
+	unsafe, unsafeBody := bundledPkg(t, "unsafe", zipFile{"../x", 0o644, "z"})
+	app := &fakeApp{bundles: map[string]string{hash.Bundle.SHA256: body[:len(body)-1] + string(body[len(body)-1]^1), size.Bundle.SHA256: sizeBody, unsafe.Bundle.SHA256: unsafeBody}}
+	withDownloads, _ := bundledPkg(t, "downloads", zipFile{"a", 0o644, "a"})
+	withDownloads.Downloads = []cinderline.SkillDownload{withDefaults(cinderline.SkillDownload{})}
+	withPath, _ := bundledPkg(t, "path", zipFile{"a", 0o644, "a"})
+	withPath.Path = "plugin"
+	badHash, _ := bundledPkg(t, "badhash", zipFile{"a", 0o644, "a"})
+	badHash.Bundle = &cinderline.SkillBundle{SHA256: "../" + strings.Repeat("a", 61), Size: 1}
+	bigSize, _ := bundledPkg(t, "big", zipFile{"a", 0o644, "a"})
+	bigSize.Bundle = &cinderline.SkillBundle{SHA256: bigSize.Bundle.SHA256, Size: cinderline.MaxSkillBundleBytes + 1}
+	skills := []cinderline.Skill{hash, size, gone, unsafe, withDownloads, withPath, badHash, bigSize}
+	loaded, states := f.p.skillPackages(context.Background(), app.client(t), "CSR-1", skills, f.p.hostPolicy())
+	for _, s := range states {
+		if s.State != cinderline.SkillFailed {
+			t.Errorf("%+v, want failed", s)
+		}
+	}
+	if len(states) != len(skills) || loaded != nil || fl.calls != nil {
+		t.Errorf("%d states, loaded %+v, fetches %q", len(states), loaded, fl.calls)
 	}
 }

@@ -137,12 +137,63 @@ func (s *Skills) lockFile(volume string) string {
 }
 
 // Fill returns the volume of the package at url and commit, filled first
-// unless it is complete, behind a file lock so that projects fill it once
-// and share it, and what the package's root at path holds. It fails when
-// path is not a folder of the repository or a download fails, and records
-// the use for Tidy. url, commit, path and downloads are checked by the caller.
+// unless it is complete, and what the package's root at path holds. It fails
+// when path is not a folder of the repository or a download fails. url,
+// commit, path and downloads are checked by the caller.
 func (s *Skills) Fill(ctx context.Context, url, commit, path string, downloads []cinderline.SkillDownload) (string, SkillContents, error) {
 	vol := SkillVolume(url, commit, path, downloads)
+	return s.ensure(ctx, vol, path, func() error { return s.fill(ctx, vol, url, commit, path, downloads) })
+}
+
+// BundleVolume is the volume of the skill package whose bundle has hash
+// sha256, which every project shares; a bundle's root is the package's root.
+func BundleVolume(sha256Hex string) string {
+	h := sha256.Sum256([]byte("bundle\n" + sha256Hex))
+	return name.Name + "-skill-" + hex.EncodeToString(h[:16])
+}
+
+// FillBundle is Fill for a package whose files are the bundle with hash
+// sha256 (decision 2026-12-16-bundled-skill-packages): on a fill, unpack
+// writes the checked files into an empty folder of the host, which is copied
+// into the volume with no network. It never fetches from a git host. sha256
+// is checked by the caller.
+func (s *Skills) FillBundle(ctx context.Context, sha256Hex string, unpack func(dir string) error) (string, SkillContents, error) {
+	vol := BundleVolume(sha256Hex)
+	return s.ensure(ctx, vol, "", func() error {
+		staging := filepath.Join(s.State, "skills", vol)
+		if err := os.RemoveAll(staging); err != nil {
+			return err
+		}
+		if err := os.Mkdir(staging, 0o700); err != nil {
+			return err
+		}
+		defer os.RemoveAll(staging)
+		if err := unpack(staging); err != nil {
+			return err
+		}
+		for _, argv := range [][]string{{"docker", "volume", "rm", "--force", vol}, {"docker", "volume", "create", vol}} {
+			if _, err := s.Exec(ctx, nil, argv...); err != nil {
+				return err
+			}
+		}
+		_, err := s.Exec(ctx, nil, "docker", "run", "--rm", "--network", "none", "-v", vol+":/t", "-v", staging+":/s:ro",
+			"--entrypoint", "sh", workspace.GitImage, "-c", bundleCopyScript)
+		return err
+	})
+}
+
+// bundleCopyScript copies the unpacked bundle at /s as the package's root
+// of the volume at /t, keeping each file's mode, then marks it complete.
+// skillzip wrote only plain files and folders, 0644 or 0755.
+const bundleCopyScript = `set -e
+mkdir -p /t/` + workspace.SkillRepo + `
+cp -R /s/. /t/` + workspace.SkillRepo + `/
+touch /t/complete`
+
+// ensure returns vol, filled by fill first unless it is complete, behind a
+// file lock so that projects fill it once and share it, and what its
+// package's root at path holds; it records the use for Tidy.
+func (s *Skills) ensure(ctx context.Context, vol, path string, fill func() error) (string, SkillContents, error) {
 	if err := os.MkdirAll(filepath.Join(s.State, "skills"), 0o700); err != nil {
 		return "", SkillContents{}, err
 	}
@@ -159,7 +210,7 @@ func (s *Skills) Fill(ctx context.Context, url, commit, path string, downloads [
 	out, err := s.check(ctx, vol, path)
 	if exit := (interface{ ExitCode() int })(nil); errors.As(err, &exit) && exit.ExitCode() == 3 {
 		// An interrupted fill left no marker: fill it anew, in an empty volume.
-		if err := s.fill(ctx, vol, url, commit, path, downloads); err != nil {
+		if err := fill(); err != nil {
 			return "", SkillContents{}, err
 		}
 		out, err = s.check(ctx, vol, path)
