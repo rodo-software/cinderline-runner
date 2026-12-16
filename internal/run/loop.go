@@ -688,9 +688,13 @@ func (l *loop) start(proj cinderline.Project, jb cinderline.Job, slot int, place
 		pr := l.p.Providers[i]
 		p := l.p // the ask keeps the project version the run starts with
 		run := p.slot(slot)
-		s, _ := p.Turns.enter(run, pr)
-		logs := func(s config.Server) {
-			p.Log.Info("run gets a server", "project", p.Config.Key, "issue", ref, "provider", pr.Name, "server", s.BaseURL, "why", "its job names the provider")
+		home := ""
+		if len(pr.Servers()) > 1 {
+			home = p.ownServer(ref, pr) // the ticket returns to its own server (CLR-443)
+		}
+		s, why := p.Turns.enter(run, pr, home)
+		logs := func(s config.Server, why string) {
+			p.Log.Info("run gets a server", "project", p.Config.Key, "issue", ref, "provider", pr.Name, "server", s.BaseURL, "why", why)
 		}
 		if len(pr.Servers()) > 1 {
 			// The server is asked once before the run's first turn, beside
@@ -700,10 +704,11 @@ func (l *loop) start(proj cinderline.Project, jb cinderline.Job, slot int, place
 			ctx := l.ctx
 			go func() {
 				defer p.Turns.askDone(run, pr, ch)
-				logs(p.askServer(ctx, ref, run, pr, s, ch))
+				s, why = p.askServer(ctx, ref, run, pr, s, why, ch)
+				logs(s, why)
 			}()
 		} else {
-			logs(s)
+			logs(s, why)
 		}
 	}
 	if manager {

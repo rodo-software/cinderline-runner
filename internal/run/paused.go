@@ -34,6 +34,10 @@ type Note struct {
 	// Others are the other agents' sessions on the issue, each with its
 	// client (CLR-430); a note from before has none.
 	Others []NoteSession `json:"others,omitempty"`
+	// Servers are the servers of the issue's last run, by provider name
+	// (CLR-443): the issue returns to them while its note names a session;
+	// a note from before this ticket names none.
+	Servers map[string]string `json:"servers,omitempty"`
 }
 
 // NoteSession is another agent's session in a note, as the lead's fields are.

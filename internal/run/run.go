@@ -103,6 +103,9 @@ type held struct {
 	sub     session
 	reports map[string]string
 	agents  map[string]string
+	// servers are the servers of the issue's turns so far, by provider
+	// (CLR-443): the issue returns to them, kept in its note.
+	servers map[string]string
 }
 
 // all are the sessions the run may hold, the lead's first.
@@ -185,6 +188,15 @@ func (h *held) ranOn(id, cl, model string) {
 			s.cl, s.model = cl, model
 		}
 	}
+}
+
+// server records that the issue's turn last ran on provider's server at
+// url, for the note: the issue's next run returns to it (CLR-443).
+func (h *held) server(provider, url string) {
+	if h.servers == nil {
+		h.servers = map[string]string{}
+	}
+	h.servers[provider] = url
 }
 
 // malformed is a step the runner cannot do: it ends the run with an unasked stop.
@@ -439,7 +451,7 @@ func (p *Project) next(ctx context.Context, c *cinderline.Client, ref string, re
 
 // note is the note of the sessions the run holds on its issue.
 func (p *Project) note(j *job, h *held, origin string) Note {
-	n := Note{Dir: j.dir, Session: h.lead.id, Total: h.lead.total, Client: cmp.Or(h.lead.cl, j.team.Agents[0].Client), Model: h.lead.model, Origin: origin, Manager: j.manager}
+	n := Note{Dir: j.dir, Session: h.lead.id, Total: h.lead.total, Client: cmp.Or(h.lead.cl, j.team.Agents[0].Client), Model: h.lead.model, Origin: origin, Manager: j.manager, Servers: h.servers}
 	for _, s := range h.others {
 		n.Others = append(n.Others, NoteSession{Agent: s.agent, Session: s.id, Client: s.cl, Model: s.model, Total: s.total})
 	}
@@ -680,13 +692,20 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 			// job put the run in play may still be answering, and the turn
 			// waits for that ask (decision 2026-12-16-provider-servers).
 			p.Turns.awaitAsk(tctx, j.slot, pr)
-			s, picked := p.Turns.enter(j.slot, pr)
-			if picked && len(pr.Servers()) > 1 {
-				s = p.askServer(tctx, issue, j.slot, pr, s, nil)
+			home := ""
+			if len(pr.Servers()) > 1 {
+				// The ticket's own server, from its note at prepare, which
+				// may already be dropped: a solo run's note is (CLR-443).
+				home = h.servers[pr.Name]
 			}
-			if picked {
-				p.Log.Info("run gets a server", "project", p.Config.Key, "issue", issue, "provider", pr.Name, "server", s.BaseURL, "why", "its first turn on the provider")
+			s, why := p.Turns.enter(j.slot, pr, home)
+			if why != "" && len(pr.Servers()) > 1 {
+				s, why = p.askServer(tctx, issue, j.slot, pr, s, why, nil)
 			}
+			if why != "" {
+				p.Log.Info("run gets a server", "project", p.Config.Key, "issue", issue, "provider", pr.Name, "server", s.BaseURL, "why", why)
+			}
+			h.server(pr.Name, s.BaseURL)
 			key, _, err := p.Secrets.Get(secrets.Runner, secrets.ServerKey(pr, s.BaseURL))
 			if err != nil && !errors.Is(err, secrets.ErrNotFound) {
 				return client.Result{}, err

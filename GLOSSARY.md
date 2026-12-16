@@ -47,3 +47,5 @@ The runner's domain terms, as code, issues and decisions use them.
 **In play**: a run on a provider's server, from its job naming the provider or its first turn on it until it ends, also while it waits for a turn; it keeps that server and takes one of its places (decision 2026-12-16-provider-servers).
 
 **Left out** (of a server): a server whose last model fetch, or the ask before a run, failed: it gets no new run, its places are not counted and its list is not needed for its provider's models, until a fetch answers again (decision 2026-12-16-provider-servers).
+
+**Own server** (of a ticket): the server of the ticket's last run on a provider, kept in its session note per provider while the runner holds a session of the ticket; the ticket's next run goes to it when it is still in the config, not left out and has a free place, else the run moves by the pick and the new server becomes the ticket's own, and it is forgotten when the note names no session any more (decision 2026-12-16-provider-servers).

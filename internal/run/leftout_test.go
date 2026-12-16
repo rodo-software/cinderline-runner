@@ -66,10 +66,10 @@ func TestALeftOutServerHasNoPlaceAndComesBackWithAFetch(t *testing.T) {
 		t.Errorf("places %d, want 2 after b answers again", got)
 	}
 	turns.unreserve("CSR")
-	if s, _ := turns.enter("R1", providers[0]); s.BaseURL != a.URL+"/v1" {
+	if s, _ := turns.enter("R1", providers[0], ""); s.BaseURL != a.URL+"/v1" {
 		t.Errorf("R1 on %s, want the first, a", s.BaseURL)
 	}
-	if s, _ := turns.enter("R2", providers[0]); s.BaseURL != b.URL+"/v1" {
+	if s, _ := turns.enter("R2", providers[0], ""); s.BaseURL != b.URL+"/v1" {
 		t.Errorf("R2 on %s, want b: a holds a run in play and b is back", s.BaseURL)
 	}
 }
@@ -108,7 +108,7 @@ func TestWithEveryServerLeftOutTheProviderBehavesAsToday(t *testing.T) {
 		t.Errorf("places %d, want 2 counted as today", got)
 	}
 	turns.unreserve("CSR")
-	if s, _ := turns.enter("R1", providers[0]); s.BaseURL != s1.URL+"/v1" {
+	if s, _ := turns.enter("R1", providers[0], ""); s.BaseURL != s1.URL+"/v1" {
 		t.Errorf("R1 on %s, want the first, as the pick gives", s.BaseURL)
 	}
 }
@@ -244,7 +244,7 @@ func TestTheRunOnALeftOutProviderIsNotAskedAgain(t *testing.T) {
 	f.p.Turns = &ProviderTurns{Out: &ServerOut{}}
 	f.p.Turns.Out.drop("lan", d1.URL+"/v1")
 	f.p.Turns.Out.drop("lan", d2.URL+"/v1")
-	s := f.p.askServer(context.Background(), "CSR-1", f.p.slot(0), lan, config.Server{BaseURL: d1.URL + "/v1"}, nil)
+	s, _ := f.p.askServer(context.Background(), "CSR-1", f.p.slot(0), lan, config.Server{BaseURL: d1.URL + "/v1"}, "", nil)
 	if s.BaseURL != d1.URL+"/v1" {
 		t.Errorf("the run was moved to %s, want the server the pick gives", s.BaseURL)
 	}
@@ -296,8 +296,8 @@ func TestTheAskMovesTheRunWhenTheFetchLeftItsServerOutMeanwhile(t *testing.T) {
 	f := newFixture(t)
 	lan := twoLan(dead.URL+"/v1", alive.URL+"/v1")
 	f.p.Turns = &ProviderTurns{Out: out}
-	s, _ := f.p.Turns.enter(f.p.slot(0), lan)
-	if got := f.p.askServer(context.Background(), "CSR-1", f.p.slot(0), lan, s, nil); got.BaseURL != alive.URL+"/v1" {
+	s, _ := f.p.Turns.enter(f.p.slot(0), lan, "")
+	if got, _ := f.p.askServer(context.Background(), "CSR-1", f.p.slot(0), lan, s, "", nil); got.BaseURL != alive.URL+"/v1" {
 		t.Errorf("the run is on %s, want the server that answers", got.BaseURL)
 	}
 }

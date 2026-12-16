@@ -227,13 +227,13 @@ func TestProviderPlaces(t *testing.T) {
 		}
 	}
 	check("idle", map[string]int{"lan": 1, "ahead": 2})
-	turns.enter("CSR", config.Provider{Name: "lan"})
-	turns.enter("CSR", config.Provider{Name: "lan"}) // once
-	turns.enter("CSR", config.Provider{Name: "ahead"})
+	turns.enter("CSR", config.Provider{Name: "lan"}, "")
+	turns.enter("CSR", config.Provider{Name: "lan"}, "") // once
+	turns.enter("CSR", config.Provider{Name: "ahead"}, "")
 	check("one run on both", map[string]int{"lan": 0, "ahead": 1})
-	turns.enter("WEB", config.Provider{Name: "ahead"})
+	turns.enter("WEB", config.Provider{Name: "ahead"}, "")
 	check("two runs on ahead", map[string]int{"lan": 0, "ahead": 0})
-	turns.enter("APP", config.Provider{Name: "ahead"}) // past the cap: a run that goes is never refused
+	turns.enter("APP", config.Provider{Name: "ahead"}, "") // past the cap: a run that goes is never refused
 	check("three runs on ahead", map[string]int{"lan": 0, "ahead": 0})
 	if left := turns.leave("CSR", providers); !left {
 		t.Error("CSR left lan and ahead, both limited, yet no limited place was freed")
@@ -244,7 +244,7 @@ func TestProviderPlaces(t *testing.T) {
 	if turns.leave("APP", providers) {
 		t.Error("a run that is in play nowhere freed a place")
 	}
-	turns.enter("WEB", config.Provider{Name: "open"})
+	turns.enter("WEB", config.Provider{Name: "open"}, "")
 	turns.leave("WEB", []config.Provider{{Name: "open"}, {Name: "ahead"}})
 	check("WEB ended", map[string]int{"lan": 1, "ahead": 2})
 
@@ -263,7 +263,7 @@ func TestProviderPlaces(t *testing.T) {
 func TestProviderPlacesReservedByOnePoll(t *testing.T) {
 	var turns ProviderTurns
 	providers := []config.Provider{{Name: "lan", MaxAgents: 2, Lookahead: 1}}
-	turns.enter("APP", config.Provider{Name: "lan"})
+	turns.enter("APP", config.Provider{Name: "lan"}, "")
 	if got := placesOf(&turns, "CSR", providers)["lan"]; got != 2 {
 		t.Errorf("CSR's poll: %d, want 2", got)
 	}
@@ -285,7 +285,7 @@ func TestATurnPutsItsRunInPlay(t *testing.T) {
 	var turns ProviderTurns
 	providers := []config.Provider{{Name: "lan", MaxAgents: 1}}
 	take := func(run string) error {
-		s, _ := turns.enter(run, providers[0])
+		s, _ := turns.enter(run, providers[0], "")
 		return turns.take(context.Background(), "lan", s, nil)
 	}
 	if err := take("CSR"); err != nil {
@@ -319,14 +319,14 @@ func TestATurnPutsItsRunInPlay(t *testing.T) {
 func TestLeavingAProviderWakes(t *testing.T) {
 	var turns ProviderTurns
 	freed := turns.placesFreed()
-	turns.enter("CSR", config.Provider{Name: "open"})
+	turns.enter("CSR", config.Provider{Name: "open"}, "")
 	turns.leave("CSR", []config.Provider{{Name: "open"}})
 	select {
 	case <-freed:
 		t.Error("woken by a provider without a limit")
 	default:
 	}
-	turns.enter("CSR", config.Provider{Name: "lan"})
+	turns.enter("CSR", config.Provider{Name: "lan"}, "")
 	turns.leave("CSR", []config.Provider{{Name: "lan", MaxAgents: 1}})
 	select {
 	case <-freed:
@@ -356,12 +356,12 @@ func TestServerPlaces(t *testing.T) {
 		t.Errorf("idle: %d places, want 2", got)
 	}
 	turns.unreserve("CSR")
-	s1, picked := turns.enter("R1", lan)
-	if s2, _ := turns.enter("R2", lan); !picked || s1.BaseURL != "http://a:1/v1" || s2.BaseURL != "http://b:1/v1" {
+	s1, why1 := turns.enter("R1", lan, "")
+	if s2, why2 := turns.enter("R2", lan, ""); why1 == "" || why2 == "" || s1.BaseURL != "http://a:1/v1" || s2.BaseURL != "http://b:1/v1" {
 		t.Errorf("servers %s and %s, want a then b", s1.BaseURL, s2.BaseURL)
 	}
-	if again, picked := turns.enter("R1", lan); picked || again != s1 {
-		t.Errorf("R1 again: %s, picked %v; want it kept", again.BaseURL, picked)
+	if again, why := turns.enter("R1", lan, ""); why != "" || again != s1 {
+		t.Errorf("R1 again: %s, why %q; want it kept", again.BaseURL, why)
 	}
 	if got := placesOf(&turns, "CSR", providers)["lan"]; got != 0 {
 		t.Errorf("both taken: %d places, want 0", got)
@@ -378,7 +378,7 @@ func TestServerPlaces(t *testing.T) {
 	}
 	turns.unreserve("CSR")
 	turns.unreserve("WEB")
-	if s, _ := turns.enter("R3", lan); s.BaseURL != "http://a:1/v1" {
+	if s, _ := turns.enter("R3", lan, ""); s.BaseURL != "http://a:1/v1" {
 		t.Errorf("R3 on %s, want the free a", s.BaseURL)
 	}
 	// A server without max_agents leaves the provider unlisted, as a provider without it.
@@ -394,7 +394,7 @@ func TestServerPick(t *testing.T) {
 	lan := twoServers(4, 1)
 	var got []string
 	for _, run := range []string{"R1", "R2", "R3", "R4", "R5", "R6"} {
-		s, _ := turns.enter(run, lan)
+		s, _ := turns.enter(run, lan, "")
 		got = append(got, s.BaseURL[7:8])
 	}
 	if want := []string{"a", "b", "a", "a", "a", "b"}; !slices.Equal(got, want) {
@@ -420,7 +420,7 @@ func TestARunKeepsItsServer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	f.p.Turns.enter("elsewhere", lan) // a run of another project holds the first
+	f.p.Turns.enter("elsewhere", lan, "") // a run of another project holds the first
 	model := "lan/qwen3"
 	jb := soloJob()
 	jb.Team.Agents = append(jb.Team.Agents, cinderline.TeamAgent{Name: "Local", Client: "opencode", Model: &model})
@@ -443,6 +443,6 @@ func TestARunKeepsItsServer(t *testing.T) {
 // takeAs puts run in play on provider's one server of limit places and
 // takes a turn there, as a turn of the run does.
 func (t *ProviderTurns) takeAs(ctx context.Context, run, provider string, limit int, waiting func()) error {
-	s, _ := t.enter(run, config.Provider{Name: provider, MaxAgents: limit})
+	s, _ := t.enter(run, config.Provider{Name: provider, MaxAgents: limit}, "")
 	return t.take(ctx, provider, s, waiting)
 }

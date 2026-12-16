@@ -168,12 +168,15 @@ func (t *ProviderTurns) done(provider, url string) {
 	t.freed = make(chan struct{})
 }
 
-// enter puts run in play on p and returns its server there: the one it
-// holds, or else one it picks now (picked). It never waits and may pass
-// the server's places: a run that goes is not refused. A run keeps its
-// server until it ends; nothing moves it, also not a server left out after
-// the run took it.
-func (t *ProviderTurns) enter(run string, p config.Provider) (s config.Server, picked bool) {
+// enter puts run in play on p and returns its server there and why it got
+// that one: the one it holds (""); else home, the ticket's last server on p
+// (CLR-443), when it is still in the config, not left out and has a free
+// place ("its own"); else the pick ("picked"), or a move from home with the
+// reason ("moved: full", "moved: left out", "moved: gone from the config").
+// It never waits and may pass the server's places: a run that goes is not
+// refused. A run keeps its server until it ends; nothing moves it, also not
+// a server left out after the run took it.
+func (t *ProviderTurns) enter(run string, p config.Provider, home string) (config.Server, string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	servers := p.Servers()
@@ -181,19 +184,38 @@ func (t *ProviderTurns) enter(run string, p config.Provider) (s config.Server, p
 		// Not found only when a reload removed the server, which a run that
 		// keeps its config never sees; it then picks again.
 		if i := slices.IndexFunc(servers, func(s config.Server) bool { return s.BaseURL == url }); i >= 0 {
-			return servers[i], false
+			return servers[i], ""
 		}
 	}
-	return t.pickLocked(run, p), true
+	return t.pickLocked(run, p, home)
 }
 
-// pickLocked chooses a server for run on p and puts it in play there: of
-// the servers not left out with a free place, the fewest runs in play; with
-// none free, the fewest of all; ties to the first in config order (Willem,
-// question 4 C on CL-800). A provider of only left out servers behaves as
-// one dead provider does: the pick is over all its servers.
-func (t *ProviderTurns) pickLocked(run string, p config.Provider) config.Server {
-	servers := t.Out.kept(p.Name, p.Servers())
+// pickLocked chooses a server for run on p and puts it in play there, and
+// says why: home, the ticket's own server (CLR-443), when it is still in
+// the config, not left out and has a free place; else of the servers not
+// left out with a free place, the fewest runs in play; with none free, the
+// fewest of all; ties to the first in config order (Willem, question 4 C on
+// CL-800). A provider of only left out servers behaves as one dead provider
+// does: the pick is over all its servers.
+func (t *ProviderTurns) pickLocked(run string, p config.Provider, home string) (config.Server, string) {
+	all := p.Servers()
+	why := "picked"
+	if home != "" {
+		why = "moved: gone from the config"
+		if i := slices.IndexFunc(all, func(s config.Server) bool { return s.BaseURL == home }); i >= 0 {
+			n := t.runsOnLocked(p.Name, home)
+			switch {
+			case t.Out.isOut(p.Name, home):
+				why = "moved: left out"
+			case all[i].MaxAgents == 0 || n < all[i].MaxAgents+all[i].Lookahead:
+				t.putInPlayLocked(p.Name, run, home)
+				return all[i], "its own"
+			default:
+				why = "moved: full"
+			}
+		}
+	}
+	servers := t.Out.kept(p.Name, all)
 	best, bestFull, bestRuns := 0, true, math.MaxInt
 	for i, sv := range servers {
 		n := t.runsOnLocked(p.Name, sv.BaseURL)
@@ -202,14 +224,26 @@ func (t *ProviderTurns) pickLocked(run string, p config.Provider) config.Server 
 			best, bestFull, bestRuns = i, full, n
 		}
 	}
+	s := servers[best]
+	if home != "" && s.BaseURL == home {
+		// Every server is left out, or full: the pick lands on the ticket's
+		// own server after all, and the run goes there.
+		t.putInPlayLocked(p.Name, run, home)
+		return s, "its own"
+	}
+	t.putInPlayLocked(p.Name, run, s.BaseURL)
+	return s, why
+}
+
+// putInPlayLocked records that run is in play on provider's server at url.
+func (t *ProviderTurns) putInPlayLocked(provider, run, url string) {
 	if t.inPlay == nil {
 		t.inPlay = map[string]map[string]string{}
 	}
-	if t.inPlay[p.Name] == nil {
-		t.inPlay[p.Name] = map[string]string{}
+	if t.inPlay[provider] == nil {
+		t.inPlay[provider] = map[string]string{}
 	}
-	t.inPlay[p.Name][run] = servers[best].BaseURL
-	return servers[best]
+	t.inPlay[provider][run] = url
 }
 
 // move gives run another of p's servers, as the ask before its first turn
@@ -228,7 +262,8 @@ func (t *ProviderTurns) move(run string, p config.Provider, ch chan struct{}) (c
 	if _, ok := t.inPlay[p.Name][run]; !ok {
 		return config.Server{}, false
 	}
-	return t.pickLocked(run, p), true
+	s, _ := t.pickLocked(run, p, "")
+	return s, true
 }
 
 // beginAsk marks that the ask before run's first turn on p has begun, where
@@ -282,22 +317,23 @@ func (t *ProviderTurns) awaitAsk(ctx context.Context, run string, p config.Provi
 // well; when every server is left out, the run takes the server the pick
 // gives and its turn fails as today. ch is the ask begun at the run's job,
 // nil when the ask is the run's own at its turn. It returns the server the
-// run goes to.
-func (p *Project) askServer(ctx context.Context, issue, run string, pr config.Provider, s config.Server, ch chan struct{}) config.Server {
+// run goes to and why (as enter says it), the ask's move reading "moved:
+// left out".
+func (p *Project) askServer(ctx context.Context, issue, run string, pr config.Provider, s config.Server, why string, ch chan struct{}) (config.Server, string) {
 	for {
 		if p.Turns.Out.isOut(pr.Name, s.BaseURL) {
-			return s // every server is left out: the run takes the server the pick gives
+			return s, why // every server is left out: the run takes the server the pick gives
 		}
 		key, err := serverKey(p.Secrets, pr, s.BaseURL)
 		if err != nil {
-			return s // the key is the runner's own trouble, not the server's
+			return s, why // the key is the runner's own trouble, not the server's
 		}
 		_, err = FetchModels(ctx, ProviderURL(s.BaseURL, "models"), key)
 		if err == nil || ctx.Err() != nil {
-			return s // it answers, or the ask ended with the run, not with the server
+			return s, why // it answers, or the ask ended with the run, not with the server
 		}
 		if p.Turns.Out == nil {
-			return s // nothing is left out where it is not wired
+			return s, why // nothing is left out where it is not wired
 		}
 		// A fetch may have left it out meanwhile: the run moves all the same.
 		if p.Turns.Out.drop(pr.Name, s.BaseURL) {
@@ -305,10 +341,29 @@ func (p *Project) askServer(ctx context.Context, issue, run string, pr config.Pr
 		}
 		moved, ok := p.Turns.move(run, pr, ch)
 		if !ok {
-			return s // the run ended, or a newer one took its slot: no run moves
+			return s, why // the run ended, or a newer one took its slot: no run moves
 		}
-		s = moved
+		s, why = moved, "moved: left out"
 	}
+}
+
+// noteServers are the servers of the ticket's last run, from its note, when
+// the note still names a session to resume (CLR-443): a ticket returns to
+// its own server while the runner holds a context of it. A note that names
+// no session names no own server, and one from before the ticket names
+// none, so the ticket picks like a new one.
+func (p *Project) noteServers(ref string) map[string]string {
+	n, ok := p.readNote(ref)
+	if !ok || len(n.sessions()) == 0 {
+		return nil
+	}
+	return n.Servers
+}
+
+// ownServer is the server of the ticket's last run on pr, from its note
+// (CLR-443); "" when the note names no session or no server for pr.
+func (p *Project) ownServer(ref string, pr config.Provider) string {
+	return p.noteServers(ref)[pr.Name]
 }
 
 // runsOnLocked is how many runs are in play on provider's server at url.
