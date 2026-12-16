@@ -989,6 +989,31 @@ func TestAFreshCloneKeepsTheWorkOfTheOldOne(t *testing.T) {
 	}
 }
 
+// CLR-458: a clone whose HEAD is on another branch, or detached, holds work
+// the push of the issue's branch never reaches: keepWork keeps the clone and
+// the prepare fails, with no push and no fresh clone.
+func TestAWorkOnAnotherBranchOrDetachedKeepsTheClone(t *testing.T) {
+	for _, tc := range []struct{ branch, want string }{
+		{"fix-login", "fix-login"},
+		{"", "a detached HEAD"},
+	} {
+		f := newFixture(t)
+		f.ws.Clones = []string{"/runs/CSR-1"}
+		f.ws.Strandeds = []workspace.StrandedReply{{Clones: []workspace.Clone{{Dir: "/runs/CSR-1", Branch: tc.branch}}}}
+		app := &fakeApp{onNext: stepsOf(`{"kind":"done","session":"paused"}`)}
+		started, err := f.run(t, app)
+		if !started || err != nil {
+			t.Errorf("branch %q: run = %v, %v; want the run started and no run error", tc.branch, started, err)
+		}
+		if m := methods(f.ws); slices.Contains(m, "Push") || slices.Contains(m, "Prepare") {
+			t.Errorf("branch %q: workspace calls %v; want no push and no Prepare", tc.branch, m)
+		}
+		if l := app.lasts(); len(l) != 1 || l[0].Outcome != "failed" || !strings.Contains(deref(l[0].Error), tc.want) {
+			t.Errorf("branch %q: lasts %+v; want one failed report saying %q", tc.branch, l, tc.want)
+		}
+	}
+}
+
 // A finished turn without usage is logged, as the app then records no cost
 // for it (CLR-399); one with usage is not.
 func TestAFinishedTurnWithoutUsageIsLogged(t *testing.T) {

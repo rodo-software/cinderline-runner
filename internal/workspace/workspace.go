@@ -86,9 +86,10 @@ type Workspace interface {
 	ForgeHead(ctx context.Context, branch string) (string, error)
 	// Head returns the commit the clone's branch is on.
 	Head(ctx context.Context, dir string) (string, error)
-	// Stranded lists the clones whose branch has commits that no remote
+	// Stranded lists the clones whose HEAD has commits that no remote
 	// branch has: work never pushed, or not since its last commit
-	// (decision 2026-11-07-publish-resilience).
+	// (decision 2026-11-07-publish-resilience), on whichever branch, a
+	// detached HEAD named "" (CLR-458).
 	Stranded(ctx context.Context) ([]Clone, error)
 	// Behind fetches once and lists the runner's branches on the remote
 	// that base has moved past: not merged into base and without base's

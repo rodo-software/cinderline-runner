@@ -410,7 +410,10 @@ func (p *Project) keepWork(ctx context.Context, ref, author, message, base, allo
 		switch {
 		case c.Dir != dir:
 		case c.Branch != branch:
-			return fmt.Errorf("the issue's clone has unpushed commits on %s, not %s, so it is kept", c.Branch, branch)
+			// Any other branch or a detached HEAD holds work the issue's
+			// branch push never reaches (CLR-458).
+			on := cmp.Or(c.Branch, "a detached HEAD")
+			return fmt.Errorf("the issue's clone has unpushed commits on %s, not %s, so it is kept", on, branch)
 		default:
 			if _, err := p.push(ctx, dir, branch, base, allowed); err != nil {
 				return fmt.Errorf("the issue's clone has unpushed commits, kept: %w", err)

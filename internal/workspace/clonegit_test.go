@@ -103,6 +103,49 @@ func TestDockerStrandedRunsNoLazyFetch(t *testing.T) {
 	}
 }
 
+// CLR-458: Stranded lists every clone whose HEAD is in no remote branch,
+// not only those on a cinderline/* branch: a clone the agent left on a
+// branch of its own, or with a detached HEAD, holds work that a push of
+// the issue's branch never reaches. Its branch is listed, empty when
+// detached. A folder that is no clone is not listed.
+func TestDockerStrandedSeesOtherBranchesAndDetachedHeads(t *testing.T) {
+	ctx := context.Background()
+	w := newGitWorld(t)
+	runs := filepath.Dir(w.clone)
+
+	// HEAD in a remote branch: no work of its own, nothing listed.
+	if s, err := w.d.Stranded(ctx); err != nil || len(s) != 0 {
+		t.Fatalf("Stranded = %+v, %v; want none at the base", s, err)
+	}
+
+	// Work on a branch of its own: listed with that branch.
+	repoGit(t, w.clone, "checkout", "--quiet", "-b", "fix-login")
+	commitFiles(t, w.clone, map[string]string{"a": "a"})
+	if s, err := w.d.Stranded(ctx); err != nil || !slices.Equal(s, []Clone{{Dir: w.clone, Branch: "fix-login"}}) {
+		t.Errorf("Stranded = %+v, %v; want the fix-login clone", s, err)
+	}
+
+	// The same work with a detached HEAD: listed with no branch.
+	repoGit(t, w.clone, "checkout", "--quiet", "--detach", "HEAD")
+	if s, err := w.d.Stranded(ctx); err != nil || !slices.Equal(s, []Clone{{Dir: w.clone, Branch: ""}}) {
+		t.Errorf("Stranded = %+v, %v; want the detached clone", s, err)
+	}
+
+	// A folder that is no clone is left alone.
+	if err := os.Mkdir(filepath.Join(runs, "stray"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := w.d.Stranded(ctx); err != nil || !slices.Equal(s, []Clone{{Dir: w.clone, Branch: ""}}) {
+		t.Errorf("Stranded = %+v, %v; want only the detached clone, the stray folder is no clone", s, err)
+	}
+
+	// Once the work is on the forge, the clone is no longer stranded.
+	repoGit(t, w.clone, "push", "--quiet", "origin", "HEAD:refs/heads/work")
+	if s, err := w.d.Stranded(ctx); err != nil || len(s) != 0 {
+		t.Errorf("Stranded = %+v, %v; want none once the work is pushed", s, err)
+	}
+}
+
 // A .git that is a file pointing elsewhere, or a folder that takes its
 // config from another (commondir), is refused before git reads it.
 func TestDockerGitRefusesAForeignGitDir(t *testing.T) {

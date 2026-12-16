@@ -89,7 +89,7 @@ func (p *Project) tidy(ctx context.Context, proj cinderline.Project, asked []str
 			continue // a Project Manager's clone is never pushed, only deleted (CLR-194)
 		}
 		if !ownClone(c) {
-			p.Log.Warn("stranded branch not pushed: the clone is on another issue's branch", "project", p.Config.Key, "issue", ref, "branch", c.Branch)
+			p.Log.Warn("stranded branch not pushed: the clone is not on its own issue's branch", "project", p.Config.Key, "issue", ref, "branch", c.Branch)
 			continue
 		}
 		if _, err := p.push(ctx, c.Dir, c.Branch, base, ""); err != nil {

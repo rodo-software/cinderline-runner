@@ -1168,24 +1168,22 @@ func (d *Docker) gitAs(ctx context.Context, dir, author string, args ...string) 
 	return d.Exec(ctx, nil, append(argv, args...)...)
 }
 
-// Stranded lists clones whose branch has commits that no remote branch has
-// (decision 2026-11-07-publish-resilience). One docker run loops over every
-// directory under /runs, checking with git symbolic-ref and branch -r. It
-// runs no cleanConfig, so lazy fetch is off in its container (decision
-// 2026-12-16-runner-git-no-lazy-fetch): branch -r --contains walks history,
-// and a missing object would otherwise make git run a clone's planted
-// remote.<name>.uploadpack.
+// Stranded lists clones whose HEAD has commits that no remote branch has
+// (decision 2026-11-07-publish-resilience), whichever branch they are on
+// and a detached HEAD too (CLR-458): the branch name, empty when detached.
+// One docker run loops over every directory under /runs, checking with git
+// symbolic-ref and branch -r. It runs no cleanConfig, so lazy fetch is off
+// in its container (decision 2026-12-16-runner-git-no-lazy-fetch): branch -r
+// --contains walks history, and a missing object would otherwise make git
+// run a clone's planted remote.<name>.uploadpack.
 func (d *Docker) Stranded(ctx context.Context) ([]Clone, error) {
 	if err := d.runsVolume(ctx); err != nil {
 		return nil, err
 	}
 	script := `for d in /runs/*/; do
   [ -d "$d" ] || continue
-  branch=$(git -C "$d" symbolic-ref --quiet --short HEAD 2>/dev/null) || continue
-  case $branch in
-  ` + name.Name + `/*) ;;
-  *) continue ;;
-  esac
+  [ -e "$d/.git" ] || continue
+  branch=$(git -C "$d" symbolic-ref --quiet --short HEAD 2>/dev/null)
   if git -C "$d" branch -r --contains HEAD 2>/dev/null | grep -q .; then
     continue
   fi
@@ -1203,8 +1201,10 @@ done`
 	if out == "" {
 		return nil, nil
 	}
+	// Trim the last newline only: a detached HEAD's line ends in the tab
+	// with no branch after it (CLR-458).
 	var clones []Clone
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+	for _, line := range strings.Split(strings.TrimSuffix(out, "\n"), "\n") {
 		dir, branch, ok := strings.Cut(line, "\t")
 		if !ok {
 			return nil, fmt.Errorf("stranded: cannot parse %q", line)

@@ -743,12 +743,15 @@ func TestDockerResetHeadLog(t *testing.T) {
 }
 
 func TestDockerStranded(t *testing.T) {
-	// Clones with unpushed commits are listed.
-	d, calls := scripted([]string{"", "/runs/CSR-5\tcinderline/CSR-5\n/runs/CSR-8\tcinderline/CSR-8\n"}, nil)
+	// Clones with unpushed commits are listed, whichever branch they are
+	// on; a detached HEAD has no branch, so its name is empty (CLR-458).
+	d, calls := scripted([]string{"", "/runs/CSR-5\tcinderline/CSR-5\n/runs/CSR-8\tcinderline/CSR-8\n/runs/CSR-9\tfix-login\n/runs/CSR-10\t\n"}, nil)
 	clones, err := d.Stranded(context.Background())
 	if err != nil || !reflect.DeepEqual(clones, []Clone{
 		{Dir: "/runs/CSR-5", Branch: "cinderline/CSR-5"},
 		{Dir: "/runs/CSR-8", Branch: "cinderline/CSR-8"},
+		{Dir: "/runs/CSR-9", Branch: "fix-login"},
+		{Dir: "/runs/CSR-10", Branch: ""},
 	}) {
 		t.Fatalf("Stranded = %v, %v", clones, err)
 	}
@@ -819,8 +822,11 @@ func TestDockerStranded(t *testing.T) {
 	if !strings.Contains(joined, "branch -r --contains") {
 		t.Error("script missing branch -r --contains")
 	}
-	if !strings.Contains(joined, "cinderline/*)") {
-		t.Error("script missing cinderline/* pattern")
+	if strings.Contains(joined, "cinderline/*)") {
+		t.Error("script still filters on cinderline/* branches; every clone with unpushed work must be listed (CLR-458)")
+	}
+	if !strings.Contains(joined, `-e "$d/.git"`) {
+		t.Error("script missing the .git check that skips folders that are no clone")
 	}
 	if !strings.Contains(joined, "printf") {
 		t.Error("script missing printf")
