@@ -182,10 +182,24 @@ func Refusal(err error) (string, text.Values) {
 }
 
 // Permanent says whether err is the forge's 401, 403 or 404, an answer that
-// does not change between two tries seconds apart (CLR-366).
+// does not change between two tries seconds apart (CLR-366); a 403 that
+// says a rate limit stands is not one of these: the answer changes after
+// Retry-After or when the quota resets (CLR-466).
 func Permanent(err error) bool {
+	if rateLimited(err) {
+		return false
+	}
 	s := status(err)
 	return s == http.StatusUnauthorized || s == http.StatusForbidden || s == http.StatusNotFound
+}
+
+// rateLimited reports whether err is a 403 whose answer changes with time:
+// it says the quota is spent (X-RateLimit-Remaining: 0, GitHub's primary
+// rate limit) or names when to try again (Retry-After, its secondary rate
+// limit) (CLR-466).
+func rateLimited(err error) bool {
+	var e *apiError
+	return errors.As(err, &e) && e.status == http.StatusForbidden && (e.retryAfter != "" || strings.TrimSpace(e.rateRemaining) == "0")
 }
 
 // logBytes is how much of the end of a check's log CheckLog reads: enough
@@ -267,6 +281,8 @@ type apiError struct {
 	forge, method, url string
 	status             int
 	message            string
+	retryAfter         string // the answer's Retry-After header, "" when it has none
+	rateRemaining      string // its X-RateLimit-Remaining header, "" when it has none
 }
 
 func (e *apiError) Error() string {
@@ -316,7 +332,8 @@ func do(ctx context.Context, hc *http.Client, forge, method, u string, header ma
 		return err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return &apiError{forge, method, u, resp.StatusCode, message(data)}
+		return &apiError{forge: forge, method: method, url: u, status: resp.StatusCode, message: message(data),
+			retryAfter: resp.Header.Get("Retry-After"), rateRemaining: resp.Header.Get("X-RateLimit-Remaining")}
 	}
 	if out == nil {
 		return nil // Forgejo's merge answers an empty 200
@@ -354,7 +371,8 @@ func logTailMessage(ctx context.Context, hc *http.Client, forge, u string, heade
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		return "", &apiError{forge, http.MethodGet, u, resp.StatusCode, message(data)}
+		return "", &apiError{forge: forge, method: http.MethodGet, url: u, status: resp.StatusCode, message: message(data),
+			retryAfter: resp.Header.Get("Retry-After"), rateRemaining: resp.Header.Get("X-RateLimit-Remaining")}
 	}
 	t := &tail{n: logBytes}
 	if _, err := io.Copy(t, resp.Body); err != nil {

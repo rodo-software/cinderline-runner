@@ -163,7 +163,7 @@ func (g *GitHub) RequestMerge(ctx context.Context, pr PullRequest, now bool) err
 		if clean || strings.Contains(msg, "Protected branch rules not configured") {
 			return ErrNoAutoMerge
 		}
-		return &apiError{"GitHub", http.MethodPost, g.graphql, http.StatusOK, msg}
+		return &apiError{forge: "GitHub", method: http.MethodPost, url: g.graphql, status: http.StatusOK, message: msg}
 	}
 	return nil
 }
@@ -209,7 +209,9 @@ func (g *GitHub) MergeState(ctx context.Context, branch string) (PullState, erro
 	}
 	commit := g.repo + "/commits/" + url.PathEscape(pr.Head.SHA)
 	runs, err := g.checkRuns(ctx, commit)
-	if status(err) == http.StatusForbidden { // a fine-grained token has no Checks permission
+	// A fine-grained token has no Checks permission; a rate-limit 403 is no
+	// refusal and the fallback only spends more of the same quota (CLR-466).
+	if status(err) == http.StatusForbidden && !rateLimited(err) {
 		runs, err = g.actionsJobs(ctx, pr.Head.SHA)
 	}
 	if err != nil {

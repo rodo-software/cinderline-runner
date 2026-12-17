@@ -670,3 +670,56 @@ func TestGitHubMergeStateActionsFallback(t *testing.T) {
 	}
 	wantURLs(t, *reqs, list, checks)
 }
+
+// CLR-466: a 403 that says a rate limit stands (X-RateLimit-Remaining: 0, or
+// a Retry-After) is not the fine-grained token's refusal: MergeState gives
+// it back as an error the runner tries again, without spending more requests
+// on the Actions fallback.
+func TestGitHubMergeStateRateLimit403(t *testing.T) {
+	const repo = "GET https://api.github.com/repos/willem/cinderline"
+	const list = repo + "/pulls?state=all&head=willem%3Acinderline%2FEMBER-1"
+	const checks = repo + "/commits/abc/check-runs?per_page=100&page=1"
+	open := reply{200, `[{"head":{"sha":"abc"},"state":"open","auto_merge":{}}]`}
+	for _, tt := range []struct {
+		name    string
+		headers map[string]string
+	}{
+		{"quota spent", map[string]string{"X-RateLimit-Remaining": "0"}},
+		{"retry after", map[string]string{"Retry-After": "60"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var urls []string
+			g, err := NewGitHub("https://github.com/willem/cinderline.git", testToken)
+			if err != nil {
+				t.Fatal(err)
+			}
+			replies := []reply{open, {403, `{"message":"API rate limit exceeded"}`}}
+			g.HTTP = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+				urls = append(urls, r.Method+" "+r.URL.String())
+				w := httptest.NewRecorder()
+				if len(replies) == 0 {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL)
+					w.WriteHeader(http.StatusTeapot)
+					return w.Result(), nil
+				}
+				for k, v := range tt.headers {
+					w.Header().Set(k, v)
+				}
+				w.WriteHeader(replies[0].status)
+				io.WriteString(w, replies[0].body)
+				replies = replies[1:]
+				return w.Result(), nil
+			})}
+			_, err = g.MergeState(context.Background(), "cinderline/EMBER-1")
+			if status(err) != http.StatusForbidden {
+				t.Errorf("MergeState = %v; want the check runs' 403", err)
+			}
+			if Permanent(err) {
+				t.Errorf("Permanent(%v) = true; a rate-limit 403 must be tried again", err)
+			}
+			if !reflect.DeepEqual(urls, []string{list, checks}) {
+				t.Errorf("requests =\n%q\nwant\n%q", urls, []string{list, checks})
+			}
+		})
+	}
+}

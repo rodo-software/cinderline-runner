@@ -90,7 +90,7 @@ func TestLogTail(t *testing.T) {
 func TestLog(t *testing.T) {
 	ctx := context.Background()
 	const external = "No log of this check can be read through the forge's API; its full log, if any, is with the CI that reported it.\n\n"
-	forbidden := &apiError{"GitLab", "GET", "https://gitlab.com/api/v4/x", 403, "403 Forbidden"}
+	forbidden := &apiError{forge: "GitLab", method: "GET", url: "https://gitlab.com/api/v4/x", status: 403, message: "403 Forbidden"}
 	pipeline := text.Coded{Code: "no_log_pipeline", Values: text.Values{"status": "failed"}}
 	for _, tc := range []struct {
 		name    string

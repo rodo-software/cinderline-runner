@@ -123,7 +123,8 @@ func TestFakeUnscheduled(t *testing.T) {
 }
 
 // CLR-366: only a 401, 403 or 404 answer is permanent; a 429, a 5xx and no
-// answer at all are tried again.
+// answer at all are tried again. A 403 that says a rate limit stands is not
+// permanent either (CLR-466).
 func TestPermanent(t *testing.T) {
 	for _, tt := range []struct {
 		err  error
@@ -132,6 +133,9 @@ func TestPermanent(t *testing.T) {
 		{RefusedError("GitHub", http.StatusUnauthorized, "Bad credentials"), true},
 		{fmt.Errorf("check runs: %w", RefusedError("GitHub", http.StatusForbidden, "Resource not accessible")), true},
 		{RefusedError("Forgejo", http.StatusNotFound, "not found"), true},
+		{&apiError{forge: "GitHub", status: http.StatusForbidden, message: "rate limit", retryAfter: "60"}, false},
+		{&apiError{forge: "GitHub", status: http.StatusForbidden, message: "rate limit", rateRemaining: "0"}, false},
+		{&apiError{forge: "GitHub", status: http.StatusForbidden, message: "no Checks permission", rateRemaining: "4999"}, true},
 		{RefusedError("GitHub", http.StatusTooManyRequests, "rate limit"), false},
 		{RefusedError("GitLab", http.StatusInternalServerError, "oops"), false},
 		{errors.New("dial tcp: connection refused"), false},
