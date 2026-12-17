@@ -114,7 +114,13 @@
     const d = cfg.defaults;
     $("panels").hidden = false;
 
-    fill($("policy").elements.value, c.host_policy || "consent");
+    // "" is no runner-wide policy, consent by default; it is shown only then,
+    // as the page cannot clear it. A set consent is stored and counts as its
+    // level, so a project's or provider's log does not loosen it (CLR-471,
+    // decision 2026-12-16-host-policy-runner-consent).
+    const unset = $("policy").elements.value.options[0];
+    unset.hidden = unset.disabled = !!c.host_policy;
+    fill($("policy").elements.value, c.host_policy || "");
     fill($("language").elements.value, c.web_language || "");
     $("auto-update").elements.on.checked = cfg.auto_update;
     $("hosts").replaceChildren(items(c.allow_hosts || [], (h) => el("code", "", h), (h) => h,

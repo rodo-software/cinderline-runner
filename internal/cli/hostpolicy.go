@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"cmp"
 	"fmt"
 	"slices"
 
@@ -32,7 +31,11 @@ func (c *CLI) hostPolicy(args []string) int {
 		if err != nil {
 			return c.fail(err)
 		}
-		fmt.Fprintf(c.Stdout, "The runner-wide host policy is %s: %s\n", cfg.Hosts(), hostPolicies[cfg.Hosts()])
+		if cfg.HostPolicy == "" {
+			fmt.Fprintf(c.Stdout, "The runner-wide host policy is not set, so it is %s (the default): %s\n", config.HostsConsent, hostPolicies[config.HostsConsent])
+		} else {
+			fmt.Fprintf(c.Stdout, "The runner-wide host policy is %s: %s\n", cfg.HostPolicy, hostPolicies[cfg.HostPolicy])
+		}
 		for _, p := range cfg.Projects {
 			if p.HostPolicy != "" {
 				fmt.Fprintf(c.Stdout, "  project %s: %s\n", p.Label(), p.HostPolicy)
@@ -74,8 +77,11 @@ func (c *CLI) hostPolicy(args []string) int {
 	}
 	switch {
 	case *project == "" && *provider == "":
-		effective := cmp.Or(policy, config.HostsConsent)
-		fmt.Fprintf(c.Stdout, "The runner-wide host policy is %s: %s\n", effective, hostPolicies[effective])
+		if policy == "" {
+			fmt.Fprintf(c.Stdout, "The runner-wide host policy is not set, so it is %s (the default)\n", config.HostsConsent)
+		} else {
+			fmt.Fprintf(c.Stdout, "The runner-wide host policy is %s: %s\n", policy, hostPolicies[policy])
+		}
 	case policy == "":
 		fmt.Fprintf(c.Stdout, "%s has no host policy of its own\n", who)
 	default:

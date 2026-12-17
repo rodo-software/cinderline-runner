@@ -46,7 +46,10 @@ type Config struct {
 	// HostPolicy is what agents may reach besides the allowlists, for
 	// every project: HostsLog, HostsConsent ("" too) or HostsStrict (see
 	// Hosts; CLR-341). A project's or provider's own may make a run
-	// stricter, never looser (StrictestHosts, CLR-446).
+	// stricter, never looser (StrictestHosts, CLR-446), and a
+	// runner-wide consent is stored as consent and counts, so a project's
+	// or provider's log does not loosen it (decision
+	// 2026-12-16-host-policy-runner-consent).
 	HostPolicy string `json:"host_policy,omitempty"`
 	// AllowHosts are extra host:port pairs runs of every current and future
 	// project on this runner may reach (CLR-212).

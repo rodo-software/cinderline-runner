@@ -16,7 +16,8 @@ func paths(t *testing.T) config.Paths {
 }
 
 // CLR-341: SetHostPolicy sets the host policy, keeps the rest of a valid
-// config, and refuses an unknown policy.
+// config, and refuses an unknown policy. A runner-wide consent is stored
+// as consent (decision 2026-12-16-host-policy-runner-consent).
 func TestSetHostPolicy(t *testing.T) {
 	p := paths(t)
 	web := config.Project{Workspace: "default", URL: "https://a.example.com", Key: "WEB", Repository: "https://git.example.com/o/web"}
@@ -31,7 +32,7 @@ func TestSetHostPolicy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cfg.Hosts() != on || len(cfg.Projects) != 1 || len(cfg.AllowHosts) != 1 {
+		if cfg.HostPolicy != on || cfg.Hosts() != on || len(cfg.Projects) != 1 || len(cfg.AllowHosts) != 1 {
 			t.Errorf("%s: policy %q, %d projects, allow_hosts %q", on, cfg.HostPolicy, len(cfg.Projects), cfg.AllowHosts)
 		}
 	}
@@ -80,6 +81,45 @@ func TestSetHostPolicyPerLevel(t *testing.T) {
 		if !errors.As(err, &Refused{}) {
 			t.Errorf("%s = %v, want Refused", name, err)
 		}
+	}
+}
+
+// CLR-471: a runner-wide consent, set, counts as its level, so a step of a
+// project set to log takes "consent (runner)"; clear removes the
+// runner's own policy, and then the project's log stands.
+func TestSetHostPolicyRunnerConsentCounts(t *testing.T) {
+	p := paths(t)
+	web := config.Project{Workspace: "default", URL: "https://a.example.com", Key: "WEB", Repository: "https://git.example.com/o/web"}
+	if err := (&config.Config{Projects: []config.Project{web}}).Save(p.File); err != nil {
+		t.Fatal(err)
+	}
+	// The step's policy, as Project.hostPolicy builds it for a check: the
+	// runner's and the project's levels, the strictest.
+	step := func(t *testing.T) string {
+		t.Helper()
+		cfg, err := config.Load(p.File)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return config.StrictestHosts(
+			config.HostLevel{Policy: cfg.HostPolicy, From: "runner"},
+			config.HostLevel{Policy: cfg.Projects[0].HostPolicy, From: "project " + cfg.Projects[0].Key},
+		).String()
+	}
+	if err := SetHostPolicy(p, Project{}, "", config.HostsConsent); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetHostPolicy(p, Project{Key: "WEB"}, "", config.HostsLog); err != nil {
+		t.Fatal(err)
+	}
+	if got := step(t); got != "consent (runner)" {
+		t.Errorf("runner consent, project log: step policy %q, want consent (runner)", got)
+	}
+	if err := SetHostPolicy(p, Project{}, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := step(t); got != "log (project WEB)" {
+		t.Errorf("after clear: step policy %q, want log (project WEB)", got)
 	}
 }
 

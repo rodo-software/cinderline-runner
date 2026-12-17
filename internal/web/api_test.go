@@ -423,7 +423,8 @@ func TestAPIConfigSeen(t *testing.T) {
 }
 
 // The PUT writes config.json, then reloads the daemon.
-// CLR-341: one of the three host policies, none other.
+// CLR-341: one of the three host policies, none other. CLR-471: a
+// runner-wide consent is stored as consent, not cleared to nothing.
 func TestAPIHostPolicy(t *testing.T) {
 	h, tok, paths, reloads := configHandler(t, nil)
 	for _, p := range []string{config.HostsLog, config.HostsStrict, config.HostsConsent} {
@@ -432,7 +433,7 @@ func TestAPIHostPolicy(t *testing.T) {
 			t.Fatalf("PUT %s = %d %s, want 204", p, w.Code, w.Body)
 		}
 		cfg, err := config.Load(paths.File)
-		if err != nil || cfg.Hosts() != p || len(cfg.Projects) != 1 {
+		if err != nil || cfg.HostPolicy != p || cfg.Hosts() != p || len(cfg.Projects) != 1 {
 			t.Errorf("%s: config %+v, %v", p, cfg, err)
 		}
 	}

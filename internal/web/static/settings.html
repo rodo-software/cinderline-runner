@@ -76,6 +76,7 @@
   <p class="muted" id="policy-hint">What agents may reach besides the hosts allowed here, for all projects, or on a project's page. Log only: any public host, and each one is logged; this lets an agent send its model key, its Cinderline token and the code anywhere. Consent: a person can open a host the egress proxy refused for one issue's runs in Cinderline. Strict: nothing else, and Cinderline cannot open a host.</p>
   <form class="row" id="policy">
     <label>Host policy <select name="value" aria-describedby="policy-hint">
+      <option value="">Consent, the default (not set)</option>
       <option value="log">Log only</option>
       <option value="consent">Consent</option>
       <option value="strict">Strict</option>
