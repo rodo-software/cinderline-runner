@@ -190,6 +190,30 @@ func TestParseCodexFailedTurn(t *testing.T) {
 	}
 }
 
+// A bare 401 or 403 or a refusal word elsewhere in an error's text, a rate
+// limit's "Requested 403" included, is not the provider's refusal, and a
+// turn.completed after it clears any earlier one: a turn that completed was
+// not refused (CLR-473, decision 2026-12-16-signed-out-status-position).
+func TestParseCodexBareStatusNotSignedOut(t *testing.T) {
+	rate := `Rate limit exceeded. Limit 30000, Used 29800, Requested 403. Please try again in 1.2s`
+	out := strings.Join([]string{
+		`{"type":"error","message":"` + rate + `"}`,
+		`{"type":"error","message":"stream error: request was forbidden upstream"}`,
+		`{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":5}}`,
+	}, "\n")
+	if got := parseCodex(out); got.SignedOut {
+		t.Error("SignedOut for a completed turn whose errors name only a bare status, want none")
+	}
+	for _, msg := range []string{rate, "request was forbidden upstream", "HTTP 401", "permission_denied"} {
+		if got := parseCodex(`{"type":"turn.failed","error":{"message":"` + msg + `"}}`).SignedOut; got {
+			t.Errorf("SignedOut for %q, want none", msg)
+		}
+		if got := parseCodex(`{"type":"error","message":"` + msg + `"}`).SignedOut; got {
+			t.Errorf("SignedOut for %q, want none", msg)
+		}
+	}
+}
+
 // Run: a fresh turn runs the tools volume's codex through sh, which makes
 // CODEX_HOME first (Codex refuses a CODEX_HOME that does not exist), with
 // the prompt on stdin, only the OpenAI key and the token, the state volume

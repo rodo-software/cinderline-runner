@@ -3,6 +3,7 @@ package client
 import (
 	"encoding/json"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -150,7 +151,10 @@ func codexEnv(key string, t Turn) []string {
 // model: mcp__<server>__<tool> (checked in the 0.167.0 binary). Its events
 // name no model, except the error item of a server's reroute: that names
 // the served model (codexReroute). An error that is the provider's HTTP 401
-// or 403 marks the turn SignedOut: the sign-in or key was refused (CLR-424).
+// or 403 in Codex's "unexpected status" form marks the turn SignedOut: the
+// sign-in or key was refused (CLR-424), and a turn.completed clears it again:
+// a turn that completed was not refused (decision
+// 2026-12-16-signed-out-status-position).
 func parseCodex(out string) Result {
 	var res Result
 	for _, line := range jsonLines(out) {
@@ -178,11 +182,11 @@ func parseCodex(out string) Result {
 				res.SessionID = e.ThreadID
 			}
 		case "error":
-			if authRefused.MatchString(e.Message) {
+			if codexAuthRefused.MatchString(e.Message) {
 				res.SignedOut = true
 			}
 		case "turn.failed":
-			if e.Failed != nil && authRefused.MatchString(e.Failed.Message) {
+			if e.Failed != nil && codexAuthRefused.MatchString(e.Failed.Message) {
 				res.SignedOut = true
 			}
 		case "item.completed":
@@ -194,7 +198,7 @@ func parseCodex(out string) Result {
 				if served, ok := codexReroute(it.Message); ok {
 					res.ServedModel = served
 				}
-				if authRefused.MatchString(it.Message) {
+				if codexAuthRefused.MatchString(it.Message) {
 					res.SignedOut = true
 				}
 			case "agent_message":
@@ -205,6 +209,10 @@ func parseCodex(out string) Result {
 				res.countTool(codexTool(it.Type, it.Server, it.Tool))
 			}
 		case "turn.completed": // the thread's total so far, a resumed thread's earlier turns included; the last one wins
+			// A completed turn was not refused: an "error" event before
+			// it was one Codex retried past (decision
+			// 2026-12-16-signed-out-status-position).
+			res.SignedOut = false
 			if u := e.Usage; u != nil {
 				res.UsageTotal = true
 				res.Usage = &Usage{
@@ -218,6 +226,15 @@ func parseCodex(out string) Result {
 	}
 	return res
 }
+
+// codexAuthRefused is Codex naming the provider's refusal of the turn's
+// sign-in or key: the HTTP status where Codex puts it, its "unexpected
+// status 401 Unauthorized: ..." error form (the shape its 0.167.0 output
+// and tests hold). A bare 401 or 403 or a refusal word elsewhere in a
+// message, a rate limit's "Requested 403" included, is no refusal, at the
+// price that a real one worded differently is a plain failure and is
+// retried (decision 2026-12-16-signed-out-status-position).
+var codexAuthRefused = regexp.MustCompile(`(?i)unexpected status 40[13]\b`)
 
 // codexReroute is the model a Codex error item's message says the server
 // rerouted the turn to: "model rerouted: <from> -> <to> (<reason>)", as

@@ -71,6 +71,22 @@ func TestParseAgy(t *testing.T) {
 	}
 }
 
+// A bare 401 or 403 or a refusal word elsewhere in the error text, a rate
+// limit's "Requested 403" included, is not agy naming the status: an
+// ordinary failure, not a refused sign-in (CLR-473, decision
+// 2026-12-16-signed-out-status-position).
+func TestParseAgyBareStatusNotSignedOut(t *testing.T) {
+	for _, err := range []string{
+		"agent executor error: generating and executing: Error 429, Message: Limit 30000, Used 29800, Requested 403. Please try again in 1.2s., Status: RESOURCE_EXHAUSTED, Details: []",
+		"agent executor error: generating and executing: Error 500, Message: the request was forbidden upstream., Status: INTERNAL, Details: []",
+	} {
+		out := `{"event":"result","result":{"conversation_id":"c","status":"ERROR","response":"","error":"` + err + `","duration_seconds":0,"num_turns":1,"usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0},"finished_reason":"error"}}`
+		if got := parseAgy(out).SignedOut; got {
+			t.Errorf("SignedOut for %q, want none", err)
+		}
+	}
+}
+
 // A call lasts from its tool step's ACTIVE line to its DONE or ERROR line;
 // a daemon runs on to the turn's end.
 func TestTimeAgy(t *testing.T) {

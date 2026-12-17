@@ -3,6 +3,7 @@ package client
 import (
 	"cmp"
 	"encoding/json"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -135,15 +136,24 @@ type agyEvent struct {
 	} `json:"result"`
 }
 
+// agyAuthRefused is Antigravity CLI naming the provider's refusal of the
+// turn's sign-in or key: the HTTP status where agy's error text puts it,
+// the "Error 401," / "Error 403," of its executor's message (the shape its
+// 1.5.26 output holds). A bare 401 or 403 or a refusal word elsewhere in
+// the text is no refusal, at the price that a real one worded differently
+// is a plain failure (decision 2026-12-16-signed-out-status-position).
+var agyAuthRefused = regexp.MustCompile(`Error 40[13],`)
+
 // parseAgy reads Antigravity CLI's stream-json from mixed stdout/stderr.
 // The report is the agent's text after its last tool call, from the text
 // deltas of its agent_response steps; the tool calls are its tool steps.
 // The usage is the result's, which is the conversation's total so far, as
 // Codex's (input without the cached part, output with thinking). An error
 // result counts no tokens and gives none, so the total before it stays; one
-// whose error is the provider's HTTP 401 or 403 marks the turn SignedOut
-// (CLR-424). No event names a served model: init's model is the one asked
-// for (CLR-417).
+// whose error names the provider's HTTP 401 or 403 where agy puts the
+// status marks the turn SignedOut (CLR-424; decision
+// 2026-12-16-signed-out-status-position). No event names a served model:
+// init's model is the one asked for (CLR-417).
 // shortcut: a subscription's quota error is an ordinary failure, as for
 // Gemini CLI; read it as a usage limit once a real one has been seen.
 func parseAgy(out string) Result {
@@ -168,7 +178,7 @@ func parseAgy(out string) Result {
 			}
 		case e.Result != nil:
 			res.SessionID = cmp.Or(e.Result.ConversationID, res.SessionID)
-			if e.Result.Status == "ERROR" && authRefused.MatchString(e.Result.Error) {
+			if e.Result.Status == "ERROR" && agyAuthRefused.MatchString(e.Result.Error) {
 				res.SignedOut = true // the provider refused the sign-in: an HTTP 401 or 403 (CLR-424)
 			}
 			if u := e.Result.Usage; u.Input+u.Output+u.CacheRead > 0 {
