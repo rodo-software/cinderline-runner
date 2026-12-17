@@ -95,7 +95,10 @@ func (p *Project) sendOutbox(ctx context.Context, c *cinderline.Client, ref, iss
 	case n > 0:
 		for i := 0; ; i++ {
 			err = c.AddAttachments(ctx, issue, files)
-			if err == nil || i == len(nextWaits) || !cinderline.Unavailable(err) || sleep(ctx, nextWaits[i]) != nil {
+			// Only when the request surely did not arrive (decision
+			// 2026-12-16-outbox-upload-retry): a repeat after a lost answer
+			// would attach every file twice.
+			if err == nil || i == len(nextWaits) || !cinderline.UploadRetryable(err) || sleep(ctx, nextWaits[i]) != nil {
 				break
 			}
 		}

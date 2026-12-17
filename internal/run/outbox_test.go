@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/client"
@@ -171,15 +172,20 @@ func TestAnOutboxOverTheLimitsIsNotSent(t *testing.T) {
 	}
 }
 
-// A refused upload (422, 403) is not tried again; one the app does not
-// answer (503) is, as a next request is. Neither fails the run, and the
-// folder is emptied either way.
+// A refused upload (422, 403) is not tried again, nor one whose answer may
+// have arrived after the app stored the files (502, 504: decision
+// 2026-12-16-outbox-upload-retry); one the app could not answer at all
+// (503) is, as a next request is. None fails the run, and the folder is
+// emptied either way.
 func TestAFailedUploadNeverFailsTheRun(t *testing.T) {
 	for _, tc := range []struct {
 		status, tries int
 	}{
 		{422, 1},
 		{403, 1},
+		{502, 1},
+		{504, 1},
+		{408, 1},
 		{503, len(nextWaits) + 1},
 	} {
 		f := newFixture(t)
@@ -201,6 +207,37 @@ func TestAFailedUploadNeverFailsTheRun(t *testing.T) {
 		if names := outboxEntries(t, f, "CSR-1"); len(names) != 0 {
 			t.Errorf("%d: outbox holds %v; want it emptied", tc.status, names)
 		}
+	}
+}
+
+// Decision 2026-12-16-outbox-upload-retry: an upload whose answer times out
+// is posted once: the app may have stored the files, so a repeat would
+// attach them twice. The run does not fail, and the folder is emptied.
+func TestAnUploadThatTimesOutIsPostedOnce(t *testing.T) {
+	f := newFixture(t)
+	f.cl.Runs = []client.RunReply{ok("s", "")}
+	leave(t, f, map[string]string{"shot.png": "PNG"})
+	app := &fakeApp{onNext: stepsOf(runNew), onUpload: func(int) reply {
+		time.Sleep(200 * time.Millisecond) // the app stores the files, then answers, after the client gave up
+		return reply{201, ""}
+	}}
+	c := app.client(t)
+	c.HTTP.Timeout = 100 * time.Millisecond
+	if _, err := f.p.run(context.Background(), c, proj, soloJob(), 0); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 50 && len(app.uploadsSoFar()) == 0; i++ {
+		time.Sleep(10 * time.Millisecond) // let the app's handler record the request
+	}
+	time.Sleep(100 * time.Millisecond) // a forbidden repeat would arrive at once: the tests' waits are fake
+	if ups := app.uploadsSoFar(); len(ups) != 1 || len(ups[0].parts) != 1 {
+		t.Errorf("%d uploads, want 1 with one part", len(ups))
+	}
+	if out := app.lasts()[0].Outcome; out != "finished" {
+		t.Errorf("outcome %s", out)
+	}
+	if names := outboxEntries(t, f, "CSR-1"); len(names) != 0 {
+		t.Errorf("outbox holds %v; want it emptied", names)
 	}
 }
 

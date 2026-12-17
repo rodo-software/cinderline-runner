@@ -3,9 +3,15 @@ package cinderline
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"mime/multipart"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,5 +73,56 @@ func TestAddAttachmentsErrors(t *testing.T) {
 	}
 	if err := c.AddAttachments(context.Background(), "CSR-1", []Upload{{Name: "gone.png", Path: path + ".gone"}}); err == nil || len(s.paths) != 1 {
 		t.Errorf("err = %v after %d requests; want an error and no request", err, len(s.paths))
+	}
+}
+
+// Decision 2026-12-16-outbox-upload-retry: an upload is tried again only
+// when the request surely did not arrive: a failed dial, a 503, a 429. A
+// timeout, a reset connection in mid-request, or a 502/504 may have been
+// stored by the app, so it is not.
+func TestUploadRetryable(t *testing.T) {
+	dialErr := &url.Error{Op: "Post", URL: "u", Err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}}
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"503", &APIError{StatusCode: 503}, true},
+		{"429", &APIError{StatusCode: 429}, true},
+		{"dial failed", fmt.Errorf("addAttachments: %w", dialErr), true},
+		{"502", &APIError{StatusCode: 502}, false},
+		{"504", &APIError{StatusCode: 504}, false},
+		{"500", &APIError{StatusCode: 500}, false},
+		{"408", &APIError{StatusCode: 408}, false},
+		{"422", &APIError{StatusCode: 422}, false},
+		{"timeout", &url.Error{Op: "Post", URL: "u", Err: context.DeadlineExceeded}, false},
+		{"client timeout", fmt.Errorf("addAttachments: %w", &url.Error{Op: "Post", URL: "u", Err: errors.New("Client.Timeout exceeded while awaiting headers")}), false},
+		{"reset in mid-request", &url.Error{Op: "Post", URL: "u", Err: io.EOF}, false},
+		{"write reset", fmt.Errorf("addAttachments: %w", &url.Error{Op: "Post", URL: "u", Err: &net.OpError{Op: "write", Net: "tcp", Err: errors.New("connection reset by peer")}}), false},
+		{"no error", nil, false},
+	} {
+		if got := UploadRetryable(tc.err); got != tc.want {
+			t.Errorf("%s: UploadRetryable(%v) = %v, want %v", tc.name, tc.err, got, tc.want)
+		}
+	}
+}
+
+// A real dial failure, as Go's HTTP client shapes it, is retryable.
+func TestUploadRetryableOnARefusedConnection(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	base := srv.URL
+	srv.Close()
+	path := filepath.Join(t.TempDir(), "a.png")
+	if err := os.WriteFile(path, []byte("PNG"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := New(base, "t", "1")
+	c.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	err := c.AddAttachments(context.Background(), "CSR-1", []Upload{{Name: "a.png", Path: path}})
+	if err == nil {
+		t.Fatal("no error on a refused connection")
+	}
+	if !UploadRetryable(err) {
+		t.Errorf("UploadRetryable(%v) = false; want a refused connection retryable", err)
 	}
 }

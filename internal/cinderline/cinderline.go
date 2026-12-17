@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"mime"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/textproto"
 	"net/url"
@@ -81,6 +82,26 @@ func Unavailable(err error) bool {
 	}
 	var u *url.Error
 	return errors.As(err, &u)
+}
+
+// UploadRetryable reports whether an AddAttachments error means the request
+// surely did not arrive, so sending it again cannot attach the files twice:
+// a failed dial, a 503 or a 429. A timeout, a reset connection in
+// mid-request, or a 502/504 is not retried: the app may have stored the
+// files, and the upload carries no id to de-duplicate with
+// (decision 2026-12-16-outbox-upload-retry). Unavailable stays for poll and
+// next, whose requests carry an id.
+func UploadRetryable(err error) bool {
+	var api *APIError
+	if errors.As(err, &api) {
+		return api.StatusCode == http.StatusServiceUnavailable || api.StatusCode == http.StatusTooManyRequests
+	}
+	var u *url.Error
+	if !errors.As(err, &u) {
+		return false
+	}
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial"
 }
 
 // AnotherInstance reports whether err is a 423: another instance of the
