@@ -50,6 +50,7 @@ func TestADivergedBranchIsReportedOnThePoll(t *testing.T) {
 	f.ws.Strandeds = []workspace.StrandedReply{{Clones: []workspace.Clone{clone1}}}
 	f.ws.Clones = []string{clone1.Dir}
 	f.ws.Pushes = []error{divergedAt(forgeHead, "x.go")}
+	f.fg.MergeStates = []forge.MergeStateReply{{}} // the stranded clone's branch has no pull request
 	polls := runLoop(t, f, &fakeApp{}, nil, nil, stopAt(2, answer(t, proj, `"held":[{"ref":"CSR-1","session":"keep"}]`)))
 	if polls[0].Diverged == nil || len(polls[0].Diverged) != 0 {
 		t.Errorf("first poll diverged %v, want []", polls[0].Diverged)
@@ -70,6 +71,7 @@ func TestADivergedBranchIsPushedAgainOnlyOnceTheForgeMoved(t *testing.T) {
 	f := newFixture(t)
 	f.ws.Pushes = []error{divergedAt(forgeHead), nil}
 	f.ws.ForgeHeads = []workspace.HeadReply{{Commit: forgeHead}, {Commit: movedHead}}
+	f.fg.MergeStates = fill(3, forge.MergeStateReply{}) // the guard of each of the three tidys
 	tidy := func() { f.p.tidy(context.Background(), proj, nil, nil, []workspace.Clone{clone1}) }
 	tidy()
 	tidy()

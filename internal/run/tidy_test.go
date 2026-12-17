@@ -52,6 +52,7 @@ func TestTidy(t *testing.T) {
 	f.ws.Pushes = []error{errors.New("offline"), errors.New("offline"), nil}
 	f.ws.Removes = fill(5, error(nil))
 	f.ws.Frees = []workspace.FreeReply{{Bytes: 50}, {Bytes: 200}}
+	f.fg.MergeStates = []forge.MergeStateReply{{}} // the stranded clone's branch has no pull request
 
 	asked, stranded, ok := p.held(context.Background())
 	if !ok || !slices.Equal(asked, []string{"CSR-12", "CSR-14", "CSR-15", "CSR-13", "CSR-9", "CSR-10", "CSR-11"}) {
@@ -317,6 +318,7 @@ func TestTidyPushesOnlyTheIssuesOwnClone(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.ws.Pushes = []error{nil}
+			f.fg.MergeStates = []forge.MergeStateReply{{}}
 			f.p.tidy(context.Background(), proj, nil, nil, tc.clones)
 			var pushes []string
 			for _, c := range f.ws.Calls() {
@@ -348,9 +350,49 @@ func TestTidyWithoutABase(t *testing.T) {
 		t.Error("the forge was asked for the base with no stranded clone")
 	}
 	f.ws.Pushes = []error{errors.New("no base")}
+	f.fg.MergeStates = []forge.MergeStateReply{{}}
 	f.p.tidy(context.Background(), noBase, nil, nil, []workspace.Clone{{Dir: workspace.RunsPath + "/CSR-7", Branch: name.Name + "/CSR-7"}})
 	if got := f.ws.Calls(); got[len(got)-1].Method != "Push" || got[len(got)-1].Args[2] != "" {
 		t.Errorf("workspace calls %v; want a push with no base last", got)
+	}
+}
+
+// CLR-472: a base merge after a squash merge strands the clone even when
+// the publish went back to the head from before it and the forge deleted
+// the branch: no remote branch holds that head either. Tidying leaves such
+// a clone alone when its pull request is merged or closed, as the review
+// upkeep holds it and the archived 2026-11-07-publish-resilience point 3
+// says, so a merged branch is never pushed again; one whose state cannot be
+// read stays for the next tidy. A branch with an open pull request or none
+// is pushed.
+func TestTidyLeavesAMergedPullRequestsBranchAlone(t *testing.T) {
+	own := workspace.Clone{Dir: workspace.RunsPath + "/CSR-7", Branch: name.Name + "/CSR-7"}
+	for _, tc := range []struct {
+		name   string
+		states []forge.MergeStateReply
+		want   []string
+	}{
+		{name: "merged", states: []forge.MergeStateReply{{State: forge.MergeMerged}}},
+		{name: "closed", states: []forge.MergeStateReply{{State: forge.MergeClosed}}},
+		{name: "unreadable", states: []forge.MergeStateReply{{Err: errors.New("offline")}}},
+		{name: "open", states: []forge.MergeStateReply{{State: forge.MergePending}}, want: []string{own.Dir}},
+		{name: "without a pull request", states: []forge.MergeStateReply{{}}, want: []string{own.Dir}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.ws.Pushes = []error{nil}
+			f.fg.MergeStates = tc.states
+			f.p.tidy(context.Background(), proj, nil, nil, []workspace.Clone{own})
+			var pushes []string
+			for _, c := range f.ws.Calls() {
+				if c.Method == "Push" {
+					pushes = append(pushes, c.Args[0].(string))
+				}
+			}
+			if !slices.Equal(pushes, tc.want) {
+				t.Errorf("pushes %v; want %v", pushes, tc.want)
+			}
+		})
 	}
 }
 

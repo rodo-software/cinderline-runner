@@ -250,11 +250,18 @@ func (p *Project) sinceStart(ctx context.Context, j *job) (bool, *workspace.Diff
 
 // attempt is one try of the publish: the base merge, the check whether the
 // branch's files differ from the base's, the push and the pull request;
-// with pushOnly the push only.
+// with pushOnly the push only. An unchanged branch goes back to the head
+// from before the base merge: the merge commit it just made is in no remote
+// branch, and the next tidy would push the branch back to the forge
+// (decision 2026-12-17-unchanged-publish-unstrands).
 func (p *Project) attempt(ctx context.Context, j *job, title string, pushOnly bool) (conflicts []string, unchanged bool, pr forge.PullRequest, found []workspace.Secret, err error) {
 	if pushOnly {
 		found, err = p.push(ctx, j.dir, j.branch, j.base, j.ciAllowed)
 		return nil, false, pr, found, err
+	}
+	var head string
+	if head, err = p.Workspace.Head(ctx, j.dir); err != nil {
+		return nil, false, pr, nil, err
 	}
 	// Branch protection may block outdated pull requests.
 	if conflicts, err = p.Workspace.MergeBase(ctx, j.dir, j.base, leadAuthor(j.team), j.isolate); err != nil {
@@ -262,8 +269,14 @@ func (p *Project) attempt(ctx context.Context, j *job, title string, pushOnly bo
 	}
 	// Files, not history: a squash or rebase merge never makes the branch an
 	// ancestor of the base (CLR-367).
-	if unchanged, err = p.Workspace.SameTree(ctx, j.dir, j.base); err != nil || unchanged {
+	if unchanged, err = p.Workspace.SameTree(ctx, j.dir, j.base); err != nil {
 		return conflicts, unchanged, pr, nil, err
+	}
+	if unchanged {
+		if err := p.Workspace.Reset(ctx, j.dir, head); err != nil {
+			return nil, false, pr, nil, err
+		}
+		return conflicts, true, pr, nil, nil
 	}
 	// Built here from the ref, never passed in, so the push can never target the base.
 	if found, err = p.push(ctx, j.dir, j.branch, j.base, j.ciAllowed); err != nil {

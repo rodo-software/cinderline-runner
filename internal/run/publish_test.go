@@ -302,19 +302,27 @@ func TestAnUnreadableReviewIssueIsWarnedAboutOnce(t *testing.T) {
 // CLR-367: after a squash merge the branch's head is not in the base, but
 // its files are: the publish, compared after its commit and base merge, is unchanged,
 // with no push and no pull request. CLR-393: also when the branch has no
-// pull request, the forge's answer to the publish's first look.
+// pull request, the forge's answer to the publish's first look. CLR-472:
+// the clone goes back to the head from before the base merge, so the merge
+// commit is not stranded for tidying to push back to the forge.
 func TestAPublishWithTheBasesFilesIsUnchanged(t *testing.T) {
 	var f *fixture
 	last := publishOnce(t, `{"kind":"publish","merge":true}`, func(fx *fixture) {
 		f = fx
 		f.ws.Trees = []workspace.BoolReply{{Yes: true}}
+		f.ws.Resets = []error{nil}
 		f.fg.MergeStates = []forge.MergeStateReply{noPull}
 	})
 	if last.Outcome != "unchanged" || last.PullRequest != nil {
 		t.Errorf("last = %s; want unchanged", show(last))
 	}
-	if got := methods(f.ws); slices.Contains(got, "Push") || !slices.Equal(got[len(got)-5:], []string{"Commit", "Head", "MergeBase", "SameTree", "Head"}) {
-		t.Errorf("workspace calls %q; want the publish's SameTree after its commit and base merge, and no push", got)
+	if got := methods(f.ws); slices.Contains(got, "Push") || !slices.Equal(got[len(got)-6:], []string{"Head", "Head", "MergeBase", "SameTree", "Reset", "Head"}) {
+		t.Errorf("workspace calls %q; want the publish's SameTree after its commit and base merge, the reset to the head from before it, and no push", got)
+	}
+	for _, c := range f.ws.Calls() {
+		if c.Method == "Reset" && c.Args[1] != "abc123" {
+			t.Errorf("reset to %v; want the head from before the base merge", c.Args[1])
+		}
 	}
 	if got := mergeCalls(f.fg); len(f.fg.Calls()) != 1 || !slices.Equal(got, []string{"MergeState"}) {
 		t.Errorf("forge calls %v; want the first look only", f.fg.Calls())

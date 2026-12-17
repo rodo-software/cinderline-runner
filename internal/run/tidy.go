@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
+	"github.com/rodo-software/cinderline-runner/internal/forge"
 	"github.com/rodo-software/cinderline-runner/internal/name"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
@@ -71,11 +72,18 @@ func ownClone(c workspace.Clone) bool {
 // whose work cannot be pushed stays. Only refs in asked are touched: the
 // app's answer never names a path. Every failure only logs. A push here has
 // no job, so its CI files must be as on the base (app decision
-// 2026-11-29-ci-files-push-guard).
+// 2026-11-29-ci-files-push-guard). A stranded clone whose branch's pull
+// request is merged or closed, or whose state cannot be read, is not
+// pushed: a merged branch is never pushed again, as the review upkeep
+// holds it (decision 2026-12-17-unchanged-publish-unstrands).
 func (p *Project) tidy(ctx context.Context, proj cinderline.Project, asked []string, items []cinderline.HeldItem, stranded []workspace.Clone) {
-	var base string // only a stranded clone is pushed, so only then is it looked up
+	var (
+		base string      // only a stranded clone is pushed, so only then is it looked up
+		fg   forge.Forge // and the guard reads the pull request's state from it
+	)
 	if len(stranded) > 0 {
-		fg, err := p.Forge(proj.Forge)
+		var err error
+		fg, err = p.Forge(proj.Forge)
 		if err == nil {
 			base, err = baseBranch(ctx, proj, fg)
 		}
@@ -90,6 +98,19 @@ func (p *Project) tidy(ctx context.Context, proj cinderline.Project, asked []str
 		}
 		if !ownClone(c) {
 			p.Log.Warn("stranded branch not pushed: the clone is not on its own issue's branch", "project", p.Config.Key, "issue", ref, "branch", c.Branch)
+			continue
+		}
+		if fg == nil {
+			p.Log.Warn("stranded branch not pushed: the forge is not known", "project", p.Config.Key, "issue", ref)
+			continue
+		}
+		state, err := fg.MergeState(ctx, c.Branch)
+		if err != nil {
+			p.Log.Warn("pull request not checked, stranded branch not pushed", "project", p.Config.Key, "issue", ref, "err", err)
+			continue
+		}
+		if s := state.State; s != "" && s != forge.MergePending && s != forge.MergeFailed {
+			p.Log.Info("stranded branch not pushed: its pull request is merged or closed", "project", p.Config.Key, "issue", ref, "branch", c.Branch, "state", s)
 			continue
 		}
 		if _, err := p.push(ctx, c.Dir, c.Branch, base, ""); err != nil {

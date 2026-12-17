@@ -146,6 +146,84 @@ func TestDockerStrandedSeesOtherBranchesAndDetachedHeads(t *testing.T) {
 	}
 }
 
+// CLR-472 (audit CLR-455 finding 12), verified with real git: a branch
+// squash-merged into the base, the forge deleting it, and a later run that
+// changes no file. The publish's base merge makes a merge commit no remote
+// branch has (the branch's tracking ref was pruned, and the squash commit
+// does not hold the branch's history), the files are the base's, and the
+// clone is stranded: the next tidy would push the branch back to the forge.
+func TestAnUnchangedRunAfterASquashMergeLeavesTheCloneStranded(t *testing.T) {
+	w := newGitWorld(t)
+	ctx := context.Background()
+	commitFiles(t, w.clone, map[string]string{"a": "a"})
+	if _, err := w.d.Push(ctx, w.dir, w.branch, "main", ""); err != nil {
+		t.Fatal(err)
+	}
+	// The pull request squash-merges and the forge deletes the branch.
+	repoGit(t, w.other, "fetch", "--quiet")
+	repoGit(t, w.other, "merge", "--quiet", "--squash", "origin/"+w.branch)
+	repoGit(t, w.other, "commit", "--quiet", "-m", "squashed")
+	repoGit(t, w.other, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+	repoGit(t, w.other, "push", "--quiet", "origin", ":refs/heads/"+w.branch)
+	// The later run changes no file: publish merges the base in and finds
+	// the files the base's.
+	head := repoGit(t, w.clone, "rev-parse", "HEAD")
+	if _, err := w.d.MergeBase(ctx, w.dir, "main", "Team / Agent", false); err != nil {
+		t.Fatal(err)
+	}
+	if same, err := w.d.SameTree(ctx, w.dir, "main"); err != nil || !same {
+		t.Fatalf("SameTree = %v, %v; want the base's files, so the publish is unchanged", same, err)
+	}
+	if got := repoGit(t, w.clone, "rev-parse", "HEAD"); got == head {
+		t.Fatal("the base merge made no commit; the finding needs one")
+	}
+	if s, err := w.d.Stranded(ctx); err != nil || !slices.Equal(s, []Clone{{Dir: w.clone, Branch: w.branch}}) {
+		t.Errorf("Stranded = %+v, %v; want the clone on %s, so tidying pushes it", s, err, w.branch)
+	}
+}
+
+// CLR-472, the fix for the finding above, in the variant where the forge
+// keeps the branch: the unchanged publish puts the clone back on the head
+// from before the base merge, a remote branch holds it, and Stranded does
+// not list the clone, so tidying has nothing to push. (With the branch
+// deleted, the head from before the merge is in no remote branch either and
+// the clone stays stranded; there the guard in tidying holds it, see
+// TestTidyLeavesAMergedPullRequestsBranchAlone.)
+func TestTheUnchangedPublishUnstrandsTheClone(t *testing.T) {
+	w := newGitWorld(t)
+	ctx := context.Background()
+	commitFiles(t, w.clone, map[string]string{"a": "a"})
+	if _, err := w.d.Push(ctx, w.dir, w.branch, "main", ""); err != nil {
+		t.Fatal(err)
+	}
+	// The pull request squash-merges; the forge keeps the branch.
+	repoGit(t, w.other, "fetch", "--quiet")
+	repoGit(t, w.other, "merge", "--quiet", "--squash", "origin/"+w.branch)
+	repoGit(t, w.other, "commit", "--quiet", "-m", "squashed")
+	repoGit(t, w.other, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+	// The later run changes no file: publish merges the base in, finds the
+	// files the base's, and goes back to the head from before the merge.
+	head := repoGit(t, w.clone, "rev-parse", "HEAD")
+	if _, err := w.d.MergeBase(ctx, w.dir, "main", "Team / Agent", false); err != nil {
+		t.Fatal(err)
+	}
+	if same, err := w.d.SameTree(ctx, w.dir, "main"); err != nil || !same {
+		t.Fatalf("SameTree = %v, %v; want the base's files, so the publish is unchanged", same, err)
+	}
+	if got := repoGit(t, w.clone, "rev-parse", "HEAD"); got == head {
+		t.Fatal("the base merge made no commit; the fix needs one to undo")
+	}
+	if err := w.d.Reset(ctx, w.dir, head); err != nil {
+		t.Fatal(err)
+	}
+	if got := repoGit(t, w.clone, "rev-parse", "HEAD"); got != head {
+		t.Errorf("head = %s, want %s from before the merge", got, head)
+	}
+	if s, err := w.d.Stranded(ctx); err != nil || len(s) != 0 {
+		t.Errorf("Stranded = %+v, %v; want none, the head is on the forge's branch", s, err)
+	}
+}
+
 // A .git that is a file pointing elsewhere, or a folder that takes its
 // config from another (commondir), is refused before git reads it.
 func TestDockerGitRefusesAForeignGitDir(t *testing.T) {

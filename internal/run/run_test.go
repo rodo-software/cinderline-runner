@@ -142,7 +142,10 @@ func TestStepFacts(t *testing.T) {
 			f.ws.Found = [][]workspace.Secret{{shapeSecret}}
 			f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{URL: "u"}}}
 		}, cinderline.LastStep{Step: "publish", Issue: "CSR-1", Outcome: "published", PullRequest: ptr("u"), Commit: ptr("abc123"), Secrets: stepSecrets([]workspace.Secret{shapeSecret})}},
-		{"publish unchanged", `{"kind":"publish"}`, func(f *fixture) { f.ws.Trees = []workspace.BoolReply{{Yes: true}} },
+		{"publish unchanged", `{"kind":"publish"}`, func(f *fixture) {
+			f.ws.Trees = []workspace.BoolReply{{Yes: true}}
+			f.ws.Resets = []error{nil}
+		},
 			cinderline.LastStep{Step: "publish", Issue: "CSR-1", Outcome: "unchanged", Commit: ptr("abc123")}},
 		{"publish merged", `{"kind":"publish","merge":true}`, func(f *fixture) {
 			f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{URL: "u"}}}

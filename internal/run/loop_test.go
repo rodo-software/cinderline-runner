@@ -80,6 +80,7 @@ func TestThePollRequest(t *testing.T) {
 	f.p.saveNote("CSR-9", Note{Dir: "/runs/CSR-9", Session: "s", Client: "claude", Origin: "kept"})
 	f.ws.Strandeds = []workspace.StrandedReply{{Clones: []workspace.Clone{{Dir: "/runs/CSR-8", Branch: "cinderline/CSR-8"}}}}
 	f.ws.Clones = []string{"/runs/CSR-8"}
+	f.fg.MergeStates = []forge.MergeStateReply{{}} // the stranded clone's branch has no pull request
 	skillTidies := 0
 	f.p.tidySkills = func(context.Context) { skillTidies++ }
 	app := &fakeApp{}
@@ -616,6 +617,8 @@ func TestHousekeepingSkipsTheIssuesInFlight(t *testing.T) {
 	clones := []workspace.Clone{{Dir: "/runs/CSR-1", Branch: "cinderline/CSR-1"}, {Dir: "/runs/CSR-5", Branch: "cinderline/CSR-2"}, {Dir: "/runs/CSR-8", Branch: "cinderline/CSR-8"}}
 	f.ws.Strandeds = []workspace.StrandedReply{{Clones: clones}, {}}
 	f.ws.Behinds = []workspace.BehindReply{{}}
+	// The tidying's guard reads CSR-8's pull request, the pass CSR-7's.
+	f.fg.MergeStates = fill(2, forge.MergeStateReply{})
 	app := &fakeApp{onPoll: func(int, cinderline.PollRequest) reply {
 		return answer(t, proj, `"held":[{"ref":"CSR-8","session":"keep"},{"ref":"CSR-9","session":"keep"}],"review":[{"ref":"CSR-1","title":"T","merge":false},{"ref":"CSR-7","title":"T","merge":false}]`)
 	}}
