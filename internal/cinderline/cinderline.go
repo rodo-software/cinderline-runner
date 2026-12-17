@@ -181,7 +181,7 @@ func (c *Client) Poll(ctx context.Context, r PollRequest) (PollAnswer, error) {
 		review := []ReviewFact{}
 		for _, f := range r.Review {
 			if len(review) < maxListed && utf8.RuneCountInString(f.Ref) <= maxRef {
-				f.Conflicts = clipAll(f.Conflicts, maxConflicts, maxText)
+				f.Conflicts = redactClipAll(f.Conflicts, maxConflicts, maxText)
 				f.Checks = checks(f.Checks)
 				f.Reason = reason(f.Reason)
 				f.ReasonCode, f.ReasonValues = coded(f.Reason != nil, f.ReasonCode, f.ReasonValues, maxReason)
@@ -253,7 +253,8 @@ func redacted(r NextRequest) NextRequest {
 			v := clipTail(redact.String(*l.Tail), maxTail)
 			l.Tail = &v
 		}
-		l.Conflicts = clipAll(l.Conflicts, maxConflicts, maxText)
+		// A file's name is the agent's text, so it may hold a value too.
+		l.Conflicts = redactClipAll(l.Conflicts, maxConflicts, maxText)
 		l.Checks = checks(l.Checks)
 		l.Reason = reason(l.Reason)
 		l.ErrorCode, l.ErrorValues = coded(l.Error != nil, l.ErrorCode, l.ErrorValues, maxStepError)
@@ -267,14 +268,7 @@ func redacted(r NextRequest) NextRequest {
 			}
 			l.Secrets = found
 		}
-		if l.CIFiles != nil {
-			// A file's name is the agent's text, so it may hold a value too.
-			files := make([]string, 0, min(len(l.CIFiles), maxCIFiles))
-			for _, f := range first(l.CIFiles, maxCIFiles) {
-				files = append(files, clip(redact.String(f), maxText))
-			}
-			l.CIFiles = files
-		}
+		l.CIFiles = redactClipAll(l.CIFiles, maxCIFiles, maxText)
 		l.Refused, l.Opened = refused(l.Refused), opened(l.Opened)
 		l.Issue, l.Agent = clip(l.Issue, maxIssue), text(l.Agent, maxName)
 		if u := l.Usage; u != nil {

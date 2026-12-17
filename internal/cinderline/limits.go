@@ -174,6 +174,20 @@ func clipAll(s []string, n, chars int) []string {
 	return out
 }
 
+// redactClipAll is the first n entries of s, each redacted and clipped to
+// chars; nil stays nil. For lists whose entries are file names, which are
+// the agent's text and may hold a value too.
+func redactClipAll(s []string, n, chars int) []string {
+	if s == nil {
+		return nil
+	}
+	out := make([]string, 0, min(len(s), n))
+	for _, v := range first(s, n) {
+		out = append(out, clip(redact.String(v), chars))
+	}
+	return out
+}
+
 // checks is the first MaxChecks checks with a name, each text redacted,
 // without URLs and cut to its limit, a log to its end; nil stays nil. One
 // without a name is left out: the app refuses it. Only URL keeps its URL:

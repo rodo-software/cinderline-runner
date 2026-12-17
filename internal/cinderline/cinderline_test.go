@@ -189,6 +189,35 @@ func TestNextCIFilesFitAndAreRedacted(t *testing.T) {
 	}
 }
 
+// CLR-467: a conflicted file's name is the agent's text, so it is redacted
+// like any other, in a step's last.conflicts and in a Review fact's
+// conflicts of a poll.
+func TestConflictsAreRedacted(t *testing.T) {
+	redact.Add("test secret", "secret-value-1234567890")
+	s := &server{status: []int{200, 200}, body: `{"state":"x","step":{"kind":"done"}}`}
+	c := s.client(t)
+	conflicts := []string{"src/secret-value-1234567890.go", "src/clean.go"}
+	if _, err := c.Poll(context.Background(), PollRequest{Review: []ReviewFact{{Ref: "CSR-1", Conflicts: conflicts}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Next(context.Background(), "CSR-1", NextRequest{ID: "id", Last: &LastStep{Step: "publish", Outcome: "merge_conflict", Conflicts: conflicts}}); err != nil {
+		t.Fatal(err)
+	}
+	var poll PollRequest
+	_ = json.Unmarshal([]byte(s.bodies[0]), &poll)
+	if got := poll.Review[0].Conflicts; len(got) != 2 || got[0] != "src/[redacted test secret].go" || got[1] != "src/clean.go" {
+		t.Errorf("poll sent %+v", got)
+	}
+	var next NextRequest
+	_ = json.Unmarshal([]byte(s.bodies[1]), &next)
+	if got := next.Last.Conflicts; len(got) != 2 || got[0] != "src/[redacted test secret].go" || got[1] != "src/clean.go" {
+		t.Errorf("next sent %+v", got)
+	}
+	if conflicts[0] != "src/secret-value-1234567890.go" {
+		t.Error("the caller's texts were changed")
+	}
+}
+
 // CLR-193, CLR-248: the refused hosts are cut to the app's limits, the
 // first 20 that fit 260 characters with a known reason; a host that holds a
 // secret is left out, not redacted, so every entry stays a host:port. A
