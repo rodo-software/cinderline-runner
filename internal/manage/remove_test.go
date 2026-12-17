@@ -81,14 +81,24 @@ func (d *docker) exec(_ context.Context, _ []string, argv ...string) (string, er
 
 // CLR-302: DropLocal removes the Docker containers, networks and volumes,
 // the session notes and the outbox of p's ID, the Docker ones only when no
-// project in config.json still has the ID.
+// project in config.json still has the ID and the notes and outbox only
+// when no project has both the same URL and the ID (CLR-468).
 func TestDropLocal(t *testing.T) {
 	gone := web
 	gone.URL = "https://b.example.com"
-	for _, shared := range []bool{false, true} {
+	for _, tt := range []struct {
+		what   string
+		inCfg  *config.Project // a project config.json also holds
+		docker bool            // want the Docker volumes removed
+		notes  bool            // want the notes and outbox deleted
+	}{
+		{"not in the config", nil, true, true},
+		{"same ID at another instance", &web, false, true},
+		{"added again at the same URL", &gone, false, false},
+	} {
 		var ps []config.Project
-		if shared {
-			ps = append(ps, web) // the same ID WEB at another instance
+		if tt.inCfg != nil {
+			ps = append(ps, *tt.inCfg)
 		}
 		p, _ := addSetup(t, append(ps, config.Project{Workspace: "default", URL: "https://c.example.com", Key: "API", Repository: "https://git.example.com/o/api"})...)
 		notes, outbox := run.PausedDir(p.State, gone), run.OutboxFile(p.State, gone)
@@ -108,15 +118,19 @@ func TestDropLocal(t *testing.T) {
 			{"docker", "volume", "ls", "--quiet", "--filter", "label=cinderline.project=WEB"},
 			{"docker", "volume", "rm", "--force", "cinderline-WEB-repo"},
 		}
-		if shared {
+		if !tt.docker {
 			want = nil
 		}
 		if !reflect.DeepEqual(d.calls, want) {
-			t.Errorf("shared %v: docker calls %q, want %q", shared, d.calls, want)
+			t.Errorf("%s: docker calls %q, want %q", tt.what, d.calls, want)
 		}
 		for _, f := range []string{notes, outbox} {
-			if _, err := os.Stat(f); !errors.Is(err, os.ErrNotExist) {
-				t.Errorf("shared %v: %s is still there: %v", shared, f, err)
+			_, err := os.Stat(f)
+			if tt.notes && !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("%s: %s was not deleted: %v", tt.what, f, err)
+			}
+			if !tt.notes && err != nil {
+				t.Errorf("%s: %s is gone: %v", tt.what, f, err)
 			}
 		}
 	}

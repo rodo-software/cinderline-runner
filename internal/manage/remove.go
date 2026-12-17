@@ -186,23 +186,32 @@ func Busy(ctx context.Context, paths config.Paths, x workspace.Exec, st localapi
 // DropLocal removes what p's ID names outside config.json and the
 // keychain: its Docker containers, networks and volumes (the clones and
 // the clients' sign-ins, decision 2026-11-11-audit-fixes) unless a project
-// in config.json still has the ID, its session notes and its outbox. Its
-// runs hold them: call it once p's loop has ended. It only warns.
+// in config.json still has the ID, and its session notes and its outbox
+// unless a project there still has both p's URL and its ID (CLR-468): a
+// project removed and added again keeps what its runs left there. Its runs
+// hold them: call it once p's loop has ended. It only warns.
 func DropLocal(ctx context.Context, paths config.Paths, x workspace.Exec, p config.Project, warn func(error)) {
+	keepNotes := false
 	// Docker names carry only the ID, so a namesake on another instance still uses them.
 	if cfg, err := Load(paths); err != nil {
 		warn(err)
-	} else if !slices.ContainsFunc(cfg.Projects, func(q config.Project) bool { return q.ID() == p.ID() }) {
-		label := "label=" + workspace.ProjectLabel(p.ID())
-		if err := RemoveLabelled(ctx, x, label); err != nil {
-			warn(fmt.Errorf("%s's Docker volumes, with its clones and sign-ins, are not all removed; list them with `docker volume ls --filter %s`: %w", p.Key, label, err))
+	} else {
+		if !slices.ContainsFunc(cfg.Projects, func(q config.Project) bool { return q.ID() == p.ID() }) {
+			label := "label=" + workspace.ProjectLabel(p.ID())
+			if err := RemoveLabelled(ctx, x, label); err != nil {
+				warn(fmt.Errorf("%s's Docker volumes, with its clones and sign-ins, are not all removed; list them with `docker volume ls --filter %s`: %w", p.Key, label, err))
+			}
 		}
+		// A project added again at the same URL keeps the notes and outbox its old runs left (CLR-468).
+		keepNotes = slices.ContainsFunc(cfg.Projects, func(q config.Project) bool { return q.URL == p.URL && q.ID() == p.ID() })
 	}
-	if err := os.RemoveAll(run.PausedDir(paths.State, p)); err != nil {
-		warn(err)
-	}
-	if err := os.Remove(run.OutboxFile(paths.State, p)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		warn(err)
+	if !keepNotes {
+		if err := os.RemoveAll(run.PausedDir(paths.State, p)); err != nil {
+			warn(err)
+		}
+		if err := os.Remove(run.OutboxFile(paths.State, p)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			warn(err)
+		}
 	}
 }
 
