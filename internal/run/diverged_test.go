@@ -245,6 +245,44 @@ func TestACombineConflictGoesToTheResolveStep(t *testing.T) {
 	}
 }
 
+// A kept session on a diverged branch whose combine conflicts: the session
+// is continued and resolves the conflict in its own clone. The branch is
+// still diverged, so the kept clone's fast-forward cannot go and would drop
+// the session for nothing (CLR-463).
+func TestACombineConflictKeepsTheKeptSession(t *testing.T) {
+	f := newFixture(t)
+	f.ws.Clones = []string{clone1.Dir}
+	f.p.saveNote("CSR-1", Note{Dir: clone1.Dir, Session: "old", Client: "claude", Origin: "kept"})
+	f.ws.ForgeHeads = []workspace.HeadReply{{Commit: forgeHead}}
+	f.ws.MergeBases = []workspace.MergeBaseReply{{Conflicts: []string{"a.go"}}}
+	f.ws.Logs = []workspace.LogReply{{Log: "aaaaaaa local"}}
+	f.ws.Cleans = []workspace.BoolReply{{Yes: true}}
+	f.ws.Ancestors = fill(2, workspace.IsAncestorReply{Yes: true})
+	f.ws.Markers = []workspace.BoolReply{{}}
+	f.cl.Runs = []client.RunReply{ok("old", "merged")}
+	f.p.keepDiverged("CSR-1", divergedAt(forgeHead))
+	jb := soloJob()
+	jb.DivergedChoice = &cinderline.DivergedChoice{Choice: "combine", Forge: forgeHead}
+	app := &fakeApp{onNext: stepsOf(`{"kind":"resolve","agent":"Coder","session":"new","prompt":"Merge."}`)}
+	if started, err := f.p.run(context.Background(), app.client(t), proj, jb, 0); !started || err != nil {
+		t.Fatalf("run = %v, %v", started, err)
+	}
+	if slices.Contains(methods(f.ws), "FastForward") {
+		t.Error("the kept clone was fast-forwarded; the branch is still diverged, the run resolves in the clone")
+	}
+	if s := app.requests()[0].Sessions; len(s) != 1 || s[0] != (cinderline.Session{Issue: "CSR-1", Agent: "Coder", Origin: "kept"}) {
+		t.Errorf("sessions = %+v; want the kept session", s)
+	}
+	for _, c := range app.requests()[0].Workspace.NoteCodes {
+		if c != nil && c.Code == "session_not_continued" {
+			t.Errorf("notes %q; the kept session was dropped", app.requests()[0].Workspace.Notes)
+		}
+	}
+	if l := app.lasts(); len(l) < 2 || l[0].Step != "merge" || l[1].Step != "resolve" {
+		t.Errorf("lasts %+v; want the merge conflict reported, then the resolve", l)
+	}
+}
+
 // A publish the forge refuses as diverged is not tried again: it fails at
 // once, and the fact holds.
 func TestAPublishOfADivergedBranchIsNotRetried(t *testing.T) {

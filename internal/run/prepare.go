@@ -290,7 +290,7 @@ func (p *Project) prepareRun(ctx context.Context, c *cinderline.Client, proj cin
 	// The ticket's own servers, while its note names a session (CLR-443),
 	// taken before resume, which drops a solo run's note.
 	h.servers = p.noteServers(ref)
-	n, resumed, more := p.resume(ctx, j, lead.Client)
+	n, resumed, more := p.resume(ctx, j, lead.Client, chosen != nil)
 	notes = append(notes, more...)
 	// A run's attachments come from its steps; another run's files must not linger.
 	if err := p.resetAttachments(ref); err != nil {
@@ -350,9 +350,12 @@ func (p *Project) managerResume(j *job, cl string) (Note, bool) {
 // resume returns the note of the session the run continues, if it can: a
 // session of this client, in a clone that is still there, of the run kind
 // the team has now. A kept session's clone is first fast-forwarded to the
-// remote branch. What it had to drop gets a note for the workspace. A solo
-// run's note is removed, so a crash during it starts fresh; a team's stays.
-func (p *Project) resume(ctx context.Context, j *job, cl string) (Note, bool, []wsNote) {
+// remote branch, unless chosen: a combine that conflicted left the branch
+// still diverged, so the fast-forward cannot go and the run resolves the
+// conflict in the clone (CLR-463). What it had to drop gets a note for the
+// workspace. A solo run's note is removed, so a crash during it starts
+// fresh; a team's stays.
+func (p *Project) resume(ctx context.Context, j *job, cl string, chosen bool) (Note, bool, []wsNote) {
 	ref := j.ref
 	if !j.isTeam() {
 		defer p.dropNote(ref)
@@ -376,7 +379,9 @@ func (p *Project) resume(ctx context.Context, j *job, cl string) (Note, bool, []
 		}
 		return Note{}, false, nil
 	}
-	if n.Origin != "kept" {
+	// A combine that conflicted (chosen) leaves the branch diverged, so the
+	// fast-forward could only fail and drop the session (CLR-463).
+	if n.Origin != "kept" || chosen {
 		return n, true, nil
 	}
 	if err := p.Workspace.FastForward(ctx, n.Dir, j.branch, j.isolate); err != nil {
