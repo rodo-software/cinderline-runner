@@ -353,6 +353,10 @@ type shared struct {
 	// memory is a run's share of the budget as the last run's prepare
 	// measured it; 0: none measured yet, so the project's memory setting.
 	memory int64
+	// forgeTaken is the forge kind the loop took over from the app and saved
+	// in config.json (SetForgeTaken); the loop's own Config.Forge stays "";
+	// guarded by mu.
+	forgeTaken string
 
 	openRouter bool // the last detection found OpenCode's OpenRouter key usable; guarded by mu
 	// models are by client its last good list (decision 2026-11-24-model-lists); guarded by mu.
@@ -857,6 +861,25 @@ func (p *Project) Status() localapi.ProjectStatus {
 	st := p.status
 	st.Project = p.Config.Label()
 	return st
+}
+
+// SetForgeTaken records kind as the forge the project took over from the
+// app once and saved in config.json (decision
+// 2026-12-08-runner-owns-repository): the project's own Config.Forge stays
+// "", so a reload counts the taken kind as the project's forge
+// (drainChanged, CLR-469).
+func (p *Project) SetForgeTaken(kind string) {
+	p.mu.Lock()
+	p.forgeTaken = kind
+	p.mu.Unlock()
+}
+
+// ForgeTaken is the kind the project took over from the app and saved in
+// config.json; "": never.
+func (p *Project) ForgeTaken() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.forgeTaken
 }
 
 // InFlight says whether the project has a run or an upkeep pass in flight,

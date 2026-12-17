@@ -215,6 +215,49 @@ func TestRepositoryChangeDrainsOnlyThatProject(t *testing.T) {
 	}
 }
 
+// CLR-469: the forge a loop took over from the app and saved in config.json
+// is the project's own forge on a reload: a change of another setting keeps
+// the loop, while a change of the forge itself still drains it.
+func TestTakenForgeKeepsLoopOnReload(t *testing.T) {
+	f, p, pr, release := rolling(t, "A", "B")
+	defer close(release)
+	// A repository of the shape Forgejo names, so the takeover's save passes its check.
+	pr[0].Repository = "https://git.example.com/owner/a"
+	saveConfig(t, p, nil, pr...)
+	c, _ := start(t, p)
+	waitFor(t, "A and B to start", func() bool { return len(f.of("A")) == 1 && len(f.of("B")) == 1 })
+	// What the loop's first poll did: took forgejo over from the app and
+	// saved it in config.json, while its own config keeps Forge "".
+	if err := f.current("A").TakeForge("forgejo"); err != nil {
+		t.Fatal(err)
+	}
+	taken := pr[0]
+	taken.Forge = "forgejo"
+	const host = "new.example.com:443"
+	saveConfig(t, p, []string{host}, taken, pr[1])
+	if err := c.Reload(ctxT(t)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "A to take the new settings", func() bool { return slices.Contains(f.allow("A"), host) })
+	time.Sleep(50 * time.Millisecond) // a restart would show by now
+	if a, b := len(f.of("A")), len(f.of("B")); a != 1 || b != 1 {
+		t.Errorf("A started %d and B %d times, want once each", a, b)
+	}
+	if m := status(t, c); m["A"].Draining || m["B"].Draining {
+		t.Errorf("status %+v, want none draining", m)
+	}
+	// A forge the config really changes still drains the loop.
+	changed := taken
+	changed.Forge = "gitlab"
+	saveConfig(t, p, []string{host}, changed, pr[1])
+	if err := c.Reload(ctxT(t)); err != nil {
+		t.Fatal(err)
+	}
+	if m := status(t, c); !m["A"].Draining {
+		t.Errorf("status %+v, want A draining after the forge change", m)
+	}
+}
+
 // Decision 2026-12-09-reload-in-place: a run in flight keeps the memory and
 // endpoint of the version it started with; the loop's next runs take the
 // new ones, the endpoint with the client that holds it.

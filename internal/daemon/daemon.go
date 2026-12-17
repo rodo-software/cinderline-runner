@@ -4,6 +4,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -729,7 +730,13 @@ func (d *daemon) build(p config.Project, first *run.Project) (*run.Project, *env
 	proj.UpgradeRequired = d.releases.UpgradeRequired
 	proj.Update, proj.Restarted = d.reportUpdate, d.restarted
 	proj.TakeForge = func(kind string) error {
-		return manage.TakeForge(d.o.Paths, manage.Project{Key: p.Key, URL: p.URL, Workspace: p.Workspace}, kind)
+		err := manage.TakeForge(d.o.Paths, manage.Project{Key: p.Key, URL: p.URL, Workspace: p.Workspace}, kind)
+		if err == nil {
+			// Saved: config.json now names kind while the loop's own config
+			// still holds "", so a reload counts it (drainChanged, CLR-469).
+			proj.SetForgeTaken(kind)
+		}
+		return err
 	}
 	proj.Transcripts, proj.DiscardTranscripts = d.transcript, cfg.TranscriptDaysFor(p) == 0
 	proj.AllowSkills = slices.Concat(cfg.AllowSkills, p.AllowSkills)
@@ -763,7 +770,9 @@ func (d *daemon) leave(s *slot) {
 // project is gone, renamed, or has another instance, workspace, key,
 // repository, forge, runner token or git token, which the loop, its client
 // and its workspace hold (decision 2026-12-09-reload-in-place). The others
-// keep running and get next's settings from apply.
+// keep running and get next's settings from apply. A forge counts as the
+// project's own when it is the kind the loop took over from the app once
+// (CLR-469).
 func (d *daemon) drainChanged(next *config.Config) {
 	// Run's goroutine is the only writer of slots, so it reads them without
 	// mu, which the keychain reads must not hold (fill).
@@ -779,8 +788,11 @@ func (d *daemon) drainChanged(next *config.Config) {
 			p := next.Projects[i]
 			token, _, err := sec.Get(p, secrets.RunnerToken)
 			git, _, gitErr := sec.Get(p, secrets.GitToken)
+			// The loop's own config keeps Forge "" after a takeover wrote the
+			// kind to config.json, so the taken kind stands in for it (CLR-469).
 			keep = err == nil && gitErr == nil && token == s.token && git == s.git &&
-				p.URL == was.URL && p.Key == was.Key && p.Workspace == was.Workspace && p.Repository == was.Repository && p.Forge == was.Forge
+				p.URL == was.URL && p.Key == was.Key && p.Workspace == was.Workspace && p.Repository == was.Repository &&
+				p.Forge == cmp.Or(was.Forge, s.proj.ForgeTaken())
 		}
 		if !keep {
 			d.mu.Lock()
