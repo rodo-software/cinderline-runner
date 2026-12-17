@@ -27,11 +27,12 @@ type fakeClock struct {
 	t  time.Time
 }
 
-// useFakeClock makes now a fakeClock until the test ends.
+// useFakeClock makes now a fakeClock until the test ends, which restores
+// the package's default one.
 func useFakeClock(t *testing.T) *fakeClock {
 	c := &fakeClock{t: time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)}
 	now = c.now
-	t.Cleanup(func() { now = time.Now })
+	t.Cleanup(func() { now = defaultClock.now })
 	return c
 }
 

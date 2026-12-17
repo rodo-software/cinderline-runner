@@ -39,6 +39,46 @@ func waits(t *testing.T, f *fixture) func() []string {
 	return func() []string { flush(); return log }
 }
 
+// slowMerge is a forge whose every look at the merge state takes each of
+// the fake clock, as a slow or hanging forge API would (CLR-465).
+type slowMerge struct {
+	*forge.Fake
+	clk  *fakeClock
+	each time.Duration
+}
+
+func (s slowMerge) MergeState(ctx context.Context, branch string) (forge.PullState, error) {
+	s.clk.add(s.each)
+	return s.Fake.MergeState(ctx, branch)
+}
+
+// CLR-465: the merge wait counts the clock, not only its own sleeps: a
+// forge whose looks each take longer than the wait's limit ends the wait
+// at once, with replies left, instead of polling them all.
+func TestTheMergeWaitCountsTheForgesOwnTime(t *testing.T) {
+	clk := useFakeClock(t)
+	old := sleep
+	sleep = func(ctx context.Context, d time.Duration) error { clk.add(d); return ctx.Err() }
+	t.Cleanup(func() { sleep = old })
+	f := newFixture(t)
+	f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{URL: "u"}}}
+	f.fg.Merges = []error{nil}
+	// Every look takes 90s of the forge's own time; the wait is 2 minutes.
+	f.p.Forge = func(string) (forge.Forge, error) { return slowMerge{f.fg, clk, 90 * time.Second}, nil }
+	f.fg.MergeStates = append([]forge.MergeStateReply{noPull}, fill(mergePolls(proj), forge.MergeStateReply{State: forge.MergePending, Head: "abc123"})...)
+	app := &fakeApp{onNext: stepsOf(`{"kind":"publish","merge":true}`)}
+	if _, err := f.run(t, app); err != nil {
+		t.Fatal(err)
+	}
+	lasts := app.lasts()
+	if len(lasts) != 1 || deref(lasts[0].Merge) != "pending" {
+		t.Fatalf("lasts = %+v; want one publish, merge pending", lasts)
+	}
+	if left := len(f.fg.MergeStates); left == 0 {
+		t.Error("the wait counted its polls, not the clock: every reply was consumed")
+	}
+}
+
 // mergeCalls is the RequestMerge and MergeState calls of the fake forge, in order.
 func mergeCalls(fg *forge.Fake) []string {
 	var out []string

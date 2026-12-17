@@ -26,10 +26,16 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
-// TestMain makes every wait of the package instant and keeps the tests off
-// the network (CLR-202).
+// defaultClock is now for every test that does not set its own; TestMain's
+// sleep moves it, so a wait that counts the clock (the merge wait, CLR-465)
+// ends as the wait that counted its sleeps did.
+var defaultClock = &fakeClock{t: time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)}
+
+// TestMain makes every wait of the package instant, on the default clock,
+// and keeps the tests off the network (CLR-202).
 func TestMain(m *testing.M) {
-	sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
+	now = defaultClock.now
+	sleep = func(ctx context.Context, d time.Duration) error { defaultClock.add(d); return ctx.Err() }
 	waitFor = func(time.Duration) time.Duration { return time.Millisecond }
 	os.Exit(loopback.Run(m))
 }

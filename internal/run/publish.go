@@ -156,6 +156,10 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 		return last, nil
 	}
 	var direct *forge.PullRequest // the pull request the runner merges itself once its checks passed
+	// The wait counts from here, over the ask, the unprotected wait and
+	// every look, so a slow forge cannot hold the project past its merge
+	// wait (CLR-465).
+	deadline := now().Add(j.mergeWait)
 	if err := j.fg.RequestMerge(ctx, pr, false); errors.Is(err, forge.ErrNoAutoMerge) {
 		log.Info("the forge does not merge by itself, the runner merges once the checks passed", "pull_request", pr.URL)
 		direct = &pr
@@ -165,7 +169,7 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 	}
 	log.Info("waiting for the merge", "pull_request", pr.URL)
 	merged := lap(&j.clock.mergeWait)
-	state, refused, err := p.awaitMerge(sctx, j.fg, j.branch, deref(last.Commit), j.mergeWait, direct)
+	state, refused, err := p.awaitMerge(sctx, j.fg, j.branch, deref(last.Commit), deadline, direct)
 	merged()
 	if stopped(sctx) {
 		log.Info("stopped during the publish, merge not waited for", "pull_request", pr.URL)
@@ -273,21 +277,23 @@ func (p *Project) attempt(ctx context.Context, j *job, title string, pushOnly bo
 // merged or closed, or its CI failed on head, the commit the run pushed
 // ("": unknown, any head), and no other check of it still runs, so one
 // report holds every failure; a failure on another head is an earlier
-// push's (CLR-201). At limit it is failed when CI failed on head, else
-// pending. A failed poll is logged and tried again, except a permanent one
-// (forge.Permanent), which ends the wait as err.
+// push's (CLR-201). Once the clock passes deadline — the wait's limit from
+// when the merge was asked for, so the time the forge itself takes in the
+// ask and in a poll counts (CLR-465) — it is failed when CI failed on
+// head, else pending. A failed poll is logged and tried again, except a
+// permanent one (forge.Permanent), which ends the wait as err.
 //
 // With direct, the forge merges nothing by itself: awaitMerge first waits
 // unprotectedWait, so CI has started, and asks the forge to merge direct
 // once head is pending with no check running or failed and nothing
 // scheduled. refused is the forge's refusal of that merge, not tried again.
-func (p *Project) awaitMerge(ctx context.Context, fg forge.Forge, branch, head string, limit time.Duration, direct *forge.PullRequest) (state forge.PullState, refused, err error) {
+func (p *Project) awaitMerge(ctx context.Context, fg forge.Forge, branch, head string, deadline time.Time, direct *forge.PullRequest) (state forge.PullState, refused, err error) {
 	if direct != nil {
 		if err := sleep(ctx, unprotectedWait); err != nil {
 			return forge.PullState{}, nil, err
 		}
 	}
-	for waited := time.Duration(0); ; waited += mergeEvery {
+	for {
 		state, err := fg.MergeState(ctx, branch)
 		failed := err == nil && state.State == forge.MergeFailed && sameCommit(state.Head, head)
 		switch {
@@ -313,7 +319,7 @@ func (p *Project) awaitMerge(ctx context.Context, fg forge.Forge, branch, head s
 				return state, err, nil
 			}
 		}
-		if waited >= limit {
+		if !now().Before(deadline) {
 			if failed {
 				return state, nil, nil
 			}
