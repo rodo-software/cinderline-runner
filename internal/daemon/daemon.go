@@ -226,8 +226,17 @@ func Run(ctx context.Context, o Options) error {
 			defer d.mu.Unlock()
 			return d.update
 		},
-		Stop:  stop,
-		Drain: func() { drainOnce.Do(func() { close(drain) }) },
+		Stop: stop,
+		// A later drain wins, as a plain stop does (decision 2026-11-28-update-restart point 3):
+		// even once an update's restart drain has begun, the runner stays stopped, and the
+		// reports no longer say restarting, for it is not restarting (CLR-464).
+		// The marks are cleared after Do, which waits for a restart's Do under
+		// way, so a restart racing this drain cannot set them again.
+		Drain: func() {
+			drainOnce.Do(func() { close(drain) })
+			restarting.Store(false)
+			d.updating.Store(false)
+		},
 		DrainForUpdate: func() {
 			drainOnce.Do(func() { d.updating.Store(true); close(drain) })
 		},

@@ -65,3 +65,33 @@ func TestUpdateFromThePageRestarts(t *testing.T) {
 		t.Fatal("Run did not return after the update")
 	}
 }
+
+// CLR-464: a plain drain asked for once an update's restart drain has begun
+// wins, as a plain stop does: the runner stays stopped, so `stop --drain` is
+// answered and Run returns nil, not ErrRestart.
+func TestDrainAfterTheUpdateDrainWins(t *testing.T) {
+	u, _, _ := updatesTo(t, "v9.9.9", "9.9.9", time.Hour)
+	u.gate = make(chan struct{})
+	busyAs(t) // the run below is held, but reported idle, so the update starts
+	f, p, pr, release := rolling(t, "A")
+	saveConfig(t, p, nil, pr...)
+	c, done := start(t, p)
+	waitFor(t, "the install", func() bool { return u.installs.Load() == 1 })
+	close(u.gate) // the install ends: the restart drain begins
+	waitFor(t, "the restart's drain", func() bool { return logged(p, `"msg":"draining","update":true`) })
+	if err := c.Drain(ctxT(t)); err != nil {
+		t.Fatal(err)
+	}
+	close(release) // the run in flight ends
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run = %v, want nil: the drain after the update's drain wins", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return after the drain won")
+	}
+	if len(f.cuts()) != 0 {
+		t.Errorf("runs cut: %v", f.cuts())
+	}
+}
