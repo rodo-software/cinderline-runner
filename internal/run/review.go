@@ -30,7 +30,8 @@ var pullRequestState = map[forge.MergeState]string{
 
 // upkeep keeps the Review branches the app listed current, one pass, and
 // returns what it found for the next poll. Per item it pushes a stranded
-// clone first, and opens the pull request when there is none; merges the
+// clone first, and opens the pull request when there is none, also when no
+// clone was stranded but the forge has the branch (CLR-462); merges the
 // base into a branch that is behind and pushes it, or records the files
 // and their reason when that merge conflicts (aborted, nothing pushed);
 // asks the forge to merge again when the item allows it and the branch was
@@ -141,9 +142,22 @@ func (p *Project) keepCurrent(ctx context.Context, fg forge.Forge, base string, 
 		}
 		pushed, stranded = true, nil
 	}
-	if i := slices.IndexFunc(stranded, func(c workspace.Clone) bool {
+	// openPullRequest opens the branch's pull request and moves the item to
+	// open, or leaves the state alone when the forge refuses.
+	openPullRequest := func() {
+		pr, err := fg.OpenPullRequest(ctx, forge.PullRequestInput{Branch: branch, Base: base, Title: pullRequestTitle(it.Ref, it.Title), Body: pullRequestBody(it.Ref, "")})
+		if err != nil {
+			log.Warn("pull request not opened", "err", err)
+		} else {
+			log.Info("pull request opened", "pull_request", pr.URL)
+			state, open = forge.MergePending, true
+			fact.PullRequestURL = pr.URL
+		}
+	}
+	i := slices.IndexFunc(stranded, func(c workspace.Clone) bool {
 		return c.Branch == branch && ownClone(c)
-	}); i >= 0 && (open || state == "") {
+	})
+	if i >= 0 && (open || state == "") {
 		if _, err := p.push(ctx, stranded[i].Dir, branch, base, it.CIFilesAllowed); err != nil {
 			// The unpushed work must not be replaced by a fresh clone.
 			log.Warn("stranded branch not pushed", "err", err)
@@ -153,14 +167,18 @@ func (p *Project) keepCurrent(ctx context.Context, fg forge.Forge, base string, 
 		log.Info("stranded branch pushed", "branch", branch)
 		pushed = true
 		if state == "" {
-			pr, err := fg.OpenPullRequest(ctx, forge.PullRequestInput{Branch: branch, Base: base, Title: pullRequestTitle(it.Ref, it.Title), Body: pullRequestBody(it.Ref, "")})
-			if err != nil {
-				log.Warn("pull request not opened", "err", err)
-			} else {
-				log.Info("pull request opened", "pull_request", pr.URL)
-				state, open = forge.MergePending, true
-				fact.PullRequestURL = pr.URL
-			}
+			openPullRequest()
+		}
+	}
+	// A branch on the forge without a pull request gets one here too, even
+	// when this pass pushed no stranded clone: tidying pushes stranded
+	// clones before the pass and opens none, and a failed OpenPullRequest is
+	// tried again only here (CLR-462).
+	if state == "" && i < 0 {
+		if head, err := p.Workspace.ForgeHead(ctx, branch); err != nil {
+			log.Warn("branch not checked on the forge", "err", err)
+		} else if head != "" {
+			openPullRequest()
 		}
 	}
 	if open && slices.Contains(behind, branch) {

@@ -189,6 +189,75 @@ func TestUpkeep(t *testing.T) {
 	}
 }
 
+// CLR-462: a branch on the forge without a pull request gets one even when
+// no clone is stranded: tidying pushes stranded clones before the upkeep
+// pass runs and opens no pull request, so the pass sees no stranded clone.
+func TestUpkeepOpensThePullRequestOfABranchOnTheForge(t *testing.T) {
+	f := newFixture(t)
+	f.ws.Behinds = []workspace.BehindReply{{}}
+	f.ws.ForgeHeads = []workspace.HeadReply{{Commit: "abc123"}}
+	f.fg.MergeStates = []forge.MergeStateReply{{}}
+	f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{URL: "u7"}}}
+	facts := f.p.upkeep(context.Background(), proj, []cinderline.ReviewItem{{Ref: "CSR-7", Title: "Seven"}})
+	if len(facts) != 1 || facts[0].PullRequest != "open" || facts[0].PullRequestURL != "u7" {
+		t.Fatalf("facts = %+v; want open with u7", facts)
+	}
+	var opens []string
+	for _, c := range f.fg.Calls() {
+		if c.Method == "OpenPullRequest" {
+			in := c.Args[0].(forge.PullRequestInput)
+			opens = append(opens, in.Branch+" "+in.Base)
+		}
+	}
+	if !slices.Equal(opens, []string{"cinderline/CSR-7 main"}) {
+		t.Errorf("opens %v; want the branch's own pull request", opens)
+	}
+	if slices.Contains(methods(f.ws), "Push") {
+		t.Error("pushed though no clone was stranded")
+	}
+}
+
+// CLR-462: when OpenPullRequest fails once, the next pass tries again:
+// the clone is no longer stranded, but the branch is on the forge.
+func TestUpkeepTriesThePullRequestAgainAfterAFailure(t *testing.T) {
+	f := newFixture(t)
+	f.ws.Strandeds = []workspace.StrandedReply{
+		{Clones: []workspace.Clone{{Dir: "/runs/CSR-7", Branch: "cinderline/CSR-7"}}},
+		{},
+	}
+	f.ws.Behinds = fill(2, workspace.BehindReply{})
+	f.ws.ForgeHeads = []workspace.HeadReply{{Commit: "abc123"}}
+	f.fg.MergeStates = fill(2, forge.MergeStateReply{})
+	f.fg.PullRequests = []forge.PullRequestReply{
+		{Err: errors.New("502 bad gateway")},
+		{PullRequest: forge.PullRequest{URL: "u7"}},
+	}
+	items := []cinderline.ReviewItem{{Ref: "CSR-7", Title: "Seven"}}
+	f.p.upkeep(context.Background(), proj, items) // pushed, the pull request not opened
+	facts := f.p.upkeep(context.Background(), proj, items)
+	if len(facts) != 1 || facts[0].PullRequest != "open" || facts[0].PullRequestURL != "u7" {
+		t.Errorf("facts = %+v; want the second pass to have opened u7", facts)
+	}
+}
+
+// CLR-462: a branch neither on the forge nor stranded stays alone: no pull
+// request is opened for it.
+func TestUpkeepLeavesABranchTheForgeLacksAlone(t *testing.T) {
+	f := newFixture(t)
+	f.ws.Behinds = []workspace.BehindReply{{}}
+	f.ws.ForgeHeads = []workspace.HeadReply{{}} // the forge has no such branch
+	f.fg.MergeStates = []forge.MergeStateReply{{}}
+	facts := f.p.upkeep(context.Background(), proj, []cinderline.ReviewItem{{Ref: "CSR-7", Title: "Seven"}})
+	if len(facts) != 1 || facts[0].PullRequest != "none" {
+		t.Fatalf("facts = %+v; want none", facts)
+	}
+	for _, c := range f.fg.Calls() {
+		if c.Method == "OpenPullRequest" {
+			t.Error("opened a pull request for a branch the forge does not have")
+		}
+	}
+}
+
 // CLR-204: an agent controls its clone's branch, so matching the branch
 // alone does not establish that the stranded work belongs to this issue.
 func TestUpkeepPushesOnlyTheIssuesOwnClone(t *testing.T) {
