@@ -122,7 +122,14 @@ func opencodeConfig(t Turn, mcpURL string, p *namedProvider) string {
 			"oauth":   false,
 		}
 	}
-	provider := map[string]any{"openrouter": map[string]any{"options": map[string]string{"apiKey": "{env:OPENROUTER_API_KEY}"}}}
+	openrouter := map[string]any{"options": map[string]string{"apiKey": "{env:OPENROUTER_API_KEY}"}}
+	// The OpenRouter model too, as the bundled catalog lacks models listed
+	// after it (CLR-481); OpenCode merges an empty entry into a catalogued
+	// model's, so its data stays (checked with 1.19.5).
+	if m, ok := strings.CutPrefix(t.Model, "openrouter/"); ok && m != "" {
+		openrouter["models"] = map[string]any{m: map[string]any{}}
+	}
+	provider := map[string]any{"openrouter": openrouter}
 	if p != nil {
 		base, _ := environment.ProviderURL(p.BaseURL)
 		options := map[string]string{"baseURL": base}
@@ -176,7 +183,7 @@ func opencodeConfig(t Turn, mcpURL string, p *namedProvider) string {
 // where OpenCode cannot make ~/.local/state or ~/.cache), no fetch
 // of the model catalog from models.opencode.ai (the egress proxy refuses it
 // on every turn; OpenCode then uses the catalog built into its pinned
-// version, and a custom provider declares its model in the config), the
+// version, and the config declares the turn's model), the
 // project's OpenRouter key or, for a turn on its own provider p, only that
 // provider's key if it has one, the config and, for agents with Cinderline
 // access, the scoped token. Agents without it skip the project's AGENTS.md

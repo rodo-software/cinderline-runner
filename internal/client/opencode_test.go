@@ -94,6 +94,50 @@ func TestOpenCodeConfig(t *testing.T) {
 	}
 }
 
+// CLR-481: OpenCode 1.19.5 does not fetch the model catalog, so an
+// OpenRouter model listed after its bundled catalog, as Mistral 5 Flash,
+// failed with ProviderModelNotFoundError. The config declares the turn's
+// OpenRouter model, without the leading "openrouter/", with an empty entry
+// that keeps a catalogued model's data (checked offline with the 1.19.5
+// binary and a dummy key: the model resolves and the request is sent); a
+// custom provider's config stays its own.
+func TestOpenCodeConfigDeclaresTheOpenRouterModel(t *testing.T) {
+	for _, tt := range []struct {
+		model string
+		p     *namedProvider
+		want  map[string]map[string]any // provider name: its models
+	}{
+		{"openrouter/mistralai/mistral-5-flash", nil, map[string]map[string]any{"openrouter": {"mistralai/mistral-5-flash": map[string]any{}}}},
+		{"openrouter/mistralai/devstral-2512", nil, map[string]map[string]any{"openrouter": {"mistralai/devstral-2512": map[string]any{}}}},
+		{"openrouter/openrouter/auto", nil, map[string]map[string]any{"openrouter": {"openrouter/auto": map[string]any{}}}},
+		{"", nil, map[string]map[string]any{"openrouter": nil}},
+		{"cerebellum/qwen", &namedProvider{Provider{BaseURL: "http://localhost:8080/v1"}, "cerebellum", "qwen"}, map[string]map[string]any{"cerebellum": {"qwen": map[string]any{}}}},
+	} {
+		var cfg struct {
+			Provider map[string]struct {
+				Options map[string]string `json:"options"`
+				Models  map[string]any    `json:"models"`
+			} `json:"provider"`
+		}
+		if err := json.Unmarshal([]byte(opencodeConfig(Turn{Model: tt.model, MaxTurns: 1}, "u", tt.p)), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]map[string]any{}
+		for n, p := range cfg.Provider {
+			got[n] = p.Models
+			if tt.p == nil && p.Options["apiKey"] != "{env:OPENROUTER_API_KEY}" {
+				t.Errorf("%q: OpenRouter options = %v", tt.model, p.Options)
+			}
+		}
+		if !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("%q: provider models = %v, want %v", tt.model, got, tt.want)
+		}
+		if a := opencodeArgs(Turn{Model: tt.model}); tt.model != "" && !slices.Equal(a[len(a)-2:], []string{"--model", tt.model}) {
+			t.Errorf("%q: args %q do not pass the full model id", tt.model, a)
+		}
+	}
+}
+
 // agentEnv without project files skips CLAUDE.md
 // and AGENTS.md (OpenCode half) and "agentEnv gives the OpenRouter key only
 // to OpenCode, and no Anthropic login" (OpenCode half: only the OpenRouter
