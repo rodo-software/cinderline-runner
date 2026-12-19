@@ -24,7 +24,7 @@ func TestProxyImageEmbedsItsSource(t *testing.T) {
 	if !bytes.Equal(Dockerfile, df) {
 		t.Error("Dockerfile is not images/proxy/Dockerfile")
 	}
-	for _, want := range []string{"COPY main.go", "CGO_ENABLED=0", "FROM scratch", "USER 65534:65534", `ENTRYPOINT ["/proxy"]`} {
+	for _, want := range []string{"COPY main.go", "CGO_ENABLED=0", "FROM scratch", "USER 65534:65534", `ENTRYPOINT ["/proxy"]`, "/etc/ssl/certs/ca-certificates.crt"} {
 		if !bytes.Contains(Dockerfile, []byte(want)) {
 			t.Errorf("Dockerfile lacks %q", want)
 		}

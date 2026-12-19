@@ -49,3 +49,7 @@ The runner's domain terms, as code, issues and decisions use them.
 **Left out** (of a server): a server whose last model fetch, or the ask before a run, failed: it gets no new run, its places are not counted and its list is not needed for its provider's models, until a fetch answers again (decision 2026-12-16-provider-servers).
 
 **Own server** (of a ticket): the server of the ticket's last run on a provider, kept in its session note per provider while the runner holds a session of the ticket; the ticket's next run goes to it when it is still in the config, not left out and has a free place, else the run moves by the pick and the new server becomes the ticket's own, and it is forgotten when the note names no session any more (decision 2026-12-16-provider-servers).
+
+**Connection**: a remote MCP server of a project: a name, an address (`url` and the `header` its credential goes in) and a fixed credential, or none. The app calls it `McpServer`, the contract `mcp_servers` (decision 2026-12-19-connection-gateway).
+
+**Gateway**: the part of the run's proxy container that forwards an agent's MCP requests to a connection's address and adds its credential, so no agent holds it (decision 2026-12-19-connection-gateway).

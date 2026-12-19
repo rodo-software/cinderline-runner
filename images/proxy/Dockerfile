@@ -7,6 +7,8 @@ RUN CGO_ENABLED=0 GOFLAGS=-trimpath go build -ldflags=-s -o /proxy main.go
 
 FROM scratch
 COPY --from=build /proxy /proxy
+# The gateway (CLR-476) speaks TLS to a connection's host itself.
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 USER 65534:65534
-EXPOSE 3128
+EXPOSE 3128 3129
 ENTRYPOINT ["/proxy"]

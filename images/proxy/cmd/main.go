@@ -17,6 +17,10 @@
 // machine, at public addresses only as for an app approval, and logs each
 // such host:port once as "opened".
 //
+// With $PROXY_GATEWAY it also runs the gateway on its own port, which
+// forwards MCP requests to the run's connections and adds their credentials
+// (CLR-476): see gatewayConfig.
+//
 // It is built from this one file with the standard library only
 // (images/proxy/Dockerfile), so it holds everything it needs.
 package main
@@ -30,6 +34,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -42,6 +47,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -64,7 +70,19 @@ func main() {
 	}
 	os.Unsetenv("PROXY_CA")
 	open := os.Getenv("PROXY_OPEN") == "1"
-	slog.New(slog.NewJSONHandler(os.Stdout, nil)).Info("listening", "addr", ":3128", "allowed", len(allow), "intercepts", iss != nil, "open", open)
+	gw, err := gatewayFromEnv(allow, os.Stdout)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "proxy:", err)
+		os.Exit(2)
+	}
+	if gw != nil {
+		go func() {
+			srv := &http.Server{Addr: gatewayAddr, Handler: gw, ReadHeaderTimeout: 30 * time.Second}
+			fmt.Fprintln(os.Stderr, "proxy: gateway:", srv.ListenAndServe())
+			os.Exit(1)
+		}()
+	}
+	slog.New(slog.NewJSONHandler(os.Stdout, nil)).Info("listening", "addr", ":3128", "allowed", len(allow), "intercepts", iss != nil, "open", open, "gateway", gw != nil)
 	srv := &http.Server{Addr: ":3128", Handler: newProxy(allow, open, iss, os.Getenv("PROXY_NAME"), os.Stdout), ReadHeaderTimeout: 30 * time.Second}
 	if err := srv.ListenAndServe(); err != nil {
 		fmt.Fprintln(os.Stderr, "proxy:", err)
@@ -142,6 +160,24 @@ var dialPublic = func(ctx context.Context, network, target string, control func(
 	return (&net.Dialer{Timeout: 30 * time.Second, Control: control}).DialContext(ctx, network, target)
 }
 
+// dialPublicOnly connects to target at a public address only; a refused
+// address is errPrivateAddress.
+func dialPublicOnly(ctx context.Context, network, target string) (net.Conn, error) {
+	var private atomic.Bool
+	c, err := dialPublic(ctx, network, target, func(network, address string, c syscall.RawConn) error {
+		err := checkPublicAddress(network, address, c)
+		if err != nil {
+			private.Store(true)
+		}
+		return err
+	})
+	if err != nil && private.Load() {
+		// Dial may return another address's error; the refusal is what counts.
+		return nil, errPrivateAddress
+	}
+	return c, err
+}
+
 type proxy struct {
 	allow   map[string]bool
 	open    bool    // log mode: any host but the runner's machine, at public addresses
@@ -192,18 +228,7 @@ func (p *proxy) dial(ctx context.Context, network, target string) (net.Conn, err
 	if trusted {
 		return dial(ctx, network, target)
 	}
-	var private atomic.Bool
-	c, err := dialPublic(ctx, network, target, func(network, address string, c syscall.RawConn) error {
-		err := checkPublicAddress(network, address, c)
-		if err != nil {
-			private.Store(true)
-		}
-		return err
-	})
-	if err != nil && private.Load() {
-		// Dial may return another address's error; the refusal is what counts.
-		return nil, errPrivateAddress
-	}
+	c, err := dialPublicOnly(ctx, network, target)
 	if _, listed := p.allow[host+":"+port]; err == nil && !listed {
 		p.logOpened(host, port)
 	}
@@ -519,4 +544,199 @@ func (s *issuer) certificate(host string) (*tls.Certificate, error) {
 		s.certs[host] = c
 	}
 	return c, nil
+}
+
+// The gateway (CLR-476, decision 2026-12-19-connection-gateway) forwards an
+// agent's MCP requests to its run's connections and adds each connection's
+// credential, which never enters the agent's container. It listens on
+// gatewayAddr beside the proxy, only when $PROXY_GATEWAY configures it.
+const gatewayAddr = ":3129"
+
+// gatewayConfig is $PROXY_GATEWAY, JSON. Strict is the runner's strict host
+// policy: a connection's host must then be on the runner's own allowlist.
+type gatewayConfig struct {
+	Strict      bool         `json:"strict"`
+	Connections []connection `json:"connections"`
+}
+
+// connection is a remote MCP server, reached at /<Name>/... on the gateway.
+type connection struct {
+	Name       string `json:"name"`
+	URL        string `json:"url"`
+	Header     string `json:"header"`     // "": Authorization, with "Bearer "
+	Credential string `json:"credential"` // "": none, no header added
+}
+
+// The app's rules for a connection's name and header.
+var (
+	connectionName = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)
+	headerName     = regexp.MustCompile(`^[A-Za-z0-9-]{1,100}$`)
+)
+
+// The reasons a request to the gateway is refused, beside notAllowed,
+// privateAddress and runnerMachine for a connection's host.
+const (
+	unknownConnection = "unknown_connection"
+	badPath           = "bad_path" // a . or .. segment, which would leave the connection's path
+)
+
+type gateway struct {
+	routes  map[string]http.Handler
+	refused map[string]string // the reason, by name, of a connection refused at start
+	log     *slog.Logger
+}
+
+// gatewayFromEnv reads the gateway's configuration from $PROXY_GATEWAY,
+// never from the arguments (decision 2026-11-11-no-tokens-in-shell-arguments),
+// and removes it from the process's environment; nil when it is unset.
+func gatewayFromEnv(allow map[string]bool, out io.Writer) (*gateway, error) {
+	config := os.Getenv("PROXY_GATEWAY")
+	os.Unsetenv("PROXY_GATEWAY")
+	if config == "" {
+		return nil, nil
+	}
+	return newGateway(config, allow, out)
+}
+
+// newGateway serves the connections of config. allow is the proxy's: a
+// connection's host:port that a local entry lists is trusted with private
+// addresses; any other is refused under strict, and else reached at public
+// addresses only, as an app approval. A connection refused here is logged
+// once and not served. An error names no credential.
+func newGateway(config string, allow map[string]bool, out io.Writer) (*gateway, error) {
+	var c gatewayConfig
+	if json.Unmarshal([]byte(config), &c) != nil {
+		return nil, errors.New("PROXY_GATEWAY is not a gateway configuration")
+	}
+	g := &gateway{routes: map[string]http.Handler{}, refused: map[string]string{}, log: slog.New(slog.NewJSONHandler(out, nil))}
+	for i, conn := range c.Connections {
+		if !connectionName.MatchString(conn.Name) {
+			return nil, fmt.Errorf("PROXY_GATEWAY: connection %d has no valid name", i)
+		}
+		if _, seen := g.routes[conn.Name]; seen || g.refused[conn.Name] != "" {
+			return nil, fmt.Errorf("PROXY_GATEWAY: connection %s twice", conn.Name)
+		}
+		u, err := url.Parse(conn.URL)
+		if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" || u.User != nil || u.Opaque != "" {
+			return nil, fmt.Errorf("PROXY_GATEWAY: connection %s has no valid url", conn.Name)
+		}
+		if conn.Header != "" && !headerName.MatchString(conn.Header) {
+			return nil, fmt.Errorf("PROXY_GATEWAY: connection %s has no valid header", conn.Name)
+		}
+		port := u.Port()
+		if port == "" {
+			port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
+		}
+		host, port, ok := hostPort(net.JoinHostPort(u.Hostname(), port))
+		if !ok {
+			return nil, fmt.Errorf("PROXY_GATEWAY: connection %s has no valid url", conn.Name)
+		}
+		trusted := allow[host+":"+port]
+		_, ipErr := netip.ParseAddr(host)
+		reason := ""
+		switch {
+		case trusted:
+		case c.Strict:
+			reason = notAllowed
+		case runnersMachine(host):
+			reason = runnerMachine
+		case ipErr == nil && checkPublicAddress("tcp", net.JoinHostPort(host, port), nil) != nil:
+			// A name is checked as it resolves, at each dial.
+			reason = privateAddress
+		}
+		if reason != "" {
+			g.refused[conn.Name] = reason
+			g.refuse(conn.Name, reason)
+			continue
+		}
+		g.routes[conn.Name] = g.forward(conn, u, host+":"+port, trusted)
+	}
+	return g, nil
+}
+
+// refuse logs one refusal: the connection's name and the reason, never a
+// header or a body.
+func (g *gateway) refuse(name, reason string) {
+	g.log.Warn("connection refused", "connection", name, "reason", reason)
+}
+
+// forward is conn's reverse proxy: to target, at address, and nothing else, with the
+// credential's header set and the client's own dropped, streaming both ways
+// and following no redirect (a Transport never does; only a Client would).
+func (g *gateway) forward(conn connection, target *url.URL, address string, trusted bool) http.Handler {
+	header, value := conn.Header, conn.Credential
+	if header == "" {
+		header, value = "Authorization", "Bearer "+conn.Credential
+	}
+	base := strings.TrimSuffix(target.EscapedPath(), "/")
+	return &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			_, rest, _ := strings.Cut(strings.TrimPrefix(pr.In.URL.EscapedPath(), "/"), "/")
+			path := target.EscapedPath() // "/<name>" is the connection's own path, exactly
+			if rest != "" || strings.HasSuffix(pr.In.URL.EscapedPath(), "/") {
+				path = base + "/" + rest
+			}
+			out := pr.Out.URL
+			out.Scheme, out.Host, out.Opaque, out.User = target.Scheme, target.Host, "", nil
+			out.Path, _ = url.PathUnescape(path)
+			out.RawPath = path
+			if target.RawQuery != "" && out.RawQuery != "" {
+				out.RawQuery = target.RawQuery + "&" + out.RawQuery
+			} else {
+				out.RawQuery = target.RawQuery + out.RawQuery
+			}
+			pr.Out.Host = ""
+			pr.Out.Header.Del("Authorization")
+			pr.Out.Header.Del(header)
+			if conn.Credential != "" {
+				pr.Out.Header.Set(header, value)
+			}
+		},
+		FlushInterval: -1, // MCP's server-sent events arrive as they are sent
+		Transport: &http.Transport{
+			// No Proxy: the gateway is the way out. A Rewrite that went
+			// elsewhere would still reach nothing but the connection's address.
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				if h, p, ok := hostPort(addr); !ok || h+":"+p != address {
+					return nil, errors.New("not the connection's address")
+				}
+				if trusted {
+					return dial(ctx, network, addr)
+				}
+				return dialPublicOnly(ctx, network, addr)
+			},
+		},
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if errors.Is(err, errPrivateAddress) {
+				g.refuse(conn.Name, privateAddress)
+				http.Error(w, "this connection's host is not allowed for this run", http.StatusForbidden)
+				return
+			}
+			http.Error(w, "connection unreachable", http.StatusBadGateway)
+		},
+	}
+}
+
+func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	name, _, _ := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/"), "/")
+	name, _ = url.PathUnescape(name)
+	if h := g.routes[name]; h != nil {
+		if slices.ContainsFunc(strings.Split(r.URL.Path, "/"), func(s string) bool { return s == "." || s == ".." }) {
+			g.refuse(name, badPath)
+			http.Error(w, "the path may not leave the connection's", http.StatusBadRequest)
+			return
+		}
+		h.ServeHTTP(w, r)
+		return
+	}
+	if reason := g.refused[name]; reason != "" {
+		g.refuse(name, reason)
+		http.Error(w, "this connection's host is not allowed for this run", http.StatusForbidden)
+		return
+	}
+	if len(name) > 40 { // the agent's text: no name is longer
+		name = name[:40]
+	}
+	g.refuse(name, unknownConnection)
+	http.Error(w, "no such connection", http.StatusNotFound)
 }

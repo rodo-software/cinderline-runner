@@ -64,6 +64,17 @@ How a bundle gets there (CLR-420):
 - **Never the text without its files.** Any failure, of the download, the hash or the unpacking, removes the skill's folder and reports the skill `failed`; the run goes on without it. The unpacked files are mounted read-only with the skill and removed with the run's folder at its end; the cache stays.
 - **What the files can do.** A bundle's scripts run only when the agent runs them, in its container, with what the agent has and behind the same proxy, as a package's scripts. The runner never runs them itself.
 
+## Connections and the gateway
+
+A connection is a remote MCP server an issue's run may use, with a fixed credential or none (decision 2026-12-19-connection-gateway). Its credential never enters an agent's container: an agent reads what outside systems return, and that text can talk it into sending a key it holds anywhere it can reach.
+
+- **Where the credential is.** In the run's proxy container only, beside the egress proxy, in its environment (`PROXY_GATEWAY`), never in its arguments. The proxy removes it from its own environment once read; `docker inspect` of the proxy container still shows it, as it shows `PROXY_CA`.
+- **What the gateway does.** The agent reaches a connection at `http://proxy:3129/<name>/…`. The gateway forwards the request to the connection's address and to no other: the scheme, host and port of its `url`, under its path. It drops `Authorization` and the credential's header as the agent sent them and sets the credential's own. Answers stream back unbuffered, and MCP's own headers pass both ways.
+- **What it refuses.** An unknown name, a path that would leave the connection's path, and a connection whose host the turn's host policy does not let it reach: under `log` or `consent` public addresses only and never the runner's own machine, under `strict` only a host on the runner's own allowlist. Such a connection is refused at start and never served. The agent's own allowlist does not gain a connection's host.
+- **No redirect is followed.** A redirect goes back to the agent as it is, so the credential never reaches the host it names; the agent can follow it only through the egress proxy, without the credential.
+- **What it logs.** One JSON line per refusal with the connection's name, the reason and the time, never a header or a body.
+- **What it does not stop.** Whatever the agent sends to a connection reaches that server with the credential: the server, and what it does on the agent's behalf, is trusted as far as the person who added the connection trusts it. What the server answers is data the agent reads, as any web page.
+
 ## The local web page
 
 The runner serves a web page that shows its runs and changes its config and secrets (decision 2026-11-26-local-web-page; how to use it is in the README, "The web page"). Whoever gets into the page can do almost everything the `cinderline` commands can: add and remove projects, set and delete tokens and keys, open hosts to the agents, and stop or update the runner. These are the checks that keep everyone else out.
