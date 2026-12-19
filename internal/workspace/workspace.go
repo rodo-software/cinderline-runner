@@ -58,6 +58,9 @@ type Workspace interface {
 	// Clean reports whether the clone has nothing uncommitted or untracked
 	// and no merge in progress.
 	Clean(ctx context.Context, dir string) (bool, error)
+	// Changed reports whether the clone's head is no longer head or the
+	// clone is not Clean: a turn that began at head left it different.
+	Changed(ctx context.Context, dir, head string) (bool, error)
 	// ConflictMarkers reports whether a line of one of files starts with a
 	// conflict marker ("<<<<<<< " or ">>>>>>> ").
 	ConflictMarkers(ctx context.Context, dir string, files []string) (bool, error)

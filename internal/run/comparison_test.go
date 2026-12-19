@@ -222,8 +222,9 @@ func TestAJudgeReadsItsCheckout(t *testing.T) {
 	if _, err := f.p.run(context.Background(), app.client(t), proj, jb, managerSlot); err != nil {
 		t.Fatal(err)
 	}
-	if got := methods(f.ws); !slices.Equal(got, []string{"InitBase", "Judge"}) {
-		t.Errorf("workspace calls = %v, want InitBase and Judge only", got)
+	// Head and Changed only read: the turn's changed fact (CLR-475).
+	if got := methods(f.ws); !slices.Equal(got, []string{"InitBase", "Judge", "Head", "Changed"}) {
+		t.Errorf("workspace calls = %v, want InitBase, Judge and the turn's reads only", got)
 	}
 	if got := calls(f.ws, "Judge"); len(got) != 1 || !slices.Equal(got[0].Args, []any{"cinderline/CSR-2", startHash, "[{entry-a cinderline/CSR-5} {entry-b cinderline/CSR-6}]"}) {
 		t.Errorf("Judge calls = %+v", got)

@@ -497,6 +497,55 @@ func TestASubIssueTurnIsCommittedAndPushed(t *testing.T) {
 	}
 }
 
+// CLR-475: a run step's turn reports changed, from the head before it and
+// the clone after it, decided before a sub-issue's commit so that commit
+// never counts. A git error leaves it out (the app counts that as changed),
+// and a turn that did not start reports nothing.
+func TestARunStepReportsWhetherTheTurnChangedTheClone(t *testing.T) {
+	for _, tc := range []struct {
+		name, issue, agent string
+		changes            []workspace.BoolReply // nil: Changed is not scripted, so it errors
+		want               *bool
+	}{
+		{"own issue unchanged", "CSR-1", "Coder", []workspace.BoolReply{{}}, ptr(false)},
+		{"own issue changed", "CSR-1", "Coder", []workspace.BoolReply{{Yes: true}}, ptr(true)},
+		{"sub-issue unchanged", "CSR-1.2", "Coder", []workspace.BoolReply{{}}, ptr(false)},
+		{"sub-issue changed", "CSR-1.2", "Coder", []workspace.BoolReply{{Yes: true}}, ptr(true)},
+		{"not known", "CSR-1", "Coder", nil, nil},
+		{"not started", "CSR-1", "Nobody", []workspace.BoolReply{{Yes: true}}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.ws.Heads = append([]workspace.HeadReply{{Commit: "before"}}, f.ws.Heads...)
+			f.ws.Changes = tc.changes
+			f.cl.Runs = []client.RunReply{ok("w1", "Done.")}
+			app := &fakeApp{onNext: stepsOf(`{"kind":"run","issue":{"ref":"` + tc.issue + `","title":"Part"},"agent":"` + tc.agent + `","session":"new","token":null,"prompt":"Do."}`)}
+			if _, err := f.run(t, app); err != nil {
+				t.Fatal(err)
+			}
+			lasts := app.lasts()
+			if len(lasts) != 1 || (lasts[0].Changed == nil) != (tc.want == nil) || (tc.want != nil && *lasts[0].Changed != *tc.want) {
+				t.Fatalf("lasts = %+v; want changed %v", lasts, tc.want)
+			}
+			ch := calls(f.ws, "Changed")
+			if tc.agent == "Nobody" {
+				if len(ch) != 0 {
+					t.Errorf("Changed calls = %+v on a turn that did not start", ch)
+				}
+				return
+			}
+			if len(ch) != 1 || !slices.Equal(ch[0].Args, []any{"/runs/CSR-1", "before"}) {
+				t.Errorf("Changed calls = %+v; want one with the head before the turn", ch)
+			}
+			if tc.issue != "CSR-1" {
+				if m := methods(f.ws); !slices.Equal(m[max(len(m)-4, 0):], []string{"Head", "Changed", "Commit", "Push"}) {
+					t.Errorf("workspace calls %v; want Changed before the sub-issue's Commit", m)
+				}
+			}
+		})
+	}
+}
+
 // Every push of a run is guarded against its base with the job's
 // ci_files_allowed: after a sub-issue, before a check, at publish and at
 // stop (app decision 2026-11-29-ci-files-push-guard). The guard's hit

@@ -1046,6 +1046,16 @@ func (d *Docker) Clean(ctx context.Context, dir string) (bool, error) {
 	return !merging && err == nil, err
 }
 
+// Changed is the head moved since head, or the clone not Clean.
+func (d *Docker) Changed(ctx context.Context, dir, head string) (bool, error) {
+	now, err := d.Head(ctx, dir)
+	if now != head || err != nil {
+		return err == nil, err
+	}
+	clean, err := d.Clean(ctx, dir)
+	return !clean && err == nil, err
+}
+
 // ConflictMarkers greps files for a line starting with a conflict marker.
 func (d *Docker) ConflictMarkers(ctx context.Context, dir string, files []string) (bool, error) {
 	if len(files) == 0 {

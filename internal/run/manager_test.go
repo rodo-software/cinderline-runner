@@ -166,8 +166,8 @@ func TestAManagerJobStartsWhileATeamRunIsGoing(t *testing.T) {
 	if l := lastsOf(app, "CSR-2"); len(l) != 1 || l[0].Outcome != "finished" || l[0].Issue != "CSR-2" {
 		t.Errorf("manager lasts = %+v", l)
 	}
-	if got := callsOn(f.ws, "/runs/CSR-2"); len(got) != 0 {
-		t.Errorf("calls on the manager's clone = %v, want none", got)
+	if got := callsOn(f.ws, "/runs/CSR-2"); !slices.Equal(got, []string{"Head", "Changed"}) {
+		t.Errorf("calls on the manager's clone = %v, want only the turn's reads", got)
 	}
 	if got := drops(f.env); !slices.Equal(got, []string{"CSR-2"}) {
 		t.Errorf("compose volumes dropped for %v, want the manager's only", got)
@@ -292,8 +292,9 @@ func TestAManagerRunsStopDoesNotPush(t *testing.T) {
 	if stop.Step != "stop" || stop.Issue != "CSR-2" || stop.Outcome != "not_pushed" || stop.Commit != nil || stop.Secrets != nil {
 		t.Errorf("stop facts = %+v", stop)
 	}
-	if got := methods(f.ws); !slices.Equal(got, []string{"InitBase", "Refresh"}) {
-		t.Errorf("workspace calls = %v, want InitBase and Refresh only", got)
+	// Head and Changed only read: the turn's changed fact (CLR-475).
+	if got := methods(f.ws); !slices.Equal(got, []string{"InitBase", "Refresh", "Head", "Changed"}) {
+		t.Errorf("workspace calls = %v, want InitBase, Refresh and the turn's reads only", got)
 	}
 	if c := f.ws.Calls(); c[0].Args[0] != "main" || c[1].Args[0] != "cinderline/CSR-2" || c[1].Args[1] != "main" {
 		t.Errorf("workspace calls = %+v", c)
@@ -358,8 +359,9 @@ func TestAManagerRunResumesItsSessionInAFreshClone(t *testing.T) {
 	if l := app.lasts(); len(l) != 1 || l[0].Outcome != "finished" {
 		t.Errorf("lasts = %+v", l)
 	}
-	if got := methods(f.ws); !slices.Equal(got, []string{"InitBase", "Refresh"}) {
-		t.Errorf("workspace calls = %v, want InitBase and Refresh only", got)
+	// Head and Changed only read: the turn's changed fact (CLR-475).
+	if got := methods(f.ws); !slices.Equal(got, []string{"InitBase", "Refresh", "Head", "Changed"}) {
+		t.Errorf("workspace calls = %v, want InitBase, Refresh and the turn's reads only", got)
 	}
 	if n, ok := f.p.readNote("CSR-2"); !ok || !n.Manager || n.Session != "s-1" || n.Origin != "kept" {
 		t.Errorf("note = %+v, %v", n, ok)

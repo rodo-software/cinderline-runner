@@ -70,7 +70,7 @@ type BehindReply struct {
 	Err      error
 }
 
-// BoolReply is one scripted reply to Clean, ConflictMarkers, SameTree or InBase.
+// BoolReply is one scripted reply to Clean, Changed, ConflictMarkers, SameTree or InBase.
 type BoolReply struct {
 	Yes bool
 	Err error
@@ -98,6 +98,7 @@ type Fake struct {
 	Heads        []HeadReply
 	ForgeHeads   []HeadReply
 	Cleans       []BoolReply
+	Changes      []BoolReply
 	Markers      []BoolReply // replies to ConflictMarkers
 	Resets       []error
 	Logs         []LogReply
@@ -230,6 +231,11 @@ func (f *Fake) Head(_ context.Context, dir string) (string, error) {
 
 func (f *Fake) Clean(_ context.Context, dir string) (bool, error) {
 	r, err := pop(f, &f.Cleans, "Clean", dir)
+	return r.Yes, cmp.Or(err, r.Err)
+}
+
+func (f *Fake) Changed(_ context.Context, dir, head string) (bool, error) {
+	r, err := pop(f, &f.Changes, "Changed", dir, head)
 	return r.Yes, cmp.Or(err, r.Err)
 }
 

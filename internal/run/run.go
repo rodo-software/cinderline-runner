@@ -646,10 +646,19 @@ func (p *Project) runStep(ctx context.Context, c *cinderline.Client, j *job, h *
 		return nil, malformed(c, step.Kind, "its issue is not "+j.ref+" or one of its sub-issues")
 	}
 	issue := step.Issue.Ref
+	head, headErr := p.Workspace.Head(ctx, j.dir)
 	last, err := p.agentTurn(ctx, c, j, h, step, issue)
-	// Before the next request, so the app hears of the step and of the files
-	// the agent left it with together (CL-648).
 	if err == nil && last.Outcome != "not_started" {
+		// Before the sub-issue's commit below, so that commit never counts.
+		// Not known (a git error) is left out: the app counts it as changed.
+		changed, cerr := p.Workspace.Changed(ctx, j.dir, head)
+		if cerr = cmp.Or(headErr, cerr); cerr == nil {
+			last.Changed = &changed
+		} else {
+			p.Log.Warn("turn's changes not known", "project", p.Config.Key, "issue", issue, "err", cerr)
+		}
+		// Before the next request, so the app hears of the step and of the files
+		// the agent left it with together (CL-648).
 		p.sendOutbox(ctx, c, j.ref, issue)
 	}
 	if err != nil || issue == j.ref || last.Outcome == "not_started" || j.manager {

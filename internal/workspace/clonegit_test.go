@@ -363,3 +363,49 @@ func TestDockerIsolatedCloneGitWithoutTheRepoVolume(t *testing.T) {
 		t.Errorf("a removed clone keeps the marker: %v", err)
 	}
 }
+
+// CLR-475: Changed, on a clone with real git, from the head a turn began at.
+// A file git ignores changes nothing, and Commit then has nothing to commit,
+// so the runner's own commit after a sub-issue's turn never makes one.
+func TestDockerChangedOnALocalClone(t *testing.T) {
+	ctx := context.Background()
+	write := func(t *testing.T, dir, name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		turn func(t *testing.T, clone string)
+		want bool
+	}{
+		{"nothing", func(*testing.T, string) {}, false},
+		{"ignored file", func(t *testing.T, c string) { write(t, c, "build.log", "x") }, false},
+		{"edit, not committed", func(t *testing.T, c string) { write(t, c, "README", "edited") }, true},
+		{"edit, staged", func(t *testing.T, c string) { write(t, c, "README", "edited"); repoGit(t, c, "add", "README") }, true},
+		{"untracked file", func(t *testing.T, c string) { write(t, c, "new", "n") }, true},
+		{"commit", func(t *testing.T, c string) { commitFiles(t, c, map[string]string{"work": "w"}) }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newGitWorld(t)
+			commitFiles(t, w.clone, map[string]string{".gitignore": "*.log\n"})
+			head, err := w.d.Head(ctx, w.dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.turn(t, w.clone)
+			if got, err := w.d.Changed(ctx, w.dir, head); got != tc.want || err != nil {
+				t.Fatalf("Changed = %v, %v; want %v", got, err, tc.want)
+			}
+			committed, err := w.d.Commit(ctx, w.dir, "Team / Agent", "CSR-1.1: part")
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The runner commits exactly what made the turn changed, short of the agent's own commit.
+			if tc.name != "commit" && committed != tc.want {
+				t.Errorf("Commit = %v after Changed = %v", committed, tc.want)
+			}
+		})
+	}
+}

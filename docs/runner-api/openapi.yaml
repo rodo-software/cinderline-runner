@@ -1739,7 +1739,7 @@ components:
 
         | `step` | `outcome` | Other facts |
         | --- | --- | --- |
-        | `run` | `finished`, `failed`, `turn_limit`, `time_limit`, `usage_limit` (the client's usage limit), `out_of_memory` (killed at the container's memory limit), `signed_out` (the client refused the turn's sign-in or key), `stopped` (the poll's `stop`), `idle` (the idle limit), `not_started` | `report`, `tail`, `error`, `usage`, `resets_at`, `limit`, `memory_limit`, `client`, `credential` |
+        | `run` | `finished`, `failed`, `turn_limit`, `time_limit`, `usage_limit` (the client's usage limit), `out_of_memory` (killed at the container's memory limit), `signed_out` (the client refused the turn's sign-in or key), `stopped` (the poll's `stop`), `idle` (the idle limit), `not_started` | `report`, `tail`, `error`, `usage`, `resets_at`, `limit`, `memory_limit`, `client`, `credential`, `changed` |
         | `resolve` | as `run` except `usage_limit`, `out_of_memory` and `signed_out`, and `not_verified` (the runner undid a merge it could not verify) | `report`, `tail`, `error`, `usage` |
         | `check` | `passed`, `failed`, `out_of_memory` (killed at the container's memory limit), `not_started`, `stopped` (the poll's `stop` cancelled the check) | `tail`, `error`, `report` (the checked turn's), `memory_limit` |
         | `merge` | `conflict` | `conflicts`, `commits`, `merged` |
@@ -1881,6 +1881,15 @@ components:
           type: [string, 'null']
           maxLength: 65000
           description: The agent's last message.
+        changed:
+          type: boolean
+          description: |
+            With `run`: whether the turn left the working folder different
+            (the head moved, or the tree is not clean). Optional; a report
+            without it counts as changed, so an older runner behaves as
+            before. The app skips the check after a turn that changed
+            nothing since the last check (decision
+            2026-12-19-runs-described-by-facts).
         tail:
           type: [string, 'null']
           maxLength: 4000

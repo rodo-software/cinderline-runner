@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "e62836eb99d6df1389e771f56d93e06b1c6b725a0e09f60c07c49fb73937ef14"
+const contractSHA256 = "d6a84db4c5689eba8e35d5b785bbd24775f0d3b4b36183de72b52c4b3fea928d"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -563,7 +563,11 @@ type LastStep struct {
 	Client *string `json:"client,omitempty"`
 	// Credential is which credential the turn used, with signed_out: one of
 	// the Credential* values; nil otherwise.
-	Credential  *string  `json:"credential,omitempty"`
+	Credential *string `json:"credential,omitempty"`
+	// Changed is, with a run step's turn, whether it left the clone
+	// different: the head moved or the tree is not clean. nil: not known,
+	// which the app counts as changed (CLR-475).
+	Changed     *bool    `json:"changed,omitempty"`
 	Error       *string  `json:"error"`
 	Report      *string  `json:"report"`
 	Tail        *string  `json:"tail"`
