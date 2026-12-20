@@ -97,8 +97,9 @@
       [t("Key"), p.key],
       ["Cinderline", p.url],
       [t("Workspace"), p.workspace],
-      [t("Repository"), p.repository],
-      [t("Forge"), forges[p.forge] || fallback(forges[p.host_forge], t("from the repository's host"))],
+      ...p.no_repository ? [[t("Repository"), t("No repository")]] : [
+        [t("Repository"), p.repository],
+        [t("Forge"), forges[p.forge] || fallback(forges[p.host_forge], t("from the repository's host"))]],
       [t("Connected"), !s ? t("Not started") : s.connected ? t("Yes") : t("No")],
       [t("Runs in flight"), s ? [...(s.issues || []), ...s.manager ? [t("{ref} (Project Manager)", { ref: s.manager })] : []].join(", ") || t("None") : t("None")],
       [t("Last error"), s?.last_error ? [s.last_error, " ", when(s.last_error_at)] : t("None")],
@@ -141,6 +142,7 @@
       [t("Transcript days"), p.transcript_days != null ? String(p.transcript_days) : wide(c.transcript_days, d.transcript_days)],
     ]));
     fill($("policy").elements.value, p.host_policy || "");
+    $("forge").hidden = $("forge-hint").hidden = !!p.no_repository; // no forge without a repository
     fill($("forge").elements.value, p.forge || "");
     $("forge").elements.value.options[0].textContent = t("From the repository's host ({forge})", { forge: forges[p.host_forge] });
     const [memory, parallel, days] = ["memory", "parallel", "days"].map((id) => $(id).elements.value);

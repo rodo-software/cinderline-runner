@@ -306,13 +306,15 @@ const send = async (button, method, url, body) => {
 };
 
 // addProject sends the add-project form of button, with the fields of
-// `add` (project-add.html's), to POST /api/projects as one
+// `add` (project-add.html's), the repository's left out without one, to POST /api/projects as one
 // request, and empties its tokens once answered, refused or not, so they
 // stay nowhere on the page. It resolves as send does.
 const addProject = (button) => {
   const f = button.form.elements;
+  const none = f.no_repository.checked; // then none of the repository's fields go
   return send(button, "POST", "/api/projects", {
-    url: f.url.value, runner_token: f.runner_token.value, repository: f.repository.value, forge: f.forge.value, git_token: f.git_token.value,
+    url: f.url.value, runner_token: f.runner_token.value, no_repository: none,
+    ...none ? {} : { repository: f.repository.value, forge: f.forge.value, git_token: f.git_token.value },
   }).finally(() => { f.runner_token.value = f.git_token.value = ""; });
 };
 

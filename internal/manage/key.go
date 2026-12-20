@@ -123,11 +123,14 @@ func keyOwner(paths config.Paths, p config.Project, kind string) (config.Project
 	return secrets.Runner, secrets.ServerKey(cfg.Providers[j], url), nil
 }
 
-// ListKeys says which of p's secrets are set: its runner and git token,
-// each client's model key and each extra repository's token. With the zero
-// p, the runner's: each client's model key.
+// ListKeys says which of p's secrets are set: its runner and git token (none
+// without a repository), each client's model key and each extra
+// repository's token. With the zero p, the runner's: each client's model key.
 func ListKeys(sec *secrets.Secrets, p config.Project) ([]KeyInfo, error) {
 	kinds := secrets.Kinds(p)
+	if !p.HasRepository() {
+		kinds = slices.DeleteFunc(kinds, func(k secrets.Kind) bool { return k == secrets.GitToken }) // it has none
+	}
 	if p.Key == "" {
 		p, kinds = secrets.Runner, secrets.ModelCredentials
 	}

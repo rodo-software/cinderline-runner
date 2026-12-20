@@ -431,7 +431,7 @@ func (d *daemon) apply(cfg *config.Config) {
 	seen := map[string]bool{}
 	for i, p := range cfg.Projects {
 		ids[i] = p.ID()
-		projects[i] = localapi.ProjectStatus{Project: p.Label()} // the key: the ID is another name for an entry of an older runner
+		projects[i] = localapi.ProjectStatus{Project: p.Label(), NoRepository: p.NoRepository} // the key: the ID is another name for an entry of an older runner
 		// Volumes, containers and networks are named by the ID, so two
 		// projects with one ID would share them.
 		if seen[ids[i]] {
@@ -636,7 +636,7 @@ func (d *daemon) start(p config.Project) (*run.Project, error) {
 	c.Log = log.With("project", p.Key)
 	c.Outbox = run.OutboxFile(d.o.Paths.State, p)
 	c.Instance = d.instance
-	git, _, err := secrets.New(d.o.Paths.State).Get(p, secrets.GitToken)
+	git, err := gitToken(secrets.New(d.o.Paths.State), p)
 	if err != nil {
 		log.Error("no git token, project not started", "project", p.Key, "err", err)
 		return nil, err
@@ -790,7 +790,7 @@ func (d *daemon) drainChanged(next *config.Config) {
 		if keep {
 			p := next.Projects[i]
 			token, _, err := sec.Get(p, secrets.RunnerToken)
-			git, _, gitErr := sec.Get(p, secrets.GitToken)
+			git, gitErr := gitToken(sec, p)
 			// The loop's own config keeps Forge "" after a takeover wrote the
 			// kind to config.json, so the taken kind stands in for it (CLR-469).
 			keep = err == nil && gitErr == nil && token == s.token && git == s.git &&
@@ -804,6 +804,16 @@ func (d *daemon) drainChanged(next *config.Config) {
 			d.mu.Unlock()
 		}
 	}
+}
+
+// gitToken is p's git token; "" for a project without a repository, which
+// has none (decision 2026-12-20-no-repository).
+func gitToken(sec *secrets.Secrets, p config.Project) (string, error) {
+	if !p.HasRepository() {
+		return "", nil
+	}
+	git, _, err := sec.Get(p, secrets.GitToken)
+	return git, err
 }
 
 // drainAll makes every loop take no new work and end once nothing is in flight.

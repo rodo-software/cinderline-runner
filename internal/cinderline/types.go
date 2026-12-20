@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "b5cd3197f1d39e7da04eefe9a9568a5de652ce0f8c1653ccde6577e0ae2d5221"
+const contractSHA256 = "0273a2c41642719966fc8138bc215648c34113f489b9d3de14f9109f522c8d8c"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -124,6 +124,10 @@ type Report struct {
 	// own setting, else told from the repository's host; "": left out, as
 	// when the repository does not tell (decision 2026-12-08-runner-owns-repository).
 	Forge string `json:"forge,omitempty"`
+	// Repository is false for a project added without a repository (decision
+	// 2026-12-19-projects-without-a-repository); nil: left out, it has one,
+	// so every other project's report is as before.
+	Repository *bool `json:"repository,omitempty"`
 	// McpServers are the connections the runner can serve now: those of
 	// the last project block it knows at that address, with their
 	// credential stored where one is expected. Never nil: sent, even

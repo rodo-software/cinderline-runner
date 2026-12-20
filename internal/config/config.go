@@ -339,6 +339,10 @@ func GiB(bytes int64) string {
 	return strconv.FormatFloat(float64(bytes)/(1<<30), 'f', 1, 64) + " GiB"
 }
 
+// HasRepository says p was added with a repository, as every project was
+// before decision 2026-12-20-no-repository.
+func (p Project) HasRepository() bool { return !p.NoRepository }
+
 // MemoryLimit is the memory limit of the project's agent containers in
 // bytes: Memory, or DefaultMemory. Validate has checked the value.
 func (p Project) MemoryLimit() int64 {
@@ -367,6 +371,10 @@ type Project struct {
 	// Workspace is the slug of the project's workspace from GET project.
 	Workspace  string `json:"workspace"`
 	Repository string `json:"repository"`
+	// NoRepository marks a project added without a repository, an explicit
+	// choice, so an empty repository alone is still refused: such a project
+	// has no git token and no forge (decision 2026-12-20-no-repository).
+	NoRepository bool `json:"no_repository,omitempty"`
 	// Forge is the kind of forge the repository is on, one of ForgeKinds;
 	// empty tells it from the repository's host. Only this machine sets it,
 	// Cinderline keeps no repository (decision 2026-12-08-runner-owns-repository).
@@ -814,7 +822,9 @@ func (c *Config) Validate() error {
 			problem = "key must be non-empty without whitespace"
 		} else if strings.IndexFunc(p.LocalID, unicode.IsSpace) >= 0 {
 			problem = "id must be without whitespace"
-		} else if err := CheckRepositoryURL(p.Repository); err != nil {
+		} else if p.NoRepository && (p.Repository != "" || p.Forge != "") {
+			problem = "no_repository is set, so repository and forge must be empty"
+		} else if err := CheckRepositoryURL(p.Repository); err != nil && !p.NoRepository {
 			problem = "repository " + err.Error()
 		} else if p.Forge != "" && !slices.Contains(ForgeKinds, p.Forge) {
 			problem = fmt.Sprintf("forge %q must be %s, or empty to tell it from the repository's host", p.Forge, strings.Join(ForgeKinds, ", "))

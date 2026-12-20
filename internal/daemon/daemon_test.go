@@ -395,6 +395,31 @@ func TestPollAtStart(t *testing.T) {
 	}
 }
 
+// CLR-478: a project without a repository starts with only its runner
+// token, reports repository false and no forge, and says so in its status.
+func TestProjectWithoutRepositoryStarts(t *testing.T) {
+	keyring.MockInit()
+	a := newApp(t)
+	p := paths(t)
+	pa := project(a.url, "A")
+	pa.Repository, pa.NoRepository = "", true
+	writeConfig(t, p, pa)
+	if _, err := secrets.New(p.State).Set(pa, secrets.RunnerToken, "tok-A"); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := start(t, p)
+	waitFor(t, "a poll", func() bool { return a.count() > 0 })
+	a.mu.Lock()
+	poll := a.polls[0]
+	a.mu.Unlock()
+	if !strings.Contains(poll, `"repository":false`) || strings.Contains(poll, `"forge"`) {
+		t.Errorf("report = %s, want repository false and no forge", poll)
+	}
+	if !status(t, c)["A"].NoRepository {
+		t.Error("the status does not say no repository")
+	}
+}
+
 // Decision 2026-11-17-local-model-providers: the runner's providers reach
 // the report of every project, and so does its strict host blocking.
 func TestEveryProjectReportsTheRunnersProviders(t *testing.T) {

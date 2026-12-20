@@ -29,6 +29,9 @@ func (c *CLI) forgeCmd(args []string) int {
 		return code
 	}
 	p := &cfg.Projects[i]
+	if !p.HasRepository() {
+		return c.fail(fmt.Errorf("%s has no repository, so no forge", p.Key))
+	}
 	switch verb {
 	case "show":
 		if p.Forge != "" {

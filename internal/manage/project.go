@@ -28,6 +28,9 @@ type NewProject struct {
 	GitToken   string `json:"git_token"`
 	// Forge is one of config.ForgeKinds; "": told from the repository's host.
 	Forge string `json:"forge"`
+	// NoRepository adds the project without a repository, and then without
+	// a forge and a git token (decision 2026-12-20-no-repository).
+	NoRepository bool `json:"no_repository"`
 }
 
 // ErrTokenRejected is the instance refusing the runner token; add asks it again.
@@ -161,6 +164,9 @@ func setForge(paths config.Paths, project Project, kind string, keep bool) error
 	if keep && p.Forge != "" {
 		return nil
 	}
+	if !p.HasRepository() {
+		return Refused{fmt.Errorf("%s has no repository, so no forge", p.Key)}
+	}
 	if err := CheckForge(p.Repository, kind); err != nil {
 		return err
 	}
@@ -188,16 +194,10 @@ func AddProject(ctx context.Context, paths config.Paths, sec *secrets.Secrets, v
 	if err != nil {
 		return config.Project{}, stores, err
 	}
-	if err := CheckRepository(in.Repository); err != nil {
-		return config.Project{}, stores, Field{"repository", err}
+	if err := checkRepository(in); err != nil {
+		return config.Project{}, stores, err
 	}
-	if err := CheckForge(in.Repository, in.Forge); err != nil {
-		return config.Project{}, stores, Field{"forge", err}
-	}
-	p.Repository, p.Forge = in.Repository, in.Forge
-	if in.GitToken == "" {
-		return config.Project{}, stores, Field{"git_token", Refused{errors.New("a git token is needed")}}
-	}
+	p.Repository, p.Forge, p.NoRepository = in.Repository, in.Forge, in.NoRepository
 	redact.Add("runner token", in.RunnerToken) // so the log never shows them either
 	redact.Add("git token", in.GitToken)
 
@@ -211,11 +211,37 @@ func AddProject(ctx context.Context, paths config.Paths, sec *secrets.Secrets, v
 		kind  secrets.Kind
 		value string
 	}{{secrets.RunnerToken, in.RunnerToken}, {secrets.GitToken, in.GitToken}} {
+		if s.value == "" {
+			continue // no git token without a repository
+		}
 		if stores[i], err = sec.Set(p, s.kind, s.value); err != nil {
 			return config.Project{}, stores, undoAdd(paths, sec, cfg, others, p, err)
 		}
 	}
 	return p, stores, nil
+}
+
+// checkRepository checks in's repository, its forge and its git token, or,
+// for a project without a repository, that it names none of the three.
+func checkRepository(in NewProject) error {
+	if in.NoRepository {
+		for _, f := range []struct{ field, value string }{{"repository", in.Repository}, {"forge", in.Forge}, {"git_token", in.GitToken}} {
+			if f.value != "" {
+				return Field{f.field, Refused{errors.New("a project without a repository takes no repository, forge or git token")}}
+			}
+		}
+		return nil
+	}
+	if err := CheckRepository(in.Repository); err != nil {
+		return Field{"repository", err}
+	}
+	if err := CheckForge(in.Repository, in.Forge); err != nil {
+		return Field{"forge", err}
+	}
+	if in.GitToken == "" {
+		return Field{"git_token", Refused{errors.New("a git token is needed")}}
+	}
+	return nil
 }
 
 // undoAdd removes p and its tokens again after err, a failed Set, and

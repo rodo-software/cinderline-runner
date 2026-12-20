@@ -846,6 +846,15 @@ components:
           type: [string, 'null']
           enum: [github, gitlab, forgejo, bitbucket, null]
           description: The forge kind the runner works with for this project (decision 2026-12-07-runner-owns-repository). The app names it in the prompts and the publish notes. Left out or null, the app knows no forge and says "the forge". Another value is `422`.
+        repository:
+          type: boolean
+          description: >-
+            Whether the project was added on the runner with a repository
+            (decision 2026-12-19-projects-without-a-repository). `false`: it
+            was added without one, and the app ends its runs without git: no
+            `check`, `publish` or `resolve` step, and `workspace.branch` and
+            `workspace.base` are left out of `next` requests. Left out: the
+            project has one, as before.
         mcp_servers:
           type: array
           maxItems: 20
@@ -1689,14 +1698,23 @@ components:
                 description: The word the last `done` gave, or `turn` for a session of this run.
         workspace:
           type: object
-          required: [branch, base, extra_repositories, linked_projects]
+          required: [extra_repositories, linked_projects]
           properties:
             branch:
               type: string
               maxLength: 255
+              description: >-
+                The issue's branch. Required for a project with a repository;
+                left out for one without (decision
+                2026-12-19-projects-without-a-repository), which the report's
+                `repository: false` says.
             base:
               type: string
               maxLength: 255
+              description: >-
+                The base branch. Required for a project with a repository;
+                left out for one without (decision
+                2026-12-19-projects-without-a-repository).
             extra_repositories:
               type: array
               maxItems: 50

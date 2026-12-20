@@ -79,6 +79,9 @@ func (c *CLI) status(args []string) int {
 		if p.StandingBy != "" {
 			parts[0] = "standing by" // decision 2026-12-05-one-active-runner; why comes last
 		}
+		if p.NoRepository {
+			parts = append(parts, "no repository")
+		}
 		if p.LastPoll.IsZero() {
 			parts = append(parts, "never polled")
 		} else {

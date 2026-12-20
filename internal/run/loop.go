@@ -208,7 +208,10 @@ func (l *loop) poll() (wait time.Duration) {
 	// never overlaps a pass.
 	idle := l.idle()
 	managerIdle := l.managerIdle()
-	review := !l.upkeep && !l.draining && l.dockerOK && time.Since(l.lastUpkeep) >= l.review
+	// A project without a repository has no clones, branches or pull
+	// requests to tidy or upkeep (decision 2026-12-20-no-repository).
+	repo := p.Config.HasRepository()
+	review := repo && !l.upkeep && !l.draining && l.dockerOK && time.Since(l.lastUpkeep) >= l.review
 	req := cinderline.PollRequest{Report: l.report(), Running: l.runningRefs(), Waiting: p.waitingRuns(), Diverged: p.divergedFacts()}
 	if l.slots > 1 {
 		req.MaxParallel = l.slots // decision 2026-11-30-one-queue in the app repository
@@ -252,7 +255,7 @@ func (l *loop) poll() (wait time.Duration) {
 	var asked []string
 	var stranded []workspace.Clone
 	// Standing by, the poll is refused anyway: no Docker work to list the clones each poll_after.
-	tidy := !l.upkeep && !l.draining && !l.standby && l.dockerOK && (l.lastTidy.IsZero() || time.Since(l.lastTidy) >= tidyEvery)
+	tidy := repo && !l.upkeep && !l.draining && !l.standby && l.dockerOK && (l.lastTidy.IsZero() || time.Since(l.lastTidy) >= tidyEvery)
 	if tidy {
 		var ok bool
 		if asked, stranded, ok = p.held(l.ctx); !ok {
@@ -271,7 +274,7 @@ func (l *loop) poll() (wait time.Duration) {
 			req.Review = []cinderline.ReviewFact{}
 		}
 	}
-	if !l.draining {
+	if repo && !l.draining {
 		req.MergeChecks = l.checked
 		if req.MergeChecks == nil {
 			req.MergeChecks = []cinderline.MergeCheckFact{}
@@ -317,7 +320,7 @@ func (l *loop) poll() (wait time.Duration) {
 	proj := ans.Project
 	l.stored = nil // delivered
 	l.takeConnections(proj.McpServers, ans.McpServerCredentials)
-	if l.forge == "" && slices.Contains(config.ForgeKinds, proj.Forge) {
+	if l.forge == "" && repo && slices.Contains(config.ForgeKinds, proj.Forge) {
 		l.takeForge(proj.Forge)
 	}
 	// The runner's own forge, never the app's, and its own repository,
@@ -512,8 +515,12 @@ func (l *loop) report() cinderline.Report {
 	// Per project: a provider's own policy reaches the app per step, as a refusal's reason strict (CLR-446).
 	hosts := p.hostPolicy()
 	r := cinderline.Report{RunnerVersion: l.c.Version(), Clients: clients, Environments: Environments, Errors: errs, RefusedConnections: refused, ModelProviders: providers, FreeProviders: free, ProviderModels: p.Models.Get(openRouter), StrictHosts: hosts.Policy == config.HostsStrict, HostPolicy: hosts.Policy}
-	// No error: config.json's repository is one forge.Kind reads.
-	r.Forge, _ = forge.Kind(l.forge, p.Config.Repository)
+	if p.Config.HasRepository() {
+		// No error: config.json's repository is one forge.Kind reads.
+		r.Forge, _ = forge.Kind(l.forge, p.Config.Repository)
+	} else {
+		r.Repository = new(bool) // false, and no forge (decision 2026-12-20-no-repository)
+	}
 	r.McpServers, r.McpServerCredentialsStored = l.served(), l.stored
 	if p.Update != nil {
 		u := p.Update()

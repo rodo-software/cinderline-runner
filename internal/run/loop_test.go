@@ -796,3 +796,50 @@ func TestThePollsLocaleIsInTheStatus(t *testing.T) {
 		t.Errorf("locale %q, want nl", st.Locale)
 	}
 }
+
+// CLR-478: a project without a repository reports repository false and no
+// forge, asks for no held, review or merge checks, takes over no forge and
+// makes no git or forge call, whatever the app answers; its job is refused
+// before it is claimed, and the next report says why. Another project's
+// report leaves repository out.
+func TestAProjectWithoutARepository(t *testing.T) {
+	if r := newFixture(t).p; (&loop{p: r, c: (&fakeApp{}).client(t)}).report().Repository != nil {
+		t.Error("a project with a repository reports repository")
+	}
+	f := newFixture(t)
+	f.p.Config.Repository, f.p.Config.NoRepository = "", true
+	f.ws = &workspace.Fake{} // fails every call, as f.fg does
+	f.p.Workspace = f.ws
+	f.p.Forge = func(string) (forge.Forge, error) { return f.fg, nil }
+	f.p.TakeForge = func(kind string) error { t.Errorf("took over forge %q", kind); return nil }
+	app := &fakeApp{}
+	work := `"held":[{"ref":"CSR-9","session":"keep"}],"review":[{"ref":"CSR-7","title":"T","merge":false}],"merge_checks":["CSR-6"],` + jobJSON
+	polls := runLoop(t, f, app, nil, nil, func(n int, req cinderline.PollRequest, stop func()) reply {
+		if len(req.Report.Errors) > 0 {
+			stop()
+		}
+		return answer(t, proj, work)
+	})
+	for i, req := range polls {
+		if r := req.Report.Repository; r == nil || *r || req.Report.Forge != "" || req.Held != nil || req.Review != nil || req.MergeChecks != nil {
+			t.Errorf("poll %d: repository %v, forge %q, held %v, review %v, merge checks %v", i, r, req.Report.Forge, req.Held, req.Review, req.MergeChecks)
+		}
+	}
+	last := polls[len(polls)-1].Report.Errors
+	if len(last) != 1 || last[0].Kind != cinderline.KindNotStarted || last[0].Issue != "CSR-1" || last[0].MessageCode != "not_started" ||
+		last[0].MessageValues["error"] != "this runner cannot run a project without a repository yet" {
+		t.Errorf("errors %+v", last)
+	}
+	app.mu.Lock()
+	claims, nexts := len(app.claims), len(app.nexts)
+	app.mu.Unlock()
+	if claims+nexts != 0 {
+		t.Errorf("%d claims and %d next requests, want none", claims, nexts)
+	}
+	if ws, fg := f.ws.Calls(), f.fg.Calls(); len(ws) != 0 || len(fg) != 0 {
+		t.Errorf("git calls %v, forge calls %v; want none", ws, fg)
+	}
+	if !f.p.Status().NoRepository {
+		t.Error("the status does not say no repository")
+	}
+}

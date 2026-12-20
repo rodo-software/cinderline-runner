@@ -302,6 +302,43 @@ func TestAddRepository(t *testing.T) {
 	}
 }
 
+// CLR-478: "none" at the repository prompt, or -no-repository, adds the
+// project without a repository, asking no forge and no git token, and the
+// config loads again.
+func TestAddWithoutRepository(t *testing.T) {
+	for _, tt := range []struct {
+		args  []string
+		input []string
+	}{
+		{[]string{"add"}, []string{"None"}},
+		{[]string{"add", "-no-repository"}, nil},
+	} {
+		u := instance(t, "WEB", repoURL)
+		c, out, errb := newCLI(t, lines(append([]string{u, goodToken}, tt.input...)...))
+		if code := c.Run(tt.args); code != 0 {
+			t.Fatalf("%v: code %d, stderr %q", tt.args, code, errb.String())
+		}
+		want := config.Project{LocalID: "WEB", URL: u, Key: "WEB", Workspace: "default", NoRepository: true}
+		if got := projects(t, c); !reflect.DeepEqual(got, []config.Project{want}) {
+			t.Errorf("%v: config projects %+v, want %+v", tt.args, got, want)
+		}
+		if v := secret(t, c, want, secrets.GitToken); v != "" {
+			t.Errorf("%v: git token %q", tt.args, v)
+		}
+		for _, s := range []string{"Forge (", "Git token", "git token", "CI secrets"} {
+			if strings.Contains(out.String(), s) {
+				t.Errorf("%v: stdout has %q:\n%s", tt.args, s, out.String())
+			}
+		}
+		if asked := strings.Contains(out.String(), "Repository ["); asked != (tt.input != nil) {
+			t.Errorf("%v: repository asked %v:\n%s", tt.args, asked, out.String())
+		}
+		if !strings.Contains(out.String(), "WEB has no repository") || !strings.Contains(out.String(), "Added WEB at "+u+"\n") {
+			t.Errorf("%v: stdout:\n%s", tt.args, out.String())
+		}
+	}
+}
+
 func TestAddRepositoryWithoutProjectRepository(t *testing.T) {
 	u := instance(t, "WEB", "")
 	c, out, errb := newCLI(t, lines(u, goodToken, "https://github.com/x/y", "", "git-tok"))

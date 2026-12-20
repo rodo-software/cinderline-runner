@@ -38,7 +38,9 @@ func (c *CLI) lineAsk() func(prompt string) (string, error) {
 // each as it comes (EMBER-26). Tokens are read in plain text like every
 // other answer, so add works from a script.
 func (c *CLI) add(args []string) int {
-	if !c.parsed(c.flags("add", ""), args, 0) {
+	f := c.flags("add", "[-no-repository]")
+	noRepo := f.Bool("no-repository", false, "add a project without a repository: no repository, forge or git token is asked for")
+	if !c.parsed(f, args, 0) {
 		return 2
 	}
 	ask := c.lineAsk()
@@ -53,7 +55,7 @@ func (c *CLI) add(args []string) int {
 
 	// URL and token, re-asking the token when it is rejected or in use and the URL when
 	// it is not an instance; each answer is checked as manage.AddProject checks it again.
-	var in manage.NewProject
+	in := manage.NewProject{NoRepository: *noRepo}
 	var proj cinderline.Project
 	for {
 		for in.URL == "" {
@@ -95,10 +97,14 @@ func (c *CLI) add(args []string) int {
 
 	// Typed here only: the instance's repository is neither offered nor
 	// compared (decision 2026-12-08-runner-owns-repository).
-	for in.Repository == "" {
-		v, err := ask("Repository: ")
+	for in.Repository == "" && !in.NoRepository {
+		v, err := ask("Repository [" + noRepositoryAnswer + " for a project without one]: ")
 		if err != nil {
 			return c.fail(err)
+		}
+		if strings.EqualFold(v, noRepositoryAnswer) {
+			in.NoRepository = true
+			break
 		}
 		if err := manage.CheckRepository(v); err != nil {
 			say("%v.", err)
@@ -106,24 +112,9 @@ func (c *CLI) add(args []string) int {
 		}
 		in.Repository = v
 	}
-	host, _ := forge.Kind("", in.Repository) // CheckRepository allowed it
-	for {
-		v, err := ask("Forge (" + strings.Join(config.ForgeKinds, ", ") + ") [Enter for " + host + ", from the host]: ")
-		if err != nil {
-			return c.fail(err)
-		}
-		if err := manage.CheckForge(in.Repository, v); err != nil {
-			say("%v.", err)
-			continue
-		}
-		in.Forge = v
-		break
-	}
-
-	// Stored, not validated against the forge.
-	for in.GitToken == "" {
-		if in.GitToken, err = ask("Git token: "); err != nil {
-			return c.fail(err)
+	if !in.NoRepository {
+		if code := c.askForgeAndGitToken(&in, ask, say); code != 0 {
+			return code
 		}
 	}
 
@@ -133,7 +124,9 @@ func (c *CLI) add(args []string) int {
 		return c.fail(err)
 	}
 	say("Stored runner token in %s", c.storeName(stores[0]))
-	say("Stored git token in %s", c.storeName(stores[1]))
+	if !p.NoRepository {
+		say("Stored git token in %s", c.storeName(stores[1]))
+	}
 
 	if len(others) > 0 {
 		if code := c.offerCopy(others, p, ask); code != 0 {
@@ -163,7 +156,11 @@ func (c *CLI) add(args []string) int {
 		i++
 	}
 
-	say(`Check that the repository's CI cannot read secrets from %s/ branches: see "CI secrets" in the README.`, name.Name)
+	if p.NoRepository {
+		say("%s has no repository: this runner does not run its issues yet.", p.Key)
+	} else {
+		say(`Check that the repository's CI cannot read secrets from %s/ branches: see "CI secrets" in the README.`, name.Name)
+	}
 
 	if p.Workspace == config.DefaultWorkspace {
 		say("Added %s at %s", p.Key, p.URL)
@@ -172,6 +169,36 @@ func (c *CLI) add(args []string) int {
 	}
 	say("%s", webLine(cfg))
 	c.reload()
+	return 0
+}
+
+// noRepositoryAnswer is the answer at add's repository prompt for a project
+// without one, as -no-repository says it (decision 2026-12-20-no-repository).
+const noRepositoryAnswer = "none"
+
+// askForgeAndGitToken asks the forge of in's repository and its git token.
+func (c *CLI) askForgeAndGitToken(in *manage.NewProject, ask func(string) (string, error), say func(string, ...any)) int {
+	host, _ := forge.Kind("", in.Repository) // CheckRepository allowed it
+	for {
+		v, err := ask("Forge (" + strings.Join(config.ForgeKinds, ", ") + ") [Enter for " + host + ", from the host]: ")
+		if err != nil {
+			return c.fail(err)
+		}
+		if err := manage.CheckForge(in.Repository, v); err != nil {
+			say("%v.", err)
+			continue
+		}
+		in.Forge = v
+		break
+	}
+	// Stored, not validated against the forge.
+	for in.GitToken == "" {
+		v, err := ask("Git token: ")
+		if err != nil {
+			return c.fail(err)
+		}
+		in.GitToken = v
+	}
 	return 0
 }
 

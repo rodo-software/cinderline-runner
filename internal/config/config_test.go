@@ -138,6 +138,13 @@ func TestValidate(t *testing.T) {
 		{"relative repository", []Project{with(func(p *Project) { p.Repository = "acme/web.git" })}, "project 1 (WEB): repository"},
 		{"ssh repository", []Project{with(func(p *Project) { p.Repository = "git@g.example.com:acme/web.git" })}, "project 1 (WEB): repository"},
 		{"repository with a password", []Project{with(func(p *Project) { p.Repository = "https://u:tok@g.example.com/acme/web.git" })}, "project 1 (WEB): repository \"https://g.example.com/acme/web.git\" must"},
+		// CLR-478, decision 2026-12-20-no-repository: no repository only as an explicit choice.
+		{"no repository", []Project{with(func(p *Project) {
+			p.Repository, p.NoRepository = "", true
+			p.ExtraRepositories = []ExtraRepository{{URL: "https://g.example.com/docs.git"}}
+		})}, ""},
+		{"no repository with one", []Project{with(func(p *Project) { p.NoRepository = true })}, "project 1 (WEB): no_repository is set"},
+		{"no repository with a forge", []Project{with(func(p *Project) { p.Repository, p.NoRepository, p.Forge = "", true, "github" })}, "project 1 (WEB): no_repository is set"},
 		{"duplicate", []Project{ok, ok}, "project 2 (WEB): "},
 		{"id with space", []Project{with(func(p *Project) { p.LocalID = "W EB" })}, "project 1 (WEB): id"},
 		{"no workspace", []Project{with(func(p *Project) { p.Workspace = "" })}, "project 1 (WEB): workspace"},

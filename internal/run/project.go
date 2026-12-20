@@ -370,9 +370,12 @@ type shared struct {
 // NewProject builds a project's dependencies; providers are the runner's
 // model providers, which every project's OpenCode agents can use.
 func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Secrets, state string, env *environment.Docker, log *slog.Logger) (*Project, error) {
-	gitToken, _, err := sec.Get(cfg, secrets.GitToken)
-	if err != nil {
-		return nil, err
+	gitToken := "" // none without a repository (decision 2026-12-20-no-repository)
+	if cfg.HasRepository() {
+		var err error
+		if gitToken, _, err = sec.Get(cfg, secrets.GitToken); err != nil {
+			return nil, err
+		}
 	}
 	// One Exec for all the project's docker and git commands, set here.
 	exec := workspace.OnceVolumes(env.Exec)
@@ -463,6 +466,9 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 		}
 	}
 	p.Forge = func(kind string) (forge.Forge, error) {
+		if !cfg.HasRepository() {
+			return nil, errNoRepository
+		}
 		return forge.New(kind, cfg.Repository, gitToken)
 	}
 	p.prepare = func(ctx context.Context, proj cinderline.Project, base string, onLine func(string)) (int64, tools.Mount, error) {
@@ -863,7 +869,7 @@ func (p *Project) Status() localapi.ProjectStatus {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	st := p.status
-	st.Project = p.Config.Label()
+	st.Project, st.NoRepository = p.Config.Label(), p.Config.NoRepository
 	return st
 }
 

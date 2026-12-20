@@ -9,7 +9,7 @@
     const key = el("th", "", link);
     key.scope = "row";
     const runs = s ? runCount(s) : 0;
-    return el("tr", "", key, el("td", "", p.url), el("td", "", p.workspace), el("td", "", p.repository),
+    return el("tr", "", key, el("td", "", p.url), el("td", "", p.workspace), el("td", "", p.no_repository ? el("span", "muted", t("No repository")) : p.repository),
       el("td", "", s ? projectState(s, runs) : el("span", "status", t("Not started"))),
       el("td", "num", String(runs)));
   };
@@ -20,7 +20,7 @@
   const render = () => {
     const projects = cfg.config.projects || [];
     const rows = statuses(projects, st).map((s, i) => [projects[i], s]);
-    const json = JSON.stringify(rows.map(([p, s]) => [p.key, p.url, p.workspace, p.repository,
+    const json = JSON.stringify(rows.map(([p, s]) => [p.key, p.url, p.workspace, p.repository, p.no_repository,
       s && [s.connected, !!s.last_error, !!s.standing_by, s.draining, s.waits_for_memory, runCount(s)]]));
     if (json === last) return;
     last = json;

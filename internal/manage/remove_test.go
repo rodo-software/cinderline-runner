@@ -199,6 +199,22 @@ func TestRenameProject(t *testing.T) {
 	}
 }
 
+// CLR-478: a project without a repository renames with only its runner
+// token, and stays without one.
+func TestRenameProjectWithoutRepository(t *testing.T) {
+	u := instance(t, "default") // says the key is WEB
+	old := config.Project{LocalID: "OLD", Workspace: "default", URL: u, Key: "OLD", NoRepository: true}
+	p, sec := addSetup(t, old)
+	if _, err := sec.Set(old, secrets.RunnerToken, goodToken); err != nil {
+		t.Fatal(err)
+	}
+	idle := func() (localapi.Status, error) { return localapi.Status{}, nil }
+	_, after, err := RenameProject(context.Background(), p, sec, (&docker{}).exec, "test", idle, Project{Key: "OLD"}, "", noWarning(t))
+	if err != nil || after.Key != "WEB" || !after.NoRepository || !reflect.DeepEqual(loadProjects(t, p), []config.Project{after}) || stored(t, sec, after, secrets.RunnerToken) != goodToken {
+		t.Errorf("renamed to %+v, %v; config %+v", after, err, loadProjects(t, p))
+	}
+}
+
 func second[A, B any](_ A, _ B, err error) error { return err }
 
 // Busy refuses what may hold work the forge has not: a run in flight, a

@@ -10,6 +10,7 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/name"
+	"github.com/rodo-software/cinderline-runner/internal/secrets"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
@@ -74,5 +75,27 @@ func TestEveryWorkspaceNoteHasItsCode(t *testing.T) {
 				t.Errorf("notes %q, codes %+v; want %s with %v and the text %q", ws.Notes, ws.NoteCodes, tt.code, tt.values, tt.text)
 			}
 		})
+	}
+}
+
+// CLR-478: a linked project without a repository gives its extra
+// repositories only, each with its own token, and no note.
+func TestLinkedProjectWithoutRepository(t *testing.T) {
+	f := newFixture(t)
+	docs := "https://git.example/cl/docs"
+	l := config.Project{URL: cfg.URL, Workspace: cfg.Workspace, Key: "CL", NoRepository: true, ExtraRepositories: []config.ExtraRepository{{URL: docs}}}
+	if _, err := f.p.Secrets.Set(l, secrets.ExtraGitToken(docs), "docs-token"); err != nil {
+		t.Fatal(err)
+	}
+	f.p.Others = []config.Project{l}
+	var fetched []workspace.Extra
+	f.p.fetchExtras = func(_ context.Context, _ string, repos []workspace.Extra) map[string]error {
+		fetched = repos
+		return nil
+	}
+	links, notes := f.p.linkedProjects(context.Background(), "CSR-1", []cinderline.LinkedProject{{Key: "CL", BaseBranch: "main"}})
+	if len(notes) != 0 || len(links) != 1 || !slices.Equal(links[0].Paths, []string{"CL/docs"}) ||
+		!slices.Equal(fetched, []workspace.Extra{{Name: "CL/docs", URL: docs, Token: "docs-token"}}) {
+		t.Errorf("links %+v, notes %+v, fetched %+v", links, notes, fetched)
 	}
 }

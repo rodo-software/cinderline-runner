@@ -648,7 +648,8 @@ func TestSetupDoneStepAndAddProject(t *testing.T) {
 	for _, m := range field.FindAllStringSubmatch(add, -1) {
 		got[m[2]] = m[1]
 	}
-	if want := map[string]string{"url": "text", "runner_token": "password", "repository": "text", "git_token": "password"}; !maps.Equal(got, want) {
+	// CLR-478: and the choice of no repository.
+	if want := map[string]string{"url": "text", "runner_token": "password", "no_repository": "checkbox", "repository": "text", "git_token": "password"}; !maps.Equal(got, want) {
 		t.Errorf("Add project has the fields %v, want %v", got, want)
 	}
 	// CLR-392: the forge, from the host or one of config.ForgeKinds.

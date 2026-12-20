@@ -100,10 +100,14 @@ func (p *Project) linkedProjects(ctx context.Context, ref string, linked []cinde
 		}
 		b := p.Others[j]
 		names := map[string]bool{}
-		for k, r := range append([]config.ExtraRepository{{URL: b.Repository, Ref: l.BaseBranch}}, b.ExtraRepositories...) {
+		own := b.ExtraRepositories // a linked project without a repository has only these
+		if b.HasRepository() {
+			own = append([]config.ExtraRepository{{URL: b.Repository, Ref: l.BaseBranch}}, own...)
+		}
+		for k, r := range own {
 			folder := l.Key + "/" + r.Name()
 			kind := secrets.ExtraGitToken(r.URL)
-			if k == 0 {
+			if k == 0 && b.HasRepository() {
 				kind = secrets.GitToken
 			}
 			if names[r.Name()] {
@@ -172,6 +176,10 @@ func runWorkspace(branch, base string, extras []config.ExtraRepository, links []
 // its forge and base branch: an error means the run did not start and
 // nothing was claimed.
 func (p *Project) checkJob(ctx context.Context, proj cinderline.Project, jb cinderline.Job) (forge.Forge, string, error) {
+	// Before the claim, so the issue is not left In progress (CLR-480 runs it).
+	if !p.Config.HasRepository() {
+		return nil, "", errNoRepository
+	}
 	// The ref becomes a branch, a folder and a file name.
 	if !workspace.IssueRef.MatchString(jb.Issue.Ref) {
 		return nil, "", fmt.Errorf("%q is not an issue reference", jb.Issue.Ref)
@@ -189,6 +197,10 @@ func (p *Project) checkJob(ctx context.Context, proj cinderline.Project, jb cind
 	base, err := baseBranch(ctx, proj, fg)
 	return fg, base, err
 }
+
+// errNoRepository refuses a job of a project without a repository, which
+// this runner cannot run yet (decision 2026-12-20-no-repository).
+var errNoRepository = errors.New("this runner cannot run a project without a repository yet")
 
 // prepareRun prepares the run's environment and clone. What it could not
 // prepare but the run can do without goes into the workspace's notes; an

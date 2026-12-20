@@ -9,6 +9,12 @@
     ids = (c.config.projects || []).map((p) => p.id);
   }, () => reachable(false));
 
+  // Without a repository, its fields and the CI reminder are hidden.
+  const noRepo = form.elements.no_repository;
+  const toggle = () => document.querySelectorAll("[data-repo]").forEach((d) => { d.hidden = noRepo.checked; });
+  noRepo.addEventListener("change", toggle);
+  toggle(); // a browser may restore the box checked
+
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     addProject(e.submitter).then((ok) => ok && added(ids).then((p) => location.assign(p ? projectHref(p) : "/projects.html"),

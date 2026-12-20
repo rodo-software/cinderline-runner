@@ -1363,6 +1363,32 @@ func TestAPIAddProject(t *testing.T) {
 	}
 }
 
+// CLR-478: POST /api/projects adds a project without a repository, with
+// only its runner token, and GET /api/config shows it as having none; with
+// a repository field as well, it is refused at that field.
+func TestAPIAddProjectWithoutRepository(t *testing.T) {
+	h, tok, paths, _ := configHandler(t, nil)
+	u := addInstance(t)
+	w := send(t, h, "POST", tok, "/api/projects", `{"url":"`+u+`","runner_token":"`+runnerToken+`","no_repository":true,"git_token":"x"}`)
+	var e struct{ Error, Field string }
+	if json.Unmarshal(w.Body.Bytes(), &e); w.Code != http.StatusBadRequest || e.Field != "git_token" {
+		t.Errorf("with a git token: %d %s, want 400 at git_token", w.Code, w.Body)
+	}
+	if w := send(t, h, "POST", tok, "/api/projects", `{"url":"`+u+`","runner_token":"`+runnerToken+`","no_repository":true}`); w.Code != http.StatusNoContent {
+		t.Fatalf("add = %d %s", w.Code, w.Body)
+	}
+	cfg, err := config.Load(paths.File)
+	if err != nil || len(cfg.Projects) != 2 || !cfg.Projects[1].NoRepository || cfg.Projects[1].Repository != "" {
+		t.Fatalf("projects %+v, %v", cfg.Projects, err)
+	}
+	var got struct {
+		Config struct{ Projects []map[string]any }
+	}
+	if err := json.Unmarshal([]byte(configText(t, h, tok)), &got); err != nil || got.Config.Projects[1]["no_repository"] != true {
+		t.Errorf("GET /api/config: %+v, %v; want no_repository true", got, err)
+	}
+}
+
 // CLR-295: POST /api/hosts adds an allow_hosts entry, runner-wide for an
 // empty project, and DELETE removes it; each reloads.
 func TestAPIHosts(t *testing.T) {

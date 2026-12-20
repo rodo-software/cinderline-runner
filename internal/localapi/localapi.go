@@ -77,6 +77,9 @@ type ProjectStatus struct {
 	// both, as the last report had them (decision
 	// 2026-12-14-key-and-sign-in-at-once).
 	Accesses []ClientAccesses `json:"accesses,omitempty"`
+	// NoRepository says the project was added without a repository
+	// (decision 2026-12-20-no-repository).
+	NoRepository bool `json:"no_repository,omitempty"`
 }
 
 // ClientAccesses are a client's sign-in and key states, as the runner API

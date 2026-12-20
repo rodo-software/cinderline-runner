@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -91,6 +92,32 @@ func TestAddProject(t *testing.T) {
 	}
 }
 
+// CLR-478: a project added without a repository is saved as such, with
+// only its runner token, and config.json loads again.
+func TestAddProjectWithoutRepository(t *testing.T) {
+	u := instance(t, "default")
+	p, sec := addSetup(t)
+	got, stores, err := AddProject(context.Background(), p, sec, "test", NewProject{URL: u, RunnerToken: goodToken, NoRepository: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := config.Project{LocalID: "WEB", URL: u, Key: "WEB", Workspace: "default", NoRepository: true}
+	if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(load(t, p).Projects, []config.Project{want}) {
+		t.Errorf("added %+v, config %+v; want %+v", got, load(t, p).Projects, want)
+	}
+	if stores != [2]secrets.Store{secrets.Keychain, ""} || stored(t, sec, want, secrets.RunnerToken) != goodToken || stored(t, sec, want, secrets.GitToken) != "" {
+		t.Errorf("stores %v", stores)
+	}
+	refused(t, "forge", SetForge(p, Project{Key: "WEB"}, "github"), "WEB has no repository, so no forge")
+	ks, err := ListKeys(sec, want)
+	if err != nil || len(ks) == 0 || slices.ContainsFunc(ks, func(k KeyInfo) bool { return k.Kind == string(secrets.GitToken) }) {
+		t.Errorf("keys %+v, %v; want no git token", ks, err)
+	}
+	if _, err := RemoveProject(p, sec, Project{Key: "WEB"}, noWarning(t)); err != nil || len(loadProjects(t, p)) != 0 || stored(t, sec, want, secrets.RunnerToken) != "" {
+		t.Errorf("remove: %v, projects %+v", err, loadProjects(t, p))
+	}
+}
+
 // CLR-301: each refused answer is Refused with add's text, in add's order,
 // and stores nothing; no error holds a token.
 func TestAddProjectRefuses(t *testing.T) {
@@ -120,6 +147,10 @@ func TestAddProjectRefuses(t *testing.T) {
 		{"unknown forge", NewProject{URL: u, RunnerToken: goodToken, Repository: "https://git.example.com/o/web", Forge: "gitea", GitToken: gitToken}, nil, `forge "gitea" must be github, gitlab, forgejo, bitbucket`},
 		{"bitbucket elsewhere", NewProject{URL: u, RunnerToken: goodToken, Repository: "https://git.example.com/o/web", Forge: "bitbucket", GitToken: gitToken}, nil, "is not on Bitbucket Cloud"},
 		{"no git token", NewProject{URL: u, RunnerToken: goodToken, Repository: "https://git.example.com/o/web"}, nil, "a git token is needed"},
+		// CLR-478: without a repository, none of the three is taken.
+		{"no repository but one", NewProject{URL: u, RunnerToken: goodToken, NoRepository: true, Repository: "https://git.example.com/o/web"}, nil, "a project without a repository takes no repository"},
+		{"no repository but a forge", NewProject{URL: u, RunnerToken: goodToken, NoRepository: true, Forge: "github"}, nil, "a project without a repository takes no repository"},
+		{"no repository but a git token", NewProject{URL: u, RunnerToken: goodToken, NoRepository: true, GitToken: gitToken}, nil, "a project without a repository takes no repository"},
 	} {
 		p, sec := addSetup(t, tt.ps...)
 		err := addProject(p, sec, tt.in)
