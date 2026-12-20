@@ -242,4 +242,10 @@ func TestBusy(t *testing.T) {
 	if err := Busy(context.Background(), p, clones, localapi.Status{}, web); !errors.As(err, new(Refused)) || !strings.Contains(err.Error(), "WEB-7") {
 		t.Errorf("a clone without a note: %v", err)
 	}
+	// CLR-480: a project without a repository's folders hold nothing to push.
+	folders := web
+	folders.Repository, folders.Forge, folders.NoRepository = "", "", true
+	if err := Busy(context.Background(), p, clones, localapi.Status{}, folders); err != nil {
+		t.Errorf("a folder without a repository: %v", err)
+	}
 }

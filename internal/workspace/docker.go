@@ -1283,6 +1283,22 @@ func (d *Docker) Exists(ctx context.Context, dir string) (bool, error) {
 	return ExitedZero(err)
 }
 
+// Folder checks and makes the folder as root in the runs volume, without git.
+func (d *Docker) Folder(ctx context.Context, dir string, keep bool) (bool, error) {
+	if err := checkDir(dir); err != nil {
+		return false, fmt.Errorf("folder: %w", err)
+	}
+	if keep {
+		_, err := d.runsShell(ctx, path.Base(dir), `test -d "$1"`, dir)
+		if kept, err := ExitedZero(err); kept || err != nil {
+			return kept, err
+		}
+	} else if err := d.runsVolume(ctx); err != nil { // with its labels, before emptyDir's mount
+		return false, err
+	}
+	return false, d.emptyDir(ctx, dir, false)
+}
+
 // FastForward brings a clean clone up to the remote's branch, which a person
 // may have pushed to since the clone's last run. A remote branch that is
 // gone leaves the clone as it is; a clone that is not clean, or a branch that

@@ -20,7 +20,6 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/forge"
-	"github.com/rodo-software/cinderline-runner/internal/name"
 	"github.com/rodo-software/cinderline-runner/internal/redact"
 	"github.com/rodo-software/cinderline-runner/internal/text"
 	"github.com/rodo-software/cinderline-runner/internal/tools"
@@ -260,7 +259,7 @@ func (p *Project) run(ctx context.Context, c *cinderline.Client, proj cinderline
 		Last: &cinderline.LastStep{Step: "prepare", Issue: ref, Outcome: "prepared"}}
 	j, cf, h, err := p.prepareRun(ctx, c, proj, jb, slot, fg, base, prep.Out)
 	if err != nil {
-		req.Workspace = runWorkspace(name.Name+"/"+ref, base, nil, nil, nil, nil)
+		req.Workspace = runWorkspace(p.issueBranch(ref), base, nil, nil, nil, nil)
 		req.Workspace.SetupSeconds = ptr(seconds(now().Sub(began)))
 		return p.notPrepared(ctx, c, ref, jb, req, prep, err)
 	}
@@ -283,7 +282,7 @@ func (p *Project) run(ctx context.Context, c *cinderline.Client, proj cinderline
 // claim sends the run's first call, which only claims the job (CL-805), and
 // returns the state of its prepare answer.
 func (p *Project) claim(ctx context.Context, c *cinderline.Client, ref, base string) (string, error) {
-	ws := runWorkspace(name.Name+"/"+ref, base, nil, nil, nil, nil)
+	ws := runWorkspace(p.issueBranch(ref), base, nil, nil, nil, nil)
 	ws.Prepared = ptr(false)
 	ans, err := p.next(ctx, c, ref, cinderline.NextRequest{ID: rand.Text(), Sessions: []cinderline.Session{}, Workspace: ws})
 	if err == nil && ans.Step.Kind != "prepare" {
@@ -441,6 +440,9 @@ func (p *Project) step(ctx context.Context, c *cinderline.Client, j *job, h *hel
 	if j.manager && step.Kind != "run" && step.Kind != "stop" {
 		return nil, malformed(c, step.Kind, "a Project Manager run is never checked, published or merged")
 	}
+	if !p.Config.HasRepository() && step.Kind != "run" && step.Kind != "stop" {
+		return nil, malformed(c, step.Kind, "a project without a repository is never checked, published or merged")
+	}
 	if step.Kind == "run" || step.Kind == "resolve" || step.Kind == "check" {
 		p.takeRefused(j.ref, nil, false) // what an earlier step left is not this one's
 		p.takeOpened(j.ref)
@@ -567,7 +569,7 @@ func (p *Project) keepResumed(j *job, h *held) {
 // pause ends a run the app does not follow: the work is pushed and the
 // sessions on the run's issue kept as paused.
 func (p *Project) pause(ctx context.Context, j *job, h *held) {
-	if s := p.stop(ctx, j); s.Outcome != "pushed" {
+	if s := p.stop(ctx, j); s.Outcome != "pushed" && s.Error != nil { // nothing to push is no failure
 		p.Log.Warn("work not pushed", "project", p.Config.Key, "issue", j.ref, "err", deref(s.Error))
 	}
 	p.keepSessions(j, h, "paused")
@@ -576,10 +578,12 @@ func (p *Project) pause(ctx context.Context, j *job, h *held) {
 // stop commits and pushes what the clone holds. A secret the runner knows
 // in its commits is the outcome secret, CI files no person allowed the
 // outcome ci_files: nothing is pushed and the clone stays as it is. A manager run's clone is read-only: it is neither
-// committed nor pushed, and the stop reports not_pushed (CLR-194).
+// committed nor pushed, and the stop reports not_pushed (CLR-194), as does
+// a run of a project without a repository, whose folder is no clone
+// (decision 2026-12-20-no-repository).
 func (p *Project) stop(ctx context.Context, j *job) cinderline.LastStep {
 	last := cinderline.LastStep{Step: "stop", Issue: j.ref}
-	if j.manager {
+	if j.manager || !p.Config.HasRepository() {
 		last.Outcome = "not_pushed" // not even what its agent changed
 		return last
 	}
@@ -646,22 +650,30 @@ func (p *Project) runStep(ctx context.Context, c *cinderline.Client, j *job, h *
 		return nil, malformed(c, step.Kind, "its issue is not "+j.ref+" or one of its sub-issues")
 	}
 	issue := step.Issue.Ref
-	head, headErr := p.Workspace.Head(ctx, j.dir)
+	// Without a repository no git runs, so changed is left out (decision 2026-12-20-no-repository).
+	repo := p.Config.HasRepository()
+	var head string
+	var headErr error
+	if repo {
+		head, headErr = p.Workspace.Head(ctx, j.dir)
+	}
 	last, err := p.agentTurn(ctx, c, j, h, step, issue)
 	if err == nil && last.Outcome != "not_started" {
 		// Before the sub-issue's commit below, so that commit never counts.
 		// Not known (a git error) is left out: the app counts it as changed.
-		changed, cerr := p.Workspace.Changed(ctx, j.dir, head)
-		if cerr = cmp.Or(headErr, cerr); cerr == nil {
-			last.Changed = &changed
-		} else {
-			p.Log.Warn("turn's changes not known", "project", p.Config.Key, "issue", issue, "err", cerr)
+		if repo {
+			changed, cerr := p.Workspace.Changed(ctx, j.dir, head)
+			if cerr = cmp.Or(headErr, cerr); cerr == nil {
+				last.Changed = &changed
+			} else {
+				p.Log.Warn("turn's changes not known", "project", p.Config.Key, "issue", issue, "err", cerr)
+			}
 		}
 		// Before the next request, so the app hears of the step and of the files
 		// the agent left it with together (CL-648).
 		p.sendOutbox(ctx, c, j.ref, issue)
 	}
-	if err != nil || issue == j.ref || last.Outcome == "not_started" || j.manager {
+	if err != nil || issue == j.ref || last.Outcome == "not_started" || j.manager || !repo {
 		return last, err
 	}
 	if _, err := p.Workspace.Commit(ctx, j.dir, gitAuthor(j.team, step.Agent), issue+": "+step.Issue.Title); err != nil {

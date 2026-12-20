@@ -174,12 +174,8 @@ func runWorkspace(branch, base string, extras []config.ExtraRepository, links []
 
 // checkJob checks what the run needs before it claims the job, and returns
 // its forge and base branch: an error means the run did not start and
-// nothing was claimed.
+// nothing was claimed. A project without a repository has neither.
 func (p *Project) checkJob(ctx context.Context, proj cinderline.Project, jb cinderline.Job) (forge.Forge, string, error) {
-	// Before the claim, so the issue is not left In progress (CLR-480 runs it).
-	if !p.Config.HasRepository() {
-		return nil, "", errNoRepository
-	}
 	// The ref becomes a branch, a folder and a file name.
 	if !workspace.IssueRef.MatchString(jb.Issue.Ref) {
 		return nil, "", fmt.Errorf("%q is not an issue reference", jb.Issue.Ref)
@@ -190,6 +186,16 @@ func (p *Project) checkJob(ctx context.Context, proj cinderline.Project, jb cind
 	if lead := jb.Team.Agents[0]; p.Clients[lead.Client] == nil {
 		return nil, "", fmt.Errorf("agent %s runs on %s, which this runner does not run", lead.Name, lead.Client)
 	}
+	if !p.Config.HasRepository() {
+		// Before the claim, so the issue is not left In progress (decision 2026-12-20-no-repository).
+		switch {
+		case proj.Environment == "docker":
+			return nil, "", errNoRepositoryCompose
+		case jb.StartCommit != "" || len(jb.Entries) > 0:
+			return nil, "", errNoRepositoryComparison
+		}
+		return nil, "", nil
+	}
 	fg, err := p.Forge(proj.Forge)
 	if err != nil {
 		return nil, "", err
@@ -198,9 +204,22 @@ func (p *Project) checkJob(ctx context.Context, proj cinderline.Project, jb cind
 	return fg, base, err
 }
 
-// errNoRepository refuses a job of a project without a repository, which
-// this runner cannot run yet (decision 2026-12-20-no-repository).
-var errNoRepository = errors.New("this runner cannot run a project without a repository yet")
+// A project without a repository has no forge, no compose file, which is
+// read from the repository's base branch, and no commit a comparison starts
+// from (decision 2026-12-20-no-repository).
+var (
+	errNoRepository           = errors.New("the project has no repository, so no forge")
+	errNoRepositoryCompose    = errors.New("the project has no repository, so no docker environment: its compose file is read from the repository's base branch")
+	errNoRepositoryComparison = errors.New("the project has no repository, so no comparison: an entry starts from a commit and a judge reads the entries' branches")
+)
+
+// issueBranch is the branch of ref's run; "": none, without a repository.
+func (p *Project) issueBranch(ref string) string {
+	if !p.Config.HasRepository() {
+		return ""
+	}
+	return name.Name + "/" + ref
+}
 
 // prepareRun prepares the run's environment and clone. What it could not
 // prepare but the run can do without goes into the workspace's notes; an
@@ -210,14 +229,16 @@ var errNoRepository = errors.New("this runner cannot run a project without a rep
 // work or merge the base into it, though it may resume its session. say
 // gets a line of what it does now, for the run's prepare step (CLR-445).
 func (p *Project) prepareRun(ctx context.Context, c *cinderline.Client, proj cinderline.Project, jb cinderline.Job, slot int, fg forge.Forge, base string, say func(string)) (*job, *conflict, *held, error) {
-	ref, team, manager := jb.Issue.Ref, jb.Team, slot == managerSlot
+	ref, team, manager, repo := jb.Issue.Ref, jb.Team, slot == managerSlot, p.Config.HasRepository()
 	lead := team.Agents[0]
 	var err error
 	// Before anything reads the base: an empty repository has none yet.
-	if pushed, err := p.Workspace.InitBase(ctx, base); err != nil {
-		return nil, nil, nil, err
-	} else if pushed {
-		p.Log.Info("empty repository: pushed an initial commit to the base", "project", p.Config.Key, "issue", ref, "base", base)
+	if repo {
+		if pushed, err := p.Workspace.InitBase(ctx, base); err != nil {
+			return nil, nil, nil, err
+		} else if pushed {
+			p.Log.Info("empty repository: pushed an initial commit to the base", "project", p.Config.Key, "issue", ref, "base", base)
+		}
 	}
 	if !p.prepMu.TryLock() {
 		say("waiting for another run's preparation")
@@ -237,8 +258,9 @@ func (p *Project) prepareRun(ctx context.Context, c *cinderline.Client, proj cin
 		mount = &m
 	}
 	j := &job{
-		ref: ref, title: jb.Issue.Title, body: jb.Issue.Body, slot: p.slot(slot), branch: name.Name + "/" + ref, base: base,
-		ciAllowed: jb.CIFilesAllowed, start: jb.StartCommit, isolate: jb.IsolateBranches, team: team, check: proj.CheckCommand, idle: time.Duration(max(proj.IdleMinutes, 0)) * time.Minute, mergeWait: mergeWait(proj), fg: fg, manager: manager, tools: mount,
+		ref: ref, title: jb.Issue.Title, body: jb.Issue.Body, slot: p.slot(slot), branch: p.issueBranch(ref), base: base,
+		// Without a repository there is no repo volume to mount: the folder is isolated.
+		ciAllowed: jb.CIFilesAllowed, start: jb.StartCommit, isolate: jb.IsolateBranches || !repo, team: team, check: proj.CheckCommand, idle: time.Duration(max(proj.IdleMinutes, 0)) * time.Minute, mergeWait: mergeWait(proj), fg: fg, manager: manager, tools: mount,
 	}
 	if len(p.Config.ExtraRepositories) > 0 {
 		say("fetching the extra repositories")
@@ -258,7 +280,18 @@ func (p *Project) prepareRun(ctx context.Context, c *cinderline.Client, proj cin
 	if manager {
 		// The manager's clone is read-only and brought to the base on every
 		// run: only its session may be resumed, never what the clone holds.
-		if n, ok := p.managerResume(j, lead.Client); ok {
+		// Without a repository its folder is the conversation's own, kept as
+		// it is, and its session resumes only with it (decision 2026-12-20-no-repository).
+		n, ok := p.managerResume(j, lead.Client)
+		if !repo {
+			j.dir = workspace.RunsPath + "/" + ref
+			kept, err := p.Workspace.Folder(ctx, j.dir, ok)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			ok = ok && kept
+		}
+		if ok {
 			h.lead.id, h.lead.origin, h.lead.total = n.Session, n.Origin, n.Total
 			h.lead.cl, h.lead.model = n.Client, cmp.Or(n.Model, deref(lead.Model))
 			h.servers = n.Servers // the ticket's own servers go on in its note (CLR-443)
@@ -266,10 +299,12 @@ func (p *Project) prepareRun(ctx context.Context, c *cinderline.Client, proj cin
 		if err := p.resetAttachments(ref); err != nil {
 			return nil, nil, nil, err
 		}
-		if len(jb.Entries) == 0 {
+		switch {
+		case !repo: // nothing to refresh
+		case len(jb.Entries) == 0:
 			say("refreshing the clone to " + base)
 			j.dir, err = p.Workspace.Refresh(ctx, j.branch, base)
-		} else {
+		default:
 			// A judge reads the entries blind, so its clone holds them under
 			// neutral names only, and its containers get no repo volume
 			// (decision 2026-12-15-comparison-entries point 8).
@@ -319,6 +354,12 @@ func (p *Project) prepareRun(ctx context.Context, c *cinderline.Client, proj cin
 		}
 	case chosen != nil:
 		j.dir = workspace.RunsPath + "/" + ref // its conflict is in this clone
+	case !repo:
+		say("preparing an empty folder")
+		j.dir = workspace.RunsPath + "/" + ref
+		if _, err := p.Workspace.Folder(ctx, j.dir, false); err != nil {
+			return nil, nil, nil, err
+		}
 	default:
 		if err := p.keepWork(ctx, ref, leadAuthor(team), ref+": "+j.title, base, j.ciAllowed); err != nil {
 			return nil, nil, nil, err
@@ -341,7 +382,7 @@ func (p *Project) prepareRun(ctx context.Context, c *cinderline.Client, proj cin
 	// never merged in (app decision 2026-12-13-agent-comparisons); nor into
 	// a branch just made from the base's tip, which could only add base
 	// commits newer than the start this run reports.
-	if chosen != nil || jb.StartCommit != "" || from != "" {
+	if chosen != nil || jb.StartCommit != "" || from != "" || !repo {
 		return j, chosen, h, nil
 	}
 	say("merging " + base + " into " + j.branch)
@@ -385,7 +426,12 @@ func (p *Project) resume(ctx context.Context, j *job, cl string, chosen bool) (N
 	case n.Client != cl: // the lead's client, as before CLR-430: no session of the note is resumed
 		return Note{}, false, nil
 	}
-	if ok, err := p.Workspace.Exists(ctx, n.Dir); !ok {
+	exists := p.Workspace.Exists
+	if !p.Config.HasRepository() {
+		// A folder, not a clone, with no remote branch to catch up with.
+		exists = func(ctx context.Context, dir string) (bool, error) { return p.Workspace.Folder(ctx, dir, true) }
+	}
+	if ok, err := exists(ctx, n.Dir); !ok {
 		if err != nil {
 			p.Log.Warn("paused clone not checked", "project", p.Config.Key, "issue", ref, "err", err)
 		}
@@ -393,7 +439,7 @@ func (p *Project) resume(ctx context.Context, j *job, cl string, chosen bool) (N
 	}
 	// A combine that conflicted (chosen) leaves the branch diverged, so the
 	// fast-forward could only fail and drop the session (CLR-463).
-	if n.Origin != "kept" || chosen {
+	if n.Origin != "kept" || chosen || !p.Config.HasRepository() {
 		return n, true, nil
 	}
 	if err := p.Workspace.FastForward(ctx, n.Dir, j.branch, j.isolate); err != nil {

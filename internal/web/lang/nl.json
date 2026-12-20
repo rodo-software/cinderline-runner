@@ -224,7 +224,7 @@
     "Filter": "Filteren",
     "Filter lines": "Regels filteren",
     "Finished": "Afgerond",
-    "For work that belongs to no codebase: the project then has no repository, forge or git token. This runner does not run its issues yet.": "Voor werk dat bij geen codebase hoort: het project heeft dan geen repository, forge of git-token. Deze runner voert de prompts ervan nog niet uit.",
+    "For work that belongs to no codebase: the project then has no repository, forge or git token. Each issue works in an empty folder of its own; a result leaves through a connection or as a file in /outbox.": "Voor werk dat bij geen codebase hoort: het project heeft dan geen repository, forge of git-token. Elke prompt werkt in een eigen lege map; een resultaat gaat eruit via een koppeling of als bestand in /outbox.",
     "Forge": "Forge",
     "Forgejo": "Forgejo",
     "Français": "Français",

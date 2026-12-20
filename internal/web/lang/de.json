@@ -224,7 +224,7 @@
     "Filter": "Filtern",
     "Filter lines": "Zeilen filtern",
     "Finished": "Beendet",
-    "For work that belongs to no codebase: the project then has no repository, forge or git token. This runner does not run its issues yet.": "Für Arbeit, die zu keiner Codebasis gehört: Das Projekt hat dann kein Repository, keine Forge und kein Git-Token. Dieser Runner führt seine Prompts noch nicht aus.",
+    "For work that belongs to no codebase: the project then has no repository, forge or git token. Each issue works in an empty folder of its own; a result leaves through a connection or as a file in /outbox.": "Für Arbeit, die zu keiner Codebasis gehört: Das Projekt hat dann kein Repository, keine Forge und kein Git-Token. Jeder Prompt arbeitet in einem eigenen leeren Ordner; ein Ergebnis verlässt ihn über eine Verbindung oder als Datei in /outbox.",
     "Forge": "Forge",
     "Forgejo": "Forgejo",
     "Français": "Français",

@@ -28,7 +28,7 @@ The runner's domain terms, as code, issues and decisions use them.
 
 **Forge takeover**: a project without a forge of its own taking, once, the forge Cinderline still names into `config.json`. It replaced the repository pin, the check that refused work when Cinderline named another repository (decision 2026-12-08-runner-owns-repository).
 
-**Project without a repository**: a project added with `cinderline add -no-repository`, `none` at the repository prompt or the page's "No repository" switch, for work that belongs to no codebase: `"no_repository": true` in `config.json`, with no repository, forge or git token. Its poll reports `repository: false`, the tidy and the Review upkeep leave it out, and until runner 6 (CLR-480) its jobs are refused before they are claimed (decision 2026-12-20-no-repository).
+**Project without a repository**: a project added with `cinderline add -no-repository`, `none` at the repository prompt or the page's "No repository" switch, for work that belongs to no codebase: `"no_repository": true` in `config.json`, with no repository, forge or git token. Its poll reports `repository: false`, the Review upkeep leaves it out, and each of its tickets works in an empty folder of its own at the clone's place, kept as a clone is, with no git or forge (decision 2026-12-20-no-repository).
 
 **Skill bundle**: a library skill's files other than `SKILL.md`, one zip the app makes, which the runner downloads by its SHA-256 (`GET /skill-bundles/{sha256}`), caches for the machine in `skill-bundles/<sha256>.zip` and unpacks into the skill's folder before writing `SKILL.md` (app decision 2026-12-10-skill-files, CLR-419, CLR-420).
 

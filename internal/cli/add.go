@@ -157,7 +157,7 @@ func (c *CLI) add(args []string) int {
 	}
 
 	if p.NoRepository {
-		say("%s has no repository: this runner does not run its issues yet.", p.Key)
+		say("%s has no repository: each issue works in an empty folder of its own; a result leaves through a connection or as a file in /outbox.", p.Key)
 	} else {
 		say(`Check that the repository's CI cannot read secrets from %s/ branches: see "CI secrets" in the README.`, name.Name)
 	}

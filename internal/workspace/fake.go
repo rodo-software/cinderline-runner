@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
+	"path/filepath"
 	"slices"
 	"sync"
 )
@@ -109,6 +111,9 @@ type Fake struct {
 	Frees        []FreeReply
 	Clones       []string // dirs List returns and Exists reports, besides those on disk
 	InitBaseErr  error    // what InitBase returns; it never pushes
+	// Root is the host folder Folder makes each dir in, by its base name,
+	// and Remove removes it from; "": Folder is not scripted.
+	Root string
 
 	mu    sync.Mutex
 	calls []Call
@@ -299,7 +304,32 @@ func (f *Fake) FastForward(_ context.Context, dir, branch string, isolate bool) 
 
 func (f *Fake) Remove(_ context.Context, dir string) error {
 	r, err := pop(f, &f.Removes, "Remove", dir)
-	return cmp.Or(err, r)
+	if err = cmp.Or(err, r); err == nil && f.Root != "" {
+		err = os.RemoveAll(filepath.Join(f.Root, path.Base(dir)))
+	}
+	return err
+}
+
+// Folder makes dir's folder under Root, keeping one that is there with keep.
+func (f *Fake) Folder(_ context.Context, dir string, keep bool) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	args := []any{dir}
+	if keep { // recorded only when set, as Prepare's isolate
+		args = append(args, "keep")
+	}
+	f.record("Folder", args...)
+	if f.Root == "" {
+		return false, fmt.Errorf("%w for Folder", ErrNotScripted)
+	}
+	host := filepath.Join(f.Root, path.Base(dir))
+	if _, err := os.Stat(host); keep && err == nil {
+		return true, nil
+	}
+	if err := os.RemoveAll(host); err != nil {
+		return false, err
+	}
+	return false, os.Mkdir(host, 0o755)
 }
 
 func (f *Fake) Free(_ context.Context) (int64, error) {

@@ -12,7 +12,7 @@ The agent runs a package's code: Claude Code hooks, a Gemini CLI extension's hoo
 - **The client's state volume.** It holds that client's sessions for the project and its stored sign-in, if the project uses one.
 - **The runner's sign-in, read-write,** when it is the turn's credential: the project has no key or sign-in of its own for the client, and the runner has no key for it. For Claude Code only that one file of the runner's sign-in volume is mounted; for Codex the volume, which holds only the sign-in. A runner-wide sign-in is mounted into the turns of every project that has no credential of its own, so a package in any such project's run can read, and send, the account's refresh token, which outlives the run (decision 2026-11-30-runner-wide-credentials). Give a project its own key or sign-in to keep the runner's account out of its turns.
 - **The run's scoped Cinderline token** (`CINDERLINE_TOKEN`), on the orchestrator's turns only. Workers and the Merge Resolver run without one (0122). With the token a package can do what the agent can through Cinderline's MCP server: read and write the issues of its run's tree.
-- **The issue's clone, read-write.** What a package changes there is committed and pushed as the issue's work, through the push scan, and a person reviews it in the pull request.
+- **The issue's clone, read-write.** What a package changes there is committed and pushed as the issue's work, through the push scan, and a person reviews it in the pull request. In a project without a repository it is the issue's folder instead, which nothing commits or pushes (see "Projects without a repository" below).
 - **Read-only:** the project's repo volume, extra and linked repositories, the issue's attachments, the tools volume, the run's other packages and the runner CA's certificate, never its key (see "The runner's CA" in the README). The run's proxy, a separate container, holds the key of the turn's own intermediate CA, valid for 48 hours, never the CA's key.
 - **The network, only through the run's egress proxy:** the client's provider, the project's Cinderline host, the package registries, the `allow_hosts` of config, and the hosts a person allowed for the issue (not on a strict runner).
   - These hosts accept data, so a package could send what it reads, including the credential and the token, to any of them.
@@ -123,6 +123,14 @@ To show runs after they ended, the runner keeps a transcript of each run:
 - **Where it is.** `transcripts/<project>/<issue>/<run>/` in the state folder, one file per step, one JSON object per line. The folders are `0700` and the files `0600`, so only your user can read them. They never go to Cinderline.
 - **How long it stays.** As long as `transcript_days` says (14 by default), and only while all transcripts together stay under `transcript_max_size` (1 GB by default). Past that limit, the oldest runs are removed first. With `transcript_days` 0, a run is removed as soon as it ends. `cinderline uninstall` removes the state folder with all transcripts.
 - **Live CPU and memory** of a run's containers are read only while a page shows that run, and are kept in memory only.
+
+## Projects without a repository
+
+A project added without a repository runs each issue in a folder of its own at the place a clone would be, `/runs/<REF>` in the project's runs volume (decision 2026-12-20-no-repository):
+
+- **A cache the runner may lose, like a clone.** It is made empty at the issue's first run, kept for its follow-ups while the issue's session is kept, and removed when a clone would be. Docker's data, a lost volume or the tidy can take it at any time, and then the next run starts a fresh session in an empty folder. Nothing in it is committed, pushed, backed up or sent to Cinderline; only the files an agent leaves in `/outbox` are attached to the issue, and a connection carries what else must last.
+- **Its own issue's only.** A turn mounts only its issue's folder, as it mounts only its issue's clone, and no repo volume; another issue's turn never sees it. A Project Manager conversation has a folder of its own the same way.
+- **No git, no forge.** The runner runs no git in it and calls no forge for the project, so there is no push scan: what an agent writes there stays on this machine until the folder is removed.
 
 ## Updates
 

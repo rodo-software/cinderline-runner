@@ -103,6 +103,11 @@ type Workspace interface {
 	List(ctx context.Context) ([]string, error)
 	// Exists reports whether dir is still a clone.
 	Exists(ctx context.Context, dir string) (bool, error)
+	// Folder makes dir an empty folder the agent's user owns, without git:
+	// the working folder of a project without a repository (decision
+	// 2026-12-20-no-repository). With keep, a folder already at dir stays
+	// as it is, and kept is true.
+	Folder(ctx context.Context, dir string, keep bool) (kept bool, err error)
 	// FastForward brings a clean clone up to the remote's branch; it fails
 	// when the clone is not clean or the branch cannot fast-forward. An
 	// isolated clone (Prepare's isolate) gets no other branch.

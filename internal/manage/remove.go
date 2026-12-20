@@ -163,6 +163,9 @@ func Busy(ctx context.Context, paths config.Paths, x workspace.Exec, st localapi
 	if len(paused) > 0 {
 		return Refused{fmt.Errorf("%s has paused runs, whose work may not be pushed: %s; rename it when they have ended", p.Key, strings.Join(paused, ", "))}
 	}
+	if p.NoRepository {
+		return nil // its folders are caches with nothing to push (decision 2026-12-20-no-repository)
+	}
 	// A clone without a kept note, such as one a plain stop cut, may hold
 	// work only the runner's tidy pushes (CLR-231).
 	dirs, err := (&workspace.Docker{Project: p.ID(), Exec: x}).List(ctx)

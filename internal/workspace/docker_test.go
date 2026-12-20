@@ -950,6 +950,38 @@ func TestDockerExists(t *testing.T) {
 	}
 }
 
+// Folder keeps a folder that is there when asked to, and otherwise makes
+// it empty, as root, for the agent's user, with no git (CLR-480).
+func TestDockerFolder(t *testing.T) {
+	empty := execCall{nil, []string{"docker", "run", "--rm", "--label", "cinderline.project=CSR", "--label", "cinderline.issue=CSR-30",
+		"--network", "none", "-v", "cinderline-CSR-runs:/runs", "--entrypoint", "sh", GitImage,
+		"-c", `if [ "$3" ]; then mkdir -p -- "${2%/*}" && : > "$2"; fi && rm -rf -- "$1" && mkdir -- "$1" && chown 1000:1000 -- "$1" && { [ "$3" ] || rm -f -- "$2"; }`,
+		"sh", dir, "/runs/.isolated/CSR-30", ""}}
+	test := runsShellCalls("CSR-30", `test -d "$1"`, dir)
+	for _, tt := range []struct {
+		name       string
+		keep, kept bool
+		errs       map[int]error
+		calls      []execCall
+	}{
+		{"kept", true, true, nil, test},
+		{"gone, made", true, false, map[int]error{1: exitErr(1)}, append(test, empty)},
+		{"fresh", false, false, nil, append(test[:1:1], empty)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d, calls := scripted(nil, tt.errs)
+			kept, err := d.Folder(context.Background(), dir, tt.keep)
+			if err != nil || kept != tt.kept {
+				t.Fatalf("Folder = %v, %v; want %v", kept, err, tt.kept)
+			}
+			checkCalls(t, *calls, tt.calls)
+		})
+	}
+	if _, err := (&Docker{}).Folder(context.Background(), "/runs/../etc", false); err == nil {
+		t.Fatal("Folder accepted a dir outside the runs volume")
+	}
+}
+
 // List names every folder under the runs volume that is an issue's.
 func TestDockerList(t *testing.T) {
 	d, calls := scripted([]string{"", "/runs/CSR-1\n/runs/CSR-2\n/runs/lost+found\n"}, nil)

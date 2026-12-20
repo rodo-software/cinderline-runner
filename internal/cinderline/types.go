@@ -533,8 +533,11 @@ type Session struct {
 // RunWorkspace is the run's clone and mounts, and the lines about what the
 // runner could not prepare.
 type RunWorkspace struct {
-	Branch            string                `json:"branch"`
-	Base              string                `json:"base"`
+	// Branch and Base are left out for a project without a repository,
+	// which has neither (decision 2026-12-20-no-repository); always set
+	// for one with a repository.
+	Branch            string                `json:"branch,omitempty"`
+	Base              string                `json:"base,omitempty"`
 	ExtraRepositories []WorkspaceRepository `json:"extra_repositories"`
 	LinkedProjects    []WorkspaceLink       `json:"linked_projects"`
 	Notes             []string              `json:"notes"`

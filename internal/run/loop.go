@@ -208,8 +208,9 @@ func (l *loop) poll() (wait time.Duration) {
 	// never overlaps a pass.
 	idle := l.idle()
 	managerIdle := l.managerIdle()
-	// A project without a repository has no clones, branches or pull
-	// requests to tidy or upkeep (decision 2026-12-20-no-repository).
+	// A project without a repository has no branches or pull requests to
+	// upkeep; its folders are tidied as clones are, without git (decision
+	// 2026-12-20-no-repository).
 	repo := p.Config.HasRepository()
 	review := repo && !l.upkeep && !l.draining && l.dockerOK && time.Since(l.lastUpkeep) >= l.review
 	req := cinderline.PollRequest{Report: l.report(), Running: l.runningRefs(), Waiting: p.waitingRuns(), Diverged: p.divergedFacts()}
@@ -255,7 +256,7 @@ func (l *loop) poll() (wait time.Duration) {
 	var asked []string
 	var stranded []workspace.Clone
 	// Standing by, the poll is refused anyway: no Docker work to list the clones each poll_after.
-	tidy := repo && !l.upkeep && !l.draining && !l.standby && l.dockerOK && (l.lastTidy.IsZero() || time.Since(l.lastTidy) >= tidyEvery)
+	tidy := !l.upkeep && !l.draining && !l.standby && l.dockerOK && (l.lastTidy.IsZero() || time.Since(l.lastTidy) >= tidyEvery)
 	if tidy {
 		var ok bool
 		if asked, stranded, ok = p.held(l.ctx); !ok {

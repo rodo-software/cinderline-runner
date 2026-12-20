@@ -35,7 +35,7 @@ func (p *Project) held(ctx context.Context) (refs []string, stranded []workspace
 	}
 	if p.Workspace != nil {
 		dirs, err := p.Workspace.List(ctx)
-		if err == nil {
+		if err == nil && p.Config.HasRepository() { // a folder without a repository holds no commits
 			stranded, err = p.Workspace.Stranded(ctx)
 		}
 		if err != nil {
@@ -199,7 +199,8 @@ func (p *Project) removeClone(ctx context.Context, j *job) {
 func (p *Project) remove(ctx context.Context, ref string, n Note, why, base string) {
 	log := p.Log.With("project", p.Config.Key, "issue", ref)
 	if n.Dir != "" && p.Workspace != nil {
-		if !n.Manager {
+		// A folder of a project without a repository is a cache: nothing in it is kept (decision 2026-12-20-no-repository).
+		if !n.Manager && p.Config.HasRepository() {
 			if err := p.keepWork(ctx, ref, "", ref+": work left in the clone", base, ""); err != nil {
 				log.Warn("clone not deleted", "err", err)
 				return

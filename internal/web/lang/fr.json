@@ -224,7 +224,7 @@
     "Filter": "Filtrer",
     "Filter lines": "Filtrer les lignes",
     "Finished": "Terminés",
-    "For work that belongs to no codebase: the project then has no repository, forge or git token. This runner does not run its issues yet.": "Pour un travail qui n'appartient à aucun code : le projet n'a alors ni dépôt, ni forge, ni jeton git. Ce runner n'exécute pas encore ses prompts.",
+    "For work that belongs to no codebase: the project then has no repository, forge or git token. Each issue works in an empty folder of its own; a result leaves through a connection or as a file in /outbox.": "Pour un travail qui n'appartient à aucun code : le projet n'a alors ni dépôt, ni forge, ni jeton git. Chaque prompt travaille dans un dossier vide qui lui est propre ; un résultat en sort par une connexion ou comme fichier dans /outbox.",
     "Forge": "Forge",
     "Forgejo": "Forgejo",
     "Français": "Français",
