@@ -205,6 +205,7 @@ func (c *CLI) Run(ctx context.Context, t Turn) (Result, error) {
 		Allow:     k.hosts(c, t),
 		AppAllow:  t.Allow,
 		OpenHosts: t.OpenHosts,
+		Gateway:   t.Gateway,
 		OnLine:    onLine,
 		OnStart:   t.OnStart,
 	})

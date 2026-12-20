@@ -126,6 +126,9 @@ func codexArgs(t Turn, mcpURL, baseURL string) []string {
 	} else {
 		a = append(a, "-c", "project_doc_max_bytes=0")
 	}
+	for _, c := range t.connections() {
+		a = append(a, "-c", "mcp_servers."+c+".url="+strconv.Quote(connectionURL(c)))
+	}
 	if t.SessionID != "" {
 		a = append(a, "resume", t.SessionID)
 	}

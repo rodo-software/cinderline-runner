@@ -1,0 +1,33 @@
+{
+  "cmd": [
+    "/opt/cinderline/bin/claude",
+    "-p",
+    "--resume",
+    "0198c5a0-0000-7000-8000-000000000001",
+    "--model",
+    "the-model",
+    "--max-turns",
+    "30",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--dangerously-skip-permissions",
+    "--mcp-config",
+    "{\"mcpServers\":{\"cms\":{\"type\":\"http\",\"url\":\"http://proxy:3129/cms\"},\"wiki-2\":{\"type\":\"http\",\"url\":\"http://proxy:3129/wiki-2\"}}}",
+    "--strict-mcp-config"
+  ],
+  "env": [
+    "CLAUDE_CONFIG_DIR=/state/claude",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
+    "ANTHROPIC_API_KEY=model-key",
+    "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1"
+  ],
+  "mounts": [
+    "-v",
+    "cinderline-CSR-repo:/repo:ro",
+    "--mount",
+    "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-7,volume-subpath=CSR-7,volume-nocopy",
+    "-v",
+    "cinderline-CSR-state-claude:/state"
+  ]
+}

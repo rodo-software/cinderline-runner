@@ -1,10 +1,17 @@
 package run
 
 import (
+	"net"
+	"net/netip"
+	"net/url"
+	"regexp"
 	"slices"
+	"strconv"
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/config"
+	"github.com/rodo-software/cinderline-runner/internal/environment"
+	"github.com/rodo-software/cinderline-runner/internal/name"
 	"github.com/rodo-software/cinderline-runner/internal/redact"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
 )
@@ -100,4 +107,91 @@ func (l *loop) takeConnections(servers []cinderline.McpServer, creds []cinderlin
 		l.stored = append(l.stored, h.ID)
 		p.Log.Info("connection's credential stored", "project", key, "connection", h.Name, "url", h.URL)
 	}
+}
+
+// maxJobConnections is the most connections a job names (the app's contract).
+const maxJobConnections = 10
+
+// headerName is what a connection's header may be, as the app's rules and
+// the gateway say: the gateway refuses its whole configuration otherwise.
+var headerName = regexp.MustCompile(`^[A-Za-z0-9-]{1,100}$`)
+
+// runConnections decides each connection the job names as loaded or failed
+// (CL-877), for the next request's workspace. One is loaded only when the
+// project block lists it at the same url and header, its name is not the
+// runner's own server's, its url is https without user info, its credential
+// is stored for exactly that address where the block expects one (decision
+// 2026-12-20-connection-credentials), and hosts lets the gateway reach its
+// host (gatewayRefuses). A failed one is logged and left out: the run goes
+// on without it. The loaded ones come with their credentials, for the
+// gateway of every agent turn of the run.
+func (p *Project) runConnections(ref string, job []cinderline.JobMcpServer, block []cinderline.McpServer, hosts config.HostLevel) ([]environment.Connection, []cinderline.SkillState) {
+	log := p.Log.With("project", p.Config.Key, "issue", ref)
+	var loaded []environment.Connection
+	var states []cinderline.SkillState
+	for _, c := range job[:min(len(job), maxJobConnections)] {
+		why := ""
+		i := slices.IndexFunc(block, func(s cinderline.McpServer) bool { return s.Name == c.Name })
+		u, err := url.Parse(c.URL)
+		hp := environment.HostPort(c.URL)
+		switch {
+		case !config.ConnectionName.MatchString(c.Name) || c.Name == name.Name || slices.ContainsFunc(states, func(s cinderline.SkillState) bool { return s.Name == c.Name }):
+			why = "not a connection's name, or a second connection of it"
+		case i < 0 || block[i].URL != c.URL || block[i].Header != c.Header:
+			why = "the project's connections list it at no such address"
+		case err != nil || u.Scheme != "https" || u.User != nil || u.Opaque != "" || !validPort(hp) || c.Header != "" && !headerName.MatchString(c.Header):
+			why = "not an https address without user info, or not a header name"
+		case gatewayRefuses(hp, p.ProxyHosts, hosts.Policy == config.HostsStrict):
+			why = "the host policy does not let the gateway reach its host"
+		}
+		var credential string
+		if why == "" && block[i].Credential {
+			if credential, err = p.Secrets.ConnectionCredential(p.Config, config.Connection(block[i])); err != nil {
+				why = "no credential stored for its address"
+			}
+		}
+		state := cinderline.SkillLoaded
+		if why != "" {
+			state = cinderline.SkillFailed
+			log.Warn("connection not loaded: the run goes on without it", "connection", c.Name, "url", c.URL, "why", why, "host_policy", hosts.String())
+		} else {
+			loaded = append(loaded, environment.Connection{Name: c.Name, URL: c.URL, Header: c.Header, Credential: credential})
+		}
+		states = append(states, cinderline.SkillState{Name: c.Name, State: state})
+	}
+	return loaded, states
+}
+
+// validPort says host:port hp has a port in 1-65535, as the gateway
+// requires: it refuses its whole configuration otherwise.
+func validPort(hp string) bool {
+	_, port, err := net.SplitHostPort(hp)
+	n, perr := strconv.Atoi(port)
+	return err == nil && perr == nil && n >= 1 && n <= 65535 && strconv.Itoa(n) == port
+}
+
+// gatewayRefuses says the gateway refuses to serve host:port hp, as
+// images/proxy decides at its start (decision 2026-12-19-connection-gateway):
+// one the proxy's local entries list is trusted; under strict any other is
+// refused, and else the runner's own machine and a private address are. A
+// name that resolves to a private address is refused at each dial instead.
+func gatewayRefuses(hp string, local []string, strict bool) bool {
+	if slices.Contains(local, hp) {
+		return false
+	}
+	host, _, _ := net.SplitHostPort(hp)
+	ip, err := netip.ParseAddr(host)
+	return strict || host == "localhost" || host == environment.HostGateway || err == nil && !public(ip.Unmap())
+}
+
+// public says ip is a public address, as the proxy's checkPublicAddress.
+func public(ip netip.Addr) bool {
+	return !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !ip.IsUnspecified() &&
+		!slices.ContainsFunc(specialPrefixes, func(p netip.Prefix) bool { return p.Contains(ip) })
+}
+
+// specialPrefixes are the proxy's non-public ranges the netip methods miss.
+var specialPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("64:ff9b::/96"),
 }

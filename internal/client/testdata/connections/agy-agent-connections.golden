@@ -1,0 +1,29 @@
+{
+  "cmd": [
+    "sh",
+    "-c",
+    "{ [ -w \"${HOME:-/}\" ] || export HOME=\"$(mktemp -d)\"; } \u0026\u0026 rm -rf \"$HOME/.gemini\" \u0026\u0026 ln -s /state/agy/.gemini \"$HOME/.gemini\" \u0026\u0026 mkdir -p /state/agy/.gemini/config \u0026\u0026 (umask 077 \u0026\u0026 printf '%s' \"$CINDERLINE_AGY_MCP\" \u003e /tmp/cinderline-agy-mcp.json) \u0026\u0026 ln -sfn /tmp/cinderline-agy-mcp.json /state/agy/.gemini/config/mcp_config.json \u0026\u0026 exec \"$0\" \"$@\"",
+    "/opt/cinderline/bin/agy",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--dangerously-skip-permissions",
+    "--conversation",
+    "0198c5a0-0000-7000-8000-000000000001",
+    "--model",
+    "the-model"
+  ],
+  "env": [
+    "CINDERLINE_AGY_MCP={\"mcpServers\":{\"cinderline\":{\"headers\":{\"Authorization\":\"Bearer scoped-token\"},\"serverUrl\":\"https://cs.example/mcp\"},\"cms\":{\"serverUrl\":\"http://proxy:3129/cms\"},\"wiki-2\":{\"serverUrl\":\"http://proxy:3129/wiki-2\"}}}",
+    "CINDERLINE_TOKEN=scoped-token"
+  ],
+  "mounts": [
+    "-v",
+    "cinderline-CSR-repo:/repo:ro",
+    "--mount",
+    "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-7,volume-subpath=CSR-7,volume-nocopy",
+    "-v",
+    "cinderline-CSR-state-agy:/state"
+  ]
+}

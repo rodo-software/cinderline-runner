@@ -69,6 +69,10 @@ type Spec struct {
 	// reach any public host (CLR-341). It is per run, as a provider's own
 	// policy may make a run stricter than its project (CLR-446).
 	OpenHosts bool
+	// Gateway is the turn's connections, which the run's proxy serves at
+	// GatewayURL with their credentials (decision 2026-12-19-connection-gateway);
+	// nil: no gateway, as before.
+	Gateway *Gateway
 	// OnLine is called with each line of the output as it comes, the last
 	// one without its newline too; nil: none.
 	OnLine func(line string)
@@ -76,6 +80,32 @@ type Spec struct {
 	// container needs is up and Timeout begins; nil: none.
 	OnStart func()
 }
+
+// Gateway is the configuration of the proxy's gateway, $PROXY_GATEWAY
+// (images/proxy/cmd): Strict is the turn's strict host policy. It holds
+// credentials: it goes to the proxy's container only, never an agent's.
+type Gateway struct {
+	Strict      bool         `json:"strict"`
+	Connections []Connection `json:"connections"`
+}
+
+// Connection is a connection the gateway serves at GatewayURL/<Name>.
+type Connection struct {
+	Name       string `json:"name"`
+	URL        string `json:"url"`
+	Header     string `json:"header"`     // "": Authorization, with "Bearer "
+	Credential string `json:"credential"` // "": none, no header added
+}
+
+// GatewayURL is where an agent reaches its turn's connections, each at
+// GatewayURL/<name>: the gateway's port beside the egress proxy's on the
+// run's network. A plain http address: the network is the run's own.
+const GatewayURL = "http://" + gatewayHost
+
+// gatewayHost is the gateway's host:port, on the proxy's allowlist when a
+// turn has one, so a client that sends its http requests through the
+// proxy reaches it as one that does not.
+const gatewayHost = "proxy:3129"
 
 // Tail is the end of a turn's output kept for comments: the last 40 lines,
 // at most 4,000 characters, as today.

@@ -1,0 +1,41 @@
+{
+  "cmd": [
+    "sh",
+    "-c",
+    "mkdir -p \"$CODEX_HOME\" \u0026\u0026 export PATH=\"/opt/cinderline/rg:$PATH\" \u0026\u0026 exec \"$0\" \"$@\"",
+    "/opt/cinderline/bin/codex",
+    "exec",
+    "--json",
+    "--dangerously-bypass-approvals-and-sandbox",
+    "-c",
+    "features.plugins=false",
+    "-c",
+    "features.api_key_model_discovery=false",
+    "--model",
+    "the-model",
+    "-c",
+    "mcp_servers.cinderline.url=\"https://cs.example/mcp\"",
+    "-c",
+    "mcp_servers.cinderline.bearer_token_env_var=\"CINDERLINE_TOKEN\"",
+    "-c",
+    "mcp_servers.cms.url=\"http://proxy:3129/cms\"",
+    "-c",
+    "mcp_servers.wiki-2.url=\"http://proxy:3129/wiki-2\"",
+    "resume",
+    "0198c5a0-0000-7000-8000-000000000001",
+    "-"
+  ],
+  "env": [
+    "CODEX_HOME=/state/codex",
+    "CODEX_API_KEY=model-key",
+    "CINDERLINE_TOKEN=scoped-token"
+  ],
+  "mounts": [
+    "-v",
+    "cinderline-CSR-repo:/repo:ro",
+    "--mount",
+    "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-7,volume-subpath=CSR-7,volume-nocopy",
+    "-v",
+    "cinderline-CSR-state-codex:/state"
+  ]
+}

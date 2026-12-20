@@ -1,0 +1,33 @@
+{
+  "cmd": [
+    "sh",
+    "-c",
+    "mkdir -p \"$GEMINI_CLI_HOME/.gemini\" \u0026\u0026 printf '%s' \"$CINDERLINE_GEMINI_SETTINGS\" \u003e /tmp/cinderline-gemini-settings.json \u0026\u0026 { [ -L \"$GEMINI_CLI_HOME/.gemini/settings.json\" ] || ln -sfn /tmp/cinderline-gemini-settings.json \"$GEMINI_CLI_HOME/.gemini/settings.json\"; } \u0026\u0026 exec \"$0\" \"$@\"",
+    "/opt/cinderline/bin/node",
+    "/opt/cinderline/gemini/bundle/gemini.js",
+    "-p",
+    "",
+    "--output-format",
+    "stream-json",
+    "--yolo",
+    "--skip-trust",
+    "--model",
+    "the-model",
+    "--resume",
+    "0198c5a0-0000-7000-8000-000000000001"
+  ],
+  "env": [
+    "GEMINI_CLI_HOME=/state/gemini",
+    "GEMINI_API_KEY=model-key",
+    "CINDERLINE_GEMINI_SETTINGS={\"context\":{\"fileName\":[\"AGENTS.md\",\"GEMINI.md\"]},\"general\":{\"enableAutoUpdate\":false,\"enableAutoUpdateNotification\":false},\"mcpServers\":{\"cinderline\":{\"headers\":{\"Authorization\":\"Bearer $CINDERLINE_TOKEN\"},\"httpUrl\":\"https://cs.example/mcp\"},\"cms\":{\"httpUrl\":\"http://proxy:3129/cms\"},\"wiki-2\":{\"httpUrl\":\"http://proxy:3129/wiki-2\"}},\"model\":{\"maxSessionTurns\":30},\"privacy\":{\"usageStatisticsEnabled\":false},\"security\":{\"auth\":{\"selectedType\":\"gemini-api-key\"}}}",
+    "CINDERLINE_TOKEN=scoped-token"
+  ],
+  "mounts": [
+    "-v",
+    "cinderline-CSR-repo:/repo:ro",
+    "--mount",
+    "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-7,volume-subpath=CSR-7,volume-nocopy",
+    "-v",
+    "cinderline-CSR-state-gemini:/state"
+  ]
+}

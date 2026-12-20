@@ -743,6 +743,7 @@ func (d *daemon) build(p config.Project, first *run.Project) (*run.Project, *env
 	}
 	proj.Transcripts, proj.DiscardTranscripts = d.transcript, cfg.TranscriptDaysFor(p) == 0
 	proj.AllowSkills = slices.Concat(cfg.AllowSkills, p.AllowSkills)
+	proj.ProxyHosts = env.Allow
 	if first != nil {
 		first.Renew(proj) // proj shares first's state, so AddRefused above reaches it
 	}

@@ -237,6 +237,10 @@ type Project struct {
 	HostPolicy string
 	// AllowSkills are config's runner-wide and the project's allow_skills.
 	AllowSkills []config.AllowedSkill
+	// ProxyHosts are the proxy's local entries every run of the project
+	// gets (environment.Docker's Allow), which the gateway trusts with a
+	// connection's host under every host policy (runConnections).
+	ProxyHosts []string
 
 	// Budget is the runner's memory budget, which every project's runs
 	// share (decision 2026-11-24-agent-memory-limit); nil: none.

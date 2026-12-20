@@ -21,6 +21,8 @@ package client_test
 // no Mistral Vibe, so for vibe the tools volume gets Vibe's latest release,
 // or VIBE_VERSION, resolved from PyPI next to the other pinned CLIs. <CLIENT>_MODEL picks a client's
 // model; empty: the client's default, as an agent without a model gets.
+// Turn 1 also has a connection, the same MCP server behind the turn's
+// gateway at a plain http address, whose tool the agent must call (CLR-479).
 // Each check prints one line, "PASS <client> <check>" or "FAIL <client>
 // <check>: <why>", and a fail fails the test.
 
@@ -152,7 +154,7 @@ func TestSmokeClients(t *testing.T) {
 		}
 	})
 
-	mcp := &mcpServer{tokens: map[string]string{}, listed: map[string]bool{}}
+	mcp := &mcpServer{tokens: map[string]string{}, listed: map[string]bool{}, called: map[string]bool{}}
 	ln, err := net.Listen("tcp", "0.0.0.0:0") // the proxy reaches it through the host gateway
 	if err != nil {
 		t.Fatal(err)
@@ -217,24 +219,30 @@ func TestSmokeClients(t *testing.T) {
 				fmt.Printf("FAIL %s setup: %v\n", c.name, err)
 				t.Fatal(err)
 			}
-			token := randomHex()
+			token, connToken := randomHex(), randomHex()
 			mcp.add(token, c.name)
+			// The same server as a connection, reached through the turn's gateway,
+			// which adds connToken; the client is given neither header nor token.
+			mcp.add(connToken, c.name+" connection")
+			gw := &environment.Gateway{Connections: []environment.Connection{{Name: "smoke", URL: "http://" + gateway + "/mcp", Credential: connToken}}}
 			cl := &client.CLI{Name: c.name, Project: project, Env: env, Exec: x, Credential: cred, MCPURL: "http://" + gateway + "/mcp", Tools: mount}
 			if c.runnerSignIn {
 				cl.Credential, cl.RunnerLogin = "", true
 			}
 			s := &smoke{t: t, client: c.name}
 
-			// Turn 1: a fresh session with the MCP server, the probe package and the library skill.
+			// Turn 1: a fresh session with the MCP server, a connection, the probe package and the library skill.
 			remember := "word-" + randomHex()
 			turn := client.Turn{Dir: dir, MaxTurns: 10, MaxMinutes: 10, Model: model, Token: token, Skills: []client.SkillMount{skill},
-				Library: library, LibrarySkills: []string{"smoke-library"},
-				Prompt: "Remember the word " + remember + ". Then use your smoke-probe skill to find the code word and your smoke-library skill to find the second code word, and reply with only the two code words."}
+				Library: library, LibrarySkills: []string{"smoke-library"}, Gateway: gw,
+				Prompt: "Remember the word " + remember + ". Call the smoke_ping tool of the MCP server named smoke once. Then use your smoke-probe skill to find the code word and your smoke-library skill to find the second code word, and reply with only the two code words."}
 			r1, err := cl.Run(ctx, turn)
 			s.check("turn", err == nil, "%v\n%s", err, r1.Tail)
 			s.check("session", r1.SessionID != "", "no session ID parsed")
 			s.check("usage", r1.Usage != nil && r1.Usage.InputTokens+r1.Usage.CacheReadTokens+r1.Usage.OutputTokens > 0, "usage %+v", r1.Usage)
 			s.check("mcp", mcp.didList(c.name), "the CLI never listed the MCP server's tools with the turn's token")
+			// CLR-479: a plain http address on the run's network, through the gateway.
+			s.check("connection", mcp.didCall(c.name+" connection"), "the CLI never called the connection's tool through the gateway")
 			s.check("skill", strings.Contains(r1.Report, word), "report %q lacks the skill's code word", r1.Report)
 			s.check("library", strings.Contains(r1.Report, libWord), "report %q lacks the library skill's code word", r1.Report)
 
@@ -349,6 +357,7 @@ type mcpServer struct {
 	mu     sync.Mutex
 	tokens map[string]string // client by token
 	listed map[string]bool   // by client
+	called map[string]bool   // by client
 }
 
 func (m *mcpServer) add(token, client string) {
@@ -361,6 +370,12 @@ func (m *mcpServer) didList(client string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.listed[client]
+}
+
+func (m *mcpServer) didCall(client string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.called[client]
 }
 
 func (m *mcpServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -408,6 +423,9 @@ func (m *mcpServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
 		}}}
 	case "tools/call":
+		m.mu.Lock()
+		m.called[client] = true
+		m.mu.Unlock()
 		resp["result"] = map[string]any{"content": []any{map[string]string{"type": "text", "text": "pong"}}}
 	case "ping":
 		resp["result"] = map[string]any{}

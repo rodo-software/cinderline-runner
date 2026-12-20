@@ -102,6 +102,9 @@ func agyEnv(t Turn, mcpURL string) []string {
 	if t.Token != "" {
 		servers[name.Name] = map[string]any{"serverUrl": mcpURL, "headers": map[string]string{"Authorization": "Bearer " + t.Token}}
 	}
+	for _, c := range t.connections() {
+		servers[c] = map[string]any{"serverUrl": connectionURL(c)}
+	}
 	return withToken([]string{agyMCPVar + "=" + jsonString(map[string]any{"mcpServers": servers})}, t)
 }
 

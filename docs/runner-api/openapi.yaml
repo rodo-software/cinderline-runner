@@ -1254,7 +1254,7 @@ components:
                 type: string
               merge:
                 type: boolean
-                description: The runner may ask the forge to merge the pull request once it is current (a trusted team).
+                description: The runner may ask the forge to merge the pull request once it is current (the project's and the workflow's auto-merge are both on).
               ci_files_allowed:
                 type: string
                 maxLength: 100
@@ -1428,6 +1428,33 @@ components:
             the job, not on a step. Left out or empty: none.
           items:
             $ref: '#/components/schemas/LibrarySkill'
+        mcp_servers:
+          type: array
+          maxItems: 10
+          description: |
+            The connections this run carries (CL-877, decision
+            2026-12-19-connections): remote MCP servers available to every
+            agent turn, including helpers and the merge turn, but not to the
+            check command. The runner's gateway holds any credential outside
+            the agent container; this job never carries a credential value.
+            The runner reports each connection as `loaded` or `failed` in the
+            next request's `workspace.mcp_servers`. Left out: none.
+          items:
+            type: object
+            required: [name, url, header]
+            properties:
+              name:
+                type: string
+                maxLength: 40
+                description: The name the agent uses for this MCP server.
+              url:
+                type: string
+                maxLength: 2000
+                description: The connection's fixed https address.
+              header:
+                type: [string, 'null']
+                maxLength: 100
+                description: The credential's header name; null means Authorization with Bearer. The header name is not a credential value.
         ci_files_allowed:
           type: string
           maxLength: 100
@@ -1804,6 +1831,29 @@ components:
                     type: string
                     enum: [loaded, failed]
                     description: '`loaded`: written and mounted, with its bundle when it has one. `failed`: it failed the runner''s check of its fields, its bundle could not be downloaded or failed its checks, or it could not be written or mounted. Never refused for strict host blocking.'
+            mcp_servers:
+              type: [array, 'null']
+              maxItems: 10
+              description: |
+                One entry per connection the job named in `mcp_servers`
+                (CL-877): whether the runner loaded it for the run's agent
+                turns. Facts only; the app writes what a person reads. Left
+                out or null: an older runner that does not report connection
+                states; the app treats every connection the job carried as
+                loaded, as it does for skills. Present and empty: the runner
+                reported no connection states, so none is named as loaded.
+                An entry for a connection the job did not name is ignored.
+              items:
+                type: object
+                required: [name, state]
+                properties:
+                  name:
+                    type: string
+                    maxLength: 40
+                  state:
+                    type: string
+                    enum: [loaded, failed]
+                    description: '`loaded`: the gateway can serve this connection for the run. `failed`: it cannot; the run goes on without it and the app''s not-loaded note names it.'
             setup_seconds:
               type: [integer, 'null']
               minimum: 0
@@ -2425,7 +2475,7 @@ components:
           description: A conflict of the base merge goes to `next` first, as a `merge` step, instead of being pushed.
         merge:
           type: boolean
-          description: Ask the forge to merge the pull request and wait for it (a trusted team).
+          description: Ask the forge to merge the pull request and wait for it (the project's and the workflow's auto-merge are both on).
         push_only:
           type: boolean
           description: |

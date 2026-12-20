@@ -1,0 +1,36 @@
+{
+  "cmd": [
+    "sh",
+    "-c",
+    "export PATH=\"/opt/cinderline/rg:$PATH\" \u0026\u0026 exec \"$0\" \"$@\"",
+    "/opt/cinderline/bin/opencode",
+    "run",
+    "--format",
+    "json",
+    "--auto",
+    "--title",
+    "cinderline",
+    "--model",
+    "the-model",
+    "--session",
+    "0198c5a0-0000-7000-8000-000000000001"
+  ],
+  "env": [
+    "XDG_DATA_HOME=/state/opencode/data",
+    "XDG_CONFIG_HOME=/state/opencode/config",
+    "XDG_STATE_HOME=/state/opencode/state",
+    "XDG_CACHE_HOME=/state/opencode/cache",
+    "OPENCODE_DISABLE_MODELS_FETCH=1",
+    "OPENROUTER_API_KEY=model-key",
+    "OPENCODE_CONFIG_CONTENT={\"$schema\":\"https://opencode.ai/config.json\",\"agent\":{\"build\":{\"steps\":30}},\"autoupdate\":false,\"mcp\":{\"cinderline\":{\"headers\":{\"Authorization\":\"Bearer {env:CINDERLINE_TOKEN}\"},\"oauth\":false,\"type\":\"remote\",\"url\":\"https://cs.example/mcp\"}},\"provider\":{\"openrouter\":{\"options\":{\"apiKey\":\"{env:OPENROUTER_API_KEY}\"}}}}",
+    "CINDERLINE_TOKEN=scoped-token"
+  ],
+  "mounts": [
+    "-v",
+    "cinderline-CSR-repo:/repo:ro",
+    "--mount",
+    "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-7,volume-subpath=CSR-7,volume-nocopy",
+    "-v",
+    "cinderline-CSR-state-opencode:/state"
+  ]
+}

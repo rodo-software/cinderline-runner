@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/tools"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
@@ -59,6 +60,11 @@ type Turn struct {
 	Allow []string
 	// OpenHosts is the log-only host policy, as environment.Spec's.
 	OpenHosts bool
+	// Gateway is the run's connections for the turn, which each client
+	// adds as MCP servers at environment.GatewayURL and the proxy serves
+	// with their credentials; nil: none (CLR-479). Never log it: it holds
+	// the credentials, which go to the proxy's container only.
+	Gateway *environment.Gateway
 	// Attachments is the host folder of the run's attachments, mounted
 	// read-only at workspace.AttachmentsPath; "": the run has none.
 	Attachments string
@@ -80,6 +86,22 @@ type Turn struct {
 	// environment.Spec's; nil: none.
 	OnStart func()
 }
+
+// connections are the names of the turn's connections, in the run's order.
+func (t Turn) connections() []string {
+	if t.Gateway == nil {
+		return nil
+	}
+	names := make([]string, len(t.Gateway.Connections))
+	for i, c := range t.Gateway.Connections {
+		names[i] = c.Name
+	}
+	return names
+}
+
+// connectionURL is where a turn's container reaches its connection name:
+// the gateway, which adds the credential, so the client sends no header.
+func connectionURL(name string) string { return environment.GatewayURL + "/" + name }
 
 // SkillMount is a skill package a run loaded: its name, its read-only volume
 // with the repository in workspace.SkillRepo, the package's root in the

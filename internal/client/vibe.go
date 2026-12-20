@@ -99,11 +99,18 @@ func vibeEnv(key string, t Turn, mcpURL string) []string {
 	if skills != nil {
 		env = append(env, "VIBE_SKILL_PATHS="+jsonString(skills))
 	}
+	var servers []map[string]any
 	if t.Token != "" {
-		env = append(env, "VIBE_MCP_SERVERS="+jsonString([]map[string]any{{
+		servers = append(servers, map[string]any{
 			"name": name.Name, "transport": "streamable-http", "url": mcpURL,
 			"auth": map[string]string{"type": "static", "api_key_env": tokenVar},
-		}}))
+		})
+	}
+	for _, c := range t.connections() {
+		servers = append(servers, map[string]any{"name": c, "transport": "streamable-http", "url": connectionURL(c)})
+	}
+	if servers != nil {
+		env = append(env, "VIBE_MCP_SERVERS="+jsonString(servers))
 	}
 	return withToken(env, t)
 }

@@ -1,16 +1,21 @@
 package run
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
+	"github.com/rodo-software/cinderline-runner/internal/client"
 	"github.com/rodo-software/cinderline-runner/internal/config"
+	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/redact"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
+	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
 // Decision 2026-12-20-connection-credentials: a credential handed over in a
@@ -144,5 +149,172 @@ func TestConnectionsFromConfigAtStart(t *testing.T) {
 	}
 	if _, _, err := f.p.Secrets.Get(f.p.Config, secrets.Connection("cms")); !errors.Is(err, secrets.ErrNotFound) {
 		t.Errorf("dropped by the app, cms keeps its credential: %v", err)
+	}
+}
+
+// connectionsJob is a solo job naming the connections of block, and pr the
+// project whose block lists them: cms with its credential stored, wiki
+// without one, docs whose credential was stored for another address, local
+// on the runner's own machine, and ghost, which the block does not list.
+func connectionsJob(t *testing.T, f *fixture, credential string) (cinderline.Job, cinderline.Project) {
+	t.Helper()
+	block := []cinderline.McpServer{
+		{Name: "cms", URL: "https://cms.example/mcp", Credential: true},
+		{Name: "wiki", URL: "https://wiki.example/mcp", Header: "X-Key"},
+		{Name: "docs", URL: "https://docs.example/mcp", Credential: true},
+		{Name: "local", URL: "https://localhost:8443/mcp"},
+	}
+	if _, err := f.p.Secrets.SetConnection(f.p.Config, config.Connection(block[0]), credential); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.p.Secrets.SetConnection(f.p.Config, config.Connection{Name: "docs", URL: "https://old.example/mcp", Credential: true}, "docs-0123456789abcdef"); err != nil {
+		t.Fatal(err)
+	}
+	jb := soloJob()
+	for _, s := range append(block, cinderline.McpServer{Name: "ghost", URL: "https://ghost.example/mcp"}) {
+		jb.McpServers = append(jb.McpServers, cinderline.JobMcpServer{Name: s.Name, URL: s.URL, Header: s.Header})
+	}
+	pr := proj
+	pr.McpServers = block
+	return jb, pr
+}
+
+// CLR-479: at prepare each connection the job names is loaded or failed,
+// reported in the first request's workspace; every agent turn of the run,
+// the lead's and a helper's on a sub-issue without a Cinderline token
+// alike, gets the loaded ones for its gateway, credentials included, and
+// the check gets none. A job without connections starts no gateway.
+func TestRunGivesEveryAgentTurnItsConnections(t *testing.T) {
+	const credential = "cms-credential-0123456789abcdef"
+	f := newFixture(t)
+	jb, pr := connectionsJob(t, f, credential)
+	f.cl.Runs = []client.RunReply{ok("s1", "Planned."), ok("w1", "Part done.")}
+	f.env.Runs = []environment.RunReply{{}}
+	app := &fakeApp{onNext: stepsOf(runNew, `{"kind":"run","issue":{"ref":"CSR-1.2","title":"Part"},"agent":"Coder","session":"new","token":null,"prompt":"Part."}`,
+		`{"kind":"check","issue":{"ref":"CSR-1","title":"Fix it"}}`, `{"kind":"done","session":"kept"}`)}
+	if started, err := f.p.run(context.Background(), app.client(t), pr, jb, 0); !started || err != nil {
+		t.Fatalf("run = %v, %v", started, err)
+	}
+	reqs := app.requests()
+	if got, want := stateList(reqs[0].Workspace.McpServers), []string{"cms=loaded", "wiki=loaded", "docs=failed", "local=failed", "ghost=failed"}; !slices.Equal(got, want) {
+		t.Errorf("workspace.mcp_servers %q, want %q", got, want)
+	}
+	want := &environment.Gateway{Connections: []environment.Connection{
+		{Name: "cms", URL: "https://cms.example/mcp", Credential: credential},
+		{Name: "wiki", URL: "https://wiki.example/mcp", Header: "X-Key"},
+	}}
+	ts := turns(f.cl)
+	if len(ts) != 2 || ts[1].Token != "" {
+		t.Fatalf("turns %+v, want the lead's and a helper's without a token", ts)
+	}
+	for i, turn := range ts {
+		if !reflect.DeepEqual(turn.Gateway, want) {
+			t.Errorf("turn %d: gateway %+v, want %+v", i, turn.Gateway, want)
+		}
+	}
+	if calls := f.env.Calls(); len(calls) != 1 || calls[0].Args[0].(environment.Spec).Gateway != nil {
+		t.Errorf("check runs %+v, want one without a gateway", calls)
+	}
+	if got := redact.String(credential); got == credential {
+		t.Error("the redactor does not know the credential")
+	}
+	for _, r := range reqs {
+		if b, _ := json.Marshal(r); strings.Contains(string(b), credential) {
+			t.Errorf("a next request carries the credential: %s", b)
+		}
+	}
+
+	g := newFixture(t)
+	g.cl.Runs = []client.RunReply{ok("s1", "Done.")}
+	app = &fakeApp{onNext: stepsOf(runNew, `{"kind":"done","session":"kept"}`)}
+	if _, err := g.run(t, app); err != nil {
+		t.Fatal(err)
+	}
+	if s := app.requests()[0].Workspace.McpServers; s != nil {
+		t.Errorf("workspace.mcp_servers %+v, want none", s)
+	}
+	if ts := turns(g.cl); len(ts) != 1 || ts[0].Gateway != nil {
+		t.Errorf("turns %+v, want one without a gateway", ts)
+	}
+}
+
+// The merge turn gets the connections too (Q8): a resolve step's turn has
+// the run's gateway.
+func TestResolveTurnGetsTheConnections(t *testing.T) {
+	f := newFixture(t)
+	jb, pr := connectionsJob(t, f, "cms-credential-0123456789abcdef")
+	f.ws.MergeBases = append([]workspace.MergeBaseReply{{}, {Conflicts: []string{"a.go"}}}, f.ws.MergeBases...)
+	f.ws.Logs = []workspace.LogReply{{Log: "abc fix"}}
+	f.ws.Cleans = []workspace.BoolReply{{Yes: true}}
+	f.ws.Ancestors = []workspace.IsAncestorReply{{Yes: true}, {Yes: true}}
+	f.ws.Markers = []workspace.BoolReply{{}}
+	f.cl.Runs = []client.RunReply{ok("r1", "Merged.")}
+	app := &fakeApp{onNext: stepsOf(`{"kind":"publish","resolve_conflicts":true}`, `{"kind":"resolve","agent":"Coder","session":"new","token":null,"prompt":"Resolve."}`)}
+	if _, err := f.p.run(context.Background(), app.client(t), pr, jb, 0); err != nil {
+		t.Fatal(err)
+	}
+	if lasts := app.lasts(); len(lasts) != 2 || lasts[1].Step != "resolve" {
+		t.Fatalf("lasts %+v, want a resolve", lasts)
+	}
+	if ts := turns(f.cl); len(ts) != 1 || ts[0].Gateway == nil || len(ts[0].Gateway.Connections) != 2 {
+		t.Errorf("resolve turns %+v, want one with the two loaded connections", ts)
+	}
+}
+
+// Under strict, only a connection whose host is on the proxy's local
+// entries is loaded, and the turn's gateway is told it is strict.
+func TestStrictRunLoadsOnlyLocallyAllowedConnections(t *testing.T) {
+	f := newFixture(t)
+	f.p.HostPolicy = config.HostsStrict
+	f.p.ProxyHosts = []string{"wiki.example:443"}
+	jb, pr := connectionsJob(t, f, "cms-credential-0123456789abcdef")
+	f.cl.Runs = []client.RunReply{ok("s1", "Done.")}
+	app := &fakeApp{onNext: stepsOf(runNew, `{"kind":"done","session":"kept"}`)}
+	if _, err := f.p.run(context.Background(), app.client(t), pr, jb, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := stateList(app.requests()[0].Workspace.McpServers), []string{"cms=failed", "wiki=loaded", "docs=failed", "local=failed", "ghost=failed"}; !slices.Equal(got, want) {
+		t.Errorf("workspace.mcp_servers %q, want %q", got, want)
+	}
+	if ts := turns(f.cl); len(ts) != 1 || ts[0].Gateway == nil || !ts[0].Gateway.Strict || len(ts[0].Gateway.Connections) != 1 || ts[0].Gateway.Connections[0].Name != "wiki" {
+		t.Errorf("turns %+v, want a strict gateway with wiki only", ts)
+	}
+}
+
+// A connection the job names is failed for each thing the gateway or the
+// app's rules would refuse, and the run checks each name once.
+func TestRunConnectionsChecks(t *testing.T) {
+	f := newFixture(t)
+	block := []cinderline.McpServer{
+		{Name: "ok", URL: "https://ok.example/mcp"},
+		{Name: "cinderline", URL: "https://cs.example/mcp"},
+		{Name: "plain", URL: "http://plain.example/mcp"},
+		{Name: "user", URL: "https://me:pw@user.example/mcp"},
+		{Name: "header", URL: "https://header.example/mcp", Header: "X Key"},
+		{Name: "private", URL: "https://10.0.0.5/mcp"},
+		{Name: "cgnat", URL: "https://100.64.1.2/mcp"},
+		{Name: "gateway", URL: "https://host.docker.internal/mcp"},
+		{Name: "port", URL: "https://port.example:99999/mcp"},
+		{Name: "moved", URL: "https://moved.example/mcp"},
+	}
+	var job []cinderline.JobMcpServer
+	for _, s := range block {
+		job = append(job, cinderline.JobMcpServer{Name: s.Name, URL: s.URL, Header: s.Header})
+	}
+	job[len(job)-1].URL = "https://elsewhere.example/mcp"
+	loaded, states := f.p.runConnections("CSR-1", job, block, config.HostLevel{Policy: config.HostsConsent})
+	if got, want := stateList(states), []string{"ok=loaded", "cinderline=failed", "plain=failed", "user=failed", "header=failed", "private=failed", "cgnat=failed", "gateway=failed", "port=failed", "moved=failed"}; !slices.Equal(got, want) {
+		t.Errorf("states %q, want %q", got, want)
+	}
+	if len(loaded) != 1 || loaded[0].Name != "ok" {
+		t.Errorf("loaded %+v, want ok", loaded)
+	}
+	if _, states := f.p.runConnections("CSR-1", []cinderline.JobMcpServer{job[0], job[0]}, block, config.HostLevel{}); !slices.Equal(stateList(states), []string{"ok=loaded", "ok=failed"}) {
+		t.Errorf("a name twice: %q", stateList(states))
+	}
+	// A local entry trusts even a private address, as in the proxy.
+	f.p.ProxyHosts = []string{"10.0.0.5:443"}
+	if _, states := f.p.runConnections("CSR-1", job[5:6], block, config.HostLevel{Policy: config.HostsStrict}); stateList(states)[0] != "private=loaded" {
+		t.Errorf("a local entry's private address: %q", stateList(states))
 	}
 }

@@ -192,7 +192,10 @@ func (d *Docker) Run(ctx context.Context, s Spec) (string, error) {
 	for _, hp := range s.AppAllow {
 		allow = append(allow, "public:"+hp)
 	}
-	if err := d.up(ctx, s.Issue, proxy, allow, hostGateway, s.OpenHosts, intermediate); err != nil {
+	if s.Gateway != nil {
+		allow = append(allow, gatewayHost)
+	}
+	if err := d.up(ctx, s.Issue, proxy, allow, hostGateway, s.OpenHosts, intermediate, s.Gateway); err != nil {
 		return "", err
 	}
 	var p *composed
@@ -581,11 +584,12 @@ func (d *Docker) network(issue string) string {
 // ports allow lists on it. open lets it reach any public host (Spec.OpenHosts).
 // intermediate, if set, is the turn's
 // intermediate CA, with which the proxy reads the first request of a
-// refused HTTPS host; it goes by name, its value in the docker command's
+// refused HTTPS host; gateway, if set, the gateway's configuration with
+// its credentials. Both go by name, their values in the docker command's
 // environment, never its argv. What an earlier
 // turn left under these names is removed first when it is in the way. A
 // failure leaves nothing behind.
-func (d *Docker) up(ctx context.Context, issue, proxyImage string, allow []string, hostGateway, open bool, intermediate []byte) error {
+func (d *Docker) up(ctx context.Context, issue, proxyImage string, allow []string, hostGateway, open bool, intermediate []byte, gateway *Gateway) error {
 	labels := workspace.Labels(d.Project, issue)
 	net := d.network(issue)
 	create := append(append([]string{"docker", "network", "create", "--internal"}, labels...), net)
@@ -611,6 +615,13 @@ func (d *Docker) up(ctx context.Context, issue, proxyImage string, allow []strin
 	var env []string
 	if intermediate != nil {
 		proxy, env = append(proxy, "-e", "PROXY_CA"), []string{"PROXY_CA=" + string(intermediate)}
+	}
+	if gateway != nil {
+		b, err := json.Marshal(gateway)
+		if err != nil {
+			return errors.Join(err, d.down(ctx, issue))
+		}
+		proxy, env = append(proxy, "-e", "PROXY_GATEWAY"), append(env, "PROXY_GATEWAY="+string(b))
 	}
 	proxy = slices.Concat(proxy, hardening, []string{"--read-only"}, memoryLimit(proxyMemory), []string{proxyImage}, allow)
 	if _, err := d.Exec(ctx, env, proxy...); err != nil {

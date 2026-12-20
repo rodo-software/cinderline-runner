@@ -122,6 +122,10 @@ func opencodeConfig(t Turn, mcpURL string, p *namedProvider) string {
 			"oauth":   false,
 		}
 	}
+	for _, c := range t.connections() {
+		// No OAuth: the gateway signs in, and else a 401 starts OpenCode's sign-in flow.
+		mcp[c] = map[string]any{"type": "remote", "url": connectionURL(c), "oauth": false}
+	}
 	openrouter := map[string]any{"options": map[string]string{"apiKey": "{env:OPENROUTER_API_KEY}"}}
 	// The OpenRouter model too, as the bundled catalog lacks models listed
 	// after it (CLR-481); OpenCode merges an empty entry into a catalogued

@@ -130,7 +130,7 @@ var issueLabels = []string{"--label", "cinderline.project=CSR", "--label", "cind
 // run's allowlist as its arguments.
 func TestUp(t *testing.T) {
 	d, calls := scripted(nil, nil)
-	if err := d.up(context.Background(), "CSR-31", "cinderline-proxy:abc", []string{"cs.example:443", "api.anthropic.com:443"}, false, false, nil); err != nil {
+	if err := d.up(context.Background(), "CSR-31", "cinderline-proxy:abc", []string{"cs.example:443", "api.anthropic.com:443"}, false, false, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	want := []execCall{
@@ -152,7 +152,7 @@ func TestUp(t *testing.T) {
 // it is no secret; per run (CLR-446).
 func TestUpInLogMode(t *testing.T) {
 	d, calls := scripted(nil, nil)
-	if err := d.up(context.Background(), "CSR-31", "cinderline-proxy:abc", nil, false, true, nil); err != nil {
+	if err := d.up(context.Background(), "CSR-31", "cinderline-proxy:abc", nil, false, true, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if argv := strings.Join((*calls)[1].Argv, " "); !strings.Contains(argv, "-e PROXY_NAME=cinderline -e PROXY_OPEN=1 ") {
@@ -163,7 +163,7 @@ func TestUpInLogMode(t *testing.T) {
 func TestUpFailureLeavesNothing(t *testing.T) {
 	boom := errors.New("boom")
 	d, calls := scripted(nil, map[int]error{1: boom})
-	if err := d.up(context.Background(), "CSR-31", "cinderline-proxy:abc", nil, false, false, nil); !errors.Is(err, boom) {
+	if err := d.up(context.Background(), "CSR-31", "cinderline-proxy:abc", nil, false, false, nil, nil); !errors.Is(err, boom) {
 		t.Errorf("up = %v, want boom", err)
 	}
 	if got := (*calls)[len(*calls)-1].Argv; !reflect.DeepEqual(got, []string{"docker", "network", "rm", "cinderline-CSR-CSR-31"}) {
@@ -175,7 +175,7 @@ func TestUpFailureLeavesNothing(t *testing.T) {
 // issue's later turns still run (decision 2026-11-11-audit-fixes).
 func TestUpRemovesALeftoverNetwork(t *testing.T) {
 	d, calls := scripted(nil, map[int]error{0: errors.New("network already exists")})
-	if err := d.up(context.Background(), "CSR-31", "cinderline-proxy:abc", nil, false, false, nil); err != nil {
+	if err := d.up(context.Background(), "CSR-31", "cinderline-proxy:abc", nil, false, false, nil, nil); err != nil {
 		t.Fatalf("up = %v", err)
 	}
 	var got []string
@@ -1200,5 +1200,44 @@ func TestRunCallsOnStartBeforeTheAgentRuns(t *testing.T) {
 	})
 	if i < 0 || len(atStart) != i {
 		t.Errorf("OnStart after %d of %d calls; want just before the agent's docker run at %d", len(atStart), len(all), i)
+	}
+}
+
+// Decision 2026-12-19-connection-gateway: a turn with connections starts
+// the gateway with the proxy, its configuration by name and its value in
+// the docker command's environment only; the proxy's allowlist gains the
+// gateway's address, never a connection's host, and the agent's container
+// gets nothing of it. A turn without starts the proxy as before.
+func TestRunStartsTheGatewayWithTheProxyOnly(t *testing.T) {
+	const credential = "conn-credential-0123456789"
+	d, calls, _ := runner(nil, func(context.Context, io.Writer) error { return nil })
+	s := turn
+	s.Gateway = &Gateway{Strict: true, Connections: []Connection{{Name: "cms", URL: "https://cms.example/mcp", Credential: credential}}}
+	if _, err := d.Run(context.Background(), s); err != nil {
+		t.Fatal(err)
+	}
+	proxy, agent := calls()[3], calls()[5]
+	want := `PROXY_GATEWAY={"strict":true,"connections":[{"name":"cms","url":"https://cms.example/mcp","header":"","credential":"` + credential + `"}]}`
+	if !hasPair(proxy.Argv, "-e", "PROXY_GATEWAY") || !slices.Equal(proxy.Env, []string{want}) {
+		t.Errorf("proxy call = %q with env %q, want PROXY_GATEWAY by name", proxy.Argv, proxy.Env)
+	}
+	if got := proxy.Argv[len(proxy.Argv)-1]; got != "proxy:3129" || slices.Contains(proxy.Argv, "cms.example:443") {
+		t.Errorf("proxy's allowlist = %q, want the gateway's address last and no connection's host", proxy.Argv)
+	}
+	for _, c := range calls() {
+		if strings.Contains(strings.Join(c.Argv, " "), credential) {
+			t.Errorf("credential in argv %q", c.Argv)
+		}
+	}
+	if strings.Contains(strings.Join(agent.Env, " "), credential) || hasPair(agent.Argv, "-e", "PROXY_GATEWAY") {
+		t.Errorf("the agent's container gets the gateway's configuration: %q, env %q", agent.Argv, agent.Env)
+	}
+
+	d, calls, _ = runner(nil, func(context.Context, io.Writer) error { return nil })
+	if _, err := d.Run(context.Background(), turn); err != nil {
+		t.Fatal(err)
+	}
+	if proxy := calls()[3]; slices.Contains(proxy.Argv, "PROXY_GATEWAY") || slices.Contains(proxy.Argv, "proxy:3129") || proxy.Env != nil {
+		t.Errorf("a turn without connections starts a gateway: %q, env %q", proxy.Argv, proxy.Env)
 	}
 }

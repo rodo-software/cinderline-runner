@@ -55,6 +55,9 @@ type job struct {
 	library          string              // the host folder of the library skills written, for every turn; "": none
 	librarySkills    []string            // the names of the library skills in library
 	tools            *tools.Mount        // the tools mount from the run's prepare, for every turn; nil: the CLI's
+	// connections are the connections loaded for the run, with their
+	// credentials, for the gateway of every agent turn, never the check (CLR-479).
+	connections []environment.Connection
 	// manager is a run in the Project Manager slot: it reads a fresh clone
 	// of the base, never commits or pushes, and refuses a check, publish or
 	// resolve step (CLR-194).
@@ -269,6 +272,8 @@ func (p *Project) run(ctx context.Context, c *cinderline.Client, proj cinderline
 	}
 	j.library, j.librarySkills, j.ws.LibrarySkills = p.writeLibrarySkills(ctx, c, j.ref, jb.LibrarySkills, j.skills)
 	defer p.dropLibrarySkills(j.ref)
+	// Every agent turn gets them, so the strictest agent's host policy decides, as for skills (CLR-446).
+	j.connections, j.ws.McpServers = p.runConnections(ref, jb.McpServers, proj.McpServers, p.hostPolicy(jb.Team.Agents...))
 	j.ws.SetupSeconds = ptr(seconds(now().Sub(began)))
 	prep.End("ok", "")
 	j.transcript = tr
@@ -765,6 +770,10 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 		on = a
 	}
 	turn.Model, turn.Effort, turn.Author = deref(agent.Model), deref(agent.Effort), gitAuthor(j.team, agent.Name)
+	if len(j.connections) > 0 {
+		// The turn's own host policy: the gateway refuses what it would not let this agent reach.
+		turn.Gateway = &environment.Gateway{Strict: j.hosts.Policy == config.HostsStrict, Connections: j.connections}
+	}
 	if turn.SessionID != "" {
 		p.resumeOn(&turn, &prev, s, agent, step.Client != "", issue)
 	}

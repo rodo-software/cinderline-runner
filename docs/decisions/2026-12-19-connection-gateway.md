@@ -17,6 +17,23 @@
 
 An agent reads what an outside system returns, and that text can carry instructions; an agent that holds a key can be talked into sending it anywhere it can reach. Outside the agent's container the credential can go only to the one address it was given for. Following a redirect would hand the credential, or the request it signs, to a host nobody approved, so redirects go back to the client, which reaches other hosts only through the egress proxy and without the credential.
 
+## In a turn (runner 4, CLR-479)
+
+The run's connections reach every agent turn as current.md says. An agent reaches the gateway at the plain `http://proxy:3129/<name>`: the address is on the run's internal network only, and the request carries no secret. The proxy lists `proxy:3129` among its local entries, so a client that sends plain http through `HTTP_PROXY` reaches the gateway as one that dials it directly.
+
+**The plain `http` check, per client.** Each of the six clients already takes a plain `http` MCP address: the smoke check (`scripts/smoke-clients.sh`) gives every client its Cinderline server at `http://host.docker.internal:<port>/mcp` through the egress proxy, and its `mcp` check lists that server's tools. CLR-479 adds a `connection` check to the same turn: the same server as a connection at `http://proxy:3129/smoke`, whose tool the agent must call, reaching the server through the gateway with the connection's credential only. No client is known to refuse a plain `http` address, so no client's turns report connections as failed for it. The CLR-479 run had no Docker and no model keys, so the `connection` check's per-client result is Willem's next smoke run:
+
+| Client | Plain `http` MCP address | `connection` check |
+| --- | --- | --- |
+| claude | accepted (smoke `mcp`) | to run |
+| codex | accepted (smoke `mcp`) | to run |
+| gemini | accepted (smoke `mcp`) | to run |
+| opencode | accepted (smoke `mcp`) | to run |
+| vibe | accepted (smoke `mcp`) | to run |
+| agy | accepted (smoke `mcp`) | to run |
+
+Should a client refuse, its connections are reported failed for that client's turns and the client is named here; no credential goes into a container to work around it.
+
 ## Left for later
 
-Wiring the gateway into a turn and the six clients (runner 4), and with it the test that no agent container gets `PROXY_GATEWAY`; storing credentials (runner 2); sign-in with OAuth; local MCP programs (stdio); a limit on which tools of a server an agent may call.
+Sign-in with OAuth; local MCP programs (stdio); a limit on which tools of a server an agent may call; connections for the check command.

@@ -50,9 +50,9 @@ func newSessionID() string {
 // claudeArgs is Claude Code's headless argv for one turn in session; the
 // prompt goes in on stdin. The runner picks the session ID, so a fresh turn
 // is --session-id and a continued one --resume. Without a token,
-// --strict-mcp-config leaves the agent with no MCP server at all, which is
-// how workers and the Merge Resolver run (0122). Each skill package is a
-// plugin.
+// --strict-mcp-config leaves the agent with no Cinderline server, which is
+// how workers and the Merge Resolver run (0122), and with the run's
+// connections only, if it has any. Each skill package is a plugin.
 func claudeArgs(t Turn, session, mcpURL string) []string {
 	a := []string{"-p"}
 	if t.SessionID != "" {
@@ -67,12 +67,19 @@ func claudeArgs(t Turn, session, mcpURL string) []string {
 		a = append(a, "--effort", t.Effort)
 	}
 	a = append(a, "--max-turns", strconv.Itoa(t.MaxTurns), "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions")
+	servers := map[string]any{}
 	if t.Token != "" {
-		cfg, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{name.Name: map[string]any{
+		servers[name.Name] = map[string]any{
 			"type":    "http",
 			"url":     mcpURL,
 			"headers": map[string]string{"Authorization": "Bearer ${" + tokenVar + "}"},
-		}}})
+		}
+	}
+	for _, c := range t.connections() {
+		servers[c] = map[string]any{"type": "http", "url": connectionURL(c)}
+	}
+	if len(servers) > 0 {
+		cfg, _ := json.Marshal(map[string]any{"mcpServers": servers})
 		a = append(a, "--mcp-config", string(cfg))
 	}
 	// Strict also for a skill package's own MCP servers: they stay off.

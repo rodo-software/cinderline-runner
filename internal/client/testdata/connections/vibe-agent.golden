@@ -1,0 +1,36 @@
+{
+  "cmd": [
+    "sh",
+    "-c",
+    "d=$(mktemp -d) \u0026\u0026 { \"$0\" \"$@\" --output-dir \"$d\"; rc=$?; /opt/cinderline/vibe/python/bin/python3 -c 'import json,sys\ntry: e=json.load(open(sys.argv[1]))\nexcept Exception: sys.exit()\nu=[e.get(\"usage\")]+[s.get(\"usage\") for s in e.get(\"subagents\") or []]\nprint(json.dumps({\"type\":\"vibe_export\",\"outcome\":e.get(\"outcome\"),\"error\":e.get(\"error\"),\"session_id\":e.get(\"session_id\"),\"usage\":[x for x in u if x]}))' \"$d/export.json\"; rm -rf \"$d\"; exit $rc; }",
+    "/opt/cinderline/vibe/python/bin/vibe",
+    "-p",
+    "--output",
+    "streaming",
+    "--auto-approve",
+    "--trust",
+    "--max-turns",
+    "30",
+    "--resume",
+    "0198c5a0-0000-7000-8000-000000000001"
+  ],
+  "env": [
+    "VIBE_HOME=/state/vibe",
+    "PYTHONPYCACHEPREFIX=/state/vibe/pycache",
+    "MISTRAL_API_KEY=model-key",
+    "VIBE_ENABLE_TELEMETRY=false",
+    "VIBE_EXPERIMENTS__ENABLE=false",
+    "VIBE_ENABLE_UPDATE_CHECKS=false",
+    "VIBE_ENABLE_AUTO_UPDATE=false",
+    "VIBE_MCP_SERVERS=[{\"auth\":{\"api_key_env\":\"CINDERLINE_TOKEN\",\"type\":\"static\"},\"name\":\"cinderline\",\"transport\":\"streamable-http\",\"url\":\"https://cs.example/mcp\"}]",
+    "CINDERLINE_TOKEN=scoped-token"
+  ],
+  "mounts": [
+    "-v",
+    "cinderline-CSR-repo:/repo:ro",
+    "--mount",
+    "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-7,volume-subpath=CSR-7,volume-nocopy",
+    "-v",
+    "cinderline-CSR-state-vibe:/state"
+  ]
+}
