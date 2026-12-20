@@ -751,7 +751,7 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 	agent, ok := entry(j, step)
 	switch {
 	case !ok:
-		return notStarted(text.Wrap(fmt.Errorf("agent %s is not on team %s", step.Agent, j.team.Name), "not_on_team", text.Values{"agent": step.Agent, "team": j.team.Name}))
+		return notStarted(text.Wrap(fmt.Errorf("agent %s is not in workflow %s", step.Agent, j.team.Name), "not_on_team", text.Values{"agent": step.Agent, "team": j.team.Name}))
 	case p.Clients[agent.Client] == nil:
 		return notStarted(text.Wrap(fmt.Errorf("agent %s runs on %s, which this runner does not run", step.Agent, agent.Client), "client_not_run", text.Values{"agent": step.Agent, "client": agent.Client}))
 	case strings.TrimSpace(step.Prompt) == "":

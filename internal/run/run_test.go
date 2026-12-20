@@ -216,7 +216,7 @@ func TestStepFacts(t *testing.T) {
 			f.cl.Runs = []client.RunReply{{Err: fmt.Errorf("%w: model provider \"x\" is not configured", client.ErrNotStarted)}}
 		}, cinderline.LastStep{Step: "run", Issue: "CSR-1", Agent: ptr("Coder"), Outcome: "not_started", Error: ptr(`turn not started: model provider "x" is not configured`)}},
 		{"agent not on the team", strings.Replace(runNew, `"Coder"`, `"Ghost"`, 1), func(*fixture) {},
-			cinderline.LastStep{Step: "run", Issue: "CSR-1", Agent: ptr("Ghost"), Outcome: "not_started", Error: ptr("agent Ghost is not on team Dev"),
+			cinderline.LastStep{Step: "run", Issue: "CSR-1", Agent: ptr("Ghost"), Outcome: "not_started", Error: ptr("agent Ghost is not in workflow Dev"),
 				ErrorCode: "not_on_team", ErrorValues: map[string]any{"agent": "Ghost", "team": "Dev"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

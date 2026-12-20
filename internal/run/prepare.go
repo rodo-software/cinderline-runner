@@ -181,7 +181,7 @@ func (p *Project) checkJob(ctx context.Context, proj cinderline.Project, jb cind
 		return nil, "", fmt.Errorf("%q is not an issue reference", jb.Issue.Ref)
 	}
 	if len(jb.Team.Agents) == 0 {
-		return nil, "", errors.New("the team has no agents")
+		return nil, "", errors.New("the workflow has no agents")
 	}
 	if lead := jb.Team.Agents[0]; p.Clients[lead.Client] == nil {
 		return nil, "", fmt.Errorf("agent %s runs on %s, which this runner does not run", lead.Name, lead.Client)

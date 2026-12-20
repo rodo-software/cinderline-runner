@@ -130,10 +130,10 @@ func parallelSource(cfg *config.Config, p config.Project) string {
 	return "the default"
 }
 
-// teamRuns is "1 team run" or "N team runs".
+// teamRuns is "1 workflow run" or "N workflow runs".
 func teamRuns(n int) string {
 	if n == 1 {
-		return "1 team run"
+		return "1 workflow run"
 	}
-	return strconv.Itoa(n) + " team runs"
+	return strconv.Itoa(n) + " workflow runs"
 }

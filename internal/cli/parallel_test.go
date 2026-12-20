@@ -53,20 +53,20 @@ func TestParallel(t *testing.T) {
 		}
 	}
 
-	shows([]string{"show"}, "Runner-wide: up to 1 team run at once per project, the default", "WEB: 1, the default", "API: 4, its own")
-	shows([]string{"show", "--project", "WEB"}, "WEB runs up to 1 team run at once, the default")
-	shows([]string{"show", "--project", "API"}, "API runs up to 4 team runs at once, its own max_parallel_runs")
+	shows([]string{"show"}, "Runner-wide: up to 1 workflow run at once per project, the default", "WEB: 1, the default", "API: 4, its own")
+	shows([]string{"show", "--project", "WEB"}, "WEB runs up to 1 workflow run at once, the default")
+	shows([]string{"show", "--project", "API"}, "API runs up to 4 workflow runs at once, its own max_parallel_runs")
 
-	if code := run("set", "3"); code != 0 || !reloaded() || !strings.Contains(out.String(), "Projects without their own max_parallel_runs run up to 3 team runs at once; API keeps its own") || strings.Contains(out.String(), "in flight") {
+	if code := run("set", "3"); code != 0 || !reloaded() || !strings.Contains(out.String(), "Projects without their own max_parallel_runs run up to 3 workflow runs at once; API keeps its own") || strings.Contains(out.String(), "in flight") {
 		t.Fatalf("set runner-wide: code %d, %q, stderr %q", code, out.String(), errb.String())
 	}
 	if r, w, a := values(); r != 3 || w != 0 || a != 4 {
 		t.Errorf("after set runner-wide: %d, WEB %d, API %d", r, w, a)
 	}
-	shows([]string{"show"}, "Runner-wide: up to 3 team runs at once per project\n", "WEB: 3, the runner-wide value", "API: 4, its own")
-	shows([]string{"show", "--project", "WEB"}, "WEB runs up to 3 team runs at once, the runner-wide value")
+	shows([]string{"show"}, "Runner-wide: up to 3 workflow runs at once per project\n", "WEB: 3, the runner-wide value", "API: 4, its own")
+	shows([]string{"show", "--project", "WEB"}, "WEB runs up to 3 workflow runs at once, the runner-wide value")
 
-	if code := run("set", "2", "--project", "WEB"); code != 0 || !reloaded() || !strings.Contains(out.String(), "WEB runs up to 2 team runs at once, its own max_parallel_runs\n") {
+	if code := run("set", "2", "--project", "WEB"); code != 0 || !reloaded() || !strings.Contains(out.String(), "WEB runs up to 2 workflow runs at once, its own max_parallel_runs\n") {
 		t.Fatalf("set WEB: code %d, %q, stderr %q", code, out.String(), errb.String())
 	}
 	if r, w, a := values(); r != 3 || w != 2 || a != 4 {
@@ -82,7 +82,7 @@ func TestParallel(t *testing.T) {
 		t.Errorf("refused sets changed the values: %d, WEB %d, API %d", r, w, a)
 	}
 
-	if code := run("clear", "--project", "WEB"); code != 0 || !reloaded() || !strings.Contains(out.String(), "WEB runs up to 3 team runs at once, the runner-wide value") {
+	if code := run("clear", "--project", "WEB"); code != 0 || !reloaded() || !strings.Contains(out.String(), "WEB runs up to 3 workflow runs at once, the runner-wide value") {
 		t.Errorf("clear WEB: code %d, %q, stderr %q", code, out.String(), errb.String())
 	}
 	if r, w, _ := values(); r != 3 || w != 0 {
@@ -91,7 +91,7 @@ func TestParallel(t *testing.T) {
 	if code := run("clear", "--project", "WEB"); code != 0 || reloaded() || !strings.Contains(out.String(), "nothing changed") {
 		t.Errorf("clear WEB again: code %d, %q", code, out.String())
 	}
-	if code := run("clear"); code != 0 || !reloaded() || !strings.Contains(out.String(), "up to 1 team run at once, the default") {
+	if code := run("clear"); code != 0 || !reloaded() || !strings.Contains(out.String(), "up to 1 workflow run at once, the default") {
 		t.Errorf("clear runner-wide: code %d, %q, stderr %q", code, out.String(), errb.String())
 	}
 	if r, w, a := values(); r != 0 || w != 0 || a != 4 {
@@ -108,5 +108,15 @@ func TestParallel(t *testing.T) {
 	}
 	if code := run("show", "--project", "NOPE"); code != 1 {
 		t.Errorf("show unknown project: code %d, want 1", code)
+	}
+}
+
+// CLR-474, app decision 2026-12-19-agent-workflows: help names parallel's
+// limit in workflow runs.
+func TestParallelHelp(t *testing.T) {
+	var errb strings.Builder
+	c := &CLI{Stdout: &strings.Builder{}, Stderr: &errb}
+	if code := c.Run([]string{"help"}); code != 2 || !strings.Contains(errb.String(), "the most workflow runs of each project at once") {
+		t.Errorf("help: code %d, %q", code, errb.String())
 	}
 }
