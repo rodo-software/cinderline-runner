@@ -36,8 +36,10 @@ func keyName(k secrets.Kind) string {
 	return string(k)
 }
 
-// KeyKind is the kind of secret `key` name sets: runner-token, git-token
-// or a client's model key (decision 2026-11-10-model-keys).
+// KeyKind is the kind of secret `key` name sets: runner-token, git-token,
+// a client's model key (decision 2026-11-10-model-keys) or
+// connection:NAME, a connection's credential (decision
+// 2026-12-20-connection-credentials).
 func KeyKind(name string) (secrets.Kind, error) {
 	if k := secrets.Kind(name); k == secrets.RunnerToken || k == secrets.GitToken {
 		return k, nil
@@ -45,7 +47,33 @@ func KeyKind(name string) (secrets.Kind, error) {
 	if k, ok := secrets.ClientKeys[name]; ok {
 		return k, nil
 	}
-	return "", Refused{fmt.Errorf("unknown key %q; use %s, %s, claude, opencode, codex, gemini or vibe", name, secrets.RunnerToken, secrets.GitToken)}
+	if n, ok := strings.CutPrefix(name, connectionKey); ok && config.ConnectionName.MatchString(n) {
+		return secrets.Connection(n), nil
+	}
+	return "", Refused{fmt.Errorf("unknown key %q; use %s, %s, claude, opencode, codex, gemini, vibe or %sNAME", name, secrets.RunnerToken, secrets.GitToken, connectionKey)}
+}
+
+// connectionKey starts the name `key` gives a connection's credential.
+const connectionKey = "connection:"
+
+// Connection is p's connection that `key` key, connection:NAME, sets the
+// credential of: the one the app's project block listed last, with its
+// address, which the credential is bound to. It refuses while the app lists
+// none of that name, or lists it without a credential. ok is false when
+// key is no connection's.
+func Connection(p config.Project, key string) (c config.Connection, ok bool, err error) {
+	n, ok := strings.CutPrefix(key, connectionKey)
+	if !ok {
+		return c, false, nil
+	}
+	i := slices.IndexFunc(p.Connections, func(c config.Connection) bool { return c.Name == n })
+	if i < 0 {
+		return c, true, Refused{fmt.Errorf("the app lists no connection %s for %s; add it there first and let the runner poll once", n, p.Key)}
+	}
+	if c = p.Connections[i]; !c.Credential {
+		return c, true, Refused{fmt.Errorf("the app lists the connection %s of %s without a credential; choose one there first", n, p.Key)}
+	}
+	return c, true, nil
 }
 
 // FindProject is config.json's project whose ID is id.
@@ -109,7 +137,13 @@ func ListKeys(sec *secrets.Secrets, p config.Project) ([]KeyInfo, error) {
 		if err != nil && !errors.Is(err, secrets.ErrNotFound) {
 			return nil, err
 		}
-		out = append(out, KeyInfo{Kind: keyName(k), Set: err == nil, SignIn: k == secrets.AnthropicCredential && client.ClaudeOAuth(v), Store: store})
+		set := err == nil
+		if c, ok, cerr := Connection(p, keyName(k)); ok && set {
+			// One stored for another address is no credential for this one.
+			_, gerr := sec.ConnectionCredential(p, c)
+			set = cerr == nil && gerr == nil
+		}
+		out = append(out, KeyInfo{Kind: keyName(k), Set: set, SignIn: k == secrets.AnthropicCredential && client.ClaudeOAuth(v), Store: store})
 	}
 	return out, nil
 }
@@ -135,6 +169,12 @@ func SetKey(ctx context.Context, paths config.Paths, sec *secrets.Secrets, versi
 		if proj.Key != owner.Key || proj.WorkspaceSlug() != owner.Workspace {
 			return "", Refused{fmt.Errorf("this runner token is for %s in workspace %s, not %s in %s", proj.Key, proj.WorkspaceSlug(), owner.Key, owner.Workspace)}
 		}
+	}
+	if c, ok, err := Connection(owner, kind); ok {
+		if err != nil {
+			return "", err
+		}
+		return sec.SetConnection(owner, c, value)
 	}
 	if err := NewCredential(paths, p, kind); err != nil {
 		return "", fmt.Errorf("nothing was stored: %w", err)

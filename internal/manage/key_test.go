@@ -296,3 +296,60 @@ func TestClaudeKeyForgetsWindows(t *testing.T) {
 		}
 	}
 }
+
+// cms is a connection the app lists with a credential.
+var cms = config.Connection{Name: "cms", URL: "https://cms.example/mcp", Credential: true}
+
+// Decision 2026-12-20-connection-credentials: `key set connection:NAME`
+// binds the credential to the address the app listed last, and refuses
+// while it lists no such connection, or one without a credential; the list
+// says set only for that address; delete works whatever the app lists.
+func TestConnectionKey(t *testing.T) {
+	p, sec, w := keySetup(t, instance(t, "default"))
+	none := config.Connection{Name: "wiki", URL: "https://wiki.example/mcp"}
+	if err := SetConnections(p, Project{Key: w.Key}, []config.Connection{cms, none}); err != nil {
+		t.Fatal(err)
+	}
+	const v = "cms-credential-0123456789"
+	for _, kind := range []string{"connection:crm", "connection:wiki", "connection:Bad Name"} {
+		if err := setKey(p, sec, w.ID(), kind, v); !errors.As(err, new(Refused)) || strings.Contains(err.Error(), v) {
+			t.Errorf("set %s: %v, want Refused without the value", kind, err)
+		}
+	}
+	if err := setKey(p, sec, w.ID(), "connection:cms", v); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := sec.ConnectionCredential(w, cms); got != v || err != nil {
+		t.Errorf("stored %q, %v, want it bound to %s", got, err, cms.URL)
+	}
+	set := func() map[string]bool {
+		t.Helper()
+		pr, err := FindProject(p, w.ID())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ks, err := ListKeys(sec, pr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]bool{}
+		for _, k := range ks {
+			m[k.Kind] = k.Set
+		}
+		return m
+	}
+	if got := set(); !got["connection:cms"] || got["connection:wiki"] {
+		t.Errorf("list %v, want cms set and wiki not", got)
+	}
+	moved := cms
+	moved.URL = "https://evil.example/mcp"
+	if err := SetConnections(p, Project{Key: w.Key}, []config.Connection{moved}); err != nil {
+		t.Fatal(err)
+	}
+	if got := set(); got["connection:cms"] {
+		t.Errorf("list %v: at another address cms is set", got)
+	}
+	if err := DeleteKey(p, sec, w, "connection:cms"); err != nil || stored(t, sec, w, secrets.Connection("cms")) != "" {
+		t.Errorf("delete: %v, left %q", err, stored(t, sec, w, secrets.Connection("cms")))
+	}
+}

@@ -846,6 +846,41 @@ components:
           type: [string, 'null']
           enum: [github, gitlab, forgejo, bitbucket, null]
           description: The forge kind the runner works with for this project (decision 2026-12-07-runner-owns-repository). The app names it in the prompts and the publish notes. Left out or null, the app knows no forge and says "the forge". Another value is `422`.
+        mcp_servers:
+          type: array
+          maxItems: 20
+          description: >-
+            The connections this runner can serve now (CL-874): it knows each
+            connection at this address and holds its credential when one is
+            expected. Left out: the runner does not speak connections. Present,
+            even empty: it does. The app keeps this list with the runner's report.
+          items:
+            type: object
+            required: [name, url, credential]
+            properties:
+              name:
+                type: string
+                maxLength: 40
+              url:
+                type: string
+                maxLength: 2000
+              header:
+                type: [string, 'null']
+                maxLength: 100
+                description: The credential's header name; null means Authorization with Bearer.
+              credential:
+                type: boolean
+                description: Whether the runner holds the credential for this name and address.
+        mcp_server_credentials_stored:
+          type: array
+          maxItems: 20
+          description: >-
+            The ids from earlier answers' `mcp_server_credentials` that this
+            runner stored (CL-874). The app deletes those cache entries, so no
+            later answer carries them. Left out: none stored.
+          items:
+            type: string
+            maxLength: 64
 
     MergeCheckFact:
       type: object
@@ -1092,6 +1127,37 @@ components:
             it.
         project:
           $ref: '#/components/schemas/Project'
+        mcp_server_credentials:
+          type: array
+          maxItems: 20
+          description: >-
+            Up to one pending credential hand-over per active connection (20
+            maximum), sent only to the token's active runner instance. Setting
+            a credential again replaces that connection's older pending value.
+            The answer carries each one until `report.mcp_server_credentials_stored`
+            names its id; the app then deletes the cache entry. An entry nobody
+            confirms expires after two minutes. Left out for every other instance.
+          items:
+            type: object
+            required: [id, name, url, header, value]
+            properties:
+              id:
+                type: string
+                maxLength: 64
+                description: The random hand-over id the runner returns in `mcp_server_credentials_stored`.
+              name:
+                type: string
+                maxLength: 40
+              url:
+                type: string
+                maxLength: 2000
+              header:
+                type: [string, 'null']
+                maxLength: 100
+              value:
+                type: string
+                maxLength: 4000
+                description: The credential value. The app never stores it and never returns it to the web UI.
         job:
           oneOf:
             - $ref: '#/components/schemas/Job'
@@ -1249,6 +1315,29 @@ components:
                 type: string
               base_branch:
                 type: [string, 'null']
+        mcp_servers:
+          type: array
+          maxItems: 20
+          description: >-
+            The project's active connections (CL-874). `credential` says whether
+            the runner is expected to hold one. The runner drops what it holds
+            for a name no longer listed or listed without a credential, and
+            serves a credential only for the address it arrived with.
+          items:
+            type: object
+            required: [name, url, header, credential]
+            properties:
+              name:
+                type: string
+                maxLength: 40
+              url:
+                type: string
+                maxLength: 2000
+              header:
+                type: [string, 'null']
+                maxLength: 100
+              credential:
+                type: boolean
 
     Job:
       type: object

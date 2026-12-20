@@ -322,3 +322,7 @@ func codedAsIs(code string, values map[string]any, limit int) (string, map[strin
 	}
 	return code, out
 }
+
+// MaxMcpServers is the most connections of a project block, a report's
+// mcp_servers and its mcp_server_credentials_stored.
+const MaxMcpServers = 20

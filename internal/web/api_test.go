@@ -1819,3 +1819,45 @@ func TestAPIConfigHostForge(t *testing.T) {
 		t.Errorf("projects %+v, want forge gitlab and host_forge forgejo", ps)
 	}
 }
+
+// Decision 2026-12-20-connection-credentials: the page sets a connection's
+// credential, bound to the address the app listed last, lists only whether
+// it is set, deletes it, and refuses one the app lists no connection for;
+// no answer holds the value.
+func TestAPIConnectionKey(t *testing.T) {
+	h, tok, paths, _ := configHandler(t, nil)
+	cms := config.Connection{Name: "cms", URL: "https://cms.example/mcp", Credential: true}
+	if err := manage.SetConnections(paths, manage.Project{Key: "WEB"}, []config.Connection{cms}); err != nil {
+		t.Fatal(err)
+	}
+	const v = "cms-credential-0123456789"
+	var answers strings.Builder
+	do := func(method, path, body string, want int) {
+		t.Helper()
+		w := send(t, h, method, tok, path, body)
+		answers.WriteString(w.Body.String())
+		if w.Code != want {
+			t.Fatalf("%s %s = %d %s, want %d", method, path, w.Code, w.Body, want)
+		}
+	}
+	do("PUT", "/api/projects/WEB/keys/connection:crm", `{"value": "`+v+`"}`, http.StatusBadRequest)
+	do("PUT", "/api/projects/WEB/keys/connection:cms", `{"value": "`+v+`"}`, http.StatusNoContent)
+	p, err := manage.FindProject(paths, "WEB")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := secrets.New(paths.State).ConnectionCredential(p, cms); got != v || err != nil {
+		t.Errorf("stored %q, %v", got, err)
+	}
+	if got := keyList(t, h, tok); !got["connection:cms"] {
+		t.Errorf("list %v, want connection:cms set", got)
+	}
+	answers.WriteString(configText(t, h, tok))
+	do("DELETE", "/api/projects/WEB/keys/connection:cms", "", http.StatusNoContent)
+	if got := keyList(t, h, tok); got["connection:cms"] {
+		t.Errorf("list %v after DELETE", got)
+	}
+	if strings.Contains(answers.String(), v) || strings.Contains(logged.String(), v) {
+		t.Errorf("an answer or the log holds the credential:\n%s", &answers)
+	}
+}

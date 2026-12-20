@@ -267,6 +267,10 @@ type Project struct {
 	// it has one by now: the one-time takeover of the forge the app names
 	// (decision 2026-12-08-runner-owns-repository). Nil: not saved.
 	TakeForge func(kind string) error
+	// SaveConnections saves the project block's connections in config.json
+	// when they changed: the names secrets.Kinds removes and the address
+	// `key set` binds a credential to. Nil: not saved.
+	SaveConnections func([]config.Connection) error
 	// Update is the report's update, asked at every poll so a changed
 	// setting or a new check is in the next one. Nil: left out.
 	Update func() cinderline.ReportUpdate

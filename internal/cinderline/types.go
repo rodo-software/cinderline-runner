@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "d6a84db4c5689eba8e35d5b785bbd24775f0d3b4b36183de72b52c4b3fea928d"
+const contractSHA256 = "b5cd3197f1d39e7da04eefe9a9568a5de652ce0f8c1653ccde6577e0ae2d5221"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -124,6 +124,36 @@ type Report struct {
 	// own setting, else told from the repository's host; "": left out, as
 	// when the repository does not tell (decision 2026-12-08-runner-owns-repository).
 	Forge string `json:"forge,omitempty"`
+	// McpServers are the connections the runner can serve now: those of
+	// the last project block it knows at that address, with their
+	// credential stored where one is expected. Never nil: sent, even
+	// empty, it says the runner speaks connections (CL-874).
+	McpServers []McpServer `json:"mcp_servers"`
+	// McpServerCredentialsStored are the ids of the hand-overs of the last
+	// answer the runner stored; left out: none.
+	McpServerCredentialsStored []string `json:"mcp_server_credentials_stored,omitempty"`
+}
+
+// McpServer is a connection, as the project block lists it and the report
+// says the runner serves it: Header "" is the app's null, Authorization
+// with Bearer, and is left out of the report so the app reads it as null.
+// Its fields are config.Connection's, which it converts to.
+type McpServer struct {
+	Name       string `json:"name"`
+	URL        string `json:"url"`
+	Header     string `json:"header,omitempty"`
+	Credential bool   `json:"credential"`
+}
+
+// McpServerCredential is a connection's credential the app hands over to
+// store (CL-874). Value is a secret: the loop registers it with redact as
+// it arrives and never logs, reports or keeps it outside the keychain.
+type McpServerCredential struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	URL    string `json:"url"`
+	Header string `json:"header"` // "": the app's null, Authorization with Bearer
+	Value  string `json:"value"`
 }
 
 // ReportUpdate is the report's update; the release is null before the
@@ -296,6 +326,9 @@ type PollAnswer struct {
 	// MergeChecks are the refs whose pull request a person asked the
 	// runner to read; only read, never kept current.
 	MergeChecks []string `json:"merge_checks"`
+	// McpServerCredentials are the credentials to store, until a report's
+	// McpServerCredentialsStored names them (CL-874).
+	McpServerCredentials []McpServerCredential `json:"mcp_server_credentials"`
 }
 
 // Project is the project's settings, whole in every poll answer. Empty
@@ -320,6 +353,9 @@ type Project struct {
 	// 0, from an app before it: defaultMergeWait.
 	MergeWaitMinutes int             `json:"merge_wait_minutes"`
 	LinkedProjects   []LinkedProject `json:"linked_projects"`
+	// McpServers are the project's active connections; nil, from an app
+	// before them, lists none.
+	McpServers []McpServer `json:"mcp_servers"`
 }
 
 // WorkspaceSlug is the project's workspace, config.DefaultWorkspace when the app names none.

@@ -154,10 +154,12 @@
     $("secrets").replaceChildren(keys ? table([t("Secret"), t("State"), "", ""], keys.map((k) => {
       const url = api(p) + "/keys/" + encodeURIComponent(k.kind);
       // An extra repository's token, git-token:URL, is set with its repository:
-      // the keys routes refuse it. The others are the two tokens and the
-      // clients' model keys.
-      const own = !k.kind.includes(":");
-      const client = own && k.kind !== "runner-token" && k.kind !== "git-token";
+      // the keys routes refuse it. The others are the two tokens, the
+      // clients' model keys and the connections' credentials, connection:NAME,
+      // which the runner binds to the address Cinderline listed last.
+      const connection = k.kind.startsWith("connection:");
+      const own = !k.kind.includes(":") || connection;
+      const client = own && !connection && k.kind !== "runner-token" && k.kind !== "git-token";
       const input = el("input");
       input.type = "password";
       input.setAttribute("autocomplete", "off");

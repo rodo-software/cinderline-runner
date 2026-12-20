@@ -67,6 +67,17 @@ func (c *CLI) key(args []string) int {
 		return c.fail(err)
 	}
 	label := modelLabel(n)
+	if conn, ok, err := manage.Connection(p, n); ok {
+		// Asked before the value is typed: set binds it to the address the
+		// app listed last (decision 2026-12-20-connection-credentials).
+		if err != nil && args[0] == "set" {
+			return c.fail(err)
+		}
+		label = "the credential of connection " + strings.TrimPrefix(n, "connection:")
+		if err == nil {
+			label += " at " + conn.URL
+		}
+	}
 	if args[0] == "delete" {
 		if err := manage.DeleteKey(c.Paths, c.Secrets, p, n); err != nil {
 			return c.fail(err)

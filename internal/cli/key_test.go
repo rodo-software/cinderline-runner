@@ -336,3 +336,30 @@ func TestKeyListShowsTheSignIns(t *testing.T) {
 		}
 	}
 }
+
+// Decision 2026-12-20-connection-credentials: `key set connection:NAME`
+// stores a connection's credential bound to the address the app listed
+// last, says where, never what, and refuses before asking while the app
+// lists no such connection.
+func TestKeySetConnection(t *testing.T) {
+	cms := config.Connection{Name: "cms", URL: "https://cms.example/mcp", Credential: true}
+	web := config.Project{Workspace: "default", URL: "https://a.example.com", Key: "WEB", Repository: "https://git.example.com/o/web", Connections: []config.Connection{cms}}
+	const v = "cms-credential-0123456789"
+	c, out, errb := newCLI(t, v+"\n")
+	saveConfig(t, c, web)
+	if code := c.Run([]string{"key", "set", "connection:cms", "--project", "WEB"}); code != 0 {
+		t.Fatalf("code %d, stderr %q", code, errb.String())
+	}
+	if got, err := c.Secrets.ConnectionCredential(web, cms); got != v || err != nil {
+		t.Errorf("stored %q, %v", got, err)
+	}
+	if !strings.Contains(out.String(), "Stored the credential of connection cms at https://cms.example/mcp in the keychain") || strings.Contains(out.String()+errb.String(), v) {
+		t.Errorf("stdout %q, stderr %q", out.String(), errb.String())
+	}
+
+	c, out, errb = newCLI(t, v+"\n")
+	saveConfig(t, c, web)
+	if code := c.Run([]string{"key", "set", "connection:crm", "--project", "WEB"}); code != 1 || !strings.Contains(errb.String(), "lists no connection crm") || strings.Contains(out.String(), "credential of connection crm:") {
+		t.Errorf("unlisted: code %d, stdout %q, stderr %q", code, out.String(), errb.String())
+	}
+}

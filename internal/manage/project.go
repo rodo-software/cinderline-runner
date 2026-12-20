@@ -1,6 +1,7 @@
 package manage
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -127,6 +128,22 @@ func SetForge(paths config.Paths, project Project, kind string) error {
 // 2026-12-08-runner-owns-repository), which never replaces one set meanwhile.
 func TakeForge(paths config.Paths, project Project, kind string) error {
 	return setForge(paths, project, kind, true)
+}
+
+// SetConnections saves cs, the connections the app's project block lists
+// now, as the project's, for secrets.Kinds and `key set` (decision
+// 2026-12-20-connection-credentials). The loop calls it when they change.
+func SetConnections(paths config.Paths, project Project, cs []config.Connection) error {
+	cfg, err := Load(paths)
+	if err != nil {
+		return err
+	}
+	p, err := find(cfg, project)
+	if err != nil || p == nil {
+		return cmp.Or(err, error(Refused{errors.New("connections are a project's; name one")}))
+	}
+	p.Connections = cs
+	return save(paths, cfg)
 }
 
 func setForge(paths config.Paths, project Project, kind string, keep bool) error {

@@ -738,6 +738,9 @@ func (d *daemon) build(p config.Project, first *run.Project) (*run.Project, *env
 		}
 		return err
 	}
+	proj.SaveConnections = func(cs []config.Connection) error {
+		return manage.SetConnections(d.o.Paths, manage.Project{Key: p.Key, URL: p.URL, Workspace: p.Workspace}, cs)
+	}
 	proj.Transcripts, proj.DiscardTranscripts = d.transcript, cfg.TranscriptDaysFor(p) == 0
 	proj.AllowSkills = slices.Concat(cfg.AllowSkills, p.AllowSkills)
 	if first != nil {

@@ -102,6 +102,10 @@ type loop struct {
 	full         map[string]bool // by provider: the last poll that offered a slot had no free place on it
 	managerFirst bool            // the manager's slot is offered first at the next poll that has both free
 	held         map[string]bool // by client: the last report had it usage_held (CLR-362)
+
+	connections []config.Connection // the last project block's (listed), config.json's before the first answer
+	stored      []string            // the hand-over ids the last answer stored, for the next report
+	handedOver  map[string]bool     // every hand-over id this process stored
 }
 
 // startHold is a slot's wait after a run that did not start.
@@ -119,7 +123,7 @@ type startHold struct {
 func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan struct{}) {
 	n := p.Config.Parallel(p.MaxParallelRuns)
 	// Room for the most slots a reload can give it, plus the manager's.
-	l := &loop{p: p, c: c, ctx: ctx, drain: drain, running: make([]string, n), slots: n, runDone: make(chan ended, config.MaxParallel+1), forge: p.Config.Forge, upkeepDone: make(chan []cinderline.ReviewFact, 1), review: defaultReviewAfter, pollAfter: defaultPollAfter}
+	l := &loop{p: p, c: c, ctx: ctx, drain: drain, running: make([]string, n), slots: n, runDone: make(chan ended, config.MaxParallel+1), forge: p.Config.Forge, upkeepDone: make(chan []cinderline.ReviewFact, 1), review: defaultReviewAfter, pollAfter: defaultPollAfter, connections: p.Config.Connections}
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	detected := p.detected
@@ -311,6 +315,8 @@ func (l *loop) poll() (wait time.Duration) {
 		l.review = time.Duration(min(ans.ReviewAfter, int(maxPollAfter/time.Second))) * time.Second
 	}
 	proj := ans.Project
+	l.stored = nil // delivered
+	l.takeConnections(proj.McpServers, ans.McpServerCredentials)
 	if l.forge == "" && slices.Contains(config.ForgeKinds, proj.Forge) {
 		l.takeForge(proj.Forge)
 	}
@@ -508,6 +514,7 @@ func (l *loop) report() cinderline.Report {
 	r := cinderline.Report{RunnerVersion: l.c.Version(), Clients: clients, Environments: Environments, Errors: errs, RefusedConnections: refused, ModelProviders: providers, FreeProviders: free, ProviderModels: p.Models.Get(openRouter), StrictHosts: hosts.Policy == config.HostsStrict, HostPolicy: hosts.Policy}
 	// No error: config.json's repository is one forge.Kind reads.
 	r.Forge, _ = forge.Kind(l.forge, p.Config.Repository)
+	r.McpServers, r.McpServerCredentialsStored = l.served(), l.stored
 	if p.Update != nil {
 		u := p.Update()
 		r.Update = &u

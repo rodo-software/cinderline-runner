@@ -67,6 +67,22 @@ func ServerKeys(p config.Provider) []Kind {
 	return ks
 }
 
+// Connection is the kind of the credential of a project's connection name,
+// one per name, held with the address it was stored for (decision
+// 2026-12-20-connection-credentials). config.ConnectionName has checked name.
+func Connection(name string) Kind { return Kind(connectionPrefix + name) }
+
+const connectionPrefix = "connection:"
+
+// connectionValue is what the keychain holds for a Connection kind: the
+// credential and the address it arrived with, in one entry, so neither
+// changes without the other.
+type connectionValue struct {
+	URL    string `json:"url"`
+	Header string `json:"header,omitempty"`
+	Value  string `json:"value"`
+}
+
 // Runner is the owner of the runner's own secrets, which belong to no
 // project: the providers' keys and the clients' model keys for every
 // project without its own (decision 2026-11-30-runner-wide-credentials). Its empty URL keeps its entries apart from
@@ -78,6 +94,9 @@ func Kinds(p config.Project) []Kind {
 	ks := []Kind{RunnerToken, GitToken, AnthropicCredential, OpenRouterKey, OpenAIKey, GeminiKey, MistralKey}
 	for _, r := range p.ExtraRepositories {
 		ks = append(ks, ExtraGitToken(r.URL))
+	}
+	for _, c := range p.Connections {
+		ks = append(ks, Connection(c.Name))
 	}
 	return ks
 }
@@ -130,8 +149,47 @@ func (s *Secrets) Get(p config.Project, k Kind) (string, Store, error) {
 	v, st, err := s.get(p, k)
 	if err == nil {
 		redact.Add(label(k), v)
+		var c connectionValue
+		if strings.HasPrefix(string(k), connectionPrefix) && json.Unmarshal([]byte(v), &c) == nil {
+			redact.Add(label(k), c.Value)
+		}
 	}
 	return v, st, err
+}
+
+// SetConnection stores value as the credential of p's connection c.Name,
+// bound to c's URL and Header, and registers it with redact.
+func (s *Secrets) SetConnection(p config.Project, c config.Connection, value string) (Store, error) {
+	k := Connection(c.Name)
+	if value == "" {
+		return "", fmt.Errorf("%s of project %s at %s: empty value", k, p.Key, p.URL)
+	}
+	redact.Add(label(k), value)
+	b, err := json.Marshal(connectionValue{c.URL, c.Header, value})
+	if err != nil {
+		return "", err
+	}
+	return s.Set(p, k, string(b))
+}
+
+// ConnectionCredential is the credential of p's connection c.Name, only
+// when it was stored for exactly c's URL and Header: one stored for another
+// address is ErrNotFound, so it never goes anywhere else (decision
+// 2026-12-20-connection-credentials).
+func (s *Secrets) ConnectionCredential(p config.Project, c config.Connection) (string, error) {
+	k := Connection(c.Name)
+	v, _, err := s.Get(p, k)
+	if err != nil {
+		return "", err
+	}
+	var cv connectionValue
+	if err := json.Unmarshal([]byte(v), &cv); err != nil || cv.Value == "" {
+		return "", fmt.Errorf("%s of project %s at %s is not a connection's credential: %w", k, p.Key, p.URL, ErrNotFound)
+	}
+	if cv.URL != c.URL || cv.Header != c.Header {
+		return "", fmt.Errorf("%s of project %s at %s was stored for another address: %w", k, p.Key, p.URL, ErrNotFound)
+	}
+	return cv.Value, nil
 }
 
 // labels name each kind in the redaction marker, e.g. [redacted git token].
@@ -145,6 +203,9 @@ var labels = map[Kind]string{
 func label(k Kind) string {
 	if strings.HasPrefix(string(k), "provider-key:") {
 		return "provider key"
+	}
+	if strings.HasPrefix(string(k), connectionPrefix) {
+		return "connection credential"
 	}
 	return cmp.Or(labels[k], "git token")
 }

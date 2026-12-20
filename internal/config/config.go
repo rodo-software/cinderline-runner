@@ -404,7 +404,27 @@ type Project struct {
 	// mounted read-only (CSR-160). Configured only here, not in Cinderline
 	// (app decision 2026-11-11-extra-repositories-in-runner).
 	ExtraRepositories []ExtraRepository `json:"extra_repositories,omitempty"`
+	// Connections are the project's connections as the app's project block
+	// listed them last, saved by the loop: which credentials secrets.Kinds
+	// names, and the address `key set` binds one to (decision
+	// 2026-12-20-connection-credentials). Never a credential.
+	Connections []Connection `json:"connections,omitempty"`
 }
+
+// Connection is a remote MCP server of a project: its name, its address
+// (URL, and Header, the header its credential goes in; "": Authorization
+// with Bearer) and whether it has a fixed credential (decision
+// 2026-12-19-connection-gateway).
+type Connection struct {
+	Name       string `json:"name"`
+	URL        string `json:"url"`
+	Header     string `json:"header,omitempty"`
+	Credential bool   `json:"credential"`
+}
+
+// ConnectionName is what a connection's name may be, as the app's rules
+// say; it names a keychain entry, so the runner checks it too.
+var ConnectionName = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)
 
 // Provider is an OpenAI-compatible model endpoint an OpenCode agent names
 // as "<Name>/<model id>". Free says its models cost nothing per token, as

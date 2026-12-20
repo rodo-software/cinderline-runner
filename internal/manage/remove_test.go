@@ -38,8 +38,12 @@ func noWarning(t *testing.T) func(error) {
 func TestRemoveProject(t *testing.T) {
 	a, b := web, web
 	b.URL = "https://b.example.com"
+	b.Connections = []config.Connection{cms}
 	p, sec := addSetup(t, a, b)
 	withSecrets(t, sec, a, b)
+	if _, err := sec.SetConnection(b, cms, "cms-credential-0123456789"); err != nil {
+		t.Fatal(err)
+	}
 
 	if _, err := RemoveProject(p, sec, Project{Key: "WEB"}, noWarning(t)); !errors.As(err, new(Refused)) || !strings.Contains(err.Error(), "-url") {
 		t.Errorf("a key two projects have: %v, want Refused naming -url", err)
@@ -60,7 +64,7 @@ func TestRemoveProject(t *testing.T) {
 	if ps := loadProjects(t, p); got.URL != b.URL || len(ps) != 1 || ps[0].URL != a.URL {
 		t.Errorf("removed %+v, config %+v; want %s gone, the other kept", got, loadProjects(t, p), b.URL)
 	}
-	if stored(t, sec, b, secrets.RunnerToken) != "" || stored(t, sec, b, secrets.GitToken) != "" {
+	if stored(t, sec, b, secrets.RunnerToken) != "" || stored(t, sec, b, secrets.GitToken) != "" || stored(t, sec, b, secrets.Connection("cms")) != "" {
 		t.Error("the removed project's secrets are still there")
 	}
 	if stored(t, sec, a, secrets.RunnerToken) == "" || stored(t, sec, a, secrets.GitToken) == "" {
@@ -142,9 +146,13 @@ func TestDropLocal(t *testing.T) {
 // with one ID that nothing changed.
 func TestRenameProject(t *testing.T) {
 	u := instance(t, "default") // says the key is WEB
-	old := config.Project{LocalID: "OLD", Workspace: "default", URL: u, Key: "OLD", Repository: "https://git.example.com/o/web"}
+	old := config.Project{LocalID: "OLD", Workspace: "default", URL: u, Key: "OLD", Repository: "https://git.example.com/o/web", Connections: []config.Connection{cms}}
 	p, sec := addSetup(t, old)
 	withSecrets(t, sec, old)
+	const credential = "cms-credential-0123456789"
+	if _, err := sec.SetConnection(old, cms, credential); err != nil {
+		t.Fatal(err)
+	}
 	idle := func() (localapi.Status, error) { return localapi.Status{}, nil }
 	rename := func(newKey string, status func() (localapi.Status, error)) (config.Project, config.Project, error) {
 		return RenameProject(context.Background(), p, sec, (&docker{}).exec, "test", status, Project{Key: "OLD"}, newKey, noWarning(t))
@@ -181,6 +189,9 @@ func TestRenameProject(t *testing.T) {
 		if stored(t, sec, want, k) != goodToken || stored(t, sec, old, k) != "" {
 			t.Errorf("%s did not move to the new ID", k)
 		}
+	}
+	if v, err := sec.ConnectionCredential(want, cms); v != credential || err != nil || stored(t, sec, old, secrets.Connection("cms")) != "" {
+		t.Errorf("the connection's credential did not move with its address: %q, %v", v, err)
 	}
 
 	if before, after, err := RenameProject(context.Background(), p, sec, (&docker{}).exec, "test", idle, Project{Key: "WEB"}, "", noWarning(t)); err != nil || before.ID() != after.ID() {

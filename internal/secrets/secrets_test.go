@@ -306,3 +306,56 @@ func TestServerKey(t *testing.T) {
 		t.Errorf("ServerKeys = %q", ks)
 	}
 }
+
+// Decision 2026-12-20-connection-credentials: a connection's credential is
+// one of its project's kinds, by name, and is returned only for the url and
+// header it was stored with.
+func TestConnectionCredential(t *testing.T) {
+	keyring.MockInit()
+	s := New(t.TempDir())
+	p := projectA
+	p.Connections = []config.Connection{{Name: "cms", URL: "https://cms.example/mcp", Credential: true}}
+	if !slices.Contains(Kinds(p), Connection("cms")) {
+		t.Errorf("Kinds = %q, want connection:cms", Kinds(p))
+	}
+	c := p.Connections[0]
+	const v = "cms-redactiontest-0123456789"
+	if _, err := s.SetConnection(p, c, v); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.ConnectionCredential(p, c); err != nil || got != v {
+		t.Fatalf("ConnectionCredential = %q, %v", got, err)
+	}
+	for _, other := range []config.Connection{
+		{Name: "cms", URL: "https://evil.example/mcp", Credential: true},
+		{Name: "cms", URL: c.URL, Header: "X-Api-Key", Credential: true},
+		{Name: "crm", URL: c.URL, Credential: true},
+	} {
+		if got, err := s.ConnectionCredential(p, other); !errors.Is(err, ErrNotFound) || got != "" {
+			t.Errorf("ConnectionCredential(%+v) = %q, %v, want ErrNotFound", other, got, err)
+		}
+	}
+	if _, err := s.ConnectionCredential(projectB, c); !errors.Is(err, ErrNotFound) {
+		t.Errorf("another project sees it: %v", err)
+	}
+	if got := redact.String("Bearer " + v); got != "Bearer [redacted connection credential]" {
+		t.Errorf("got %q", got)
+	}
+}
+
+// A connection's credential read back by a later process, as Get does for
+// ListKeys and rename, is redacted itself, not only the entry that holds it.
+func TestConnectionGetRegistersTheCredential(t *testing.T) {
+	keyring.MockInit()
+	s := New(t.TempDir())
+	const v = "cms-readback-redactiontest-0123456789"
+	if _, err := s.Set(projectA, Connection("cms"), `{"url":"https://cms.example/mcp","value":"`+v+`"}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Get(projectA, Connection("cms")); err != nil {
+		t.Fatal(err)
+	}
+	if got := redact.String("x " + v); got != "x [redacted connection credential]" {
+		t.Errorf("got %q", got)
+	}
+}
