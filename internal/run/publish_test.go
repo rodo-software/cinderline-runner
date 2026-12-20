@@ -47,9 +47,9 @@ type slowMerge struct {
 	each time.Duration
 }
 
-func (s slowMerge) MergeState(ctx context.Context, branch string) (forge.PullState, error) {
+func (s slowMerge) MergeState(ctx context.Context, branch string, merge bool) (forge.PullState, error) {
 	s.clk.add(s.each)
-	return s.Fake.MergeState(ctx, branch)
+	return s.Fake.MergeState(ctx, branch, merge)
 }
 
 // CLR-465: the merge wait counts the clock, not only its own sleeps: a

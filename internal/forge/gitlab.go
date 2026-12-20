@@ -123,7 +123,7 @@ func (g *GitLab) RequestMerge(ctx context.Context, pr PullRequest, _ bool) error
 	}, &r)
 }
 
-func (g *GitLab) MergeState(ctx context.Context, branch string) (PullState, error) {
+func (g *GitLab) MergeState(ctx context.Context, branch string, _ bool) (PullState, error) {
 	var mrs []gitlabMR
 	if err := g.do(ctx, http.MethodGet, g.project+"/merge_requests?source_branch="+url.QueryEscape(branch)+"&state=all", nil, &mrs); err != nil {
 		return PullState{}, err
@@ -218,6 +218,13 @@ func (g *GitLab) MergeState(ctx context.Context, branch string) (PullState, erro
 		}
 		s.Failed = append(s.Failed, Check{Name: "pipeline", Description: "pipeline " + p.Status, URL: p.WebURL, text: words, noLog: noLog,
 			DescriptionCode: text.Coded{Code: "pipeline_status", Values: text.Values{"status": p.Status}}})
+	}
+	switch one.DetailedMergeStatus {
+	case "", "mergeable":
+	case "conflict":
+		s.Conflict = true
+	default:
+		s.MergeStatus = one.DetailedMergeStatus
 	}
 	if s.State == MergePending && !s.Running && !one.MergeWhenPipelineSucceeds {
 		s.Unscheduled, s.UnscheduledCode = "GitLab has no merge of it scheduled", text.Coded{Code: "merge_dropped_gitlab"}

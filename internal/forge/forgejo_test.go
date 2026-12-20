@@ -264,7 +264,7 @@ func TestForgejoMergeState(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f, reqs, _ := recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git", tt.replies...)
-			s, err := f.MergeState(context.Background(), "cinderline/EMBER-1")
+			s, err := f.MergeState(context.Background(), "cinderline/EMBER-1", false)
 			if s.State != tt.want || err != nil {
 				t.Errorf("MergeState = %q, %v; want %q", s.State, err, tt.want)
 			}
@@ -286,7 +286,7 @@ func TestForgejoMergeStateOpenBeforeClosed(t *testing.T) {
 	f, reqs, _ := recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git",
 		reply{200, `[{"number":20,"head":{"label":"cinderline/CSR-7","ref":"cinderline/CSR-7","sha":"new"},"state":"open"}]`},
 		reply{200, `{"state":"pending"}`})
-	s, err := f.MergeState(context.Background(), "cinderline/CSR-7")
+	s, err := f.MergeState(context.Background(), "cinderline/CSR-7", false)
 	if s.State != MergePending || s.Head != "new" || err != nil {
 		t.Errorf("MergeState = %+v, %v; want pending at new", s, err)
 	}
@@ -297,12 +297,12 @@ func TestForgejoMergeStateOpenBeforeClosed(t *testing.T) {
 // pullRequestOutcome throws on an error answer (Forgejo).
 func TestForgejoMergeStateError(t *testing.T) {
 	f, _, _ := recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git", reply{401, `{"message":"no"}`})
-	if _, err := f.MergeState(context.Background(), "cinderline/EMBER-1"); err == nil || !strings.Contains(err.Error(), "401: no") {
+	if _, err := f.MergeState(context.Background(), "cinderline/EMBER-1", false); err == nil || !strings.Contains(err.Error(), "401: no") {
 		t.Errorf("MergeState = %v, want the 401", err)
 	}
 
 	f, _, _ = recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git", reply{502, `<html>Bad Gateway</html>`})
-	if _, err := f.MergeState(context.Background(), "cinderline/EMBER-1"); err == nil || !strings.Contains(err.Error(), "502: <html>Bad Gateway</html>") || strings.Contains(err.Error(), testToken) {
+	if _, err := f.MergeState(context.Background(), "cinderline/EMBER-1", false); err == nil || !strings.Contains(err.Error(), "502: <html>Bad Gateway</html>") || strings.Contains(err.Error(), testToken) {
 		t.Errorf("MergeState = %v, want the 502", err)
 	}
 }
@@ -318,7 +318,7 @@ func TestForgejoMergeStateAfterBranchDeletion(t *testing.T) {
 		reply{200, `[{"number":54,"head":{"label":"cinderline/EMBER-116","ref":"cinderline/EMBER-116","sha":"y"},"state":"open"}]`},
 		reply{200, `[{"number":54,"head":{"label":"cinderline/EMBER-116","ref":"cinderline/EMBER-116","sha":"y"},"state":"open"},` +
 			`{"number":53,"html_url":"https://git.rodo.nl/willem/cinderline/pulls/53","head":{"label":"cinderline/EMBER-115","ref":"refs/pull/53/head","sha":"x"},"merged":true,"state":"closed"}]`})
-	s, err := f.MergeState(context.Background(), "cinderline/EMBER-115")
+	s, err := f.MergeState(context.Background(), "cinderline/EMBER-115", false)
 	if s.State != MergeMerged || s.Head != "x" || s.URL != "https://git.rodo.nl/willem/cinderline/pulls/53" || err != nil {
 		t.Errorf("MergeState = %+v, %v; want merged, with its head and page (CLR-393)", s, err)
 	}
@@ -353,7 +353,7 @@ func TestForgejoMergeStatePagesUntilFound(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f, reqs, _ := recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git", tt.replies...)
-			s, err := f.MergeState(context.Background(), "cinderline/EMBER-1")
+			s, err := f.MergeState(context.Background(), "cinderline/EMBER-1", false)
 			if s.State != tt.want || err != nil {
 				t.Errorf("MergeState = %q, %v; want %q", s.State, err, tt.want)
 			}
@@ -387,7 +387,7 @@ func TestForgejoFailedChecks(t *testing.T) {
 			`{"status":"failure","context":"ci / test (push)","description":"Failing after 1m","target_url":"https://git.rodo.nl/willem/cinderline/actions/runs/7/jobs/1"},` +
 			`{"status":"error","context":"lint","description":"","target_url":""},` +
 			`{"status":"success","context":"ci / vet (push)"},{"status":"pending","context":"ci / race (push)"}]}`})
-	s, err := f.MergeState(context.Background(), "cinderline/EMBER-1")
+	s, err := f.MergeState(context.Background(), "cinderline/EMBER-1", false)
 	want := PullState{State: MergeFailed, Head: "abc", Running: true, Failed: []Check{
 		{Name: "ci / test (push)", Description: "Failing after 1m", URL: "https://git.rodo.nl/willem/cinderline/actions/runs/7/jobs/1", head: "abc"},
 		{Name: "lint", head: "abc"},
@@ -471,7 +471,7 @@ func TestForgejoCheckLogOfRelativeLink(t *testing.T) {
 		reply{200, `{"workflow_runs":[{"id":1201,"index_in_repo":919,"html_url":"https://git.rodo.nl/willem/cinderline/actions/runs/919"}],"total_count":1}`},
 		reply{200, `[{"id":3301,"html_url":"https://git.rodo.nl/willem/cinderline/actions/runs/919/jobs/0"},{"id":3302,"html_url":"https://git.rodo.nl/willem/cinderline/actions/runs/919/jobs/1"}]`},
 		reply{200, "FAILED  ExampleTest"})
-	s, err := f.MergeState(context.Background(), "cinderline/CL-507")
+	s, err := f.MergeState(context.Background(), "cinderline/CL-507", false)
 	if err != nil || len(s.Failed) != 1 || s.Failed[0].URL != "/willem/cinderline/actions/runs/919/jobs/0" {
 		t.Fatalf("MergeState = %+v, %v", s, err)
 	}
@@ -496,7 +496,7 @@ func noLog(err error) string {
 func TestForgejoFailedWithoutStatusesAndExternalCI(t *testing.T) {
 	const prs = `[{"head":{"label":"cinderline/EMBER-1","ref":"cinderline/EMBER-1","sha":"abc"},"state":"open"}]`
 	f, _, _ := recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git", reply{200, prs}, reply{200, `{"state":"error","statuses":[]}`})
-	s, err := f.MergeState(context.Background(), "cinderline/EMBER-1")
+	s, err := f.MergeState(context.Background(), "cinderline/EMBER-1", false)
 	want := PullState{State: MergeFailed, Head: "abc", Failed: []Check{
 		{Name: "combined status", Description: "The head's combined commit status is error without a failed status.", head: "abc",
 			DescriptionCode: text.Coded{Code: "combined_status", Values: text.Values{"state": "error"}}},
@@ -510,5 +510,33 @@ func TestForgejoFailedWithoutStatusesAndExternalCI(t *testing.T) {
 	log, _, err := Log(context.Background(), f, woodpecker)
 	if !strings.HasPrefix(noLog(err), "none of the 0 runs") || !strings.Contains(log, "with the CI that reported it") || !strings.HasSuffix(log, "Pipeline failed at step test") {
 		t.Errorf("Log = %q, %v", log, err)
+	}
+}
+
+// App decision 2026-12-20-merge-check-notes: Forgejo's mergeable on the
+// pull request it lists is its merge answer. false is also a draft or a
+// merge still being tested, so it is unmergeable, never a conflict; true or
+// left out says nothing. A running status is Running.
+func TestForgejoMergeStateMergeable(t *testing.T) {
+	pr := func(fields string) reply {
+		return reply{200, `[{"number":7,"head":{"label":"cinderline/EMBER-1","ref":"cinderline/EMBER-1","sha":"abc"},"state":"open","merged":false` + fields + `}]`}
+	}
+	running := reply{200, `{"state":"pending","statuses":[{"status":"pending","context":"ci / test"}]}`}
+	for _, tt := range []struct {
+		name        string
+		fields      string
+		unmergeable bool
+	}{
+		{"not mergeable", `,"mergeable":false,"draft":true`, true},
+		{"mergeable", `,"mergeable":true`, false},
+		{"left out", ``, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f, _, _ := recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git", pr(tt.fields), running)
+			s, err := f.MergeState(context.Background(), "cinderline/EMBER-1", false)
+			if err != nil || s.State != MergePending || !s.Running || s.Unmergeable != tt.unmergeable || s.Conflict || s.MergeStatus != "" {
+				t.Errorf("MergeState = %+v, %v; want running, unmergeable %v and nothing else", s, err, tt.unmergeable)
+			}
+		})
 	}
 }

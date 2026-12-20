@@ -24,12 +24,12 @@ func TestAMergeCheckOnlyReadsThePullRequest(t *testing.T) {
 	f.ws.Behinds = []workspace.BehindReply{{Branches: []string{"cinderline/CSR-2", "cinderline/CSR-5"}}}
 	f.fg.MergeStates = []forge.MergeStateReply{
 		{State: forge.MergeMerged}, {State: forge.MergePending}, noPull,
-		{Err: errors.New("forge down")}, {State: forge.MergeFailed, Failed: []forge.Check{{Name: "ci"}}},
+		{Err: errors.New("forge down")}, {State: forge.MergeFailed, Running: true, Failed: []forge.Check{{Name: "ci", Description: "lint failed", URL: "https://ci.example/1"}}},
 	}
 	facts := f.p.mergeChecks(context.Background(), proj, []string{"CSR-1", "CSR-2", "CSR-3", "CSR-4", "../x", "CSR-5"})
 	want := []cinderline.MergeCheckFact{{Ref: "CSR-1", PullRequest: "merged"}, {Ref: "CSR-2", PullRequest: "open"}, {Ref: "CSR-3", PullRequest: "none"},
 		{Ref: "CSR-4", PullRequest: "unknown", Reason: new("The runner could not read the pull request on the forge: forge down"), ReasonCode: "merge_state_unread", ReasonValues: map[string]any{"error": "forge down"}},
-		{Ref: "CSR-5", PullRequest: "failed"}}
+		{Ref: "CSR-5", PullRequest: "failed", Running: true, Checks: []cinderline.FailedCheck{{Name: "ci"}}}}
 	if !reflect.DeepEqual(facts, want) {
 		t.Errorf("facts = %+v, want %+v", facts, want)
 	}
@@ -38,6 +38,9 @@ func TestAMergeCheckOnlyReadsThePullRequest(t *testing.T) {
 		if c.Method != "MergeState" {
 			t.Errorf("forge call %s; a check only reads the merge state", c.Method)
 			continue
+		}
+		if c.Args[1] != true {
+			t.Errorf("MergeState %v; a check asks for the forge's merge answer", c.Args)
 		}
 		branches = append(branches, c.Args[0].(string))
 	}
@@ -111,5 +114,42 @@ func TestACancelledMergeCheckSendsNoUnknown(t *testing.T) {
 	f.p.Forge = func(string) (forge.Forge, error) { return nil, errors.New("no token for forgejo") }
 	if facts := f.p.mergeChecks(ctx, proj, []string{"CSR-1"}); len(facts) != 0 {
 		t.Errorf("without a forge: facts = %+v, want none", facts)
+	}
+}
+
+// An open or failed pull request's check says what MergeState said of it,
+// one reason, the most telling first; merged, closed and none say none of
+// it, whatever the forge's answer holds (app decision
+// 2026-12-20-merge-check-notes).
+func TestAMergeCheckSaysWhatTheForgeSays(t *testing.T) {
+	all := forge.MergeStateReply{Running: true, Failed: []forge.Check{{Name: "ci"}}, Conflict: true, Unmergeable: true, MergeStatus: "blocked", Unscheduled: "GitHub has no auto-merge enabled on it"}
+	with := func(state forge.MergeState, edit func(*forge.MergeStateReply)) forge.MergeStateReply {
+		r := all
+		r.State = state
+		if edit != nil {
+			edit(&r)
+		}
+		return r
+	}
+	f := newFixture(t)
+	f.fg.MergeStates = []forge.MergeStateReply{
+		with(forge.MergeFailed, nil),
+		with(forge.MergePending, func(r *forge.MergeStateReply) { r.Conflict, r.Failed = false, nil }),
+		with(forge.MergePending, func(r *forge.MergeStateReply) { r.Conflict, r.Unmergeable, r.Running = false, false, false }),
+		with(forge.MergePending, func(r *forge.MergeStateReply) { r.Conflict, r.Unmergeable, r.MergeStatus = false, false, "" }),
+		{State: forge.MergePending},
+		with(forge.MergeMerged, nil), with(forge.MergeClosed, nil), with("", nil),
+	}
+	facts := f.p.mergeChecks(context.Background(), proj, []string{"CSR-1", "CSR-2", "CSR-3", "CSR-4", "CSR-5", "CSR-6", "CSR-7", "CSR-8"})
+	want := []cinderline.MergeCheckFact{
+		{Ref: "CSR-1", PullRequest: "failed", Running: true, Checks: []cinderline.FailedCheck{{Name: "ci"}}, Reason: new("It conflicts with its base."), ReasonCode: "merge_check_conflicts"},
+		{Ref: "CSR-2", PullRequest: "open", Running: true, Reason: new("The forge says it cannot be merged as it is."), ReasonCode: "merge_check_unmergeable"},
+		{Ref: "CSR-3", PullRequest: "open", Reason: new("The forge's merge status is blocked."), ReasonCode: "merge_check_status", ReasonValues: map[string]any{"status": "blocked"}},
+		{Ref: "CSR-4", PullRequest: "open", Running: true, Reason: new("The forge has no merge of it scheduled."), ReasonCode: "merge_check_not_scheduled"},
+		{Ref: "CSR-5", PullRequest: "open"},
+		{Ref: "CSR-6", PullRequest: "merged"}, {Ref: "CSR-7", PullRequest: "closed"}, {Ref: "CSR-8", PullRequest: "none"},
+	}
+	if !reflect.DeepEqual(facts, want) {
+		t.Errorf("facts = %+v\nwant    %+v", facts, want)
 	}
 }

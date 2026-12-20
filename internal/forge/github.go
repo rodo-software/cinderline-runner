@@ -192,7 +192,7 @@ func (g *GitHub) mergeMethod(ctx context.Context) (string, error) {
 	return "squash", nil
 }
 
-func (g *GitHub) MergeState(ctx context.Context, branch string) (PullState, error) {
+func (g *GitHub) MergeState(ctx context.Context, branch string, merge bool) (PullState, error) {
 	var prs []githubPull
 	if err := g.do(ctx, http.MethodGet, g.pulls("all", branch), nil, &prs); err != nil {
 		return PullState{}, err
@@ -207,6 +207,27 @@ func (g *GitHub) MergeState(ctx context.Context, branch string) (PullState, erro
 	case pr.State == "closed":
 		return PullState{State: MergeClosed, Head: pr.Head.SHA, URL: pr.HTMLURL}, nil
 	}
+	s := PullState{State: MergePending, Head: pr.Head.SHA, URL: pr.HTMLURL}
+	if merge {
+		// Only the single pull request carries GitHub's merge answer, not the list.
+		var one struct {
+			Mergeable      *bool  `json:"mergeable"` // null while GitHub computes it
+			MergeableState string `json:"mergeable_state"`
+		}
+		if err := g.do(ctx, http.MethodGet, g.repo+"/pulls/"+strconv.Itoa(pr.Number), nil, &one); err != nil {
+			return PullState{}, err
+		}
+		switch one.MergeableState {
+		case "dirty":
+			s.Conflict = true
+		case "", "unknown", "clean", "has_hooks": // not computed yet, or nothing in the way
+		default: // blocked, behind, unstable, draft
+			s.MergeStatus = one.MergeableState
+		}
+		if one.Mergeable != nil && !*one.Mergeable {
+			s.Conflict, s.MergeStatus = true, "" // false is GitHub's word for conflicts
+		}
+	}
 	commit := g.repo + "/commits/" + url.PathEscape(pr.Head.SHA)
 	runs, err := g.checkRuns(ctx, commit)
 	// A fine-grained token has no Checks permission; a rate-limit 403 is no
@@ -217,7 +238,6 @@ func (g *GitHub) MergeState(ctx context.Context, branch string) (PullState, erro
 	if err != nil {
 		return PullState{}, err
 	}
-	s := PullState{State: MergePending, Head: pr.Head.SHA, URL: pr.HTMLURL}
 	for _, c := range runs {
 		if c.Status != "completed" {
 			s.Running = true

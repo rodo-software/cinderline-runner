@@ -213,7 +213,7 @@ func TestBitbucketMergeState(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			b, reqs := recordedBitbucket(t, tt.replies...)
-			s, err := b.MergeState(context.Background(), "cinderline/EMB-3")
+			s, err := b.MergeState(context.Background(), "cinderline/EMB-3", false)
 			if s.State != tt.want || err != nil {
 				t.Errorf("MergeState = %q, %v; want %q", s.State, err, tt.want)
 			}
@@ -228,12 +228,12 @@ func TestBitbucketMergeState(t *testing.T) {
 // The Bitbucket side of "pullRequestOutcome throws on an error answer".
 func TestBitbucketMergeStateError(t *testing.T) {
 	b, _ := recordedBitbucket(t, reply{401, `{"type":"error","error":{"message":"no"}}`})
-	if _, err := b.MergeState(context.Background(), "cinderline/EMB-3"); err == nil || !strings.Contains(err.Error(), "401: no") {
+	if _, err := b.MergeState(context.Background(), "cinderline/EMB-3", false); err == nil || !strings.Contains(err.Error(), "401: no") {
 		t.Errorf("MergeState = %v, want the 401", err)
 	}
 
 	b, _ = recordedBitbucket(t, reply{200, `{"values":[` + bbPR + `]}`}, reply{502, `<html>Bad Gateway</html>`})
-	if _, err := b.MergeState(context.Background(), "cinderline/EMB-3"); err == nil || !strings.Contains(err.Error(), "502: <html>Bad Gateway</html>") {
+	if _, err := b.MergeState(context.Background(), "cinderline/EMB-3", false); err == nil || !strings.Contains(err.Error(), "502: <html>Bad Gateway</html>") {
 		t.Errorf("MergeState = %v, want the 502", err)
 	}
 }
@@ -249,7 +249,7 @@ func TestBitbucketFailedChecks(t *testing.T) {
 			`{"state":"STOPPED","key":"jenkins","name":"","description":"","url":"https://ci.example.com/1"},` +
 			`{"state":"FAILED","key":"k4","name":"Pipeline #13","description":"","url":"https://bitbucket.org/ws/repo/addon/pipelines/home#!/results/13"},` +
 			`{"state":"INPROGRESS","key":"k3","name":"lint"}]}`})
-	s, err := b.MergeState(context.Background(), "cinderline/EMB-3")
+	s, err := b.MergeState(context.Background(), "cinderline/EMB-3", false)
 	want := PullState{State: MergeFailed, Head: "abc123", URL: "https://bitbucket.org/ws/repo/pull-requests/8", Running: true, Failed: []Check{
 		{Name: "Pipeline #12 for cinderline/EMB-3", Description: "1 of 2 steps failed", URL: "https://bitbucket.org/ws/repo/pipelines/results/12", job: "12"},
 		{Name: "jenkins", URL: "https://ci.example.com/1"},
@@ -305,7 +305,7 @@ func TestBitbucketPagesBuildStatuses(t *testing.T) {
 	b, reqs := recordedBitbucket(t, reply{200, `{"values":[` + bbPR + `]}`},
 		reply{200, `{"values":[{"state":"SUCCESSFUL","key":"k1"}],"next":"` + bbRepo + `/commit/abc123/statuses?pagelen=100&page=2"}`},
 		reply{200, `{"values":[{"state":"FAILED","key":"k2","name":"late"}],"next":"https://evil.example.com/steal?page=3"}`})
-	s, err := b.MergeState(context.Background(), "cinderline/EMB-3")
+	s, err := b.MergeState(context.Background(), "cinderline/EMB-3", false)
 	want := PullState{State: MergeFailed, Head: "abc123", URL: "https://bitbucket.org/ws/repo/pull-requests/8", Failed: []Check{{Name: "late"}}}
 	if err != nil || !reflect.DeepEqual(s, want) {
 		t.Errorf("MergeState = %+v, %v; want %+v", s, err, want)
@@ -333,10 +333,24 @@ func TestBitbucketSkipsForkPullRequest(t *testing.T) {
 	}
 
 	b, _ = recordedBitbucket(t, reply{200, `{"values":[` + fork + `,` + own + `]}`}, reply{200, `{"values":[` + fork + `]}`})
-	if s, err := b.MergeState(ctx, "cinderline/EMB-3"); s.State != MergeMerged || s.Head != "abc123def456" || s.URL != "own" || err != nil {
+	if s, err := b.MergeState(ctx, "cinderline/EMB-3", false); s.State != MergeMerged || s.Head != "abc123def456" || s.URL != "own" || err != nil {
 		t.Errorf("MergeState = %+v, %v; want the repository's own merged, with its head and page, not the fork's declined", s, err)
 	}
-	if s, err := b.MergeState(ctx, "cinderline/EMB-3"); s.State != "" || err != nil {
+	if s, err := b.MergeState(ctx, "cinderline/EMB-3", false); s.State != "" || err != nil {
 		t.Errorf("MergeState with only a fork's = %q, %v; want none", s.State, err)
+	}
+}
+
+// App decision 2026-12-20-merge-check-notes: Bitbucket's pull request has
+// no merge answer, so a merge check gets none and no request more; a running
+// build is Running.
+func TestBitbucketMergeStateHasNoMergeAnswer(t *testing.T) {
+	b, reqs := recordedBitbucket(t, reply{200, `{"values":[` + bbPR + `]}`}, reply{200, `{"values":[{"state":"INPROGRESS"}]}`})
+	s, err := b.MergeState(context.Background(), "cinderline/EMB-3", true)
+	if err != nil || s.State != MergePending || !s.Running || s.Conflict || s.Unmergeable || s.MergeStatus != "" || s.Unscheduled != "" {
+		t.Errorf("MergeState = %+v, %v; want running and no merge answer", s, err)
+	}
+	if len(*reqs) != 2 {
+		t.Errorf("%d requests, want the pull request and its statuses", len(*reqs))
 	}
 }

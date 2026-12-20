@@ -547,7 +547,7 @@ type blockingForge struct {
 	started, release chan struct{}
 }
 
-func (b blockingForge) MergeState(ctx context.Context, branch string) (forge.PullState, error) {
+func (b blockingForge) MergeState(ctx context.Context, branch string, merge bool) (forge.PullState, error) {
 	close(b.started)
 	<-b.release
 	return forge.PullState{}, nil

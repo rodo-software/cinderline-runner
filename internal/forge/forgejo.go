@@ -55,7 +55,10 @@ type forgejoPull struct {
 	HTMLURL string `json:"html_url"`
 	State   string `json:"state"`
 	Merged  bool   `json:"merged"`
-	Head    struct {
+	// false also for a draft or while Forgejo still tests the merge, so
+	// never read as a conflict; nil when the forge leaves it out.
+	Mergeable *bool `json:"mergeable"`
+	Head      struct {
 		Ref   string `json:"ref"`
 		SHA   string `json:"sha"`
 		Label string `json:"label"`
@@ -130,7 +133,7 @@ func alreadyScheduled(err error) bool {
 // last update, so a closed older one someone commented on would otherwise
 // hide the newer open one (CLR-239). Only when none is open does it read
 // the list in any state.
-func (f *Forgejo) MergeState(ctx context.Context, branch string) (PullState, error) {
+func (f *Forgejo) MergeState(ctx context.Context, branch string, _ bool) (PullState, error) {
 	pr, err := f.find(ctx, "?state=open&sort=recentupdate&limit="+strconv.Itoa(forgejoPageSize), branch)
 	if err == nil && pr.Head.Label == "" {
 		pr, err = f.find(ctx, "?state=all&sort=recentupdate&limit="+strconv.Itoa(forgejoPageSize), branch)
@@ -160,7 +163,7 @@ func (f *Forgejo) MergeState(ctx context.Context, branch string) (PullState, err
 	if err := f.do(ctx, http.MethodGet, f.repo+"/commits/"+url.PathEscape(pr.Head.SHA)+"/status", nil, &status); err != nil {
 		return PullState{}, err
 	}
-	s := PullState{State: MergePending, Head: pr.Head.SHA, URL: pr.HTMLURL}
+	s := PullState{State: MergePending, Head: pr.Head.SHA, URL: pr.HTMLURL, Unmergeable: pr.Mergeable != nil && !*pr.Mergeable}
 	for _, st := range status.Statuses {
 		switch st.Status {
 		case "pending":

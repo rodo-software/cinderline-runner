@@ -70,3 +70,27 @@ func TestReasonFitsAndLosesURLs(t *testing.T) {
 		t.Errorf("sent %s and %s, want no reason", s.bodies[3], s.bodies[4])
 	}
 }
+
+// A merge check's failed checks go as a review fact's: the first 20 with a
+// name, each name clipped and without URLs (app decision
+// 2026-12-20-merge-check-notes); a fact without them sends no key.
+func TestMergeCheckChecksFit(t *testing.T) {
+	s := &server{status: []int{200}, body: `{"state":"x"}`}
+	c := s.client(t)
+	cs := []FailedCheck{{Name: " "}, {Name: "see https://ci.example/1 " + strings.Repeat("é", 500)}}
+	for range 30 {
+		cs = append(cs, FailedCheck{Name: "ci"})
+	}
+	if _, err := c.Poll(context.Background(), PollRequest{MergeChecks: []MergeCheckFact{{Ref: "CSR-1", PullRequest: "failed", Running: true, Checks: cs}, {Ref: "CSR-2", PullRequest: "open"}}}); err != nil {
+		t.Fatal(err)
+	}
+	var poll PollRequest
+	_ = json.Unmarshal([]byte(s.bodies[0]), &poll)
+	got := poll.MergeChecks[0]
+	if !got.Running || len(got.Checks) != MaxChecks || !strings.HasPrefix(got.Checks[0].Name, "see <URL> ") || utf8.RuneCountInString(got.Checks[0].Name) != maxCheckName {
+		t.Errorf("sent running %v, %d checks, first %.40q", got.Running, len(got.Checks), got.Checks[0].Name)
+	}
+	if !strings.Contains(s.bodies[0], `{"ref":"CSR-2","pull_request":"open"}`) {
+		t.Errorf("sent %s, want CSR-2 without running and checks", s.bodies[0])
+	}
+}

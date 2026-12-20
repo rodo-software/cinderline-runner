@@ -108,7 +108,7 @@ func (p *Project) keepCurrent(ctx context.Context, fg forge.Forge, base string, 
 	fact := cinderline.ReviewFact{Ref: it.Ref, Conflicts: []string{}}
 	// shortcut: one forge request per Review issue and pass, no cache of
 	// pull requests that stay the same; keep one if a forge's rate limit bites.
-	pull, err := fg.MergeState(ctx, branch)
+	pull, err := fg.MergeState(ctx, branch, false)
 	if err != nil {
 		level := slog.LevelWarn
 		if forge.Permanent(err) {
@@ -268,11 +268,13 @@ func (p *Project) updateReviewBranch(ctx context.Context, it cinderline.ReviewIt
 
 // mergeChecks reads where the pull request of each ref the app listed
 // stands, and nothing else: these issues may be Blocked, so no push, no
-// pull request opened, no base merged, no merge asked for and no checks
-// read (app decision 2026-12-10-check-merge-status). A ref whose state
-// cannot be read is logged and answered unknown with the reason (app
-// decision 2026-12-20-merge-check-notes); one that is no issue ref, and
-// every ref once ctx is done, is left out: the runner is stopping.
+// pull request opened, no base merged, no merge asked for and no logs read
+// (app decision 2026-12-10-check-merge-status). An open or failed one also
+// says, from MergeState's answer only, whether a check still runs, the
+// failed checks by name and what the forge says about merging it. A ref
+// whose state cannot be read is logged and answered unknown with the reason
+// (app decision 2026-12-20-merge-check-notes); one that is no issue ref,
+// and every ref once ctx is done, is left out: the runner is stopping.
 func (p *Project) mergeChecks(ctx context.Context, proj cinderline.Project, refs []string) []cinderline.MergeCheckFact {
 	facts := []cinderline.MergeCheckFact{}
 	if len(refs) == 0 {
@@ -292,7 +294,7 @@ func (p *Project) mergeChecks(ctx context.Context, proj cinderline.Project, refs
 		return facts
 	}
 	for _, ref := range refs {
-		pull, err := fg.MergeState(ctx, name.Name+"/"+ref)
+		pull, err := fg.MergeState(ctx, name.Name+"/"+ref, true)
 		if err != nil {
 			if ctx.Err() != nil {
 				break
@@ -301,9 +303,37 @@ func (p *Project) mergeChecks(ctx context.Context, proj cinderline.Project, refs
 			facts = append(facts, unreadCheck(ref, "The runner could not read the pull request on the forge: ", "merge_state_unread", err))
 			continue
 		}
-		facts = append(facts, cinderline.MergeCheckFact{Ref: ref, PullRequest: pullRequestState[pull.State]})
+		fact := cinderline.MergeCheckFact{Ref: ref, PullRequest: pullRequestState[pull.State]}
+		if pull.State == forge.MergePending || pull.State == forge.MergeFailed {
+			fact.Running = pull.Running
+			for _, c := range pull.Failed {
+				if pull.State == forge.MergeFailed { // checks go with failed only
+					// Names only: the client takes the first 20 and clips them.
+					fact.Checks = append(fact.Checks, cinderline.FailedCheck{Name: c.Name})
+				}
+			}
+			fact.Reason, fact.ReasonCode, fact.ReasonValues = mergeReason(pull)
+		}
+		facts = append(facts, fact)
 	}
 	return facts
+}
+
+// mergeReason is what the forge says about merging the open pull request,
+// the most telling first; none when it says nothing (app decision
+// 2026-12-20-merge-check-notes).
+func mergeReason(pull forge.PullState) (*string, string, text.Values) {
+	switch {
+	case pull.Conflict:
+		return ptr("It conflicts with its base."), "merge_check_conflicts", nil
+	case pull.Unmergeable:
+		return ptr("The forge says it cannot be merged as it is."), "merge_check_unmergeable", nil
+	case pull.MergeStatus != "":
+		return ptr("The forge's merge status is " + pull.MergeStatus + "."), "merge_check_status", text.Values{"status": pull.MergeStatus}
+	case pull.Unscheduled != "":
+		return ptr("The forge has no merge of it scheduled."), "merge_check_not_scheduled", nil
+	}
+	return nil, "", nil
 }
 
 // unreadCheck is ref's merge check answered unknown, its reason the

@@ -455,7 +455,7 @@ func TestGitHubMergeState(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			g, reqs := recorded(t, "https://github.com/willem/cinderline.git", tt.replies...)
-			s, err := g.MergeState(context.Background(), "cinderline/EMBER-1")
+			s, err := g.MergeState(context.Background(), "cinderline/EMBER-1", false)
 			if s.State != tt.want || s.Running != tt.running || err != nil {
 				t.Errorf("MergeState = %q running %v, %v; want %q running %v", s.State, s.Running, err, tt.want, tt.running)
 			}
@@ -482,7 +482,7 @@ func TestGitHubMergeStatePagesCheckRuns(t *testing.T) {
 		reply{200, `{"total_count":101,"check_runs":[` + strings.Join(passed, ",") + `]}`},
 		reply{200, `{"total_count":101,"check_runs":[{"id":500,"name":"late","status":"completed","conclusion":"failure","app":{"slug":"github-actions"}}]}`},
 		reply{200, `{"state":"success","statuses":[]}`})
-	s, err := g.MergeState(context.Background(), "cinderline/EMBER-1")
+	s, err := g.MergeState(context.Background(), "cinderline/EMBER-1", false)
 	want := PullState{State: MergeFailed, Head: "abc", Failed: []Check{{Name: "late", job: "500"}}}
 	if err != nil || !reflect.DeepEqual(s, want) {
 		t.Errorf("MergeState = %+v, %v; want %+v", s, err, want)
@@ -495,12 +495,12 @@ func TestGitHubMergeStatePagesCheckRuns(t *testing.T) {
 // pullRequestOutcome throws on an error answer (GitHub).
 func TestGitHubMergeStateError(t *testing.T) {
 	g, _ := recorded(t, "https://github.com/willem/cinderline.git", reply{401, `{"message":"no"}`})
-	if _, err := g.MergeState(context.Background(), "cinderline/EMBER-1"); err == nil || !strings.Contains(err.Error(), "401") {
+	if _, err := g.MergeState(context.Background(), "cinderline/EMBER-1", false); err == nil || !strings.Contains(err.Error(), "401") {
 		t.Errorf("MergeState = %v, want the 401", err)
 	}
 
 	g, _ = recorded(t, "https://github.com/willem/cinderline.git", reply{502, `<html>Bad Gateway</html>`})
-	if _, err := g.MergeState(context.Background(), "cinderline/EMBER-1"); err == nil || !strings.Contains(err.Error(), "502") {
+	if _, err := g.MergeState(context.Background(), "cinderline/EMBER-1", false); err == nil || !strings.Contains(err.Error(), "502") {
 		t.Errorf("MergeState = %v, want the 502", err)
 	}
 }
@@ -511,7 +511,7 @@ func TestGitHubMergeStateError(t *testing.T) {
 func TestGitHubMergeStateAfterBranchDeletion(t *testing.T) {
 	g, reqs := recorded(t, "https://github.com/willem/cinderline.git",
 		reply{200, `[{"number":53,"html_url":"https://github.com/willem/cinderline/pull/53","head":{"ref":"cinderline/EMBER-1","sha":"abc"},"merged_at":"2026-11-07T09:47:00Z","state":"closed"}]`})
-	s, err := g.MergeState(context.Background(), "cinderline/EMBER-1")
+	s, err := g.MergeState(context.Background(), "cinderline/EMBER-1", false)
 	if s.State != MergeMerged || s.Head != "abc" || s.URL != "https://github.com/willem/cinderline/pull/53" || err != nil {
 		t.Errorf("MergeState = %+v, %v; want merged, with its head and page (CLR-393)", s, err)
 	}
@@ -538,7 +538,7 @@ func TestGitHubFailedChecks(t *testing.T) {
 			`{"state":"failure","context":"continuous-integration/jenkins","description":"This commit cannot be built","target_url":"https://ci.example.com/job/7"},` +
 			`{"state":"error","context":"buildkite","description":null,"target_url":null},` +
 			`{"state":"success","context":"ci/ok"}]}`})
-	s, err := g.MergeState(context.Background(), "cinderline/EMBER-1")
+	s, err := g.MergeState(context.Background(), "cinderline/EMBER-1", false)
 	want := PullState{State: MergeFailed, Head: "abc", Running: true, Failed: []Check{
 		{Name: "test", Description: "Process completed with exit code 1.", URL: "https://github.com/willem/cinderline/actions/runs/1/job/11", job: "11", text: "Process completed with exit code 1.\n\ns"},
 		{Name: "lint", Description: "Timed out", URL: "h12", job: "12", text: "Timed out"},
@@ -643,7 +643,7 @@ func TestGitHubMergeStateActionsFallback(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			g, reqs := recorded(t, "https://github.com/willem/cinderline.git", tt.replies...)
-			s, err := g.MergeState(context.Background(), "cinderline/EMBER-1")
+			s, err := g.MergeState(context.Background(), "cinderline/EMBER-1", false)
 			if err != nil || !reflect.DeepEqual(s, tt.want) {
 				t.Errorf("MergeState = %+v, %v; want %+v", s, err, tt.want)
 			}
@@ -659,13 +659,13 @@ func TestGitHubMergeStateActionsFallback(t *testing.T) {
 	wantURLs(t, *reqs, repo+"/actions/jobs/32/logs")
 
 	g, reqs = recorded(t, "https://github.com/willem/cinderline.git", open, refused, reply{403, `{"message":"Resource not accessible by personal access token"}`})
-	if _, err := g.MergeState(context.Background(), "cinderline/EMBER-1"); status(err) != 403 || !strings.Contains(err.Error(), "/actions/runs") {
+	if _, err := g.MergeState(context.Background(), "cinderline/EMBER-1", false); status(err) != 403 || !strings.Contains(err.Error(), "/actions/runs") {
 		t.Errorf("MergeState with Actions refused = %v, want the Actions 403", err)
 	}
 	wantURLs(t, *reqs, list, checks, runs)
 
 	g, reqs = recorded(t, "https://github.com/willem/cinderline.git", open, reply{500, `{"message":"boom"}`})
-	if _, err := g.MergeState(context.Background(), "cinderline/EMBER-1"); status(err) != 500 {
+	if _, err := g.MergeState(context.Background(), "cinderline/EMBER-1", false); status(err) != 500 {
 		t.Errorf("MergeState with check runs 500 = %v, want the 500", err)
 	}
 	wantURLs(t, *reqs, list, checks)
@@ -710,7 +710,7 @@ func TestGitHubMergeStateRateLimit403(t *testing.T) {
 				replies = replies[1:]
 				return w.Result(), nil
 			})}
-			_, err = g.MergeState(context.Background(), "cinderline/EMBER-1")
+			_, err = g.MergeState(context.Background(), "cinderline/EMBER-1", false)
 			if status(err) != http.StatusForbidden {
 				t.Errorf("MergeState = %v; want the check runs' 403", err)
 			}
@@ -722,4 +722,46 @@ func TestGitHubMergeStateRateLimit403(t *testing.T) {
 			}
 		})
 	}
+}
+
+// App decision 2026-12-20-merge-check-notes, Willem's B in CLR-483: only a
+// merge check (merge true) reads the single pull request, one request more,
+// for GitHub's merge answer. dirty, or mergeable false, is a conflict;
+// clean, has_hooks and a state not computed yet say nothing; any other
+// state is the merge status in GitHub's word.
+func TestGitHubMergeStateMergeAnswer(t *testing.T) {
+	const list = "GET https://api.github.com/repos/willem/cinderline/pulls?state=all&head=willem%3Acinderline%2FEMBER-1"
+	const one = "GET https://api.github.com/repos/willem/cinderline/pulls/7"
+	const checks = "GET https://api.github.com/repos/willem/cinderline/commits/abc/check-runs?per_page=100&page=1"
+	const combined = "GET https://api.github.com/repos/willem/cinderline/commits/abc/status?per_page=100"
+	pr := reply{200, `[{"number":7,"head":{"sha":"abc"},"merged_at":null,"state":"open","auto_merge":null}]`}
+	running := reply{200, `{"check_runs":[{"status":"in_progress","conclusion":null}]}`}
+	none := reply{200, `{"state":"pending","statuses":[]}`}
+	for _, tt := range []struct {
+		answer, status string
+		conflict       bool
+	}{
+		{`"mergeable":false,"mergeable_state":"dirty"`, "", true},
+		{`"mergeable":false,"mergeable_state":"unknown"`, "", true},
+		{`"mergeable":true,"mergeable_state":"blocked"`, "blocked", false},
+		{`"mergeable":true,"mergeable_state":"unstable"`, "unstable", false},
+		{`"mergeable":true,"mergeable_state":"clean"`, "", false},
+		{`"mergeable":true,"mergeable_state":"has_hooks"`, "", false},
+		{`"mergeable":null,"mergeable_state":"unknown"`, "", false},
+	} {
+		t.Run(tt.answer, func(t *testing.T) {
+			g, reqs := recorded(t, "https://github.com/willem/cinderline.git", pr, reply{200, `{"number":7,` + tt.answer + `}`}, running, none)
+			s, err := g.MergeState(context.Background(), "cinderline/EMBER-1", true)
+			if err != nil || s.State != MergePending || !s.Running || s.Conflict != tt.conflict || s.MergeStatus != tt.status || s.Unmergeable {
+				t.Errorf("MergeState = %+v, %v; want running, conflict %v, merge status %q", s, err, tt.conflict, tt.status)
+			}
+			wantURLs(t, *reqs, list, one, checks, combined)
+		})
+	}
+	// Without merge, as the Review upkeep reads it: no request more, no answer.
+	g, reqs := recorded(t, "https://github.com/willem/cinderline.git", pr, running, none)
+	if s, err := g.MergeState(context.Background(), "cinderline/EMBER-1", false); err != nil || s.Conflict || s.MergeStatus != "" {
+		t.Errorf("MergeState = %+v, %v; want no merge answer", s, err)
+	}
+	wantURLs(t, *reqs, list, checks, combined)
 }

@@ -218,7 +218,7 @@ func (p *Project) mergedPullRequest(ctx context.Context, j *job) (url, head stri
 	if err != nil {
 		return "", ""
 	}
-	s, err := j.fg.MergeState(ctx, j.branch)
+	s, err := j.fg.MergeState(ctx, j.branch, false)
 	if err != nil {
 		p.Log.Warn("merge status not read before the publish", "project", p.Config.Key, "issue", j.ref, "err", err)
 		return "", ""
@@ -307,7 +307,7 @@ func (p *Project) awaitMerge(ctx context.Context, fg forge.Forge, branch, head s
 		}
 	}
 	for {
-		state, err := fg.MergeState(ctx, branch)
+		state, err := fg.MergeState(ctx, branch, false)
 		failed := err == nil && state.State == forge.MergeFailed && sameCommit(state.Head, head)
 		switch {
 		case ctx.Err() != nil:

@@ -2,6 +2,7 @@ package forge
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -221,7 +222,7 @@ func TestGitLabMergeState(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			g, reqs := recordedGitLab(t, "https://gitlab.com/group/sub/repo.git", tt.replies...)
-			s, err := g.MergeState(context.Background(), "cinderline/EMBER-1")
+			s, err := g.MergeState(context.Background(), "cinderline/EMBER-1", false)
 			if s.State != tt.want || s.Running != tt.running || err != nil {
 				t.Errorf("MergeState = %q running %v, %v; want %q running %v", s.State, s.Running, err, tt.want, tt.running)
 			}
@@ -239,12 +240,12 @@ func TestGitLabMergeState(t *testing.T) {
 // pullRequestOutcome throws on an error answer (GitLab).
 func TestGitLabMergeStateError(t *testing.T) {
 	g, _ := recordedGitLab(t, "https://gitlab.com/group/sub/repo.git", reply{401, `{"message":"no"}`})
-	if _, err := g.MergeState(context.Background(), "cinderline/EMBER-1"); err == nil || !strings.Contains(err.Error(), "401") {
+	if _, err := g.MergeState(context.Background(), "cinderline/EMBER-1", false); err == nil || !strings.Contains(err.Error(), "401") {
 		t.Errorf("MergeState = %v, want the 401", err)
 	}
 
 	g, _ = recordedGitLab(t, "https://gitlab.com/group/sub/repo.git", reply{502, `<html>Bad Gateway</html>`})
-	if _, err := g.MergeState(context.Background(), "cinderline/EMBER-1"); err == nil || !strings.Contains(err.Error(), "502: <html>Bad Gateway</html>") {
+	if _, err := g.MergeState(context.Background(), "cinderline/EMBER-1", false); err == nil || !strings.Contains(err.Error(), "502: <html>Bad Gateway</html>") {
 		t.Errorf("MergeState = %v, want the 502", err)
 	}
 }
@@ -255,7 +256,7 @@ func TestGitLabMergeStateError(t *testing.T) {
 func TestGitLabMergeStateAfterBranchDeletion(t *testing.T) {
 	g, reqs := recordedGitLab(t, "https://gitlab.com/group/sub/repo.git",
 		reply{200, `[{"iid":53,"source_branch":"cinderline/EMBER-1","state":"merged"}]`})
-	s, err := g.MergeState(context.Background(), "cinderline/EMBER-1")
+	s, err := g.MergeState(context.Background(), "cinderline/EMBER-1", false)
 	if s.State != MergeMerged || err != nil {
 		t.Errorf("MergeState = %q, %v; want merged", s.State, err)
 	}
@@ -274,7 +275,7 @@ func TestGitLabFailedChecks(t *testing.T) {
 		reply{200, `[{"id":70,"name":"test","failure_reason":"script_failure","web_url":"https://gitlab.com/group/sub/repo/-/jobs/70","allow_failure":false},` +
 			`{"id":71,"name":"flaky","failure_reason":"script_failure","web_url":"u71","allow_failure":true},` +
 			`{"id":72,"name":"deploy","failure_reason":null,"web_url":"u72","allow_failure":false}]`})
-	s, err := g.MergeState(context.Background(), "cinderline/EMBER-1")
+	s, err := g.MergeState(context.Background(), "cinderline/EMBER-1", false)
 	want := PullState{State: MergeFailed, Head: "abc", Failed: []Check{
 		{Name: "test", Description: "script_failure", URL: "https://gitlab.com/group/sub/repo/-/jobs/70", job: "70"},
 		{Name: "deploy", URL: "u72", job: "72"},
@@ -324,12 +325,12 @@ func TestGitLabSkipsForkMergeRequest(t *testing.T) {
 	}
 
 	g, _ = recordedGitLab(t, "https://gitlab.com/group/sub/repo.git", reply{200, `[` + fork + `,` + own + `]`})
-	if s, err := g.MergeState(ctx, "cinderline/EMB-3"); s.State != MergeMerged || s.Head != "abc" || s.URL != "own" || err != nil {
+	if s, err := g.MergeState(ctx, "cinderline/EMB-3", false); s.State != MergeMerged || s.Head != "abc" || s.URL != "own" || err != nil {
 		t.Errorf("MergeState = %+v, %v; want the project's own merged, with its head and page, not the fork's closed", s, err)
 	}
 
 	g, _ = recordedGitLab(t, "https://gitlab.com/group/sub/repo.git", reply{200, `[` + fork + `]`})
-	if s, err := g.MergeState(ctx, "cinderline/EMB-3"); s.State != "" || err != nil {
+	if s, err := g.MergeState(ctx, "cinderline/EMB-3", false); s.State != "" || err != nil {
 		t.Errorf("MergeState with only a fork's = %q, %v; want none", s.State, err)
 	}
 }
@@ -350,7 +351,7 @@ func TestGitLabExternalStatusesAndFailedWithoutJobs(t *testing.T) {
 			`{"id":82,"name":"optional","status":"failed","allow_failure":true,"target_url":"https://ci.example.com/job/13"},` +
 			`{"id":83,"name":"docs","status":"success","allow_failure":false,"target_url":"https://ci.example.com/job/14"}]`},
 		reply{200, `[{"id":70,"name":"test","failure_reason":"script_failure","web_url":"https://gitlab.com/group/sub/repo/-/jobs/70","allow_failure":false}]`})
-	s, err := g.MergeState(context.Background(), "cinderline/EMBER-1")
+	s, err := g.MergeState(context.Background(), "cinderline/EMBER-1", false)
 	want := PullState{State: MergeFailed, Head: "abc", Failed: []Check{
 		{Name: "test", Description: "script_failure", URL: "https://gitlab.com/group/sub/repo/-/jobs/70", job: "70"},
 		{Name: "jenkins", Description: "Build #12 failed: 3 tests", URL: "https://ci.example.com/job/12"},
@@ -392,7 +393,7 @@ func TestGitLabExternalStatusesAndFailedWithoutJobs(t *testing.T) {
 			reply{200, `[{"iid":5,"state":"opened"}]`}, reply{200, `{"sha":"abc","head_pipeline":` + tc.pipeline + `}`},
 			reply{200, `[{"id":70,"name":"test","status":"failed","allow_failure":true,"target_url":"https://gitlab.com/group/sub/repo/-/jobs/70"}]`},
 			reply{200, `[{"id":70,"name":"test","failure_reason":"script_failure","allow_failure":true}]`})
-		s, err := g.MergeState(context.Background(), "cinderline/EMBER-1")
+		s, err := g.MergeState(context.Background(), "cinderline/EMBER-1", false)
 		want := PullState{State: MergeFailed, Head: "abc", Failed: []Check{tc.want}}
 		if err != nil || !reflect.DeepEqual(s, want) {
 			t.Errorf("MergeState without failed jobs = %+v, %v; want %+v", s, err, want)
@@ -400,5 +401,32 @@ func TestGitLabExternalStatusesAndFailedWithoutJobs(t *testing.T) {
 		if len(*reqs) != 4 || !strings.HasPrefix(urls(*reqs)[3], "GET "+project+"/pipelines/9/jobs") {
 			t.Errorf("requests = %q", urls(*reqs))
 		}
+	}
+}
+
+// App decision 2026-12-20-merge-check-notes: GitLab's detailed_merge_status
+// is its merge answer for every open merge request, a scheduled merge or
+// not: conflict is a conflict, mergeable says nothing, any other is the
+// merge status in GitLab's word.
+func TestGitLabMergeStateDetailedMergeStatus(t *testing.T) {
+	mr := reply{200, `[{"iid":5,"web_url":"https://gitlab.com/group/sub/repo/-/merge_requests/5","state":"opened"}]`}
+	for _, tt := range []struct {
+		status, mergeStatus string
+		scheduled, conflict bool
+	}{
+		{"conflict", "", false, true},
+		{"conflict", "", true, true},
+		{"not_approved", "not_approved", true, false},
+		{"mergeable", "", false, false},
+		{"", "", false, false},
+	} {
+		t.Run(tt.status, func(t *testing.T) {
+			one := reply{200, fmt.Sprintf(`{"sha":"abc","head_pipeline":null,"merge_when_pipeline_succeeds":%v,"detailed_merge_status":%q}`, tt.scheduled, tt.status)}
+			g, _ := recordedGitLab(t, "https://gitlab.com/group/sub/repo.git", mr, one, reply{200, `[]`})
+			s, err := g.MergeState(context.Background(), "cinderline/EMBER-1", false)
+			if err != nil || s.State != MergePending || s.Conflict != tt.conflict || s.MergeStatus != tt.mergeStatus || s.Unmergeable {
+				t.Errorf("MergeState = %+v, %v; want conflict %v, merge status %q", s, err, tt.conflict, tt.mergeStatus)
+			}
+		})
 	}
 }

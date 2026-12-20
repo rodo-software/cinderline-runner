@@ -54,6 +54,9 @@ type MergeStateReply struct {
 	Failed          []Check
 	Unscheduled     string
 	UnscheduledCode text.Coded
+	Conflict        bool
+	Unmergeable     bool
+	MergeStatus     string
 	Err             error
 }
 
@@ -137,16 +140,17 @@ func (f *Fake) RequestMerge(_ context.Context, pr PullRequest, now bool) error {
 	return err
 }
 
-func (f *Fake) MergeState(_ context.Context, branch string) (PullState, error) {
+func (f *Fake) MergeState(_ context.Context, branch string, merge bool) (PullState, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.record("MergeState", branch)
+	f.record("MergeState", branch, merge)
 	if len(f.MergeStates) == 0 {
 		return PullState{}, fmt.Errorf("%w for MergeState", ErrNotScripted)
 	}
 	r := f.MergeStates[0]
 	f.MergeStates = f.MergeStates[1:]
-	return PullState{State: r.State, Head: r.Head, URL: r.URL, Running: r.Running, Failed: r.Failed, Unscheduled: r.Unscheduled, UnscheduledCode: r.UnscheduledCode}, r.Err
+	return PullState{State: r.State, Head: r.Head, URL: r.URL, Running: r.Running, Failed: r.Failed, Unscheduled: r.Unscheduled, UnscheduledCode: r.UnscheduledCode,
+		Conflict: r.Conflict, Unmergeable: r.Unmergeable, MergeStatus: r.MergeStatus}, r.Err
 }
 
 // CompareURL is a page on forge.example; it is not recorded, as it asks

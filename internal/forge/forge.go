@@ -40,8 +40,12 @@ type Forge interface {
 	RequestMerge(ctx context.Context, pr PullRequest, now bool) error
 	// MergeState is where the newest pull request of branch stands, in any
 	// state; State "" when the branch has none. By branch: the runner keeps
-	// no pull request numbers (0091).
-	MergeState(ctx context.Context, branch string) (PullState, error)
+	// no pull request numbers (0091). merge is true only for a merge
+	// check: then GitHub also reads an open pull request's merge answer,
+	// one more request the upkeep does not pay (decision
+	// 2026-12-20-merge-check-findings); the other forges have it already
+	// and ignore it.
+	MergeState(ctx context.Context, branch string, merge bool) (PullState, error)
 	// CheckLog is the end of the log of a check MergeState named, at most
 	// logBytes; "" and no error, or a *NoLog saying why, when the forge has
 	// no log of it the runner can read. The runner reads it through Log.
@@ -99,6 +103,15 @@ type PullState struct {
 	// code and values of the reason the runner makes of it.
 	Unscheduled     string
 	UnscheduledCode text.Coded
+	// With MergePending or MergeFailed, for a merge check only: what the
+	// forge itself says about merging it (app decision
+	// 2026-12-20-merge-check-notes). Conflict: it conflicts with its base;
+	// Unmergeable: it cannot be merged as it is, for a reason the forge does
+	// not name; MergeStatus: the forge's merge status in its own word when
+	// it stands in the way, "" when it does not or is not computed yet.
+	// GitHub fills them only with MergeState's merge; Bitbucket never.
+	Conflict, Unmergeable bool
+	MergeStatus           string
 }
 
 // Check is a CI check that failed on a pull request's head. Its texts are

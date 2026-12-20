@@ -913,10 +913,33 @@ components:
             determined and why; it never moves the issue, and never sends it
             back to To do. Send `unknown` only to an app whose contract has it:
             an older app refuses the whole poll with 422.
+        running:
+          type: boolean
+          description: With `open` or `failed`, true when a check of the pull request's head has not finished, as the forge reports it (decision 2026-12-20-merge-check-notes). The note then says the checks still run. Left out or false, it says nothing about it. Ignored with any other state.
+        checks:
+          type: [array, 'null']
+          maxItems: 20
+          description: With `failed`, the checks of the head that failed, as the forge names them. The app reads only each `name`, and the note lists them quoted; the runner sends names, no logs. Left out or empty, the note says only that its checks failed. Ignored with any other state.
+          items:
+            $ref: '#/components/schemas/FailedCheck'
         reason:
           type: [string, 'null']
           maxLength: 2000
-          description: With `unknown`, why the runner could not read the forge, as its log says it (decision 2026-12-20-merge-check-notes). The runner clips it and removes every URL; the app removes URLs again and shows it in the note. Left out or null, the note says only that the runner could not read the forge. Ignored with any other state. The English fallback of `reason_code` (`TextCode`).
+          description: >-
+            With `unknown`, why the runner could not read the forge, as its log
+            says it. With `open` or `failed`, what the forge itself says about
+            merging the pull request, one reason per fact: when the forge gives
+            more than one, the most telling, in this order: a conflict with the
+            base (`merge_check_conflicts`), cannot be merged as it is
+            (`merge_check_unmergeable`), the forge's merge status in its own
+            word (`merge_check_status`), no merge scheduled
+            (`merge_check_not_scheduled`). Where the forge says nothing, left
+            out (decision 2026-12-20-merge-check-notes). The runner clips it and
+            removes every URL; the app removes URLs again and shows it in the
+            note, quoted. Left out or null, the note says only that the runner
+            could not read the forge (`unknown`) or nothing about merging
+            (`open`, `failed`). Ignored with any other state. The English
+            fallback of `reason_code` (`TextCode`).
         reason_code:
           $ref: '#/components/schemas/TextCode'
         reason_values:
@@ -1287,9 +1310,13 @@ components:
             issues may be in any status but In progress, Blocked included: the
             runner only reads the state of the pull request of the issue's
             branch and reports it in the next poll's `merge_checks`, as
-            `unknown` with its reason when it cannot read it. It never
-            pushes, opens a pull request, merges the base, asks for a merge or
-            reads failed checks for them; that upkeep is for `review` only.
+            `unknown` with its reason when it cannot read it. For an open or
+            failed pull request it also reports, from the forge only, whether
+            a check of its head still runs, the failed checks by name and the
+            forge's own answer on merging it (decision
+            2026-12-20-merge-check-notes). It never pushes, opens a pull
+            request, merges the base, asks for a merge or reads logs for
+            them; that upkeep is for `review` only.
           items:
             type: string
 
@@ -2616,6 +2643,15 @@ components:
         | `merge_state_unread` | `error` | The runner could not read the pull request on the forge: :error |
 
         `no_forge` is a project the runner has no forge for (no repository, or a forge kind or repository address it cannot use); `merge_state_unread` a forge that did not answer the read (token refused, forge down).
+
+        `merge_checks[].reason`, with `pull_request` `open` or `failed`: what the forge itself says about merging it; `status` is the forge's merge status in its own word. The app quotes the values in the note:
+
+        | Code | Values | English sentence |
+        | --- | --- | --- |
+        | `merge_check_conflicts` | none | It conflicts with its base. |
+        | `merge_check_unmergeable` | none | The forge says it cannot be merged as it is. |
+        | `merge_check_status` | `status` | The forge's merge status is :status. |
+        | `merge_check_not_scheduled` | none | The forge has no merge of it scheduled. |
 
         A failed check's `log`, when the forge's API gives no log; `text` is the forge's words on the check:
 
