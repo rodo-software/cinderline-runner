@@ -10,6 +10,7 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/forge"
 	"github.com/rodo-software/cinderline-runner/internal/name"
+	"github.com/rodo-software/cinderline-runner/internal/text"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
@@ -269,32 +270,45 @@ func (p *Project) updateReviewBranch(ctx context.Context, it cinderline.ReviewIt
 // stands, and nothing else: these issues may be Blocked, so no push, no
 // pull request opened, no base merged, no merge asked for and no checks
 // read (app decision 2026-12-10-check-merge-status). A ref whose state
-// cannot be read is logged and left out; the app reads no answer as
-// "could not be determined".
+// cannot be read is logged and answered unknown with the reason (app
+// decision 2026-12-20-merge-check-notes); one that is no issue ref, and
+// every ref once ctx is done, is left out: the runner is stopping.
 func (p *Project) mergeChecks(ctx context.Context, proj cinderline.Project, refs []string) []cinderline.MergeCheckFact {
 	facts := []cinderline.MergeCheckFact{}
 	if len(refs) == 0 {
 		return facts
 	}
+	// The ref becomes a branch name.
+	refs = slices.DeleteFunc(slices.Clone(refs), func(ref string) bool { return !workspace.IssueRef.MatchString(ref) })
 	fg, err := p.Forge(proj.Forge)
 	if err != nil {
+		if ctx.Err() != nil {
+			return facts
+		}
 		p.Log.Warn("merge status not checked", "project", p.Config.Key, "err", err)
+		for _, ref := range refs {
+			facts = append(facts, unreadCheck(ref, "The runner has no forge for this project: ", "no_forge", err))
+		}
 		return facts
 	}
 	for _, ref := range refs {
-		// The ref becomes a branch name.
-		if !workspace.IssueRef.MatchString(ref) {
-			continue
-		}
 		pull, err := fg.MergeState(ctx, name.Name+"/"+ref)
 		if err != nil {
 			if ctx.Err() != nil {
 				break
 			}
 			p.Log.Warn("merge status not checked", "project", p.Config.Key, "issue", ref, "err", err)
+			facts = append(facts, unreadCheck(ref, "The runner could not read the pull request on the forge: ", "merge_state_unread", err))
 			continue
 		}
 		facts = append(facts, cinderline.MergeCheckFact{Ref: ref, PullRequest: pullRequestState[pull.State]})
 	}
 	return facts
+}
+
+// unreadCheck is ref's merge check answered unknown, its reason the
+// sentence of code with err as its error value. The client redacts it,
+// removes its URLs and clips it.
+func unreadCheck(ref, sentence, code string, err error) cinderline.MergeCheckFact {
+	return cinderline.MergeCheckFact{Ref: ref, PullRequest: "unknown", Reason: ptr(sentence + err.Error()), ReasonCode: code, ReasonValues: text.Values{"error": err.Error()}}
 }

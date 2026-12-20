@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "153fad5b9305611f0deb9a3ad7c2b926bce8a0c408e5303ac81277459fd30032"
+const contractSHA256 = "0e5e353eded1c551a3670d77d8bf0d32f7d0190c8cf370cdb7e5f41dfa671406"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -280,10 +280,17 @@ type ReviewFact struct {
 }
 
 // MergeCheckFact is the state of one checked issue's pull request, named
-// as a ReviewFact's PullRequest.
+// as a ReviewFact's PullRequest, or unknown: the runner could not read it.
 type MergeCheckFact struct {
 	Ref         string `json:"ref"`
 	PullRequest string `json:"pull_request"`
+	// Reason is, with unknown, why the runner could not read the forge;
+	// nil when there is none (app decision 2026-12-20-merge-check-notes).
+	Reason *string `json:"reason,omitempty"`
+	// ReasonCode and ReasonValues are the code and values of Reason
+	// (TextCode, decision 2026-12-01-runner-text-codes).
+	ReasonCode   string         `json:"reason_code,omitempty"`
+	ReasonValues map[string]any `json:"reason_values,omitempty"`
 }
 
 // FailedCheck is a CI check that failed on a pull request's head. Its

@@ -10,12 +10,12 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/redact"
 )
 
-// CLR-245: the reason of a publish report and of a Review fact is sent
+// CLR-245: the reason of a publish report, of a Review fact and of a merge check is sent
 // redacted, without URLs (CL-375) and clipped to its first 2,000
 // characters; nil, or nothing but spaces, leaves the key out.
 func TestReasonFitsAndLosesURLs(t *testing.T) {
 	redact.Add("test secret", "secret-value-1234567890")
-	s := &server{status: []int{200, 200, 200, 200}, body: `{"state":"x","step":{"kind":"done"}}`}
+	s := &server{status: []int{200, 200, 200, 200, 200}, body: `{"state":"x","step":{"kind":"done"}}`}
 	c := s.client(t)
 	reason := "GitLab answered 405: see https://gitlab.com/g/r/-/merge_requests/5 token secret-value-1234567890 " + strings.Repeat("é", 3000)
 	want := func(got *string) {
@@ -44,6 +44,17 @@ func TestReasonFitsAndLosesURLs(t *testing.T) {
 	var poll PollRequest
 	_ = json.Unmarshal([]byte(s.bodies[1]), &poll)
 	want(poll.Review[0].Reason)
+	// A merge check's too (app decision 2026-12-20-merge-check-notes), and its values lose them.
+	if _, err := c.Poll(context.Background(), PollRequest{MergeChecks: []MergeCheckFact{{Ref: "CSR-1", PullRequest: "unknown", Reason: &reason,
+		ReasonCode: "merge_state_unread", ReasonValues: map[string]any{"error": "see https://x.example token secret-value-1234567890"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	var checked PollRequest
+	_ = json.Unmarshal([]byte(s.bodies[2]), &checked)
+	want(checked.MergeChecks[0].Reason)
+	if f := checked.MergeChecks[0]; f.ReasonCode != "merge_state_unread" || f.ReasonValues["error"] != "see <URL> token [redacted test secret]" {
+		t.Errorf("merge check sent %q %v", f.ReasonCode, f.ReasonValues)
+	}
 	if !strings.Contains(reason, "https://") {
 		t.Error("the caller's reason was changed")
 	}
@@ -55,7 +66,7 @@ func TestReasonFitsAndLosesURLs(t *testing.T) {
 	if _, err := c.Poll(context.Background(), PollRequest{Review: []ReviewFact{{Ref: "CSR-1", PullRequest: "open", Conflicts: []string{}}}}); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(s.bodies[2], "reason") || strings.Contains(s.bodies[3], "reason") {
-		t.Errorf("sent %s and %s, want no reason", s.bodies[2], s.bodies[3])
+	if strings.Contains(s.bodies[3], "reason") || strings.Contains(s.bodies[4], "reason") {
+		t.Errorf("sent %s and %s, want no reason", s.bodies[3], s.bodies[4])
 	}
 }

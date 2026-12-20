@@ -47,7 +47,7 @@ const (
 	maxCheckName     = 255   // a failed check's name
 	maxTools         = 200   // last.usage.tools
 	maxToolCalls     = 1e6   // one tool's calls in last.usage.tools
-	maxReason        = 2000  // last.reason and a review fact's reason
+	maxReason        = 2000  // last.reason, a review fact's and a merge check's reason
 	maxSkills        = 10    // workspace.skills and workspace.library_skills
 	maxSkillName     = 64    // a skill's name in workspace.skills and workspace.library_skills
 	maxDiverged      = 50    // a branch_diverged fact's commits of each side, and its conflict_markers

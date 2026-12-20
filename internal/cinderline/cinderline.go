@@ -212,8 +212,15 @@ func (c *Client) Poll(ctx context.Context, r PollRequest) (PollAnswer, error) {
 		r.Review = review
 	}
 	if r.MergeChecks != nil {
-		r.MergeChecks = slices.DeleteFunc(slices.Clone(r.MergeChecks), func(f MergeCheckFact) bool { return utf8.RuneCountInString(f.Ref) > maxRef })
-		r.MergeChecks = r.MergeChecks[:min(len(r.MergeChecks), maxListed)]
+		checked := []MergeCheckFact{}
+		for _, f := range r.MergeChecks {
+			if len(checked) < maxListed && utf8.RuneCountInString(f.Ref) <= maxRef {
+				f.Reason = reason(f.Reason)
+				f.ReasonCode, f.ReasonValues = coded(f.Reason != nil, f.ReasonCode, f.ReasonValues, maxReason)
+				checked = append(checked, f)
+			}
+		}
+		r.MergeChecks = checked
 	}
 	r.Diverged = diverged(r.Diverged)
 	var out PollAnswer
