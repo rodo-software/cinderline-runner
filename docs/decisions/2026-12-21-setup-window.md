@@ -6,6 +6,7 @@
 - **Amends:**
   - Point 1 of [2026-12-20-connection-credentials](2026-12-20-connection-credentials.md). A git token and a runner token may also reach the runner from the app, but only through a setup window and only for the project it adds (CLR-486). Model keys still never pass through the server.
   - [2026-11-26-local-web-page](2026-11-26-local-web-page.md), "the hosted app shows runners read-only and does not control them". The app reaches a runner beyond its projects only through a setup window, which a person opened on the runner, and only for what the window carries.
+  - Points 2 and 3 of [2026-12-08-setup-without-project](2026-12-08-setup-without-project.md) (CLR-488). While the runner has no project, Done offers two ways to the first project side by side, "Add your first project" on Add project and "Continue in Cinderline" with a 24-hour setup code, and its finish button shows only once there is a project, as "Go to the Overview". Add project offers the setup code above its form. The code is the setup's second write besides a model key (point 1), made through the handler of point 9 below.
   - [2026-12-08-runner-owns-repository](2026-12-08-runner-owns-repository.md). For a project added through a setup window, the repository is typed in the app and handed to the runner, which keeps it in `config.json` as if it had been typed there. The app keeps no copy. Every other project's repository is still typed on the runner only.
 
 ## Willem's answers on CL-943
@@ -60,6 +61,11 @@ What the runner does:
    - **Closing.** `DELETE /api/setup-code` is "Close now", after a plain confirmation: it closes as `setup-code close` does and answers whether a window was closed and whether the app could be told.
    - **Shown at once.** After the page makes or closes a code, the daemon reads the code at once instead of at the next interval, so the section shows the new window, or none, within a second. The window, its state, its end and `setup.handled` come from the status, as `status` shows them; each refusal's code has a sentence in the page's languages.
    - **The Overview** shows one line under "Needs you" while a window is open, with its end and a link to the section.
+10. **A new runner offers a code (CLR-488).** Willem on CL-943: a new user can get a 24-hour code from the runner directly, and the interface must clearly offer it, so they can continue setting up their project in the web app.
+   - **The setup's Done**, while the runner has no project, shows two ways side by side, equally easy to see: "Add your first project", to Add project, and "Continue in Cinderline", which asks the app's address and makes a 24-hour code. It shows the code once with its Copy button, its end and the steps in the app (Runners, "Enter a setup code", then create the project and add it to this runner), and says that for 24 hours the app may add projects to this runner and that the window can be closed at any time in Settings. Done's "Still missing" no longer lists the project: the two ways say it. With a project, Done's finish button is "Go to the Overview" and the two ways are gone.
+   - **Add project** offers the same above its form, for whoever would rather type the repository and the git token in the app, with the choice of 1 or 24 hours, 24 at first on a runner without a project, 1 otherwise.
+   - Both call the handlers of point 9 and store nothing new. While a window is open they show it, with its end and "Close now", instead of offering a second code. The Overview's Welcome keeps its one button to the setup.
+   - **No window opens without a click.** A setup code is made only when a person asks for one: `setup-code 1|24`, or a click on the page's button. Nothing makes one by itself, not at install, at first start, on opening a page, or on any answer of the app.
 
 What the runner never does through a setup window:
 
@@ -82,6 +88,7 @@ These are not Willem's decisions; each can be vetoed.
 
 - **A link, not the code, to the app (CLR-487).** The page links to `<address>/runners`, the app's Runners page, where "Enter a setup code" is; the code is never in a URL, so it stays out of the browser's history and the app's logs.
 - **The CLI's code still shows within 30 seconds (CLR-487).** Only the page wakes the daemon: `setup-code` may run with the daemon stopped, and the decision's interval is enough for `status`.
+- **Shared on the page (CLR-488).** The code shown once, "Close now" and the offer are one set of functions in `app.js`, which Settings uses too, so Settings' steps after the code now also say to create the project and add it to this runner.
 - **The Overview line does not count as a problem (CLR-487).** It is under "Needs you" so it is seen, but the headline's "All is well" stays: an open window is a choice, not a fault.
 
 ## Reason

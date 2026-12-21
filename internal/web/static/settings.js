@@ -319,9 +319,8 @@
 
   // Set up from Cinderline: the setup window as the status shows it, and
   // making and closing its code, what `setup-code 1|24|close` does (decision
-  // 2026-12-21-setup-window). The code is in the making answer only: made
+  // 2026-12-21-setup-window). The code is in the making answer only: keeper
   // holds it while this page shows it, until the window it opened ends.
-  const endOf = (at) => new Date(at).toLocaleString(locale);
   const refusals = {
     already_added: t("it is already added, or another project on this runner has the same key and workspace"),
     repository_refused: t("the repository or its git token was refused or missing"),
@@ -331,31 +330,16 @@
     storage_failed: t("the runner could not store the project's config or tokens"),
     unknown_kind: t("this runner does not know what was asked"),
   };
-  let made = null, madeSeen = false, setupLast;
-  const showMade = () => {
+  const keeper = setupKeeper();
+  let setupLast;
+  const showMade = (made) => {
     $("setup-made").hidden = !made;
-    if (!made) return $("setup-made").replaceChildren();
-    const runners = el("a", "", t("Open Runners in Cinderline"));
-    runners.href = made.url + "/runners"; // never the code: it goes in no URL
-    runners.target = "_blank";
-    runners.rel = "noopener";
-    $("setup-made").replaceChildren(
-      el("p", "what", t("Setup code, shown only this once:")), copyable(made.code),
-      el("p", "", t("It ends at {until}. Until then Cinderline at {url} may add a project to this runner.", { until: endOf(made.expires_at), url: made.url })),
-      el("p", "", t("Enter it in Cinderline: open Runners and choose \"Enter a setup code\".")),
-      el("p", "", runners));
+    $("setup-made").replaceChildren(...made ? setupMade(made) : []);
   };
   const setupNow = () => {
     if (!st) return;
     const w = st.setup || null;
-    // made goes once the status showed its window, then another or none.
-    const mine = w && made && new Date(w.until).getTime() === new Date(made.expires_at).getTime() && w.url === made.url;
-    if (mine) madeSeen = true;
-    else if (made && madeSeen) {
-      made = null;
-      madeSeen = false;
-      showMade();
-    }
+    if (!keeper.keep(w)) showMade(null);
     // Drawn again only on a change, so a focused Close now stays.
     const json = JSON.stringify(w);
     if (json === setupLast) return;
@@ -365,15 +349,11 @@
     const close = el("button", "danger", t("Close now"));
     close.type = "button";
     close.addEventListener("click", async () => {
-      if (!await confirmed(t("Close the setup window now? Its code stops working, and Cinderline can add nothing more to this runner through it."), t("Close now"))) return;
-      const r = await send(close, "DELETE", "/api/setup-code");
-      const b = r && await r.json();
-      if (!b) return;
-      made = null;
-      showMade();
-      $("setup-said").textContent = !b.closed ? t("No setup window was open.")
-        : b.told ? t("Closed the setup window: this runner no longer asks with its code.")
-          : t("Closed the setup window: this runner no longer asks with its code. Cinderline could not be told, so it shows the window until {until} or until an admin closes it there; nothing comes through it.", { until: endOf(w.until) });
+      const done = await closeSetup(close, w.until);
+      if (done === null) return;
+      keeper.made(null);
+      showMade(null);
+      $("setup-said").textContent = done;
     });
     const handled = (w.handled || []).map((x) => el("li", "", el("span", "",
       el("strong", "", x.project_key || x.kind), " ",
@@ -393,10 +373,9 @@
     const r = await send(b, "POST", "/api/setup-code", { url: f.url.value, hours: number(f.hours.value) });
     const sc = r && await r.json();
     if (!sc) return;
-    made = sc;
-    madeSeen = false;
+    keeper.made(sc);
     $("setup-said").textContent = "";
-    showMade();
+    showMade(sc);
     $("setup-made").querySelector("button").focus(); // the copy button, read out with the code
   });
 

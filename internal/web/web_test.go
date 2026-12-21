@@ -567,7 +567,8 @@ func TestSetupPageHasItsSteps(t *testing.T) {
 			t.Errorf("setup.js uses %s: the setup stores no progress", s)
 		}
 	}
-	// CLR-336, CLR-395: its one write is a key, the runner's real state.
+	// CLR-336, CLR-395: its one write is a key, the runner's real state;
+	// Done's setup code is app.js's setupOffer's (CLR-488).
 	if sends := regexp.MustCompile(`send\([^)]*`).FindAllString(string(js), -1); len(sends) != 1 || !strings.Contains(sends[0], `"PUT", "/api/keys/" + c`) {
 		t.Errorf("setup.js sends %q, want only the PUT of a runner's key", sends)
 	}
@@ -691,8 +692,13 @@ func TestSetupDoneStepAndAddProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(setup), "addProject") || !strings.Contains(string(setup), `"/project-add.html", t("Add your first project")`) {
-		t.Error("setup.js adds a project, or does not point to Add project for the first one")
+	// CLR-488: the finish link is the Overview's, shown once there is a
+	// project; until then Done's two ways stand in for it.
+	if !strings.Contains(page, `id="finish" href="/" hidden>Go to the Overview<`) {
+		t.Error("setup.html's finish link is not to the Overview")
+	}
+	if strings.Contains(string(setup), "addProject") || !strings.Contains(string(setup), `$("finish").hidden = !last || !projects?.length;`) {
+		t.Error("setup.js adds a project, or shows the finish link without a project")
 	}
 	readme, err := os.ReadFile("../../README.md")
 	if err != nil {
@@ -701,6 +707,65 @@ func TestSetupDoneStepAndAddProject(t *testing.T) {
 	for _, h := range []string{"### The git token", "## CI secrets"} {
 		if !regexp.MustCompile(`(?m)^` + h + `$`).Match(readme) {
 			t.Errorf("README.md has no heading %q, which Add project links to", h)
+		}
+	}
+}
+
+// CLR-488: while the runner has no project, Done offers its two ways side
+// by side, Add project and a 24-hour setup code, and Add project offers the
+// code above its form, with 1 or 24 hours. Both are app.js's setupOffer,
+// which makes a code only from its form's submit, through the handler
+// Settings uses (CLR-487); no other script sends it.
+func TestSetupCodeOffers(t *testing.T) {
+	read := func(f string) string {
+		t.Helper()
+		b, err := fs.ReadFile(static, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	ways := regexp.MustCompile(`(?s)<div id="done-ways" hidden>.*?</ul>`).FindString(read("setup.html"))
+	if strings.Count(ways, `<li class="card">`) != 2 || !strings.Contains(ways, `href="/project-add.html">Add your first project<`) ||
+		!strings.Contains(ways, `id="done-offer"`) || !strings.Contains(ways, "For 24 hours") || !strings.Contains(ways, `href="/settings.html#setup-code"`) {
+		t.Errorf("Done's two ways are not both there:\n%s", ways)
+	}
+	setup := read("setup.js")
+	for _, s := range []string{`setupOffer($("done-offer"), false)`, `$("done-ways").hidden = !!projects.length;`, "offer(st);"} {
+		if !strings.Contains(setup, s) {
+			t.Errorf("setup.js has no %s", s)
+		}
+	}
+	add := read("project-add.html")
+	if o, f := strings.Index(add, `id="offer"`), strings.Index(add, `id="add"`); o < 0 || o > f {
+		t.Error("Add project has no setup code offer above its form")
+	}
+	if !strings.Contains(read("project-add.js"), `listen("/api/status/stream", setupOffer(document.getElementById("offer"), true));`) {
+		t.Error("project-add.js does not offer a setup code with the choice of hours")
+	}
+	app := read("app.js")
+	for _, s := range []string{
+		`hours.value = (st.projects || []).length ? "1" : "24";`,
+		`hours: choose ? Number(hours.value) : 24`,
+		// An open window is shown, with Close now, instead of the form.
+		`if (!w) return body.replaceChildren(form, hint);`,
+		`closeSetup(close, w.until)`,
+	} {
+		if !strings.Contains(app, s) {
+			t.Errorf("app.js's setupOffer has no %s", s)
+		}
+	}
+	makes := regexp.MustCompile(`"POST", "/api/setup-code"`)
+	for f, before := range map[string]string{"app.js": `form.addEventListener("submit", async (e) => {`, "settings.js": `onSubmit("setup-make", async (b, f) => {`} {
+		js := read(f)
+		at := makes.FindAllStringIndex(js, -1)
+		if len(at) != 1 || !strings.Contains(js[max(0, at[0][0]-400):at[0][0]], before) {
+			t.Errorf("%s makes a setup code %d times, or not from its form's submit", f, len(at))
+		}
+	}
+	for _, f := range []string{"setup.js", "project-add.js", "overview.js", "index.html"} {
+		if strings.Contains(read(f), "/api/setup-code") {
+			t.Errorf("%s sends a setup code request itself", f)
 		}
 	}
 }

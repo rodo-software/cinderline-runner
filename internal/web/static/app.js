@@ -381,6 +381,132 @@ const copyable = (text) => {
   return el("div", "copy", el("pre", "", code), button);
 };
 
+// The setup window (decision 2026-12-21-setup-window), as Settings, the
+// setup's Done and Add project show it (CLR-487, CLR-488).
+
+// endOf is time at in full, such as a setup window's end.
+const endOf = (at) => new Date(at).toLocaleString(locale);
+
+// setupMade is what shows setup code sc, the answer of POST /api/setup-code
+// and the only one that holds it: the code with its Copy button, its end
+// and the steps in Cinderline.
+const setupMade = (sc) => {
+  const runners = el("a", "", t("Open Runners in Cinderline"));
+  runners.href = sc.url + "/runners"; // never the code: it goes in no URL
+  runners.target = "_blank";
+  runners.rel = "noopener";
+  return [
+    el("p", "what", t("Setup code, shown only this once:")), copyable(sc.code),
+    el("p", "", t("It ends at {until}. Until then Cinderline at {url} may add a project to this runner.", { until: endOf(sc.expires_at), url: sc.url })),
+    el("p", "", t("Enter it in Cinderline: open Runners and choose \"Enter a setup code\". Then create the project there and add it to this runner.")),
+    el("p", "", runners)];
+};
+
+// setupKeeper keeps a code made on this page while it is shown: until the
+// status showed its window, then another or none. made(sc) sets it, keep(w)
+// with the status's window is the code still shown, or null.
+const setupKeeper = () => {
+  let sc = null, seen = false;
+  return {
+    made: (x) => { sc = x; seen = false; },
+    keep: (w) => {
+      if (w && sc && w.url === sc.url && new Date(w.until).getTime() === new Date(sc.expires_at).getTime()) seen = true;
+      else if (seen) sc = null;
+      return sc;
+    },
+  };
+};
+
+// closeSetup is "Close now" of the window open until until, with button:
+// after a confirmation it closes it as `setup-code close` does, and resolves
+// to the sentence that says how that went, or null when nothing was closed.
+const closeSetup = async (button, until) => {
+  if (!await confirmed(t("Close the setup window now? Its code stops working, and Cinderline can add nothing more to this runner through it."), t("Close now"))) return null;
+  const r = await send(button, "DELETE", "/api/setup-code");
+  const b = r && await r.json();
+  if (!b) return null;
+  return !b.closed ? t("No setup window was open.")
+    : b.told ? t("Closed the setup window: this runner no longer asks with its code.")
+      : t("Closed the setup window: this runner no longer asks with its code. Cinderline could not be told, so it shows the window until {until} or until an admin closes it there; nothing comes through it.", { until: endOf(until) });
+};
+
+// setupOffer fills box with "Continue in Cinderline": the app's address,
+// with choose the choice of 1 or 24 hours (24 at first for a runner without
+// a project), else 24, and the button that makes the code. A code is made
+// only by that click. While a window is open it shows that one, with its end
+// and Close now, and offers no second. It returns the function to call with
+// each status of /api/status/stream.
+const setupOffer = (box, choose) => {
+  const keeper = setupKeeper();
+  const url = el("input");
+  url.type = "text";
+  url.name = "url";
+  url.placeholder = "https://cinderline.example.com";
+  url.autocomplete = "off";
+  url.setAttribute("aria-describedby", "offer-url-hint");
+  const hours = el("select", "", ...[["1", t("1 hour")], ["24", t("24 hours")]].map(([v, label]) => {
+    const o = el("option", "", label);
+    o.value = v;
+    return o;
+  }));
+  hours.name = "hours";
+  const make = el("button", "primary", t("Continue in Cinderline"));
+  make.type = "submit";
+  const form = el("form", "row", el("label", "", t("URL of the Cinderline instance"), " ", url),
+    ...choose ? [el("label", "", t("Open for"), " ", hours)] : [], make);
+  form.method = "post"; // a submit before this script ran sends nothing in the URL
+  form.noValidate = true;
+  const hint = el("p", "hint", t("The address of your Cinderline, as in your browser's address bar: https, or plain http on localhost only."));
+  hint.id = "offer-url-hint";
+  // said stays in place, a live region, while body below it is drawn again.
+  const said = el("p");
+  said.setAttribute("role", "status");
+  const body = el("div");
+  box.replaceChildren(said, body);
+  const made = el("div", "attention");
+  let st, last, picked = false;
+  const draw = (s) => {
+    st = s;
+    if (choose && !picked) {
+      hours.value = (st.projects || []).length ? "1" : "24";
+      picked = true;
+    }
+    const sc = keeper.keep(st.setup);
+    // Right after the click the status may not show the window yet.
+    const w = st.setup || (sc && { url: sc.url, until: sc.expires_at });
+    // Drawn again only on a change, so a focused field or button stays.
+    const now = JSON.stringify([w, sc && sc.code]);
+    if (now === last) return;
+    last = now;
+    made.hidden = !sc;
+    made.replaceChildren(...sc ? setupMade(sc) : []);
+    if (!w) return body.replaceChildren(form, hint);
+    const close = el("button", "danger", t("Close now"));
+    close.type = "button";
+    close.addEventListener("click", async () => {
+      const done = await closeSetup(close, w.until);
+      if (done === null) return;
+      keeper.made(null);
+      made.hidden = true;
+      said.textContent = done; // the form comes back with the status that shows no window
+    });
+    body.replaceChildren(made,
+      el("p", "", t("A setup window is open until {until}: Cinderline at {url} may add a project to this runner.", { until: endOf(w.until), url: w.url })),
+      el("form", "row", close));
+  };
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const r = await send(make, "POST", "/api/setup-code", { url: url.value, hours: choose ? Number(hours.value) : 24 });
+    const sc = r && await r.json();
+    if (!sc) return;
+    keeper.made(sc);
+    said.textContent = "";
+    draw(st);
+    made.querySelector("button").focus(); // the copy button, read out with the code
+  });
+  return draw;
+};
+
 (() => {
   // The light and dark switch (decision 2026-11-27-web-look). The page follows
   // the system until the switch is used; the choice is kept in this browser only.

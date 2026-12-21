@@ -1,9 +1,10 @@
 // The setup: walks setup.html's three steps with Back and Continue, draws
 // Docker's state from /api/status/stream into step 1, live, the clients'
 // keys and sign-ins into step 2, and all of it with the runner's projects
-// into Done, which points to Add project while there is none. It keeps no
-// progress: each step shows the runner's real state (decisions
-// 2026-11-30-setup-wizard and 2026-12-08-setup-without-project).
+// into Done, which offers Add project and a 24-hour setup code while there is
+// none (CLR-488). It keeps no progress: each step shows the runner's real
+// state (decisions 2026-11-30-setup-wizard, 2026-12-08-setup-without-project
+// and 2026-12-21-setup-window).
 (() => {
   const $ = (id) => document.getElementById(id);
   const steps = [...document.querySelectorAll("[data-step]")];
@@ -15,12 +16,12 @@
   let projects, dockerState;
 
   // nav shows Back and Continue for the step shown, and on the last the
-  // finish link.
+  // finish link once the runner has a project.
   const nav = () => {
     const last = at === steps.length - 1;
     $("back").hidden = at === 0;
     $("next").hidden = last;
-    $("finish").hidden = !last;
+    $("finish").hidden = !last || !projects?.length;
   };
 
   // show shows step i, marks it in the list of steps, and puts the focus on
@@ -73,24 +74,22 @@
   // The stream sends each change of any part of the status; the live region
   // speaks only when Docker's changed.
   let last;
+  // Done's second way to the first project: a 24-hour setup code, made only
+  // by its button (decision 2026-12-21-setup-window).
+  const offer = setupOffer($("done-offer"), false);
   listen("/api/status/stream", (st) => {
     const now = JSON.stringify(st.docker);
     if (now !== last) docker(st.docker);
     last = now;
     dockerState = st.docker?.state;
     projects = st.projects || [];
-    drawFinish();
+    // Without a project, Done's two ways to add the first one stand in for
+    // the finish link, "Go to the Overview" once it has one.
+    $("done-ways").hidden = !!projects.length;
+    nav();
+    offer(st);
     drawDone();
   });
-
-  // The last step's finish link: Add project while the runner has no
-  // project, so a new user ends where the first one is added; the Overview
-  // once it has one.
-  const drawFinish = () => {
-    const [href, text] = projects.length ? ["/", t("Go to the Overview")] : ["/project-add.html", t("Add your first project")];
-    $("finish").href = href;
-    $("finish").textContent = text;
-  };
 
   // Step 2, Models: a card per client with its state, a field for its key
   // and, where it has one, how to sign in in Terminal (decision
@@ -217,32 +216,26 @@
       // The words of projectState's, the Overview's.
       ...projects.map((p) => [t("Project {name}", { name: p.project }), ...p.standing_by ? ["warn", t("Standing by")] : p.connected ? ["ok", t("Connected")] : p.last_error ? ["error", t("Not connected")] : ["", t("Connecting")]]),
     ];
-    // Each missing thing, and the step (its index) or page where it is done.
+    // Each missing thing, and the step (its index) where it is done.
     const missing = [
       ...dockerState === "fine" ? [] : [[t("Docker is not ready yet."), t("Go to the Docker step"), 0]],
       ...tools.length ? [] : [[t("No AI coding tool has a key or a sign-in yet."), t("Go to the Models step"), 1]],
-      ...projects.length ? [] : [[t("No project yet."), t("Add your first project"), "/project-add.html"]],
-    ];
+    ]; // no project: Done's two ways below say how to add the first one
     const now = JSON.stringify([set, missing]);
     if (now === doneSeen) return;
     doneSeen = now;
     $("done-set").replaceChildren(...set.length
       ? set.map(([what, cls, word]) => el("li", "", el("span", "", what), el("span", "status " + cls, word)))
       : [el("li", "", el("span", "muted", t("Nothing yet.")))]);
-    const to = (label, where) => {
-      if (typeof where === "string") {
-        const a = el("a", "", label);
-        a.href = where;
-        return a;
-      }
+    const to = (label, step) => {
       const b = el("button", "", label);
       b.type = "button";
-      b.addEventListener("click", () => show(where, true));
+      b.addEventListener("click", () => show(step, true));
       return b;
     };
     $("done-missing").replaceChildren(...missing.length
       ? [el("div", "attention warn", el("p", "what", t("Still missing")),
-        el("ul", "", ...missing.map(([what, label, where]) => el("li", "", what + " ", to(label, where)))))]
+        el("ul", "", ...missing.map(([what, label, step]) => el("li", "", what + " ", to(label, step)))))]
       : []);
   };
 })();

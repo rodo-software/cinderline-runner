@@ -3,7 +3,9 @@
      fields are those of `add`, in its order, labelled with its questions.
      The setup's Done sends a new user here for the first project, so the
      hints are written for one and the page gives `add`'s reminder about CI
-     secrets (decision 2026-12-08-setup-without-project). -->
+     secrets (decision 2026-12-08-setup-without-project). Above the form, a
+     setup code for whoever would rather type the repository and the git
+     token in Cinderline (CLR-488, decision 2026-12-21-setup-window). -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -39,6 +41,15 @@
   <p class="crumbs"><a href="/projects.html">Projects</a></p>
   <h1>Add project</h1>
 </header>
+
+<!-- project-add.js fills offer with setupOffer once the status answered. -->
+<section class="card" aria-labelledby="h-offer">
+  <h2 id="h-offer">Continue in Cinderline</h2>
+  <p>Would you rather type the repository and the git token in Cinderline? Make a setup code and enter it there: for 1 or 24 hours Cinderline may then add projects to this runner. You can close it at any time in <a href="/settings.html#setup-code">Settings, under Set up from Cinderline</a>.</p>
+  <div id="offer"></div>
+</section>
+
+<h2>Add it on this runner</h2>
 
 <!-- method post: a submit before project-add.js runs never puts a token in
      the URL. novalidate: the daemon checks the values, the browser only sends them. -->

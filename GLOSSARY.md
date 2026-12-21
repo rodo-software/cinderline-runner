@@ -8,7 +8,7 @@ The runner's domain terms, as code, issues and decisions use them.
 
 **Values** (of a runner message): the named parts of its code's sentence, strings and numbers, such as the branch and git's own words of a failed push (decision 2026-12-01-runner-text-codes).
 
-**Setup**: the page's three steps for a new user: Docker, Models, Done, which points to Add project for the first project (decisions 2026-11-30-setup-wizard and 2026-12-08-setup-without-project).
+**Setup**: the page's three steps for a new user: Docker, Models, Done, which while there is no project offers two ways to the first one: Add project, or a 24-hour setup code to continue in Cinderline (decisions 2026-11-30-setup-wizard, 2026-12-08-setup-without-project and 2026-12-21-setup-window).
 
 **Setup code**: a secret the runner makes with `cinderline setup-code`, `cls_` and 64 lower-case hex characters, valid 1 or 24 hours, that a person enters in Cinderline under Runners. Not to be confused with the **Setup**, the page's steps for a new user (decision 2026-12-21-setup-window).
 

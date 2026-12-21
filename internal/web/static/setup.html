@@ -3,8 +3,9 @@
      2026-11-30-setup-wizard and 2026-12-08-setup-without-project). setup.js
      walks them, fills the Docker step from /api/status/stream, the Models
      step from /api/keys and /api/signins, and Done from all three; nothing
-     of the setup's own is stored. The first project is added on
-     project-add.html, which Done points to. -->
+     of the setup's own is stored. While the runner has no project, Done
+     offers the two ways to add the first one: on project-add.html, or in
+     Cinderline with a 24-hour setup code (CLR-488). -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -70,13 +71,31 @@
   <h3>Set up</h3>
   <ul class="items" id="done-set"></ul>
   <div id="done-missing"></div>
+  <!-- CLR-488: while the runner has no project, the two ways to add the
+       first one, side by side; setup.js shows them, and fills the second
+       with setupOffer once the status answered. -->
+  <div id="done-ways" hidden>
+    <h3>Add your first project</h3>
+    <ul class="cards ways">
+      <li class="card">
+        <h4>Here on this runner</h4>
+        <p>Type the project's runner token, its repository and a git token on this runner.</p>
+        <p><a class="btn primary" href="/project-add.html">Add your first project</a></p>
+      </li>
+      <li class="card">
+        <h4>Continue in Cinderline</h4>
+        <p>Make a setup code, enter it in Cinderline and type the repository and the git token there. For 24 hours Cinderline may then add projects to this runner; you can close it at any time in <a href="/settings.html#setup-code">Settings, under Set up from Cinderline</a>.</p>
+        <div id="done-offer"></div>
+      </li>
+    </ul>
+  </div>
   <p>What happens next: the runner waits for issues in To do in Cinderline and starts work on them by itself. The <a href="/">Overview</a> shows what it does, and you can open this setup again from Settings.</p>
 </section>
 
 <div class="wizard-nav">
   <button type="button" id="back">Back</button>
   <button type="button" class="primary" id="next">Continue</button>
-  <!-- setup.js points this to Add project while the runner has no project. -->
+  <!-- setup.js shows this once the runner has a project; until then Done's two ways stand in for it. -->
   <a class="btn primary" id="finish" href="/" hidden>Go to the Overview</a>
 </div>
 </main>

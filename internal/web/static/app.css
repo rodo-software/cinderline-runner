@@ -306,6 +306,11 @@ details.more.danger .name { color: var(--err); }
 .card summary { cursor: pointer; }
 .card ol { margin: var(--s2) 0 0; padding-left: var(--s5); }
 .card ol li + li { margin-top: var(--s1); }
+/* Done's two ways to the first project, side by side where they fit, as
+   easy to see as each other (CLR-488). */
+.cards.ways { grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); }
+.card h4 { margin: 0 0 var(--s2); font-size: var(--t1); }
+.card > :first-child { margin-top: 0; }
 
 /* A key and value list: the label, then the value next to it. */
 

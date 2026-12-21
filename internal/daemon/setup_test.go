@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -331,6 +332,41 @@ func TestSetupWithoutProjects(t *testing.T) {
 	if b, _ := os.ReadFile(p.Log); !strings.Contains(string(b), "setup window open") {
 		t.Errorf("the log does not say the window is open:\n%s", b)
 	}
+}
+
+// CLR-488: a fresh runner, before any config.json, opens no setup window by
+// itself: nothing is sent and no code is stored until a person made one,
+// then it asks with that one.
+func TestSetupFreshRunnerAsksOnlyAfterACode(t *testing.T) {
+	// The fallback file: the mock keychain is not safe for the asker's reads
+	// while the test makes the code.
+	keyring.MockInitWithError(errors.New("no keychain"))
+	every := setupEvery
+	t.Cleanup(func() { setupEvery = every }) // after the daemon's, registered later
+	setupEvery = 10 * time.Millisecond
+	a := newSetupApp(t, cinderline.SetupWaiting)
+	p := paths(t)
+	if err := os.RemoveAll(p.Dir); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := start(t, p)
+	time.Sleep(20 * setupEvery)
+	st, err := c.Status(ctxT(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sec := secrets.New(p.State)
+	if _, ok, _ := manage.StoredSetupCode(sec, time.Now()); ok || st.Setup != nil || len(a.requests()) != 0 {
+		t.Fatalf("before a code: stored %v, status %+v, %d requests", ok, st.Setup, len(a.requests()))
+	}
+	sc, err := manage.MakeSetupCode(context.Background(), sec, "1.2.3", a.url, 24, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "a setup request with the code made", func() bool {
+		got := a.requests()
+		return len(got) > 0 && got[0].Code == sc.Code
+	})
 }
 
 // Tokens long enough for the redactor, of projects WEB and LOCKED.
