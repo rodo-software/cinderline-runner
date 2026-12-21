@@ -50,6 +50,10 @@ type Handlers struct {
 	// ServiceInstalled is manage.ServiceInstalled; nil: no service.
 	ServiceInstalled func() (bool, error)
 
+	// SetupChanged makes the daemon read the setup code at once, after the
+	// page made or closed one; nil: at its next interval.
+	SetupChanged func()
+
 	// Stop and Drain are the local API's (localapi.Handlers.Stop, Drain).
 	Stop  func()
 	Drain func()
@@ -174,6 +178,7 @@ func Handler(stateDir string, port int, h Handlers) http.Handler {
 	runRoutes(mux, &h)
 	configRoutes(mux, &h)
 	daemonRoutes(mux, &h)
+	setupRoutes(mux, &h)
 	// The debug MCP server has its own token and no cookie (decision
 	// 2026-12-04-debug-mcp); everything else is the page's.
 	root := http.NewServeMux()

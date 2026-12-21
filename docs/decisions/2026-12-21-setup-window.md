@@ -55,6 +55,12 @@ What the runner does:
    - **Only inside the window.** An item is handled only while the code has not ended by the runner's clock: an answer that arrives after the end, and the items left when the end passes during the handling, are dropped. The token check of an item is cut off at the end too.
    - **What came through.** Each handled item is one line in the runner's log (kind, the item's project key, outcome and code, never a token) and an entry of the status's `setup.handled` for the life of the window, for the page (CLR-487).
 
+9. **The page (CLR-487).** Settings, "Set up from Cinderline", does what `setup-code` does, through the same functions in `internal/manage` (decision 2026-11-26-local-web-page, one write path), behind the page's cookie, Host and origin checks.
+   - **Making.** `POST /api/setup-code` takes `url` and `hours` (1 or 24; any other value, or a field it does not know, is refused with 400) and answers the code, its address and its end. That answer is the only one that holds the code: the page shows it once, with a Copy button, until the window it opened ends or is closed, and keeps it nowhere else. The address field offers the first project's address. While a window is open, the page asks first, saying that a new code ends it.
+   - **Closing.** `DELETE /api/setup-code` is "Close now", after a plain confirmation: it closes as `setup-code close` does and answers whether a window was closed and whether the app could be told.
+   - **Shown at once.** After the page makes or closes a code, the daemon reads the code at once instead of at the next interval, so the section shows the new window, or none, within a second. The window, its state, its end and `setup.handled` come from the status, as `status` shows them; each refusal's code has a sentence in the page's languages.
+   - **The Overview** shows one line under "Needs you" while a window is open, with its end and a link to the section.
+
 What the runner never does through a setup window:
 
 - It never opens, keeps open or extends a window on its own, and never asks with a code past its end or after a close.
@@ -73,6 +79,10 @@ These are not Willem's decisions; each can be vetoed.
 - **A failed token check is `runner_token_refused` (CLR-486).** When the app cannot be reached or answers anything other than 401, 403 or 423 to the token check, the item is refused with `runner_token_refused`, whose sentence says to try again, rather than tried again later: the runner acts on each item once, and the app forgets the item after two minutes.
 - **An item without a usable id (CLR-486).** An item whose id is empty or longer than 64 characters is logged and ignored, with no result: a result naming it would make the app refuse every request that carries it.
 - **Results at the next interval (CLR-486).** The results go with the next interval's request, up to 30 seconds after the item was handled, not in a request of their own.
+
+- **A link, not the code, to the app (CLR-487).** The page links to `<address>/runners`, the app's Runners page, where "Enter a setup code" is; the code is never in a URL, so it stays out of the browser's history and the app's logs.
+- **The CLI's code still shows within 30 seconds (CLR-487).** Only the page wakes the daemon: `setup-code` may run with the daemon stopped, and the decision's interval is enough for `status`.
+- **The Overview line does not count as a problem (CLR-487).** It is under "Needs you" so it is seen, but the headline's "All is well" stays: an open window is a choice, not a fault.
 
 ## Reason
 

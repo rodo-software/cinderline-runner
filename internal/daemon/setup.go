@@ -34,6 +34,9 @@ type setupAsker struct {
 	log     *slog.Logger
 	now     func() time.Time // the runner's clock, which alone ends a code
 	reload  func() error     // makes the daemon serve a project an item added
+	// wake makes run ask at once, after the page made or closed a code, so
+	// its status shows the change without waiting for the interval (CLR-487).
+	wake chan struct{}
 
 	mu     sync.Mutex
 	window *localapi.SetupWindow // for the status; nil: no code
@@ -57,7 +60,16 @@ func (s *setupAsker) run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-time.After(setupEvery):
+		case <-s.wake:
 		}
+	}
+}
+
+// poke makes run ask at once, or as soon as its ask under way ends.
+func (s *setupAsker) poke() {
+	select {
+	case s.wake <- struct{}{}:
+	default: // one is pending already
 	}
 }
 

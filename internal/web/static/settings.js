@@ -158,6 +158,9 @@
     here.href = here.textContent;
     $("web-now").replaceChildren(...around(t("This page is at {address}."), here));
 
+    // The first project's address is offered, as `setup-code` offers it.
+    fill($("setup-make").elements.url, c.projects?.[0]?.url || "");
+
     $("fixed").replaceChildren(kv([
       [t("Keep sessions for"), fallback(c.keep_sessions_for, d.keep_sessions_for)],
       [t("Minimum free disk"), fallback(c.min_free_disk, d.min_free_disk)],
@@ -314,6 +317,89 @@
     runnerNow();
   });
 
+  // Set up from Cinderline: the setup window as the status shows it, and
+  // making and closing its code, what `setup-code 1|24|close` does (decision
+  // 2026-12-21-setup-window). The code is in the making answer only: made
+  // holds it while this page shows it, until the window it opened ends.
+  const endOf = (at) => new Date(at).toLocaleString(locale);
+  const refusals = {
+    already_added: t("it is already added, or another project on this runner has the same key and workspace"),
+    repository_refused: t("the repository or its git token was refused or missing"),
+    forge_refused: t("the forge is not one the runner knows, or the repository cannot be on it"),
+    runner_token_refused: t("Cinderline refused the runner token, or it could not be checked; try again"),
+    runner_token_in_use: t("another runner uses this runner token"),
+    storage_failed: t("the runner could not store the project's config or tokens"),
+    unknown_kind: t("this runner does not know what was asked"),
+  };
+  let made = null, madeSeen = false, setupLast;
+  const showMade = () => {
+    $("setup-made").hidden = !made;
+    if (!made) return $("setup-made").replaceChildren();
+    const runners = el("a", "", t("Open Runners in Cinderline"));
+    runners.href = made.url + "/runners"; // never the code: it goes in no URL
+    runners.target = "_blank";
+    runners.rel = "noopener";
+    $("setup-made").replaceChildren(
+      el("p", "what", t("Setup code, shown only this once:")), copyable(made.code),
+      el("p", "", t("It ends at {until}. Until then Cinderline at {url} may add a project to this runner.", { until: endOf(made.expires_at), url: made.url })),
+      el("p", "", t("Enter it in Cinderline: open Runners and choose \"Enter a setup code\".")),
+      el("p", "", runners));
+  };
+  const setupNow = () => {
+    if (!st) return;
+    const w = st.setup || null;
+    // made goes once the status showed its window, then another or none.
+    const mine = w && made && new Date(w.until).getTime() === new Date(made.expires_at).getTime() && w.url === made.url;
+    if (mine) madeSeen = true;
+    else if (made && madeSeen) {
+      made = null;
+      madeSeen = false;
+      showMade();
+    }
+    // Drawn again only on a change, so a focused Close now stays.
+    const json = JSON.stringify(w);
+    if (json === setupLast) return;
+    setupLast = json;
+    if (!w) return $("setup-now").replaceChildren(none(t("No setup window is open.")));
+    const state = w.state === "open" ? t("open for workspace {name}", { name: w.workspace }) : t("waiting for the code to be entered");
+    const close = el("button", "danger", t("Close now"));
+    close.type = "button";
+    close.addEventListener("click", async () => {
+      if (!await confirmed(t("Close the setup window now? Its code stops working, and Cinderline can add nothing more to this runner through it."), t("Close now"))) return;
+      const r = await send(close, "DELETE", "/api/setup-code");
+      const b = r && await r.json();
+      if (!b) return;
+      made = null;
+      showMade();
+      $("setup-said").textContent = !b.closed ? t("No setup window was open.")
+        : b.told ? t("Closed the setup window: this runner no longer asks with its code.")
+          : t("Closed the setup window: this runner no longer asks with its code. Cinderline could not be told, so it shows the window until {until} or until an admin closes it there; nothing comes through it.", { until: endOf(w.until) });
+    });
+    const handled = (w.handled || []).map((x) => el("li", "", el("span", "",
+      el("strong", "", x.project_key || x.kind), " ",
+      x.outcome === "added" ? el("span", "status ok", t("added")) : el("span", "status error", t("refused")),
+      x.outcome === "added" ? "" : " · " + (refusals[x.code] || x.code), " · ", when(x.at))));
+    $("setup-now").replaceChildren(
+      kv([[t("Cinderline"), w.url], [t("State"), state], [t("Open until"), endOf(w.until)]]),
+      ...w.unknown ? [el("div", "attention warn", el("p", "what", t("This Cinderline does not know setup codes yet.")),
+        el("p", "muted", t("It may need an update. The runner keeps asking until the code ends.")))] : [],
+      el("form", "row", close),
+      el("h3", "", t("What came through")),
+      handled.length ? el("ul", "items", ...handled) : none(t("Nothing yet.")));
+  };
+  onSubmit("setup-make", async (b, f) => {
+    const w = st?.setup;
+    if (w && !await confirmed(t("A setup window for {url} is open until {until}. A new code ends it. Make a new one?", { url: w.url, until: endOf(w.until) }), t("Make a new code"))) return;
+    const r = await send(b, "POST", "/api/setup-code", { url: f.url.value, hours: number(f.hours.value) });
+    const sc = r && await r.json();
+    if (!sc) return;
+    made = sc;
+    madeSeen = false;
+    $("setup-said").textContent = "";
+    showMade();
+    $("setup-made").querySelector("button").focus(); // the copy button, read out with the code
+  });
+
   // In the terminal: what the page does not offer, each command with why.
   const terminal = () => $("terminal").replaceChildren(...[
     [["service install", "service uninstall"], t("Starts the runner at login, or no longer: the service runs the runner, so the runner does not install it.")],
@@ -342,6 +428,6 @@
 
   const visible = () => document.visibilityState === "visible";
   load();
-  listen("/api/status/stream", (s) => { st = s; runnerNow(); });
+  listen("/api/status/stream", (s) => { st = s; runnerNow(); setupNow(); });
   document.addEventListener("visibilitychange", () => visible() && load());
 })();

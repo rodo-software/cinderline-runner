@@ -48,6 +48,13 @@
     return d;
   };
 
+  const setupLine = (w) => {
+    const a = el("a", "", t("Settings"));
+    a.href = "/settings.html#setup-code";
+    return el("div", "attention", el("p", "what", t("A setup window is open until {until}: Cinderline at {url} may add a project to this runner.", { until: new Date(w.until).toLocaleString(locale), url: w.url })),
+      el("p", "muted", ...around(t("See it or close it in {value}."), a)));
+  };
+
   const render = (st) => {
     const projects = st.projects || [];
     $("welcome").hidden = !!projects.length;
@@ -62,6 +69,8 @@
       ...docker ? [el("div", "attention", el("p", "what", docker),
         el("p", "muted", t("No project runs until this is fixed. The runner checks Docker again every 10 seconds.")))] : [],
       ...update ? [el("div", "attention", el("p", "what", update))] : [],
+      // An open setup window, so an owner who forgot it sees it (decision 2026-12-21-setup-window).
+      ...st.setup ? [setupLine(st.setup)] : [],
       ...needs.map((p) => p.standing_by ? el("div", "attention warn", el("p", "what", t("{name} stands by: {why}", { name: p.project, why: p.standing_by }))) : el("div", "attention",
         el("p", "what", p.project + ": " + p.last_error),
         el("p", "muted", p.connected ? t("Connected") : t("Not connected"), " · ", ...around(t("last error {time}"), when(p.last_error_at))))),

@@ -293,7 +293,7 @@ func TestRealSentencesAreTranslated(t *testing.T) {
 		errs = append(errs, c.Validate())
 	}
 	_, err := manage.CheckInstanceURL("http://cinderline.example.com")
-	errs = append(errs, err)
+	errs = append(errs, err, manage.CheckSetupHours(2))
 	for _, lang := range config.PageLanguages[1:] {
 		for _, err := range errs {
 			if err == nil {

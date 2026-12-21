@@ -482,3 +482,43 @@ func TestSetupAddedProjectIsServed(t *testing.T) {
 		}
 	}
 }
+
+// CLR-487: a poke, the page's after it made or closed a code, makes the
+// asker read the code at once instead of at the next interval, so the
+// page's status shows the new window, or none, within its stream's second.
+func TestSetupPokeAsksAtOnce(t *testing.T) {
+	every := setupEvery
+	t.Cleanup(func() { setupEvery = every }) // after run's end, registered later
+	setupEvery = time.Hour
+	s, clk, _ := newAsker(t)
+	s.wake = make(chan struct{}, 1)
+	a := newSetupApp(t, cinderline.SetupWaiting)
+	ctx, cancel := context.WithCancel(context.Background())
+	if _, err := manage.MakeSetupCode(ctx, s.sec, "1.2.3", a.url, 1, clk.now()); err != nil {
+		t.Fatal(err)
+	}
+	var running sync.WaitGroup
+	running.Go(func() { s.run(ctx) })
+	t.Cleanup(func() { cancel(); running.Wait() })
+	waitFor := func(what string, ok func() bool) {
+		t.Helper()
+		for start := time.Now(); !ok(); time.Sleep(5 * time.Millisecond) {
+			if time.Since(start) > 5*time.Second {
+				t.Fatalf("no %s", what)
+			}
+		}
+	}
+	waitFor("first ask", func() bool { return len(a.requests()) == 1 })
+	sc, err := manage.MakeSetupCode(ctx, s.sec, "1.2.3", a.url, 24, clk.now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.poke()
+	waitFor("window of the new code", func() bool { w := s.status(); return w != nil && w.Until.Equal(sc.ExpiresAt) })
+	if _, _, err := manage.CloseSetupCode(ctx, s.sec, "1.2.3", clk.now()); err != nil {
+		t.Fatal(err)
+	}
+	s.poke()
+	s.poke() // a second one waits with the first, never blocks
+	waitFor("end of the window", func() bool { return s.status() == nil })
+}

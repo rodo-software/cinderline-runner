@@ -82,7 +82,7 @@ A connection is a remote MCP server an issue's run may use, with a fixed credent
 
 ## The local web page
 
-The runner serves a web page that shows its runs and changes its config and secrets (decision 2026-11-26-local-web-page; how to use it is in the README, "The web page"). Whoever gets into the page can do almost everything the `cinderline` commands can: add and remove projects, set and delete tokens and keys, open hosts to the agents, and stop or update the runner. These are the checks that keep everyone else out.
+The runner serves a web page that shows its runs and changes its config and secrets (decision 2026-11-26-local-web-page; how to use it is in the README, "The web page"). Whoever gets into the page can do almost everything the `cinderline` commands can: add and remove projects, set and delete tokens and keys, open hosts to the agents, open a setup window, and stop or update the runner. These are the checks that keep everyone else out.
 
 ### Who can reach the port
 
@@ -115,6 +115,10 @@ The runner serves a web page that shows its runs and changes its config and secr
 
 The page can set and delete a project's runner token, git token and model keys, and a provider's key. It shows whether each one is set, never its value. No request returns a value, and no error message holds one. A value you type goes once, over loopback, to the runner, which stores it in the keychain or the fallback file, the same way `cinderline key set` does.
 
+### The setup window from the page
+
+The page can make a setup code, as `cinderline setup-code 1|24` does, and close the window, as `cinderline setup-code close` does, through the same functions (see "The setup window" below). Whoever gets into the page can therefore let an admin of a Cinderline workspace, at an address they type, add a project to this runner for up to 24 hours, and that project's runs then spend this runner's model keys and sign-ins: no more than they could do by adding the project on the page themselves. Making and closing a code keep the cookie, Host and origin checks of every other change, and only 1 or 24 hours are taken. The code is in the answer to the request that made it and nowhere else: the status the page reads names the window's address, its state, its end and what came through it, never the code, and no request returns it later. A new code ends the open one first.
+
 ### What the transcripts hold
 
 To show runs after they ended, the runner keeps a transcript of each run:
@@ -141,7 +145,8 @@ A setup window lets an admin of a Cinderline workspace add a project to this run
 - **What the app can do while it is open.** Add a project to this runner, at the window's address only. The runner adds it as `cinderline add` does, with the same checks: the runner token against the app, that the project is not added yet, the repository, its forge. The project then runs on this runner's own model keys and sign-ins, so its issues spend them. The git token of that project is typed in the app and passes through it once, on its way to the runner: whoever controls the app while the window is open can read it, as a connection's credential.
 - **What it cannot do.** Open a window, keep one open or extend it: no answer moves its end. Reach the runner after the window ended: the runner stops asking and forgets the code at its end, at `cinderline setup-code close`, or when the app says it closed, and drops an answer that arrives after the end. Change anything else: no existing project, allowlist, host policy, allowed skill package, extra repository, model key or sign-in. A field of an item that names an address, or any field the runner does not know, is ignored; an item of a kind it does not know is refused.
 - **What it leaves behind.** The project's runner token and git token are stored as `add` stores them, in the keychain or the 0600 fallback file, and redacted from the moment they arrive. They are in no log line, transcript, `config.json` or request to the app. The runner's log names each item it handled, with the project's key and what came of it.
-- **Advice.** Choose 1 hour unless you need longer, and close the window with `cinderline setup-code close` once the project is added.
+- **Who opens one, on the page.** Settings, "Set up from Cinderline", makes the same code behind the page's own checks (above, "The setup window from the page"), and shows it once.
+- **Advice.** Choose 1 hour unless you need longer, and close the window with "Close now" on the page or `cinderline setup-code close` once the project is added. The Overview shows a window while it is open, so one left open is seen.
 
 ## Updates
 

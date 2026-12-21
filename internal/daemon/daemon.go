@@ -153,6 +153,8 @@ type daemon struct {
 	follow func(n int) ([]byte, <-chan []byte, func(), error)
 	// reload makes the main loop take config.json again, for `reload` and the page alike.
 	reload func() error
+	// setupChanged makes the setup asker read the setup code at once, after the page made or closed one.
+	setupChanged func()
 	// stop and drain end the daemon, at once or once its runs have finished, for the CLI and the page alike.
 	stop, drain func()
 	// restart drains the daemon, after which Run returns ErrRestart, for an update.
@@ -207,7 +209,7 @@ func Run(ctx context.Context, o Options) error {
 	}
 	d.releases = newReleases(o.Version, log)
 	go d.releases.Run(ctx)
-	setup := &setupAsker{paths: o.Paths, sec: secrets.New(o.Paths.State), version: o.Version, log: log, now: time.Now}
+	setup := &setupAsker{paths: o.Paths, sec: secrets.New(o.Paths.State), version: o.Version, log: log, now: time.Now, wake: make(chan struct{}, 1)}
 	defer func() {
 		d.stopModels()
 		d.stopTools()
@@ -278,7 +280,7 @@ func Run(ctx context.Context, o Options) error {
 	// A restart asked for once a drain has begun (stop --drain, update's own
 	// drain) does nothing: the process ends as that drain asked, also when an
 	// automatic install was under way (CLR-371).
-	setup.reload = d.reload
+	setup.reload, d.setupChanged = d.reload, setup.poke
 	d.restart = func() { drainOnce.Do(func() { restarting.Store(true); d.updating.Store(true); close(drain) }) }
 	var auto sync.WaitGroup
 	auto.Go(func() { d.autoUpdate(ctx, drain) })
@@ -590,7 +592,7 @@ func (d *daemon) serveWeb(cfg *config.Config) {
 	d.web = &http.Server{Handler: web.Handler(d.o.Paths.State, ln.Addr().(*net.TCPAddr).Port, web.Handlers{Status: d.snapshot, Follow: d.follow,
 		Transcripts: *d.transcript, Config: d.shown.Load, Stats: d.stats, Paths: d.o.Paths, Reload: d.reload, Subscriptions: d.subs,
 		Secrets: secrets.New(d.o.Paths.State), Exec: webExec, Log: d.log, Version: d.o.Version,
-		Stop: d.stop, Drain: d.drain, Update: func() bool { return d.startUpdate("") }, ServiceInstalled: manage.ServiceInstalled})}
+		Stop: d.stop, Drain: d.drain, SetupChanged: d.setupChanged, Update: func() bool { return d.startUpdate("") }, ServiceInstalled: manage.ServiceInstalled})}
 	go d.web.Serve(ln)
 	d.log.Info("web page served", "url", "http://"+addr+"/")
 }

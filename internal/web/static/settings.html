@@ -49,6 +49,7 @@
     <li><a href="#runner">Runner</a></li>
     <li><a href="#keys">Model keys</a></li>
     <li><a href="#web">Web page</a></li>
+    <li><a href="#setup-code">Set up from Cinderline</a></li>
     <li><a href="#advanced">Advanced</a></li>
   </ul>
 </nav>
@@ -201,6 +202,28 @@
     <label class="switch"><input type="checkbox" role="switch" name="off"> Turn the web page off</label>
   </form>
   <div id="is-off" role="status" hidden></div>
+</section>
+
+<!-- The setup window (decision 2026-12-21-setup-window): what
+     `setup-code 1|24|close` does. The code is in the making request's answer
+     only, shown once; settings.js draws the open window from the status. -->
+<section data-pane="setup-code" aria-labelledby="h-setup-code">
+  <h2 id="h-setup-code" tabindex="-1">Set up from Cinderline</h2>
+  <p class="muted">A setup code opens a setup window for 1 or 24 hours: an admin of your Cinderline workspace may then add a project to this runner from the app, with the project's runner token and git token typed there. Nothing else on this runner changes through it. Only this page or the setup-code command in a terminal can open a window; Cinderline cannot.</p>
+  <div id="setup-now"></div>
+  <p id="setup-said" role="status"></p>
+  <div class="attention" id="setup-made" hidden></div>
+  <h3>Make a setup code</h3>
+  <!-- method post: a submit before settings.js runs sends nothing in the URL. -->
+  <form class="row" id="setup-make" method="post" novalidate>
+    <label>URL of the Cinderline instance <input type="text" name="url" placeholder="https://cinderline.example.com" autocomplete="off" aria-describedby="setup-url-hint"></label>
+    <label>Open for <select name="hours">
+      <option value="1">1 hour</option>
+      <option value="24">24 hours</option>
+    </select></label>
+    <button type="submit" class="primary">Make a setup code</button>
+  </form>
+  <p class="hint" id="setup-url-hint">The address of your Cinderline, as in your browser's address bar: https, or plain http on localhost only. Choose 1 hour unless you need longer. A new code ends the window that is open.</p>
 </section>
 
 <section data-pane="advanced" aria-labelledby="h-advanced">
