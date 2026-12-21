@@ -376,6 +376,17 @@ paths:
         An app that does not know this request answers `404`: the runner
         says that this Cinderline does not know setup codes. An older runner
         never sends it. Throttled per address and per code (`429`).
+
+        **Items and results** (CL-949). An item stays in every `open` answer
+        of its window until a request of that window names its id in
+        `results`, or two minutes after an admin asked for it, whichever
+        comes first; then it is gone, and another window's request never
+        carries it. The runner acts on each item once, however often it
+        sees it, and reports on it in its next request: `added`, or
+        `refused` with a code. A result is read before the window's state, so
+        it counts also when the window closed or ended since; a result whose
+        id is not an item of this window changes nothing. No item carries
+        the app's address: the runner uses the one it sends this request to.
       security:
         - setupCode: []
       parameters:
@@ -519,6 +530,30 @@ components:
         closing:
           type: boolean
           description: True when a person closed the setup window on the runner. The window is closed and the answer is `closed`; the runner sends it once, then forgets the code.
+        results:
+          type: array
+          maxItems: 50
+          description: What the runner did with the items it got since its last request, one per item (CL-949). Each result forgets its item.
+          items:
+            $ref: '#/components/schemas/SetupResult'
+
+    SetupResult:
+      type: object
+      required: [id, outcome]
+      properties:
+        id:
+          type: string
+          maxLength: 64
+          description: The item's `id`.
+        outcome:
+          type: string
+          enum: [added, refused]
+          description: '`added`: the runner added the project and polls for it with its runner token. `refused`: it did not, and changed nothing; `code` says why.'
+        code:
+          $ref: '#/components/schemas/TextCode'
+          description: With `refused`, why, a code of `TextCode`'s `results[].code` table. Any other code reads as a plain refusal.
+        values:
+          $ref: '#/components/schemas/TextValues'
 
     SetupResponse:
       type: object
@@ -547,14 +582,47 @@ components:
     SetupItem:
       type: object
       required: [id, kind]
-      description: One thing an admin asked of the runner through the setup window. Each kind brings fields of its own; a runner refuses a kind it does not know.
+      description: |
+        One thing an admin asked of the runner through the setup window. Each
+        kind brings fields of its own; a runner refuses a kind it does not
+        know with `unknown_kind`.
+
+        `add_project` (CL-949): add the project to the runner, as
+        `cinderline add` does with the answers typed there. The runner token
+        is new and unused: the app made it for this item. With
+        `no_repository` true, `repository`, `forge` and `git_token` are null;
+        otherwise `repository` and `git_token` are set and `forge` is null
+        when the runner tells it from the repository's host. The app keeps
+        neither the repository nor the git token, and the runner keeps them
+        as `cinderline add` does.
       properties:
         id:
           type: string
           description: The item's id, which the runner names when it reports on it.
         kind:
           type: string
-          description: What the item asks, e.g. to add a project.
+          description: What the item asks; `add_project` is the one kind so far.
+        project_key:
+          type: string
+          description: '`add_project`: the project''s key, for the runner''s messages; the runner token decides which project it is.'
+        runner_token:
+          type: string
+          description: '`add_project`: the project''s new runner token, a Sanctum token with the `runner` ability.'
+        no_repository:
+          type: boolean
+          description: '`add_project`: true for a project without a repository (decision 2026-12-19-projects-without-a-repository).'
+        repository:
+          type: [string, 'null']
+          maxLength: 2000
+          description: '`add_project`: the repository''s https address, without a user name or password; null with `no_repository`.'
+        forge:
+          type: [string, 'null']
+          enum: [github, gitlab, forgejo, bitbucket, null]
+          description: '`add_project`: the forge an admin chose; null to tell it from the repository''s host, and with `no_repository`.'
+        git_token:
+          type: [string, 'null']
+          maxLength: 4000
+          description: '`add_project`: the git token; null with `no_repository`.'
 
     PollRequest:
       type: object
@@ -2809,6 +2877,18 @@ components:
         `start_commit_missing` goes with kind `not_started` and the job's `issue`: the repository has no commit the job's `start_commit` names, and `commit` is that value as the job gave it. It is the one code the app acts on: it moves the entry to Blocked with a note that names the commit, unless a person changed the start commit since (decision 2026-12-13-agent-comparisons).
 
         `free` is the free disk in GB with one decimal, as text (`"3.2"`). `docker_start_failed` is the runner's start of Docker that did not help; `error` is what the start or the check after it said.
+
+        `results[].code` of the setup request (`SetupResult`, decision 2026-12-21-setup-windows): why the runner refused a setup window's item. No text goes beside it, and none takes a value, so no word of the runner's (which could hold the repository) is kept; a code the app does not know reads as a plain refusal:
+
+        | Code | Values | English sentence |
+        | --- | --- | --- |
+        | `already_added` | none | The runner already has this project. |
+        | `repository_refused` | none | The runner refused the repository: it must be an https address without a user name or password. |
+        | `forge_refused` | none | The runner refused the forge: the repository cannot be on it. |
+        | `runner_token_refused` | none | The runner token was refused when the runner checked it. Try again. |
+        | `runner_token_in_use` | none | Another runner that is online uses this project's runner token. |
+        | `storage_failed` | none | The runner could not store the project's tokens. |
+        | `unknown_kind` | none | The runner does not know how to add a project through a setup window. Update it. |
 
     TextValues:
       type: [object, 'null']

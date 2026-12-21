@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "435744762d4af62d01e5822f7dab13def22a2d19402b69f9091141997f818f60"
+const contractSHA256 = "9abab8722d3e3f19f34b02db1ab8f8cd8f2a67b79c4188e2774acd2d4d07cae1"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -856,6 +856,31 @@ type StepAttachment struct {
 type SetupRequest struct {
 	ExpiresAt time.Time `json:"expires_at"`        // the code's end on the runner
 	Closing   bool      `json:"closing,omitempty"` // a person closed the window on the runner
+	// Results are what the runner did with the items it got since a request
+	// last succeeded, at most MaxSetupResults (CLR-486).
+	Results []SetupResult `json:"results,omitempty"`
+}
+
+// MaxSetupResults is the most results a setup request carries, and
+// MaxSetupItemID the longest item id a result names (the app's contract).
+const (
+	MaxSetupResults = 50
+	MaxSetupItemID  = 64
+)
+
+// Outcomes of a SetupResult.
+const (
+	SetupAdded   = "added"
+	SetupRefused = "refused" // the runner changed nothing; Code says why
+)
+
+// SetupResult is what the runner did with a setup window's item. A refusal
+// is a code only, which takes no values (TextCode's results[].code): no word
+// of the runner's, which could hold the repository, reaches the app.
+type SetupResult struct {
+	ID      string `json:"id"`
+	Outcome string `json:"outcome"`
+	Code    string `json:"code,omitempty"`
 }
 
 // Setup statuses.
@@ -876,9 +901,19 @@ type SetupAnswer struct {
 	Items []SetupItem `json:"items,omitempty"`
 }
 
-// SetupItem is one thing an admin asked through a setup window. CLR-485
-// reads none; adding a project is CLR-486's.
+// SetupAddProject is the one kind of SetupItem so far.
+const SetupAddProject = "add_project"
+
+// SetupItem is one thing an admin asked through a setup window. An
+// add_project item's fields are add's answers; null ones read as "". No
+// field names an address: the runner adds at the window's own (CLR-486).
 type SetupItem struct {
-	ID   string `json:"id"`
-	Kind string `json:"kind"`
+	ID           string `json:"id"`
+	Kind         string `json:"kind"`
+	ProjectKey   string `json:"project_key"` // for the runner's messages; the token decides the project
+	RunnerToken  string `json:"runner_token"`
+	NoRepository bool   `json:"no_repository"`
+	Repository   string `json:"repository"`
+	Forge        string `json:"forge"` // "": told from the repository's host
+	GitToken     string `json:"git_token"`
 }

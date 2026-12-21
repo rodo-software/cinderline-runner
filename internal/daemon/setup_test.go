@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -18,18 +19,25 @@ import (
 	"github.com/zalando/go-keyring"
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
+	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/localapi"
 	"github.com/rodo-software/cinderline-runner/internal/manage"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
 )
 
 // setupApp answers each setup request with status, or with code when it is
-// not 200, and records each request as the code and its body.
+// not 200, and records each request as the code and its body. An open
+// answer carries items. It is also the instance a runner token "tok-KEY-…"
+// is of project KEY, "tok-LOCKED-…" in use; every body it got is in bodies.
 type setupApp struct {
 	mu     sync.Mutex
 	status string
 	code   int
+	items  string // the items of an open answer, a JSON array
 	asked  []setupAsked
+	polls  []string // each poll's bearer token
+	bodies []string
+	onAsk  func() // called as a setup request arrives
 	url    string
 }
 
@@ -39,17 +47,37 @@ type setupAsked struct {
 }
 
 func newSetupApp(t *testing.T, status string) *setupApp {
-	a := &setupApp{status: status, code: http.StatusOK}
+	a := &setupApp{status: status, code: http.StatusOK, items: "[]"}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		bearer := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.bodies = append(a.bodies, string(raw))
+		if r.Method+" "+r.URL.Path == "POST /api/runner/v2/poll" {
+			a.polls = append(a.polls, bearer)
+			key, _, _ := strings.Cut(strings.TrimPrefix(bearer, "tok-"), "-")
+			switch {
+			case !strings.HasPrefix(bearer, "tok-"):
+				w.WriteHeader(http.StatusUnauthorized)
+			case key == "LOCKED":
+				w.WriteHeader(http.StatusLocked)
+				io.WriteString(w, `{"message":"another runner"}`)
+			default:
+				io.WriteString(w, `{"poll_after":30,"review_after":300,"project":{"key":"`+key+`","environment":"default","linked_projects":[]},"job":null,"stop":[]}`)
+			}
+			return
+		}
 		if r.Method+" "+r.URL.Path != "POST /api/runner/v2/setup" {
 			http.NotFound(w, r)
 			return
 		}
 		var body cinderline.SetupRequest
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		a.asked = append(a.asked, setupAsked{strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), body})
+		_ = json.Unmarshal(raw, &body)
+		if a.onAsk != nil {
+			a.onAsk()
+		}
+		a.asked = append(a.asked, setupAsked{bearer, body})
 		if a.code != http.StatusOK {
 			w.WriteHeader(a.code)
 			io.WriteString(w, `{"message":"Not Found"}`)
@@ -57,7 +85,7 @@ func newSetupApp(t *testing.T, status string) *setupApp {
 		}
 		ws := ""
 		if a.status == cinderline.SetupOpen {
-			ws = `,"workspace":{"name":"Acme"},"items":[]`
+			ws = `,"workspace":{"name":"Acme"},"items":` + a.items
 		}
 		io.WriteString(w, `{"status":"`+a.status+`"`+ws+`}`)
 	}))
@@ -78,17 +106,38 @@ func (a *setupApp) answer(status string, code int) {
 	a.status, a.code = status, code
 }
 
-// clock is a time the test moves.
-type clock struct{ t time.Time }
+// setItems makes items, a JSON array, the open answers' items.
+func (a *setupApp) setItems(items string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.items = items
+}
 
-func (c *clock) now() time.Time { return c.t }
+func (a *setupApp) pollCount() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.polls)
+}
+
+// clock is a time the test moves; one that a request moves is set under mu.
+type clock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *clock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
 
 func newAsker(t *testing.T) (*setupAsker, *clock, *bytes.Buffer) {
 	t.Helper()
 	keyring.MockInit()
-	clk := &clock{time.Now().Truncate(time.Second)}
+	clk := &clock{t: time.Now().Truncate(time.Second)}
 	var log bytes.Buffer
-	return &setupAsker{sec: secrets.New(t.TempDir()), version: "1.2.3", log: slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})), now: clk.now}, clk, &log
+	dir := t.TempDir()
+	return &setupAsker{paths: config.Paths{Dir: dir, File: filepath.Join(dir, "config.json")}, sec: secrets.New(dir), version: "1.2.3", log: slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})), now: clk.now}, clk, &log
 }
 
 // Decision 2026-12-21-setup-window: without a code nothing is sent; with
@@ -281,5 +330,155 @@ func TestSetupWithoutProjects(t *testing.T) {
 	})
 	if b, _ := os.ReadFile(p.Log); !strings.Contains(string(b), "setup window open") {
 		t.Errorf("the log does not say the window is open:\n%s", b)
+	}
+}
+
+// Tokens long enough for the redactor, of projects WEB and LOCKED.
+const (
+	webToken    = "tok-WEB-runner-token-of-the-window"
+	lockedToken = "tok-LOCKED-runner-token-of-the-window"
+	webGitToken = "git-token-typed-in-the-app-0123456789"
+)
+
+// CLR-486: an add_project item adds its project at the window's address,
+// whatever address or other field it names; an unknown kind and a refused
+// token change nothing. Each is handled once and reported at every request
+// it arrives before, and no token is in the log, config.json or a body.
+func TestSetupAddsTheProjectAnItemSends(t *testing.T) {
+	s, clk, log := newAsker(t)
+	reloads := 0
+	s.reload = func() error { reloads++; return nil }
+	a := newSetupApp(t, cinderline.SetupOpen)
+	a.setItems(`[
+		{"id":"i1","kind":"add_project","project_key":"WEB","runner_token":"` + webToken + `","no_repository":false,
+		 "repository":"https://git.example.com/o/web","forge":null,"git_token":"` + webGitToken + `",
+		 "url":"https://elsewhere.example.com","instance_url":"https://elsewhere.example.com","allow_hosts":["evil.example.com:443"]},
+		{"id":"i2","kind":"remove_project","project_key":"API","runner_token":"` + webToken + `"},
+		{"id":"i3","kind":"add_project","project_key":"LOCKED","runner_token":"` + lockedToken + `","no_repository":true}]`)
+	ctx := context.Background()
+	if _, err := manage.MakeSetupCode(ctx, s.sec, "1.2.3", a.url, 1, clk.t); err != nil {
+		t.Fatal(err)
+	}
+	want := []cinderline.SetupResult{{ID: "i1", Outcome: "added"}, {ID: "i2", Outcome: "refused", Code: "unknown_kind"}, {ID: "i3", Outcome: "refused", Code: "runner_token_in_use"}}
+	for i := range 3 {
+		s.ask(ctx)
+		clk.t = clk.t.Add(setupEvery)
+		got := a.requests()
+		if i > 0 && !reflect.DeepEqual(got[i].Body.Results, want) {
+			t.Errorf("request %d results %+v, want %+v", i, got[i].Body.Results, want)
+		}
+	}
+	if r := a.requests()[0].Body.Results; r != nil {
+		t.Errorf("the first request has results %+v", r)
+	}
+	cfg, err := manage.Load(s.paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Projects) != 1 || cfg.Projects[0].URL != a.url || cfg.Projects[0].Key != "WEB" || cfg.Projects[0].Repository != "https://git.example.com/o/web" || cfg.Projects[0].Forge != "" || len(cfg.AllowHosts)+len(cfg.Projects[0].AllowHosts) != 0 {
+		t.Errorf("config %+v, want only WEB at %s", cfg, a.url)
+	}
+	if v, _, _ := s.sec.Get(cfg.Projects[0], secrets.GitToken); v != webGitToken {
+		t.Error("the git token is not stored")
+	}
+	if n := a.pollCount(); n != 2 || reloads != 1 {
+		t.Errorf("%d token checks, %d reloads; want each add_project item checked once, one reload", n, reloads)
+	}
+	w := s.status()
+	if w == nil || len(w.Handled) != 3 || w.Handled[0].ProjectKey != "WEB" || w.Handled[0].Outcome != "added" || w.Handled[1].Code != "unknown_kind" {
+		t.Errorf("status %+v, want the three items handled", w)
+	}
+	raw, _ := json.Marshal(w)
+	file, _ := os.ReadFile(s.paths.File)
+	for _, tok := range []string{webToken, lockedToken, webGitToken} {
+		for what, v := range map[string]string{"log": log.String(), "config.json": string(file), "status": string(raw), "a request body": strings.Join(a.bodies, "\n")} {
+			if strings.Contains(v, tok) {
+				t.Errorf("the %s holds a token:\n%s", what, v)
+			}
+		}
+	}
+	if !strings.Contains(log.String(), "project=WEB outcome=added") || !strings.Contains(log.String(), "project=LOCKED outcome=refused code=runner_token_in_use") {
+		t.Errorf("the log does not name each item:\n%s", log)
+	}
+}
+
+// CLR-486: a result is sent until a request carrying it succeeded.
+func TestSetupResultsUntilSent(t *testing.T) {
+	s, clk, _ := newAsker(t)
+	a := newSetupApp(t, cinderline.SetupOpen)
+	a.setItems(`[{"id":"i1","kind":"add_project","project_key":"WEB","runner_token":"` + webToken + `","no_repository":true}]`)
+	ctx := context.Background()
+	if _, err := manage.MakeSetupCode(ctx, s.sec, "1.2.3", a.url, 1, clk.t); err != nil {
+		t.Fatal(err)
+	}
+	s.ask(ctx)
+	a.answer(cinderline.SetupOpen, http.StatusInternalServerError)
+	s.ask(ctx)
+	a.answer(cinderline.SetupClosed, http.StatusOK) // counts also when the window closed meanwhile
+	s.ask(ctx)
+	added := []cinderline.SetupResult{{ID: "i1", Outcome: "added"}}
+	got := a.requests()
+	if len(got) != 3 || got[0].Body.Results != nil || !reflect.DeepEqual(got[1].Body.Results, added) || !reflect.DeepEqual(got[2].Body.Results, added) {
+		t.Errorf("requests %+v; want the result in the failed one and the one after", got)
+	}
+	if len(s.results) != 0 {
+		t.Errorf("results %+v kept after they were sent", s.results)
+	}
+}
+
+// CLR-486: an answer that arrives after the end, by the runner's clock,
+// changes nothing.
+func TestSetupItemsAfterTheEnd(t *testing.T) {
+	s, clk, _ := newAsker(t)
+	s.reload = func() error { t.Error("reloaded"); return nil }
+	a := newSetupApp(t, cinderline.SetupOpen)
+	a.setItems(`[{"id":"i1","kind":"add_project","project_key":"WEB","runner_token":"` + webToken + `","no_repository":true}]`)
+	ctx := context.Background()
+	sc, err := manage.MakeSetupCode(ctx, s.sec, "1.2.3", a.url, 1, clk.t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.onAsk = func() { clk.mu.Lock(); clk.t = sc.ExpiresAt; clk.mu.Unlock() }
+	s.ask(ctx)
+	if _, err := os.Stat(s.paths.File); err == nil || a.pollCount() != 0 || len(s.results) != 0 {
+		t.Errorf("config.json %v, %d token checks, results %+v; want nothing", err, a.pollCount(), s.results)
+	}
+	if w := s.status(); w != nil && len(w.Handled) != 0 {
+		t.Errorf("handled %+v", w.Handled)
+	}
+}
+
+// CLR-486: the daemon serves a project a setup window added without a
+// restart, and no token is in a file of the runner's but the secrets.
+func TestSetupAddedProjectIsServed(t *testing.T) {
+	keyring.MockInit()
+	every := setupEvery
+	t.Cleanup(func() { setupEvery = every })
+	setupEvery = 50 * time.Millisecond
+	a := newSetupApp(t, cinderline.SetupOpen)
+	a.setItems(`[{"id":"i1","kind":"add_project","project_key":"WEB","runner_token":"` + webToken + `","repository":"https://git.example.com/o/web","git_token":"` + webGitToken + `"}]`)
+	p := paths(t)
+	writeConfig(t, p)
+	if _, err := manage.MakeSetupCode(context.Background(), secrets.New(p.State), "1.2.3", a.url, 1, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := start(t, p)
+	waitFor(t, "the project in the status", func() bool { _, ok := status(t, c)["WEB"]; return ok })
+	waitFor(t, "the project's loop to poll", func() bool { return a.pollCount() >= 2 })
+	_ = filepath.WalkDir(p.Dir, func(path string, e os.DirEntry, err error) error {
+		if err == nil && e.Type().IsRegular() && path != filepath.Join(p.State, "secrets.json") {
+			b, _ := os.ReadFile(path)
+			for _, tok := range []string{webToken, webGitToken} {
+				if strings.Contains(string(b), tok) {
+					t.Errorf("%s holds a token", path)
+				}
+			}
+		}
+		return nil
+	})
+	for _, b := range a.bodies {
+		if strings.Contains(b, webToken) || strings.Contains(b, webGitToken) {
+			t.Errorf("a request body holds a token: %s", b)
+		}
 	}
 }

@@ -31,10 +31,29 @@ What the runner does:
    No answer extends the end. No request is sent past it, not even one held back by a `Retry-After`.
 6. **The answers.**
    - `waiting`: the code has not been entered yet.
-   - `open`: an admin entered the code. The workspace's name is kept for `status` and the page. Items are left alone until CLR-486.
+   - `open`: an admin entered the code. The workspace's name is kept for `status` and the page, and the runner handles the answer's items (point 8).
    - A `404` means this Cinderline does not know setup codes. The runner logs that once per code, shows it in `status`, and keeps the window, as an app update may bring setup codes.
    - Any other failure is logged at Warn, as a failed poll is, and retried at the next interval.
 7. **The status.** `cinderline status` names an open setup window: the address; waiting, or open for which workspace; and until when. The page reads the same `setup` field of the daemon's status (CLR-487).
+8. **Items (CLR-486).** `add_project` is the one kind.
+   - **Adding.** The daemon adds the project with `manage.AddProject`, the function `add` and the page call, at the window's address, from the item's runner token, `no_repository`, repository, forge (null: told from the host) and git token. No field of an item names an address, and a field the runner does not know is ignored. Every check `add` makes holds. A project added is served at once: the daemon reloads, as after `add`.
+   - **Secrets.** Both tokens are registered with the redactor as the answer arrives, also for an item that is dropped or refused, and are stored where `add` stores them. They are in no log line, transcript, `config.json`, status or request body.
+   - **Results.** Each request carries `results` for the items handled since a request last succeeded: `id` and `outcome`, `added` or `refused`, and with `refused` a `code` (decision 2026-12-01-runner-text-codes). No code takes values, so no word of the runner's, which could hold the repository, reaches the app:
+
+     | Code | When |
+     | --- | --- |
+     | `already_added` | `add`'s check refuses the project: it is added, or another project already names its Docker volumes and secrets the same |
+     | `repository_refused` | the repository is refused or missing, the git token is missing, or a repository or git token is given with `no_repository` |
+     | `forge_refused` | the forge is not one config.json takes, or the repository cannot be on it, or one is given with `no_repository` |
+     | `runner_token_refused` | the app rejects the runner token, it is missing, or the check fails otherwise |
+     | `runner_token_in_use` | the app answers the token check `423` |
+     | `storage_failed` | `config.json` or a token could not be stored; `add` undid what it stored |
+     | `unknown_kind` | the item's kind is not one this runner knows; nothing changes |
+
+     After a refusal nothing of the project is left in `config.json` or the secrets. A result is sent until a request carrying it succeeded, at most 50 per request.
+   - **Once only.** The process keeps the id of each item it handled, with its result, as for a connection's hand-over. An item that arrives again is not handled again; its result is sent again.
+   - **Only inside the window.** An item is handled only while the code has not ended by the runner's clock: an answer that arrives after the end, and the items left when the end passes during the handling, are dropped. The token check of an item is cut off at the end too.
+   - **What came through.** Each handled item is one line in the runner's log (kind, the item's project key, outcome and code, never a token) and an entry of the status's `setup.handled` for the life of the window, for the page (CLR-487).
 
 What the runner never does through a setup window:
 
@@ -51,6 +70,9 @@ These are not Willem's decisions; each can be vetoed.
 - **The earlier code is closed.** A replaced code gets the same best-effort `closing` request as a closed one, sent before the new code is stored, so the app does not show a window whose runner no longer asks.
 - **The offered address.** When projects are at several addresses, the offer is the first project's.
 - **A code the runner did not write.** An entry that does not read as a setup code is deleted rather than sent.
+- **A failed token check is `runner_token_refused` (CLR-486).** When the app cannot be reached or answers anything other than 401, 403 or 423 to the token check, the item is refused with `runner_token_refused`, whose sentence says to try again, rather than tried again later: the runner acts on each item once, and the app forgets the item after two minutes.
+- **An item without a usable id (CLR-486).** An item whose id is empty or longer than 64 characters is logged and ignored, with no result: a result naming it would make the app refuse every request that carries it.
+- **Results at the next interval (CLR-486).** The results go with the next interval's request, up to 30 seconds after the item was handled, not in a request of their own.
 
 ## Reason
 

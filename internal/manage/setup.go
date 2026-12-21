@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
+	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/redact"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
+	"github.com/rodo-software/cinderline-runner/internal/text"
 )
 
 // SetupCode is the runner's setup code, with the app's address it is for and
@@ -122,4 +124,56 @@ func CloseSetupCode(ctx context.Context, sec *secrets.Secrets, version string, n
 	}
 	_, notTold = cinderline.New(sc.URL, sc.Code, version).Setup(ctx, cinderline.SetupRequest{ExpiresAt: sc.ExpiresAt, Closing: true})
 	return sc, notTold, nil
+}
+
+// Codes of a refused setup window item, TextCode's results[].code (decision
+// 2026-12-21-setup-window).
+const (
+	codeAlreadyAdded       = "already_added"
+	codeRepositoryRefused  = "repository_refused"
+	codeForgeRefused       = "forge_refused"
+	codeRunnerTokenRefused = "runner_token_refused"
+	codeRunnerTokenInUse   = "runner_token_in_use"
+	codeStorageFailed      = "storage_failed"
+	codeUnknownKind        = "unknown_kind"
+)
+
+// AddSetupItem does what item, from the setup window of the app at url,
+// asks, and returns the result for the app and, with a refusal, why, for
+// the runner's own log. An add_project item is added with AddProject, as
+// `add` adds it, at url: no field of the item names an address. The caller
+// registers its tokens with redact as they arrive, also a refused item's.
+func AddSetupItem(ctx context.Context, paths config.Paths, sec *secrets.Secrets, version, url string, item cinderline.SetupItem) (cinderline.SetupResult, error) {
+	r := cinderline.SetupResult{ID: item.ID, Outcome: cinderline.SetupAdded}
+	if item.Kind != cinderline.SetupAddProject {
+		r.Outcome, r.Code = cinderline.SetupRefused, codeUnknownKind
+		return r, fmt.Errorf("kind %q is not one this runner knows", item.Kind)
+	}
+	_, _, err := AddProject(ctx, paths, sec, version, NewProject{URL: url, RunnerToken: item.RunnerToken, NoRepository: item.NoRepository, Repository: item.Repository, Forge: item.Forge, GitToken: item.GitToken})
+	if err != nil {
+		r.Outcome, r.Code = cinderline.SetupRefused, refusalCode(err)
+	}
+	return r, err
+}
+
+// refusalCode is the code of err, AddProject's refusal, by the check that
+// made it.
+func refusalCode(err error) string {
+	var f Field
+	var coded *text.Error
+	switch {
+	case errors.Is(err, ErrTokenInUse):
+		return codeRunnerTokenInUse
+	// "url" is the token check failing otherwise: the window's address was checked when its code was made.
+	case errors.As(err, &f) && (f.Name == "runner_token" || f.Name == "url"):
+		return codeRunnerTokenRefused
+	case errors.As(err, &f) && f.Name == "forge":
+		return codeForgeRefused
+	case errors.As(err, &f): // repository, git_token
+		return codeRepositoryRefused
+	case errors.As(err, &coded) && coded.Code == codeAlreadyAdded:
+		return codeAlreadyAdded
+	default: // config.json or a token not stored
+		return codeStorageFailed
+	}
 }

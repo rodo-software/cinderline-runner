@@ -15,6 +15,7 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/name"
 	"github.com/rodo-software/cinderline-runner/internal/redact"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
+	"github.com/rodo-software/cinderline-runner/internal/text"
 )
 
 // NewProject is what `add` asks for a project. Its key and workspace are
@@ -84,11 +85,11 @@ func Entry(cfg *config.Config, url string, proj cinderline.Project) (config.Proj
 	p.LocalID = p.Label() // stays until `rename`, whatever the key becomes in the app
 	for _, q := range cfg.Projects {
 		if q.URL == p.URL && q.Key == p.Key && q.Workspace == p.Workspace {
-			return p, Refused{fmt.Errorf("%s at %s is already added, in workspace %s; run `%s remove -url %s -workspace %s %s` first", p.Key, p.URL, q.Workspace, name.Name, q.URL, q.Workspace, q.Key)}
+			return p, Refused{text.Wrap(fmt.Errorf("%s at %s is already added, in workspace %s; run `%s remove -url %s -workspace %s %s` first", p.Key, p.URL, q.Workspace, name.Name, q.URL, q.Workspace, q.Key), codeAlreadyAdded, nil)}
 		}
 		// Docker volumes are named by the ID (decision 2026-11-11-audit-fixes, CSR-97).
 		if q.ID() == p.ID() {
-			return p, Refused{fmt.Errorf("%s at %s already names its Docker volumes and secrets %s, perhaps its key before a rename; two projects with one name would share them", q.Key, q.URL, p.ID())}
+			return p, Refused{text.Wrap(fmt.Errorf("%s at %s already names its Docker volumes and secrets %s, perhaps its key before a rename; two projects with one name would share them", q.Key, q.URL, p.ID()), codeAlreadyAdded, nil)}
 		}
 	}
 	return p, nil

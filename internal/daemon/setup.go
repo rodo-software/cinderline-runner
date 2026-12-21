@@ -5,12 +5,15 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
+	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/localapi"
 	"github.com/rodo-software/cinderline-runner/internal/manage"
+	"github.com/rodo-software/cinderline-runner/internal/redact"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
 )
 
@@ -25,10 +28,12 @@ var setupEvery = 30 * time.Second
 // 2026-12-21-setup-window). It reads the code each time, so a new or closed
 // one needs no restart.
 type setupAsker struct {
+	paths   config.Paths
 	sec     *secrets.Secrets
 	version string
 	log     *slog.Logger
 	now     func() time.Time // the runner's clock, which alone ends a code
+	reload  func() error     // makes the daemon serve a project an item added
 
 	mu     sync.Mutex
 	window *localapi.SetupWindow // for the status; nil: no code
@@ -38,6 +43,10 @@ type setupAsker struct {
 	c       *cinderline.Client
 	unknown bool   // the 404 is logged, once per code
 	closed  string // the code the app answered closed, never asked with again
+	// handled is every item this process handled, by id, so one is done
+	// once however often it arrives, as a connection's hand-over is.
+	handled map[string]cinderline.SetupResult
+	results []cinderline.SetupResult // for the next request, until one carrying them succeeded
 }
 
 // run asks at once and then once per interval until ctx is done.
@@ -60,6 +69,7 @@ func (s *setupAsker) status() *localapi.SetupWindow {
 		return nil
 	}
 	w := *s.window
+	w.Handled = slices.Clone(w.Handled)
 	return &w
 }
 
@@ -84,9 +94,9 @@ func (s *setupAsker) ask(ctx context.Context) {
 	if sc.Code != s.code {
 		s.c = cinderline.New(sc.URL, sc.Code, s.version)
 		s.c.Log = s.log
-		s.code, s.unknown = sc.Code, false
-		w = &localapi.SetupWindow{URL: sc.URL, Until: sc.ExpiresAt, State: cinderline.SetupWaiting}
-		s.set(w)
+		s.code, s.unknown, s.results = sc.Code, false, nil
+		s.set(&localapi.SetupWindow{URL: sc.URL, Until: sc.ExpiresAt, State: cinderline.SetupWaiting})
+		w = s.status() // a copy: the status may be read while w changes
 		s.log.Info("setup window waiting for its code to be entered", "url", sc.URL, "until", sc.ExpiresAt)
 	}
 	// Never past the end, counted on the runner's clock, which alone ends
@@ -94,7 +104,11 @@ func (s *setupAsker) ask(ctx context.Context) {
 	// request with a code that was closed meanwhile.
 	askCtx, cancel := context.WithTimeout(ctx, min(sc.ExpiresAt.Sub(s.now()), setupEvery))
 	defer cancel()
-	ans, err := s.c.Setup(askCtx, cinderline.SetupRequest{ExpiresAt: sc.ExpiresAt})
+	sent := s.results[:min(len(s.results), cinderline.MaxSetupResults)]
+	ans, err := s.c.Setup(askCtx, cinderline.SetupRequest{ExpiresAt: sc.ExpiresAt, Results: sent})
+	if err == nil {
+		s.results = s.results[len(sent):] // the app has them, also with closed
+	}
 	var api *cinderline.APIError
 	switch {
 	case ctx.Err() != nil:
@@ -119,6 +133,7 @@ func (s *setupAsker) ask(ctx context.Context) {
 			s.log.Info("setup window open", "url", sc.URL, "workspace", ans.Workspace.Name, "until", sc.ExpiresAt)
 		}
 		w.State, w.Workspace, w.Unknown = cinderline.SetupOpen, ans.Workspace.Name, false
+		s.take(ctx, sc, w, ans.Items)
 	case ans.Status == cinderline.SetupWaiting:
 		w.State, w.Workspace, w.Unknown = cinderline.SetupWaiting, "", false
 	default:
@@ -132,4 +147,54 @@ func (s *setupAsker) set(w *localapi.SetupWindow) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.window = w
+}
+
+// take handles items, the open answer's, while sc has not ended by the
+// runner's clock: an answer that arrives after the end changes nothing. An
+// item handled before is not handled again; its result is sent again. Each
+// one handled is a log line and an entry of w for the page, and a project
+// added is served at once, as after any add.
+func (s *setupAsker) take(ctx context.Context, sc manage.SetupCode, w *localapi.SetupWindow, items []cinderline.SetupItem) {
+	for _, it := range items {
+		redact.Add("runner token", it.RunnerToken) // as they arrive, also when dropped
+		redact.Add("git token", it.GitToken)
+	}
+	if s.handled == nil {
+		s.handled = map[string]cinderline.SetupResult{}
+	}
+	added := false
+	for _, it := range items {
+		if !s.now().Before(sc.ExpiresAt) {
+			s.log.Info("setup window items dropped: the window ended", "url", sc.URL)
+			break
+		}
+		if it.ID == "" || len(it.ID) > cinderline.MaxSetupItemID {
+			s.log.Warn("setup window item ignored: its id is not one the app gives", "url", sc.URL, "kind", it.Kind)
+			continue // a result naming it would make the app refuse every request after it
+		}
+		r, ok := s.handled[it.ID]
+		if !ok {
+			// Its own end too: the token check is the one wait, and comes before anything is stored.
+			addCtx, cancel := context.WithDeadline(ctx, sc.ExpiresAt)
+			var err error
+			r, err = manage.AddSetupItem(addCtx, s.paths, s.sec, s.version, sc.URL, it)
+			cancel()
+			s.handled[it.ID] = r
+			w.Handled = append(w.Handled, localapi.SetupHandled{Kind: it.Kind, ProjectKey: it.ProjectKey, Outcome: r.Outcome, Code: r.Code, At: s.now()})
+			if err != nil {
+				s.log.Warn("setup window item refused", "url", sc.URL, "kind", it.Kind, "project", it.ProjectKey, "outcome", r.Outcome, "code", r.Code, "err", err)
+			} else {
+				s.log.Info("setup window item handled: project added", "url", sc.URL, "kind", it.Kind, "project", it.ProjectKey, "outcome", r.Outcome)
+				added = true
+			}
+		}
+		if !slices.ContainsFunc(s.results, func(q cinderline.SetupResult) bool { return q.ID == r.ID }) {
+			s.results = append(s.results, r)
+		}
+	}
+	if added && s.reload != nil {
+		if err := s.reload(); err != nil {
+			s.log.Warn("the project a setup window added is served from the next start", "err", err)
+		}
+	}
 }

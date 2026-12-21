@@ -207,12 +207,7 @@ func Run(ctx context.Context, o Options) error {
 	}
 	d.releases = newReleases(o.Version, log)
 	go d.releases.Run(ctx)
-	setup := &setupAsker{sec: secrets.New(o.Paths.State), version: o.Version, log: log, now: time.Now}
-	setupCtx, stopSetup := context.WithCancel(ctx)
-	var asking sync.WaitGroup
-	asking.Go(func() { setup.run(setupCtx) })
-	defer asking.Wait()
-	defer stopSetup() // before the wait, also after a drain, which cancels no ctx
+	setup := &setupAsker{paths: o.Paths, sec: secrets.New(o.Paths.State), version: o.Version, log: log, now: time.Now}
 	defer func() {
 		d.stopModels()
 		d.stopTools()
@@ -283,6 +278,7 @@ func Run(ctx context.Context, o Options) error {
 	// A restart asked for once a drain has begun (stop --drain, update's own
 	// drain) does nothing: the process ends as that drain asked, also when an
 	// automatic install was under way (CLR-371).
+	setup.reload = d.reload
 	d.restart = func() { drainOnce.Do(func() { restarting.Store(true); d.updating.Store(true); close(drain) }) }
 	var auto sync.WaitGroup
 	auto.Go(func() { d.autoUpdate(ctx, drain) })
@@ -321,6 +317,14 @@ func Run(ctx context.Context, o Options) error {
 	d.sweep()
 	sweep := time.NewTicker(sweepInterval)
 	defer sweep.Stop()
+
+	// Started with the main loop, never before a return ahead of it: a
+	// project an item added reloads, which waits for the loop or the stop.
+	setupCtx, stopSetup := context.WithCancel(ctx)
+	var asking sync.WaitGroup
+	asking.Go(func() { setup.run(setupCtx) })
+	defer asking.Wait()
+	defer stopSetup() // before the wait, also after a drain, which cancels no ctx
 
 	done, drained := ctx.Done(), (<-chan struct{})(drain)
 	var idle <-chan time.Time // during an update's drain: when to look whether every loop is idle

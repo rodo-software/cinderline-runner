@@ -153,6 +153,18 @@ type SetupWindow struct {
 	// Unknown: the app answered 404, it does not know setup codes; the
 	// runner keeps asking, as an update may bring them.
 	Unknown bool `json:"unknown,omitempty"`
+	// Handled are the items the runner handled while this window was open,
+	// for the page (CLR-486). None holds a token.
+	Handled []SetupHandled `json:"handled,omitempty"`
+}
+
+// SetupHandled is one item a setup window brought and what came of it.
+type SetupHandled struct {
+	Kind       string    `json:"kind"`
+	ProjectKey string    `json:"project_key,omitempty"`
+	Outcome    string    `json:"outcome"`        // added or refused
+	Code       string    `json:"code,omitempty"` // why it was refused
+	At         time.Time `json:"at"`
 }
 
 // updateSentence is Status.UpdateSentence of rel, the setting and the
