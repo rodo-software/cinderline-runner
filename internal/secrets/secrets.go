@@ -36,6 +36,10 @@ const (
 	GeminiKey Kind = "gemini"
 	// MistralKey is a Mistral API key, for Mistral Vibe.
 	MistralKey Kind = "mistral"
+	// SetupCode is the runner's setup code, held under Runner with the
+	// app's address and its end as one JSON value (decision
+	// 2026-12-21-setup-window); internal/manage reads and writes it.
+	SetupCode Kind = "setup-code"
 )
 
 // ExtraGitToken is the kind of an extra repository's git token: one per URL,
@@ -196,6 +200,7 @@ func (s *Secrets) ConnectionCredential(p config.Project, c config.Connection) (s
 var labels = map[Kind]string{
 	RunnerToken: "runner token", GitToken: "git token",
 	AnthropicCredential: "anthropic key", OpenRouterKey: "openrouter key", OpenAIKey: "openai key", GeminiKey: "gemini key", MistralKey: "mistral key",
+	SetupCode: "setup code",
 }
 
 // label is the kind's redaction label; extra repositories' tokens and

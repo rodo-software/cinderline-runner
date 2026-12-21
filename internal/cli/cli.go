@@ -50,6 +50,7 @@ type command struct {
 func commands() []command {
 	return []command{
 		{"add", "", "add a project, asking for its details", (*CLI).add},
+		{"setup-code", setupCodeUsage, "make a setup code valid 1 or 24 hours, asking for the address of the Cinderline instance; until it ends, the runner asks Cinderline with it whether an admin added something for this runner there, such as a project; a new code ends the earlier one, and close ends it at once", (*CLI).setupCode},
 		{"remove", "[-url URL] [-workspace SLUG] KEY", "remove a project and its secrets", (*CLI).remove},
 		{"rename", projectUsage, "set a project's key to the one Cinderline gives it after a rename there; its secrets move to the new name, its Docker volumes and sessions are removed", (*CLI).rename},
 		{"run", "[-v]", "run in the foreground until Ctrl-C; -v also logs to stderr, with Debug lines", (*CLI).run},

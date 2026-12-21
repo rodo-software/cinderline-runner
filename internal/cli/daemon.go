@@ -124,6 +124,9 @@ func (c *CLI) status(args []string) int {
 			fmt.Fprintf(c.Stdout, "  %s: %s\n", a.Client, strings.Join(has, ", "))
 		}
 	}
+	if s.Setup != nil {
+		fmt.Fprintln(c.Stdout, setupLine(s.Setup)) // decision 2026-12-21-setup-window
+	}
 	if m := s.Memory; m != nil {
 		if m.Budget == 0 {
 			fmt.Fprintln(c.Stdout, "memory: Docker's memory not known yet, so no run starts")

@@ -207,6 +207,12 @@ func Run(ctx context.Context, o Options) error {
 	}
 	d.releases = newReleases(o.Version, log)
 	go d.releases.Run(ctx)
+	setup := &setupAsker{sec: secrets.New(o.Paths.State), version: o.Version, log: log, now: time.Now}
+	setupCtx, stopSetup := context.WithCancel(ctx)
+	var asking sync.WaitGroup
+	asking.Go(func() { setup.run(setupCtx) })
+	defer asking.Wait()
+	defer stopSetup() // before the wait, also after a drain, which cancels no ctx
 	defer func() {
 		d.stopModels()
 		d.stopTools()
@@ -238,7 +244,8 @@ func Run(ctx context.Context, o Options) error {
 			defer d.mu.Unlock()
 			return d.update
 		},
-		Stop: stop,
+		Setup: setup.status,
+		Stop:  stop,
 		// A later drain wins, as a plain stop does (decision 2026-11-28-update-restart point 3):
 		// even once an update's restart drain has begun, the runner stays stopped, and the
 		// reports no longer say restarting, for it is not restarting (CLR-464).

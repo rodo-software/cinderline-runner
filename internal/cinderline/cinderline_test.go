@@ -1025,3 +1025,23 @@ func TestLibrarySkillBundleDecodes(t *testing.T) {
 		t.Errorf("decoded %+v", s)
 	}
 }
+
+// Decision 2026-12-21-setup-window: the setup request carries the code as
+// its bearer token, the end and closing, and no instance id.
+func TestSetupSendsTheCodeAndTheEnd(t *testing.T) {
+	s := &server{status: []int{200}, body: `{"status":"open","workspace":{"name":"Acme"},"items":[]}`}
+	c := s.client(t)
+	ans, err := c.Setup(context.Background(), SetupRequest{ExpiresAt: time.Date(2026, 12, 21, 18, 0, 0, 0, time.UTC), Closing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ans.Status != SetupOpen || ans.Workspace == nil || ans.Workspace.Name != "Acme" {
+		t.Errorf("answer %+v", ans)
+	}
+	if s.paths[0] != "POST /api/runner/v2/setup" || s.bodies[0] != `{"expires_at":"2026-12-21T18:00:00Z","closing":true}` {
+		t.Errorf("request %s %s", s.paths[0], s.bodies[0])
+	}
+	if s.header.Get("Authorization") != "Bearer runner-token" || s.header.Get("Cinderline-Runner-Instance") != "" || s.header.Get("Cinderline-Runner-Version") != "1.2.3" {
+		t.Errorf("headers %v", s.header)
+	}
+}

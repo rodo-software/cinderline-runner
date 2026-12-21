@@ -10,6 +10,10 @@ The runner's domain terms, as code, issues and decisions use them.
 
 **Setup**: the page's three steps for a new user: Docker, Models, Done, which points to Add project for the first project (decisions 2026-11-30-setup-wizard and 2026-12-08-setup-without-project).
 
+**Setup code**: a secret the runner makes with `cinderline setup-code`, `cls_` and 64 lower-case hex characters, valid 1 or 24 hours, that a person enters in Cinderline under Runners. Not to be confused with the **Setup**, the page's steps for a new user (decision 2026-12-21-setup-window).
+
+**Setup window**: the time from making a setup code until it ends, is closed or Cinderline answers `closed`, during which the daemon asks Cinderline with the code whether an admin there has something for this runner, such as a project to add. The runner has at most one. It has nothing to do with the **Setup**, the wizard (decision 2026-12-21-setup-window).
+
 **Welcome**: the Overview's panel while there is no project, with a button to the Setup (decision 2026-11-30-setup-wizard).
 
 **Auto-update**: the runner installing a new release by itself when nothing runs; on unless `auto_update` is `"off"` (decision 2026-12-05-auto-update).

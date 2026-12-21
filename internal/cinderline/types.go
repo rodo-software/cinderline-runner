@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "1f421579ffecd2e7e7b2084a5da6504639c793db406423928ed6d13e9664bb2b"
+const contractSHA256 = "435744762d4af62d01e5822f7dab13def22a2d19402b69f9091141997f818f60"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -848,4 +848,37 @@ type StepAttachment struct {
 	Issue string `json:"issue"`
 	ID    int    `json:"id"`
 	Name  string `json:"name"`
+}
+
+// SetupRequest is the body of POST /setup, which a runner that holds a setup
+// code sends with the code as its bearer token (decision
+// 2026-12-21-setup-window, app CL-948).
+type SetupRequest struct {
+	ExpiresAt time.Time `json:"expires_at"`        // the code's end on the runner
+	Closing   bool      `json:"closing,omitempty"` // a person closed the window on the runner
+}
+
+// Setup statuses.
+const (
+	SetupWaiting = "waiting" // no admin entered the code (yet)
+	SetupOpen    = "open"
+	SetupClosed  = "closed" // the runner stops asking and forgets the code
+)
+
+// SetupAnswer is the app's answer to a setup request.
+type SetupAnswer struct {
+	Status string `json:"status"`
+	// Workspace is the workspace the code was entered in; only with open.
+	Workspace *struct {
+		Name string `json:"name"`
+	} `json:"workspace,omitempty"`
+	// Items are what an admin asked of the runner; only with open.
+	Items []SetupItem `json:"items,omitempty"`
+}
+
+// SetupItem is one thing an admin asked through a setup window. CLR-485
+// reads none; adding a project is CLR-486's.
+type SetupItem struct {
+	ID   string `json:"id"`
+	Kind string `json:"kind"`
 }

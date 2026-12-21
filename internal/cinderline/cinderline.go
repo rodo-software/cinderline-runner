@@ -1,6 +1,6 @@
 // Package cinderline is the runner's client for the app's runner API
 // (docs/runner-api/openapi.yaml, decision 2026-11-16-runner-protocol-v2):
-// Poll, Next, DownloadAttachment and AddAttachments, and the outbox of Next
+// Poll, Next, DownloadAttachment, DownloadSkillBundle, AddAttachments and Setup, and the outbox of Next
 // requests that could not be delivered.
 //
 // The runner token and agent tokens never appear in its logs or errors: it
@@ -226,6 +226,16 @@ func (c *Client) Poll(ctx context.Context, r PollRequest) (PollAnswer, error) {
 	r.Diverged = diverged(r.Diverged)
 	var out PollAnswer
 	err := c.call(ctx, "poll", "POST", "/poll", r, &out)
+	return out, err
+}
+
+// Setup sends the setup request of a runner that holds a setup code, which
+// is the client's token, and returns the window's state (decision
+// 2026-12-21-setup-window). It sends no instance id, as no runner token is
+// behind it. One try.
+func (c *Client) Setup(ctx context.Context, r SetupRequest) (SetupAnswer, error) {
+	var out SetupAnswer
+	err := c.call(ctx, "setup", "POST", "/setup", r, &out)
 	return out, err
 }
 

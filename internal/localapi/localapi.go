@@ -136,6 +136,23 @@ type Status struct {
 	// the runner is behind with auto-update off, or an update failed with it
 	// on; "" otherwise. The page and status show it as it is (CLR-373).
 	UpdateSentence string `json:"update_sentence,omitempty"`
+	// Setup is the runner's setup window while it holds a setup code that
+	// has not ended; nil: none (decision 2026-12-21-setup-window).
+	Setup *SetupWindow `json:"setup,omitempty"`
+}
+
+// SetupWindow is the runner's setup window as the daemon last asked the app
+// about it. It never holds the code.
+type SetupWindow struct {
+	URL   string    `json:"url"`
+	Until time.Time `json:"until"`
+	// State is the app's last answer, waiting (also before the first) or
+	// open; Workspace is the workspace's name with open.
+	State     string `json:"state"`
+	Workspace string `json:"workspace,omitempty"`
+	// Unknown: the app answered 404, it does not know setup codes; the
+	// runner keeps asking, as an update may bring them.
+	Unknown bool `json:"unknown,omitempty"`
 }
 
 // updateSentence is Status.UpdateSentence of rel, the setting and the
@@ -161,11 +178,12 @@ func updateSentence(rel *Release, autoUpdate bool, update string) string {
 type Handlers struct {
 	Version    string
 	Status     func() []ProjectStatus
-	Memory     func() Memory   // nil: no budget
-	Docker     func() Docker   // nil: not reported
-	Release    func() *Release // nil, or nil returned: no release known
-	AutoUpdate func() bool     // nil: on
-	Update     func() string   // nil: no update known
+	Memory     func() Memory       // nil: no budget
+	Docker     func() Docker       // nil: not reported
+	Release    func() *Release     // nil, or nil returned: no release known
+	AutoUpdate func() bool         // nil: on
+	Update     func() string       // nil: no update known
+	Setup      func() *SetupWindow // nil, or nil returned: no setup window
 	Reload     func() error
 	Stop       func()
 	// Drain makes the daemon finish its runs in flight, take no new work, and exit.
@@ -197,6 +215,9 @@ func (h Handlers) Snapshot() Status {
 		st.Update = h.Update()
 	}
 	st.UpdateSentence = updateSentence(st.Release, st.AutoUpdate, st.Update)
+	if h.Setup != nil {
+		st.Setup = h.Setup()
+	}
 	return st
 }
 

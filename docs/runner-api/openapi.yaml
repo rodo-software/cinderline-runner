@@ -7,10 +7,11 @@ info:
     identifier: FSL-1.1-ALv2
   description: |
     The REST API between a Cinderline instance and the runner of one project
-    (decision 2026-11-16-runner-protocol-v2). It has five requests: the
+    (decision 2026-11-16-runner-protocol-v2). It has six requests: the
     poll, a run's `next` step, an attachment's download, the upload of the
-    files a run left, and a library skill's bundle download (decision
-    2026-12-10-skill-files). The app decides; the runner does the mechanics
+    files a run left, a library skill's bundle download (decision
+    2026-12-10-skill-files), and the setup request of a runner that holds a
+    setup code (decision 2026-12-21-setup-windows). The app decides; the runner does the mechanics
     (containers, git, the forge, the agent CLIs) and reports facts. The
     runner never reads or writes an issue's text: the app writes everything a
     person reads. It only moves files: it downloads an issue's attachments
@@ -21,8 +22,9 @@ info:
     This file is authored in the app repository, where a test checks it
     against the routes, and copied to the runner repository.
 
-    **Authentication.** Every request needs a Sanctum personal access token as
-    a bearer token that carries the `runner` ability. The token belongs to the
+    **Authentication.** Every request but the setup request needs a Sanctum
+    personal access token as a bearer token that carries the `runner` ability;
+    the setup request takes the setup code instead (`setupCode`). The token belongs to the
     runner user of exactly one project, and every request is limited to that
     project:
 
@@ -347,12 +349,70 @@ paths:
         '426':
           $ref: '#/components/responses/UpgradeRequired'
 
+  /setup:
+    post:
+      operationId: setup
+      summary: A runner that holds a setup code asks what there is for it.
+      description: |
+        Decision 2026-12-21-setup-windows, CL-948. A person makes a setup
+        code on the runner, valid 1 or 24 hours; once an admin entered it in
+        the app, the workspace has a setup window for that runner until it
+        ends. While the runner holds a code that has not ended, it sends this
+        request once per poll interval, also when it has no project. It is
+        authorised by the setup code, not by a runner token, and takes no
+        `Cinderline-Runner-Instance`: no token is behind it.
+
+        `status` is `waiting` while no admin entered the code: an unknown
+        code, a malformed one and no code at all read the same, and nothing is
+        stored. `closed` when an admin closed the window, it ended, or this
+        request closes it (`closing`); the runner then stops asking and
+        forgets the code. `open` otherwise, with the workspace's name and
+        `items`. An `open` answer stamps when the runner last asked, and
+        lowers the window's end to `expires_at` when that is earlier; nothing
+        the app answers raises it, and the window ends 24 hours after its
+        code was entered at the latest. The runner keeps the clock: it stops
+        asking at its own end, whatever the app answered.
+
+        An app that does not know this request answers `404`: the runner
+        says that this Cinderline does not know setup codes. An older runner
+        never sends it. Throttled per address and per code (`429`).
+      security:
+        - setupCode: []
+      parameters:
+        - $ref: '#/components/parameters/RunnerVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetupRequest'
+      responses:
+        '200':
+          description: The setup window's state, and with `open` what there is for the runner.
+          headers:
+            Cinderline-Api-Version:
+              $ref: '#/components/headers/ApiVersion'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SetupResponse'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '426':
+          $ref: '#/components/responses/UpgradeRequired'
+        '429':
+          $ref: '#/components/responses/Error'
+
 components:
   securitySchemes:
     runnerToken:
       type: http
       scheme: bearer
       description: A Sanctum personal access token of the project's runner user with the `runner` ability.
+    setupCode:
+      type: http
+      scheme: bearer
+      description: A setup code made on the runner, `cls_` and 64 lower-case hex characters (decision 2026-12-21-setup-windows). Only the setup request takes it.
   parameters:
     RunnerVersion:
       name: Cinderline-Runner-Version
@@ -446,6 +506,55 @@ components:
     IssueStatus:
       type: string
       enum: [backlog, paused, todo, in_progress, blocked, review, done, cancelled]
+
+    SetupRequest:
+      type: object
+      required: [expires_at]
+      properties:
+        expires_at:
+          type: string
+          format: date-time
+          maxLength: 40
+          description: The end of the setup code on the runner (RFC 3339). An end earlier than the window's lowers it; a later one changes nothing.
+        closing:
+          type: boolean
+          description: True when a person closed the setup window on the runner. The window is closed and the answer is `closed`; the runner sends it once, then forgets the code.
+
+    SetupResponse:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [waiting, open, closed]
+          description: |
+            `waiting`: no admin entered this code (yet). `open`: the window is
+            open. `closed`: an admin closed it, it ended, or `closing` closed
+            it: the runner stops asking and forgets the code.
+        workspace:
+          type: object
+          description: Only with `open`. The workspace the code was entered in.
+          required: [name]
+          properties:
+            name:
+              type: string
+        items:
+          type: array
+          description: Only with `open`. What there is for the runner; empty until an admin asks for something.
+          items:
+            $ref: '#/components/schemas/SetupItem'
+
+    SetupItem:
+      type: object
+      required: [id, kind]
+      description: One thing an admin asked of the runner through the setup window. Each kind brings fields of its own; a runner refuses a kind it does not know.
+      properties:
+        id:
+          type: string
+          description: The item's id, which the runner names when it reports on it.
+        kind:
+          type: string
+          description: What the item asks, e.g. to add a project.
 
     PollRequest:
       type: object
