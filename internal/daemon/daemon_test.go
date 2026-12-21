@@ -194,9 +194,14 @@ func setToken(t *testing.T, p config.Paths, pr config.Project) {
 // waits for its socket.
 func start(t *testing.T, p config.Paths) (localapi.Client, <-chan error) {
 	t.Helper()
+	return startVerbose(t, p, nil)
+}
+
+func startVerbose(t *testing.T, p config.Paths, verbose io.Writer) (localapi.Client, <-chan error) {
+	t.Helper()
 	var fine atomic.Value
 	fine.Store(environment.DockerFine)
-	return startWith(t, Options{Paths: p, Version: "1.2.3", Exec: dockerAs(&fine)})
+	return startWith(t, Options{Paths: p, Version: "1.2.3", Exec: dockerAs(&fine), Verbose: verbose})
 }
 
 // startWith is start with o.

@@ -22,7 +22,7 @@ The runner's domain terms, as code, issues and decisions use them.
 
 **Standing by**: a runner instance refused with `423`, which starts nothing and polls until it takes over (decision 2026-12-05-one-active-runner).
 
-**Leaving poll**: the last request of a project on a clean stop or `remove`, a poll with only `leaving: true`, which frees the runner token at once (decision 2026-12-05-one-active-runner).
+**Leaving poll**: a project's last request on a clean stop or `remove`. It sends only `leaving: true` to free the runner token at once. A terminal hang-up counts as a clean stop unless the runner started with SIGHUP ignored (decisions 2026-12-05-one-active-runner and 2026-12-21-hang-up-is-a-clean-stop).
 
 **Forge** (of a project): the kind of git host its repository is on, `github`, `gitlab`, `forgejo` or `bitbucket`: the entry's own `forge` in `config.json`, else told from the repository's host. Only the runner keeps it, and every poll reports it (decision 2026-12-08-runner-owns-repository).
 

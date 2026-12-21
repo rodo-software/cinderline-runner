@@ -170,7 +170,18 @@ type daemon struct {
 // Run serves until ctx is done, a signal arrives or the local API asks it to
 // stop, and returns nil after a clean stop. A held socket gives localapi.ErrHeld.
 func Run(ctx context.Context, o Options) error {
-	ctx, stopSignals := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if runtime.GOOS != "windows" {
+		// Subscribing would undo nohup (decision 2026-12-21-hang-up-is-a-clean-stop).
+		if !signal.Ignored(syscall.SIGHUP) {
+			signals = append(signals, syscall.SIGHUP)
+		}
+		// A broken stdout or stderr must neither stop Run nor kill it before it leaves.
+		pipe := make(chan os.Signal, 1)
+		signal.Notify(pipe, syscall.SIGPIPE)
+		defer signal.Stop(pipe)
+	}
+	ctx, stopSignals := signal.NotifyContext(ctx, signals...)
 	defer stopSignals()
 	// A plain stop cancels a run in flight at once; the app blocks its issue at the next poll after the restart.
 	ctx, stop := context.WithCancel(ctx)

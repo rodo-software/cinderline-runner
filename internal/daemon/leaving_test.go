@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -26,6 +27,12 @@ func stopAndWait(t *testing.T, drain bool, c localapi.Client, done <-chan error)
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitStopped(t, done)
+	return time.Since(start)
+}
+
+func waitStopped(t *testing.T, done <-chan error) {
+	t.Helper()
 	select {
 	case err := <-done:
 		if err != nil {
@@ -34,11 +41,10 @@ func stopAndWait(t *testing.T, drain bool, c localapi.Client, done <-chan error)
 	case <-time.After(10 * time.Second):
 		t.Fatal("Run did not return")
 	}
-	return time.Since(start)
 }
 
 // two starts the daemon with projects A and B on a and waits for both to poll.
-func two(t *testing.T, a *app) (config.Paths, localapi.Client, <-chan error) {
+func two(t *testing.T, a *app, verbose io.Writer) (config.Paths, localapi.Client, <-chan error) {
 	t.Helper()
 	keyring.MockInit()
 	p := paths(t)
@@ -46,7 +52,7 @@ func two(t *testing.T, a *app) (config.Paths, localapi.Client, <-chan error) {
 	writeConfig(t, p, pa, pb)
 	setToken(t, p, pa)
 	setToken(t, p, pb)
-	c, done := start(t, p)
+	c, done := startVerbose(t, p, verbose)
 	waitFor(t, "both projects to poll", func() bool { return a.countOf("A") > 0 && a.countOf("B") > 0 })
 	return p, c, done
 }
@@ -56,13 +62,18 @@ func two(t *testing.T, a *app) (config.Paths, localapi.Client, <-chan error) {
 func TestCleanStopLeaves(t *testing.T) {
 	for _, drain := range []bool{false, true} {
 		a := newApp(t)
-		_, c, done := two(t, a)
+		_, c, done := two(t, a, nil)
 		stopAndWait(t, drain, c, done)
-		for _, key := range []string{"A", "B"} {
-			got := a.leavingOf(key)
-			if slices.Index(got, "leaving") != len(got)-1 || slices.ContainsFunc(got[:len(got)-1], func(s string) bool { return s != "poll" }) {
-				t.Errorf("drain %v: %s's polls %q, want polls and one leaving poll last", drain, key, got)
-			}
+		checkLeavingPolls(t, a)
+	}
+}
+
+func checkLeavingPolls(t *testing.T, a *app) {
+	t.Helper()
+	for _, key := range []string{"A", "B"} {
+		got := a.leavingOf(key)
+		if len(got) < 2 || got[len(got)-1] != "leaving" || slices.ContainsFunc(got[:len(got)-1], func(s string) bool { return s != "poll" }) {
+			t.Errorf("%s's polls %q, want polls and one leaving poll last", key, got)
 		}
 	}
 }
@@ -71,7 +82,7 @@ func TestCleanStopLeaves(t *testing.T) {
 func TestStandingByDoesNotLeave(t *testing.T) {
 	a := newApp(t)
 	a.locked = "A"
-	_, c, done := two(t, a)
+	_, c, done := two(t, a, nil)
 	waitFor(t, "A to stand by", func() bool { return status(t, c)["A"].StandingBy != "" })
 	stopAndWait(t, false, c, done)
 	if got := a.leavingOf("A"); slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "leaving") }) {
@@ -91,7 +102,7 @@ func TestLeavingPollFailureOnlyLogs(t *testing.T) {
 	for _, leave := range []int{-1, 423, 503} {
 		a := newApp(t)
 		a.leave = leave
-		p, c, done := two(t, a)
+		p, c, done := two(t, a, nil)
 		took := stopAndWait(t, false, c, done)
 		if took > leaveTimeout+2*time.Second {
 			t.Errorf("answer %d: the stop took %v", leave, took)

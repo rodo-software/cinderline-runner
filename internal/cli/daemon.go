@@ -21,7 +21,7 @@ import (
 
 var drainPoll = time.Second // how often stop --drain asks the daemon what it still runs; tests shorten it
 
-// run runs the daemon in the foreground. daemon.Run stops on SIGINT and SIGTERM
+// run runs the daemon in the foreground. daemon.Run handles stop signals
 // itself and gives localapi.ErrHeld while the service holds the socket.
 func (c *CLI) run(args []string) int {
 	f := c.flags("run", "[-v]")
