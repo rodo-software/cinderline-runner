@@ -65,3 +65,30 @@ func TestProjectCheckToolsListsTheListed(t *testing.T) {
 		t.Fatalf("listed %v, %v; want claude", listed, err)
 	}
 }
+
+// A new model is one Claude Code of v lists that the project's live list
+// lacks; a project whose live Claude Code is not ready or listed none asks
+// nothing, and one whose v lists none could not tell.
+func TestProjectNewModels(t *testing.T) {
+	p := &Project{shared: &shared{
+		clients: []cinderline.ReportClient{{Name: "claude", State: "ready"}},
+		models:  map[string]modelList{"claude": {"claude", "", []string{"claude-opus-5-5"}, time.Now()}},
+	}}
+	var asked []string
+	got := map[string][]string{"claude": {"claude-opus-5-5", "claude-opus-5-6"}}
+	p.listTools = func(_ context.Context, _ tools.Versions, names []string) (map[string][]string, error) {
+		asked = names
+		return got, nil
+	}
+	if m, err := p.NewModels(context.Background(), tools.Pinned()); err != nil || !slices.Equal(m, []string{"claude-opus-5-6"}) || !slices.Equal(asked, []string{"claude"}) {
+		t.Fatalf("new %v, %v, asked %v; want claude-opus-5-6 of claude", m, err, asked)
+	}
+	got = map[string][]string{}
+	if _, err := p.NewModels(context.Background(), tools.Pinned()); err == nil {
+		t.Fatal("no list taken as no new model")
+	}
+	p.clients[0].State, asked = "missing_credential", nil
+	if m, err := p.NewModels(context.Background(), tools.Pinned()); m != nil || err != nil || asked != nil {
+		t.Fatalf("claude not ready: new %v, %v, asked %v", m, err, asked)
+	}
+}

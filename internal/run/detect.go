@@ -3,6 +3,7 @@ package run
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"regexp"
 	"slices"
@@ -253,4 +254,30 @@ func (p *Project) CheckTools(ctx context.Context, v tools.Versions) ([]string, e
 	}
 	p.mu.Unlock()
 	return p.checkTools(ctx, v, listed)
+}
+
+// NewModels is the models Claude Code of v lists with this project's
+// credential that its live one does not (decision
+// 2026-12-21-claude-ahead-of-stable). A project whose live Claude Code is not
+// ready or listed none has none; an error means v's could not list them.
+func (p *Project) NewModels(ctx context.Context, v tools.Versions) ([]string, error) {
+	p = p.Current()
+	if p.listTools == nil {
+		return nil, nil
+	}
+	p.mu.Lock()
+	live := p.models["claude"].ids
+	ready := slices.ContainsFunc(p.clients, func(c cinderline.ReportClient) bool { return c.Name == "claude" && c.State == "ready" })
+	p.mu.Unlock()
+	if !ready || live == nil {
+		return nil, nil
+	}
+	got, err := p.listTools(ctx, v, []string{"claude"})
+	if err != nil {
+		return nil, err
+	}
+	if got["claude"] == nil {
+		return nil, fmt.Errorf("claude %s listed no models", v.Claude)
+	}
+	return slices.DeleteFunc(got["claude"], func(m string) bool { return slices.Contains(live, m) }), nil
 }

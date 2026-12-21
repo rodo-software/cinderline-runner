@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -166,7 +167,8 @@ var (
 
 // Resolve asks each vendor for its latest release, or the version pins
 // holds for the client, and the hashes it publishes for it: Claude Code's
-// stable channel (Willem, CLR-317) and the release's manifest.json, npm's
+// stable channel (Willem, CLR-317; Updater.update may go ahead to its latest
+// one) and the release's manifest.json, npm's
 // latest dist-tag and dist.integrity for OpenCode and Gemini CLI, and
 // Codex's latest GitHub release with its assets' digests, Mistral Vibe's
 // latest PyPI release with its pinned packages' wheels (resolveVibe), and
@@ -180,7 +182,7 @@ func Resolve(ctx context.Context, hc *http.Client, pins map[string]string) (Vers
 	}
 	var v Versions
 	var err error
-	if v.Claude, v.ClaudeSHA256, err = resolveClaude(ctx, hc, pins["claude"]); err != nil {
+	if v.Claude, v.ClaudeSHA256, err = resolveClaude(ctx, hc, cmp.Or(pins["claude"], "stable")); err != nil {
 		return Versions{}, fmt.Errorf("claude: %w", err)
 	}
 	v.OpenCodeSRI = map[string]string{}
@@ -231,10 +233,11 @@ type npmVersion struct {
 	} `json:"dist"`
 }
 
-func resolveClaude(ctx context.Context, hc *http.Client, pin string) (string, map[string]string, error) {
-	ver := pin
-	if ver == "" {
-		b, err := get(ctx, hc, claudeReleases+"/stable")
+// resolveClaude resolves Claude Code's version ver, or its channel ver:
+// "stable" or "latest", which VersionPat never matches.
+func resolveClaude(ctx context.Context, hc *http.Client, ver string) (string, map[string]string, error) {
+	if ver == "stable" || ver == "latest" {
+		b, err := get(ctx, hc, claudeReleases+"/"+ver)
 		if err != nil {
 			return "", nil, err
 		}
@@ -333,6 +336,31 @@ func getJSON(ctx context.Context, hc *http.Client, url string, v any) error {
 type live struct {
 	Current  *Versions `json:"current"`
 	Previous *Versions `json:"previous,omitempty"`
+	// Ahead marks a live Claude Code that is a latest release taken for a
+	// new model; nil: it follows stable (decision 2026-12-21-claude-ahead-of-stable).
+	Ahead *Ahead `json:"claude_ahead,omitempty"`
+}
+
+// Ahead is the latest release of Claude Code the runner took ahead of
+// stable, and the models it listed that the live one lacked.
+type Ahead struct {
+	Version string   `json:"version"`
+	Models  []string `json:"models"`
+}
+
+// compareVersions compares two versions VersionPat accepts by their numbers,
+// part by part; a suffix is not compared.
+func compareVersions(a, b string) int {
+	num := func(v string) []int {
+		v, _, _ = strings.Cut(v, "-")
+		var n []int
+		for p := range strings.SplitSeq(v, ".") {
+			i, _ := strconv.Atoi(p)
+			n = append(n, i)
+		}
+		return n
+	}
+	return slices.Compare(num(a), num(b))
 }
 
 func liveFile(state string) string { return filepath.Join(state, "tools", "versions.json") }
@@ -346,6 +374,9 @@ func loadLive(state string) live {
 	}
 	if l.Previous != nil && l.Previous.valid() != nil {
 		l.Previous = nil
+	}
+	if l.Ahead != nil && !VersionPat.MatchString(l.Ahead.Version) {
+		l.Ahead = nil
 	}
 	return l
 }
@@ -398,9 +429,17 @@ type Updater struct {
 	// Check fills the tools volume of v and returns the clients whose CLI in
 	// it failed; an error means it could not check.
 	Check func(ctx context.Context, v Versions) (failed []string, err error)
+	// NewModels fills the tools volume of v and returns the models its
+	// Claude Code lists that a running project's live one does not; an error
+	// means it could not list them.
+	NewModels func(ctx context.Context, v Versions) (models []string, err error)
 	// Switched is called after new versions went live; nil: none.
 	Switched func(ctx context.Context)
 	Log      *slog.Logger
+
+	// noNew is the latest Claude Code whose models were all live, not
+	// asked again: its volume is filled once.
+	noNew string
 }
 
 // firstUpdate is how long after start the first update waits, so the
@@ -432,7 +471,9 @@ func (u *Updater) Run(ctx context.Context) {
 
 // update makes the resolved versions live once they pass the check. A
 // client that fails keeps its live version and is tried again at the next
-// update; the others go live without it. Failures only log.
+// update; the others go live without it. Claude Code goes ahead of stable to
+// its latest release for a new model, and holds there until stable catches
+// up (decision 2026-12-21-claude-ahead-of-stable). Failures only log.
 func (u *Updater) update(ctx context.Context) {
 	l := loadLive(u.State)
 	cur := Current(u.State)
@@ -449,9 +490,31 @@ func (u *Updater) update(ctx context.Context) {
 		return
 	}
 	keep = append(keep, resolved) // its volume is filled: the next try need not download it again
-	cand := resolved
+	pinned := u.Pins["claude"] != ""
+	if l.Ahead != nil && (pinned || compareVersions(resolved.Claude, l.Ahead.Version) >= 0) {
+		u.Log.Info("Claude Code follows stable again", "ahead", l.Ahead.Version, "stable", resolved.Claude, "pinned", pinned)
+		l.Ahead = nil
+		if err := saveLive(u.State, l); err != nil {
+			u.Log.Warn("Claude Code's return to stable not saved", "err", err)
+		}
+	}
+	base := resolved // the candidate without a jump
+	if l.Ahead != nil {
+		base = base.with(cur, []string{"claude"}) // held: stable is older
+	}
+	cand, ahead, jump := base, l.Ahead, false
+	if !pinned {
+		if next, models := u.latest(ctx, base, cur); len(models) > 0 {
+			cand, ahead, jump = next, &Ahead{Version: next.Claude, Models: models}, true
+		}
+	}
 	for !same(cand, cur) {
 		failed, err := u.Check(ctx, cand)
+		if err != nil && jump {
+			u.Log.Warn("Claude Code latest not checked, trying without it", "version", cand.Claude, "err", err)
+			cand, ahead, jump = cand.with(base, []string{"claude"}), l.Ahead, false
+			continue
+		}
 		if err != nil {
 			if ctx.Err() == nil {
 				u.Log.Warn("agent CLI update not checked, keeping the live ones", "new", cand.String(), "err", err)
@@ -460,12 +523,21 @@ func (u *Updater) update(ctx context.Context) {
 		}
 		// A client the update leaves as it is did not fail by it.
 		failed = slices.DeleteFunc(failed, func(c string) bool { return cand.Version(c) == cur.Version(c) })
+		if jump && slices.Contains(failed, "claude") {
+			// A latest that fails must not stop stable's Claude Code.
+			u.Log.Warn("Claude Code latest failed its check, keeping stable", "version", cand.Claude)
+			cand, ahead, jump = cand.with(base, []string{"claude"}), l.Ahead, false
+			failed = slices.DeleteFunc(failed, func(c string) bool { return c == "claude" })
+		}
 		if len(failed) == 0 {
-			if err := saveLive(u.State, live{Current: &cand, Previous: &cur}); err != nil {
+			if err := saveLive(u.State, live{Current: &cand, Previous: &cur, Ahead: ahead}); err != nil {
 				u.Log.Warn("agent CLI update not saved, keeping the live ones", "err", err)
 				return
 			}
 			keep = []Versions{cand, cur, resolved}
+			if jump {
+				u.Log.Info("Claude Code goes ahead of stable for a new model", "version", cand.Claude, "models", ahead.Models, "stable", resolved.Claude)
+			}
 			u.Log.Info("agent CLIs updated for the next runs", "live", cand.String(), "previous", cur.String())
 			if u.Switched != nil {
 				u.Switched(ctx)
@@ -477,6 +549,39 @@ func (u *Updater) update(ctx context.Context) {
 		}
 		cand = cand.with(cur, failed)
 	}
+}
+
+// latest is cand with Claude Code's latest release, and the models it lists
+// that a running project's live one lacks, when it is newer than both cur's
+// and cand's; no models: no jump. A failure is a warning: the next update
+// tries again.
+func (u *Updater) latest(ctx context.Context, cand, cur Versions) (Versions, []string) {
+	ver, sums, err := resolveClaude(ctx, u.HTTP, "latest")
+	if err != nil {
+		if ctx.Err() == nil {
+			u.Log.Warn("Claude Code latest not resolved", "err", err)
+		}
+		return cand, nil
+	}
+	if ver == u.noNew || compareVersions(ver, cur.Claude) <= 0 || compareVersions(ver, cand.Claude) <= 0 {
+		return cand, nil
+	}
+	cand.Claude, cand.ClaudeSHA256 = ver, sums
+	if err := cand.valid(); err != nil {
+		u.Log.Warn("Claude Code latest refused", "version", ver, "err", err)
+		return cand, nil
+	}
+	models, err := u.NewModels(ctx, cand)
+	if err != nil {
+		if ctx.Err() == nil {
+			u.Log.Warn("models of Claude Code latest not listed", "version", ver, "err", err)
+		}
+		return cand, nil
+	}
+	if len(models) == 0 {
+		u.noNew = ver
+	}
+	return cand, models
 }
 
 // prune removes the tools volumes of sets other than keep's that no mount

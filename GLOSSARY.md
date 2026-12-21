@@ -20,6 +20,8 @@ The runner's domain terms, as code, issues and decisions use them.
 
 **Behind**: a runner whose version is lower than the latest release it saw (decision 2026-12-05-auto-update).
 
+**Ahead of stable**: a runner whose Claude Code is a `latest` release it took for a model the `stable` one lacked, until `stable` reaches that version (decision 2026-12-21-claude-ahead-of-stable).
+
 **Runner instance**: one running process of the runner, named by the random id it makes at start (decision 2026-12-05-one-active-runner).
 
 **Active instance**: the runner instance Cinderline serves for a runner token; every other one gets `423` while it is online (decision 2026-12-05-one-active-runner).

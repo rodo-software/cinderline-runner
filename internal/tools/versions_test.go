@@ -21,7 +21,8 @@ import (
 
 // vendors is a fake of the six vendors' release channels.
 type vendors struct {
-	claude, opencode, codex, gemini, vibe, agy string // the latest of each
+	claude, opencode, codex, gemini, vibe, agy string // the latest of each, Claude Code's stable
+	claudeLatest                               string // Claude Code's latest channel; "": not found
 	mu                                         sync.Mutex
 	paths                                      []string
 }
@@ -43,6 +44,8 @@ func serveVendors(t *testing.T, v *vendors) *http.Client {
 		switch {
 		case p == "/claude/stable":
 			_, _ = io.WriteString(w, v.claude+"\n")
+		case p == "/claude/latest" && v.claudeLatest != "":
+			_, _ = io.WriteString(w, v.claudeLatest+"\n")
 		case strings.HasPrefix(p, "/claude/") && strings.HasSuffix(p, "/manifest.json"):
 			ver := strings.TrimSuffix(strings.TrimPrefix(p, "/claude/"), "/manifest.json")
 			pl := map[string]any{}
@@ -217,7 +220,7 @@ func TestResolveRefuses(t *testing.T) {
 	old := claudeReleases
 	claudeReleases = srv.URL
 	defer func() { claudeReleases = old }()
-	if _, _, err := resolveClaude(context.Background(), srv.Client(), ""); err != nil {
+	if _, _, err := resolveClaude(context.Background(), srv.Client(), "stable"); err != nil {
 		t.Fatal(err) // the versions are checked whole by valid, below
 	}
 	v := Pinned()
@@ -468,5 +471,208 @@ func TestMountRecordsUse(t *testing.T) {
 	}
 	if fi, err := os.Stat(lockFile); err != nil || time.Since(fi.ModTime()) > time.Minute {
 		t.Fatalf("use not recorded: %v %v", fi, err)
+	}
+}
+
+// aheadFixture is an Updater on a state file from before the mark, with
+// pins.go's versions and the fake's hashes, whose Claude Code of each
+// version lists lists[version] and whose live list is the live version's.
+type aheadFixture struct {
+	u      *Updater
+	v      *vendors
+	lists  map[string][]string
+	listed map[string]int // NewModels calls by Claude Code version
+	failed []string       // by Check, for a candidate whose Claude Code is failOn
+	failOn string
+	log    bytes.Buffer
+}
+
+func newAheadFixture(t *testing.T) *aheadFixture {
+	f := &aheadFixture{v: &vendors{claude: "2.1.400", opencode: "1.19.6", codex: "0.172.0", gemini: "0.71.1", vibe: "3.2.1", agy: "1.5.30"},
+		lists: map[string][]string{ClaudeVersion: {"a"}}, listed: map[string]int{}}
+	state := t.TempDir()
+	p := Pinned()
+	p.ClaudeSHA256 = latestHashes("c")
+	if err := saveLive(state, live{Current: &p}); err != nil {
+		t.Fatal(err)
+	}
+	f.u = &Updater{State: state, Exec: noVolumes, HTTP: serveVendors(t, f.v), Log: slog.New(slog.NewTextHandler(&f.log, nil)),
+		Check: func(_ context.Context, v Versions) ([]string, error) {
+			if v.Claude == f.failOn {
+				return f.failed, nil
+			}
+			return nil, nil
+		},
+		NewModels: func(_ context.Context, v Versions) ([]string, error) {
+			f.listed[v.Claude]++
+			live := f.lists[Current(state).Claude]
+			return slices.DeleteFunc(slices.Clone(f.lists[v.Claude]), func(m string) bool { return slices.Contains(live, m) }), nil
+		}}
+	return f
+}
+
+// update runs one update and says the live Claude Code and the mark.
+func (f *aheadFixture) update(t *testing.T) (string, *Ahead) {
+	t.Helper()
+	f.u.update(context.Background())
+	l := loadLive(f.u.State)
+	return l.Current.Claude, l.Ahead
+}
+
+// Claude Code goes ahead of stable for a new model, holds there while
+// stable is older, takes a newer latest only for another new model, and
+// follows stable again once it caught up, also back to an older one.
+func TestUpdateAheadOfStable(t *testing.T) {
+	f := newAheadFixture(t)
+	f.v.claudeLatest = "2.1.410"
+	f.lists["2.1.400"], f.lists["2.1.410"] = []string{"a"}, []string{"a", "b"}
+	if c, a := f.update(t); c != "2.1.410" || a == nil || a.Version != "2.1.410" || !slices.Equal(a.Models, []string{"b"}) {
+		t.Fatalf("live claude %s, ahead %+v; want 2.1.410 for b", c, a)
+	}
+	if !strings.Contains(f.log.String(), "Claude Code goes ahead of stable for a new model") || !strings.Contains(f.log.String(), "models=[b]") {
+		t.Fatalf("no jump logged:\n%s", f.log.String())
+	}
+	// Held: stable moves but is older; latest is what is live.
+	f.v.claude = "2.1.405"
+	if c, a := f.update(t); c != "2.1.410" || a == nil {
+		t.Fatalf("held: live claude %s, ahead %+v", c, a)
+	}
+	// A newer latest that lists what is live is not taken, nor asked twice.
+	f.v.claudeLatest, f.lists["2.1.415"] = "2.1.415", []string{"a", "b"}
+	for range 2 {
+		if c, a := f.update(t); c != "2.1.410" || a == nil || a.Version != "2.1.410" {
+			t.Fatalf("no new model: live claude %s, ahead %+v", c, a)
+		}
+	}
+	if f.listed["2.1.415"] != 1 {
+		t.Fatalf("2.1.415 listed %d times, want once", f.listed["2.1.415"])
+	}
+	// One that lists another new model is.
+	f.v.claudeLatest, f.lists["2.1.420"] = "2.1.420", []string{"a", "b", "c"}
+	if c, a := f.update(t); c != "2.1.420" || a == nil || a.Version != "2.1.420" || !slices.Equal(a.Models, []string{"c"}) {
+		t.Fatalf("live claude %s, ahead %+v; want 2.1.420 for c", c, a)
+	}
+	// Stable reaches it: the mark goes and stable's is live.
+	f.v.claude = "2.1.420"
+	if c, a := f.update(t); c != "2.1.420" || a != nil {
+		t.Fatalf("stable caught up: live claude %s, ahead %+v", c, a)
+	}
+	if !strings.Contains(f.log.String(), "Claude Code follows stable again") {
+		t.Fatalf("no return logged:\n%s", f.log.String())
+	}
+	// Without the mark, a stable that moves back is followed.
+	f.v.claude = "2.1.400"
+	if c, a := f.update(t); c != "2.1.400" || a != nil {
+		t.Fatalf("stable back: live claude %s, ahead %+v", c, a)
+	}
+}
+
+// With the lists equal Claude Code takes stable, and the latest's volume is
+// filled once.
+func TestUpdateLatestWithoutNewModel(t *testing.T) {
+	f := newAheadFixture(t)
+	f.v.claudeLatest = "2.1.410"
+	f.lists["2.1.400"], f.lists["2.1.410"] = []string{"a"}, []string{"a"}
+	for range 2 {
+		if c, a := f.update(t); c != "2.1.400" || a != nil {
+			t.Fatalf("live claude %s, ahead %+v; want stable's", c, a)
+		}
+	}
+	if f.listed["2.1.410"] != 1 {
+		t.Fatalf("2.1.410 listed %d times, want once", f.listed["2.1.410"])
+	}
+}
+
+// A pinned Claude Code asks no latest, and pinning while ahead removes the mark.
+func TestUpdatePinnedNeverJumps(t *testing.T) {
+	f := newAheadFixture(t)
+	f.v.claudeLatest = "2.1.410"
+	f.lists["2.1.410"] = []string{"a", "b"}
+	f.u.Pins = map[string]string{"claude": "2.1.400"}
+	if c, a := f.update(t); c != "2.1.400" || a != nil || slices.Contains(f.v.paths, "/claude/latest") {
+		t.Fatalf("pinned: live claude %s, ahead %+v, asked %v", c, a, f.v.paths)
+	}
+	f.u.Pins = nil
+	if c, a := f.update(t); c != "2.1.410" || a == nil {
+		t.Fatalf("live claude %s, ahead %+v; want ahead", c, a)
+	}
+	f.u.Pins = map[string]string{"claude": "2.1.400"}
+	if c, a := f.update(t); c != "2.1.400" || a != nil {
+		t.Fatalf("pinned while ahead: live claude %s, ahead %+v", c, a)
+	}
+}
+
+// A latest that fails to resolve, to list or its check changes nothing for
+// Claude Code but a warning, and stable and the other CLIs still update.
+func TestUpdateLatestFails(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		latest string
+		change func(f *aheadFixture)
+	}{
+		{"not resolved", "", func(*aheadFixture) {}},
+		{"not a version", "2.1.410/../x", func(*aheadFixture) {}},
+		{"not listed", "2.1.410", func(f *aheadFixture) {
+			f.u.NewModels = func(context.Context, Versions) ([]string, error) {
+				f.listed["2.1.410"]++
+				return nil, errors.New("no image")
+			}
+		}},
+		{"fails its check", "2.1.410", func(f *aheadFixture) { f.failOn, f.failed = "2.1.410", []string{"claude"} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newAheadFixture(t)
+			f.v.claudeLatest = tc.latest
+			f.lists["2.1.400"], f.lists["2.1.410"] = []string{"a"}, []string{"a", "b"}
+			tc.change(f)
+			f.u.update(context.Background())
+			l := loadLive(f.u.State)
+			if l.Current.Claude != "2.1.400" || l.Ahead != nil || l.Current.Codex != "0.172.0" || l.Current.Gemini != "0.71.1" {
+				t.Fatalf("live %s, ahead %+v; want stable's for all", l.Current, l.Ahead)
+			}
+			if !strings.Contains(f.log.String(), "level=WARN") {
+				t.Fatalf("no warning:\n%s", f.log.String())
+			}
+			if tc.name == "not listed" {
+				f.u.update(context.Background())
+				if f.listed["2.1.410"] != 2 {
+					t.Fatalf("listed %d times, want again at the next update", f.listed["2.1.410"])
+				}
+			}
+		})
+	}
+}
+
+// A state file from before the mark loads, without one; a damaged mark is
+// dropped.
+func TestLiveWithoutAhead(t *testing.T) {
+	state := t.TempDir()
+	p := Pinned()
+	b, _ := json.Marshal(map[string]any{"current": p})
+	if err := os.MkdirAll(filepath.Dir(liveFile(state)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(liveFile(state), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if l := loadLive(state); l.Current == nil || l.Ahead != nil {
+		t.Fatalf("loaded %+v", l)
+	}
+	if err := saveLive(state, live{Current: &p, Ahead: &Ahead{Version: "../x"}}); err != nil {
+		t.Fatal(err)
+	}
+	if l := loadLive(state); l.Current == nil || l.Ahead != nil {
+		t.Fatalf("damaged mark kept: %+v", l)
+	}
+}
+
+func TestCompareVersions(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want int
+	}{{"2.1.9", "2.1.10", -1}, {"2.1.410", "2.1.410", 0}, {"2.2.0", "2.1.999", 1}, {"10.0.0", "9.9.9", 1}, {"2.1.4-beta", "2.1.4", 0}} {
+		if got := compareVersions(tc.a, tc.b); got != tc.want {
+			t.Errorf("compare %s %s = %d, want %d", tc.a, tc.b, got, tc.want)
+		}
 	}
 }

@@ -482,7 +482,7 @@ func (d *daemon) startTools() {
 	var ctx context.Context
 	ctx, d.stopTools = context.WithCancel(d.ctx)
 	u := &tools.Updater{State: d.o.Paths.State, Exec: workspace.RunCommand, HTTP: &http.Client{Timeout: time.Minute},
-		Pins: d.cfg.Pinned, Check: d.checkTools, Switched: d.toolsSwitched, Log: d.log}
+		Pins: d.cfg.Pinned, Check: d.checkTools, NewModels: d.newModels, Switched: d.toolsSwitched, Log: d.log}
 	go u.Run(ctx)
 }
 
@@ -936,6 +936,28 @@ func (d *daemon) checkTools(ctx context.Context, v tools.Versions) ([]string, er
 		}
 	}
 	return failed, nil
+}
+
+// newModels is the models Claude Code of v lists that a running project's
+// live one lacks, for any of them, each with its own credential.
+func (d *daemon) newModels(ctx context.Context, v tools.Versions) ([]string, error) {
+	projs := d.running()
+	if len(projs) == 0 {
+		return nil, errors.New("no project runs to list them with")
+	}
+	var models []string
+	for _, p := range projs {
+		m, err := p.NewModels(ctx, v)
+		if err != nil {
+			return nil, fmt.Errorf("project %s: %w", p.Config.Key, err)
+		}
+		for _, id := range m {
+			if !slices.Contains(models, id) {
+				models = append(models, id)
+			}
+		}
+	}
+	return models, nil
 }
 
 // toolsSwitched redetects every running project's clients and lists their

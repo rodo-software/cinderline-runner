@@ -301,6 +301,8 @@ type Project struct {
 	detect        func(ctx context.Context) (clients []cinderline.ReportClient, openRouter bool)
 	listModels    func(ctx context.Context, clients []string) map[string][]string                // each client's models; none for one that failed
 	checkTools    func(ctx context.Context, v tools.Versions, listed []string) ([]string, error) // as checkTools, in the default image
+	// listTools is listModels with v's CLIs.
+	listTools func(ctx context.Context, v tools.Versions, clients []string) (map[string][]string, error)
 	// accounts are, by client, the subscription sign-in of the project's
 	// agents (claudeAccount, codexAccount); "" or none: nothing is held
 	// back for it.
@@ -591,6 +593,13 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 			}
 		}
 		return got
+	}
+	p.listTools = func(ctx context.Context, v tools.Versions, names []string) (map[string][]string, error) {
+		image, mount, err := toolsMount(ctx, &v)
+		if err != nil {
+			return nil, err
+		}
+		return list(ctx, image, mount, names), nil
 	}
 	p.checkTools = func(ctx context.Context, v tools.Versions, listed []string) ([]string, error) {
 		image, mount, err := toolsMount(ctx, &v)
