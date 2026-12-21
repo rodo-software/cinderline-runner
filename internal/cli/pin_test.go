@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -42,8 +45,40 @@ func TestPin(t *testing.T) {
 		!strings.Contains(out.String(), "codex "+tools.CodexVersion+", follows its vendor's latest release") {
 		t.Errorf("pin = %d, %q", code, out.String())
 	}
-	if code := c.Run([]string{"pin", "claude", "latest"}); code != 0 || pinned() != nil {
-		t.Errorf("latest: code %d, pins %v", code, pinned())
+	// Ahead of stable, a pin still wins.
+	v := tools.Pinned()
+	v.Claude = "2.1.360"
+	b, _ := json.Marshal(map[string]any{"current": v, "claude_ahead": tools.Ahead{Version: "2.1.360", Models: []string{"claude-opus-5-6", "claude-sonnet-5-6"}}})
+	file := filepath.Join(c.Paths.State, "tools", "versions.json")
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if code := c.Run([]string{"pin"}); code != 0 || !strings.Contains(out.String(), "claude 2.1.360, pinned at 2.1.316\n") {
+		t.Errorf("pinned ahead = %d, %q", code, out.String())
+	}
+	out.Reset()
+	if code := c.Run([]string{"pin", "claude", "latest"}); code != 0 || pinned() != nil ||
+		!strings.Contains(out.String(), "claude is not pinned: it follows its stable channel, and goes ahead to latest for a new model\n") {
+		t.Errorf("latest: code %d, pins %v, %q", code, pinned(), out.String())
+	}
+	out.Reset()
+	if code := c.Run([]string{"pin"}); code != 0 || !strings.Contains(out.String(), "claude 2.1.360, ahead of stable for claude-opus-5-6, claude-sonnet-5-6\n") ||
+		!strings.Contains(out.String(), "codex "+tools.CodexVersion+", follows its vendor's latest release\n") {
+		t.Errorf("ahead = %d, %q", code, out.String())
+	}
+	// Without the mark, Claude Code follows stable.
+	v.Claude = tools.ClaudeVersion
+	b, _ = json.Marshal(map[string]any{"current": v})
+	if err := os.WriteFile(file, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if code := c.Run([]string{"pin"}); code != 0 || !strings.Contains(out.String(), "claude "+tools.ClaudeVersion+", follows its stable channel, and goes ahead to latest for a new model\n") {
+		t.Errorf("stable = %d, %q", code, out.String())
 	}
 	if len(projects(t, c)) != 1 {
 		t.Error("the project was lost")

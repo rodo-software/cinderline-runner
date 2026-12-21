@@ -390,6 +390,10 @@ func Current(state string) Versions {
 	return Pinned()
 }
 
+// ClaudeAhead is the mark of a live Claude Code taken ahead of stable; nil:
+// it follows stable (decision 2026-12-21-claude-ahead-of-stable).
+func ClaudeAhead(state string) *Ahead { return loadLive(state).Ahead }
+
 // saveLive replaces the state file at once, so a reader never sees half.
 func saveLive(state string, l live) error {
 	b, err := json.MarshalIndent(l, "", "  ")

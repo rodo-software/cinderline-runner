@@ -13,6 +13,7 @@
 5. **A pin wins.** A pinned Claude Code asks no `latest`, and the update after a pin removes the mark.
 6. **A failure changes nothing.** A `latest` that cannot be resolved, filled, listed or checked is a warning in the log, tried again at the next update, and does not hold back `stable` or the other CLIs. A `latest` that lists no new model is asked once per daemon start; its volume goes as any other unused one.
 7. **Log** one line at the jump, with the version and the models, and one at the return.
+8. **`cinderline pin`** shows a marked Claude Code as `claude 2.1.360, ahead of stable for claude-opus-5-6`, an unmarked one as following its stable channel and going ahead to latest for a new model, and a pinned one as pinned; its help says the same (CLR-490).
 
 ## Reason
 
