@@ -53,9 +53,29 @@ type stepJSON struct {
 	Error   string    `json:"error"`
 }
 
-func toRun(ri transcript.RunInfo, cfg *config.Config) runJSON {
-	return runJSON{Project: ri.Project, Issue: ri.Issue, Run: ri.Run, Start: ri.Start, End: ri.End, Live: !ri.Ended,
-		Manager: ri.Manager, Outcome: ri.Outcome, IssueURL: issueURL(cfg, ri.Project, ri.Issue)}
+// inFlight is the issues the daemon has a run in flight for.
+func (h *Handlers) inFlight() []string {
+	if h.Status == nil {
+		return nil
+	}
+	var refs []string
+	for _, p := range h.Status().Projects {
+		refs = append(append(refs, p.Issues...), p.Manager)
+	}
+	return refs
+}
+
+// toRun is ri for the page. Between two steps the last step on disk has
+// ended while the run goes on, so the newest run of an issue in inFlight is
+// live too (CLR-521). The issue alone is compared: its ref holds the
+// project's key, while the status names a project by its label.
+func toRun(h *Handlers, ri transcript.RunInfo, inFlight []string) runJSON {
+	r := runJSON{Project: ri.Project, Issue: ri.Issue, Run: ri.Run, Start: ri.Start, End: ri.End, Live: !ri.Ended,
+		Manager: ri.Manager, Outcome: ri.Outcome, IssueURL: issueURL(h.Config(), ri.Project, ri.Issue)}
+	if ri.Ended && slices.Contains(inFlight, ri.Issue) && h.Transcripts.Latest(ri.Project, ri.Issue) == ri.Run {
+		r.Live, r.End, r.Outcome = true, time.Time{}, "" // they are the last step's, not the run's
+	}
+	return r
 }
 
 // issueURL is the issue's page in Cinderline: the number after the key's
@@ -98,22 +118,23 @@ func runRoutes(mux *http.ServeMux, h *Handlers) {
 		}
 		runs := h.Transcripts.List()
 		slices.SortStableFunc(runs, func(a, b transcript.RunInfo) int { return b.Start.Compare(a.Start) })
-		cfg, lang := h.Config(), h.language(nil)
+		inFlight, lang := h.inFlight(), h.language(nil)
 		out := []any{} // [] rather than null when there are none
 		for _, ri := range runs {
 			if len(out) == n {
 				break
 			}
 			if project == "" || ri.Project == project {
+				run := toRun(h, ri, inFlight)
 				var now string // left out of a finished run, which does nothing now
-				if !ri.Ended {
+				if run.Live {
 					now = activity(h.Transcripts, lang, ri.Project, ri.Issue, ri.Run)
 				}
 				out = append(out, struct {
 					runJSON
 					Steps    int    `json:"steps"`
 					Activity string `json:"activity,omitempty"`
-				}{toRun(ri, cfg), ri.Steps, now})
+				}{run, ri.Steps, now})
 			}
 		}
 		writeJSON(w, out)
@@ -137,7 +158,7 @@ func runRoutes(mux *http.ServeMux, h *Handlers) {
 		writeJSON(w, struct {
 			runJSON
 			Steps []stepJSON `json:"steps"`
-		}{toRun(ri, h.Config()), out})
+		}{toRun(h, ri, h.inFlight()), out})
 	})
 	mux.HandleFunc("GET /api/runs/{project}/{issue}/{run}/steps/{n}/events", func(w http.ResponseWriter, r *http.Request) {
 		project, issue, run := r.PathValue("project"), r.PathValue("issue"), r.PathValue("run")

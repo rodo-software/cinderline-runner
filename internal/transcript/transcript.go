@@ -331,6 +331,17 @@ func (s *Store) List() []RunInfo {
 	return out
 }
 
+// Latest returns the issue's newest run on disk; "" without one.
+func (s *Store) Latest(project, issue string) string {
+	var last string
+	for _, r := range dirs(filepath.Join(s.Dir, project, issue)) { // by name, so by start
+		if _, err := time.Parse(RunID, r); err == nil {
+			last = r
+		}
+	}
+	return last
+}
+
 // Info returns a run and its steps; ok is false when run is not a run id.
 func (s *Store) Info(project, issue, run string) (ri RunInfo, steps []StepInfo, ok bool) {
 	start, err := time.Parse(RunID, run)

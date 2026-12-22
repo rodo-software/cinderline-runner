@@ -3,10 +3,12 @@ package web
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/config"
+	"github.com/rodo-software/cinderline-runner/internal/localapi"
 	"github.com/rodo-software/cinderline-runner/internal/transcript"
 )
 
@@ -151,6 +153,48 @@ func TestRunWithItsSteps(t *testing.T) {
 	if !live.Live || !live.Manager || live.Outcome != "" || len(live.Steps) != 1 || live.Steps[0].End != nil || live.Steps[0].Outcome != "" {
 		t.Errorf("live run = %+v", live)
 	}
+}
+
+// CLR-521: between two steps a run's last step has ended while its issue is
+// still in flight: the run is live, in the list and on its own, but an
+// earlier run of the issue is not.
+func TestRunIsLiveBetweenTwoSteps(t *testing.T) {
+	s := transcript.Store{Dir: t.TempDir()}
+	for _, issue := range []string{"CLR-1", "CLR-2", "CLR-3"} {
+		s.Begin("CLR", issue, t1).Step("prepare", transcript.Start{}).End("failed", "")
+		s.Begin("CLR", issue, t2).Step("prepare", transcript.Start{}).End("ok", "")
+	}
+	st := localapi.Status{Projects: []localapi.ProjectStatus{{Project: "acme-CLR", Issues: []string{"CLR-1"}, Manager: "CLR-2"}}}
+	dir := t.TempDir()
+	tok, h := token(t, dir), Handler(dir, port, Handlers{Transcripts: s, Config: func() *config.Config { return &config.Config{} },
+		Status: func() localapi.Status { return st }})
+	check := func(inFlight ...string) {
+		t.Helper()
+		type run struct {
+			runOut
+			End      *time.Time
+			Activity string
+		}
+		var list []run
+		getJSON(t, h, tok, "/api/runs", &list)
+		if len(list) != 6 {
+			t.Fatalf("got %d runs: %+v", len(list), list)
+		}
+		for _, r := range list {
+			live := r.Start.Equal(t2) && slices.Contains(inFlight, r.Issue)
+			if r.Live != live || (r.End == nil) != live || (r.Outcome == "") != live || (r.Activity != "") != live {
+				t.Errorf("list: %+v, want live %v", r, live)
+			}
+			var one run
+			getJSON(t, h, tok, "/api/runs/CLR/"+r.Issue+"/"+r.Run, &one)
+			if one.Live != live || (one.End == nil) != live || (one.Outcome == "") != live {
+				t.Errorf("detail: %+v, want live %v", one, live)
+			}
+		}
+	}
+	check("CLR-1", "CLR-2")
+	st = localapi.Status{} // both runs ended
+	check()
 }
 
 func TestRunUnknownOrNotPlain(t *testing.T) {
