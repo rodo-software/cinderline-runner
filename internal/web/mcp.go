@@ -394,8 +394,11 @@ func getStep(h *Handlers, a struct {
 		if first.IsZero() {
 			first = l.T
 		}
-		if n := len(events); n > 0 && events[n-1].Kind != "tool_call" {
-			events[n-1].Seconds = secs(l.T.Sub(events[n-1].t))
+		// One line may hold several events, such as a thinking and a text block.
+		for i := len(events) - 1; i >= 0 && events[i].I == events[len(events)-1].I; i-- {
+			if events[i].Kind != "tool_call" {
+				events[i].Seconds = secs(l.T.Sub(events[i].t))
+			}
 		}
 		var evs []Event
 		switch l.Type {

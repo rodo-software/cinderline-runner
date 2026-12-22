@@ -209,10 +209,12 @@ func Permanent(err error) bool {
 // rateLimited reports whether err is a 403 whose answer changes with time:
 // it says the quota is spent (X-RateLimit-Remaining: 0, GitHub's primary
 // rate limit) or names when to try again (Retry-After, its secondary rate
-// limit) (CLR-466).
+// limit) (CLR-466), or only its message says so: GitHub documents a
+// secondary-limit 403 with neither header (CLR-511).
 func rateLimited(err error) bool {
 	var e *apiError
-	return errors.As(err, &e) && e.status == http.StatusForbidden && (e.retryAfter != "" || strings.TrimSpace(e.rateRemaining) == "0")
+	return errors.As(err, &e) && e.status == http.StatusForbidden && (e.retryAfter != "" || strings.TrimSpace(e.rateRemaining) == "0" ||
+		strings.Contains(strings.ToLower(e.message), "rate limit"))
 }
 
 // logBytes is how much of the end of a check's log CheckLog reads: enough

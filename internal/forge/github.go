@@ -360,13 +360,13 @@ func (g *GitHub) actionsJobs(ctx context.Context, sha string) ([]githubCheckRun,
 	return out, nil
 }
 
-// CheckLog reads the log of a GitHub Actions job. GitHub answers with a
-// redirect to the text elsewhere, which the client follows without the
-// token. It needs "Actions: read".
 func (g *GitHub) CompareURL(start, branch string) string {
 	return g.web + "/compare/" + start + "..." + branch
 }
 
+// CheckLog reads the log of a GitHub Actions job. GitHub answers with a
+// redirect to the text elsewhere, which the client follows without the
+// token. It needs "Actions: read".
 func (g *GitHub) CheckLog(ctx context.Context, c Check) (string, error) {
 	if c.job == "" {
 		return "", nil

@@ -188,6 +188,10 @@ type forgejoJob struct {
 	HTMLURL string `json:"html_url"`
 }
 
+func (f *Forgejo) CompareURL(start, branch string) string {
+	return f.web + "/compare/" + start + "..." + branch
+}
+
 // CheckLog reads the log of the Forgejo Actions job a failed status links
 // to: among the head's runs, the one whose page starts the status's target
 // URL, <run page>/jobs/<n>; of its jobs, the one with that page, else the
@@ -200,10 +204,6 @@ type forgejoJob struct {
 // against the API description of codeberg.org (Forgejo 17.0.0 development
 // build) on 2026-11-19, not a run: whether a job's html_url is the status's
 // target URL is not known, so the n-th job is the fallback.
-func (f *Forgejo) CompareURL(start, branch string) string {
-	return f.web + "/compare/" + start + "..." + branch
-}
-
 func (f *Forgejo) CheckLog(ctx context.Context, c Check) (string, error) {
 	if c.head == "" || c.URL == "" {
 		return "", &NoLog{"the status links no page"}

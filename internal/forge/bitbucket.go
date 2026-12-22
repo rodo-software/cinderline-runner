@@ -185,15 +185,15 @@ func buildNumber(u string) string {
 	return ""
 }
 
-// CheckLog is the end of the log of the first failed step of the
-// Bitbucket Pipelines build whose number the check's job is; a build of
-// another CI, or one without a failed step, has none.
 // CompareURL is Bitbucket's page of the changes on branch that start lacks:
 // source, then destination, split by a carriage return.
 func (b *Bitbucket) CompareURL(start, branch string) string {
 	return b.web + "/branches/compare/" + url.PathEscape(branch) + "%0D" + start
 }
 
+// CheckLog is the end of the log of the first failed step of the
+// Bitbucket Pipelines build whose number the check's job is; a build of
+// another CI, or one without a failed step, has none.
 func (b *Bitbucket) CheckLog(ctx context.Context, c Check) (string, error) {
 	if c.job == "" {
 		return "", nil

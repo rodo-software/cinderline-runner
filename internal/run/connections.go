@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/config"
@@ -183,11 +184,16 @@ func validPort(hp string) bool {
 // one the proxy's local entries list is trusted; under strict any other is
 // refused, and else the runner's own machine and a private address are. A
 // name that resolves to a private address is refused at each dial instead.
+// Under strict, local is only the project's own hosts (ProxyHosts), while the
+// gateway also trusts the turn's provider hosts: a connection on one of those
+// fails here although the gateway would serve it. A host only the gateway
+// refuses is refused there: both directions fail closed.
 func gatewayRefuses(hp string, local []string, strict bool) bool {
 	if slices.Contains(local, hp) {
 		return false
 	}
 	host, _, _ := net.SplitHostPort(hp)
+	host = strings.TrimSuffix(host, ".") // localhost. is localhost
 	ip, err := netip.ParseAddr(host)
 	return strict || host == "localhost" || host == environment.HostGateway || err == nil && !public(ip.Unmap())
 }

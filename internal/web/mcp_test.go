@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -425,8 +426,8 @@ func TestDebugGetStep(t *testing.T) {
 		kind, name  string
 	}{
 		{0, 0, 1, "start", ""},
-		{1, 1, 9, "prompt", ""}, // the container's start and the model's first answer
-		{2, 10, 0, "text", ""},  // its line's time is its last event's
+		{1, 1, 9, "prompt", ""},  // the container's start and the model's first answer
+		{2, 10, 0.5, "text", ""}, // until the next line, though a call shares its line
 		{2, 10, 480, "tool_call", "Bash"},
 		{3, 10.5, 0.5, "tool_call", "Read"}, // in parallel with Bash: each until its own result
 		{4, 11, 479, "tool_result", ""},     // until the next line, Bash's result
@@ -477,6 +478,34 @@ func TestDebugGetStep(t *testing.T) {
 		if text, failed := tool(t, h, tok, "get_step", bad, nil); !failed {
 			t.Errorf("get_step %s = %q, want a failure", bad, text)
 		}
+	}
+}
+
+// CLR-511: every event of a line but a tool call has the time until the next
+// line, so min_seconds keeps them all.
+func TestDebugGetStepEventsOfOneLine(t *testing.T) {
+	state := t.TempDir()
+	store := transcript.Store{Dir: t.TempDir()}
+	run := day.Format(transcript.RunID)
+	at := func(s int) string { return day.Add(time.Duration(s) * time.Second).Format(time.RFC3339) }
+	line, _ := json.Marshal(`{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"Hm."},{"type":"text","text":"I look."},{"type":"tool_use","id":"a","name":"Read","input":{}},{"type":"text","text":"And wait."}]}}`)
+	result, _ := json.Marshal(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","content":"ok"}]}}`)
+	writeLines(t, filepath.Join(store.Dir, "CLR", "CLR-1", run, "01-run.ndjson"),
+		`{"t":"`+at(0)+`","type":"start","kind":"run","client":"claude"}`,
+		`{"t":"`+at(1)+`","type":"out","line":`+string(line)+`}`,
+		`{"t":"`+at(31)+`","type":"opened","host":"any.example:443"}`,
+		`{"t":"`+at(41)+`","type":"out","line":`+string(result)+`}`,
+		`{"t":"`+at(42)+`","type":"end","outcome":"ok"}`)
+	h := Handler(state, port, Handlers{Transcripts: store, Config: func() *config.Config { return &config.Config{} }})
+
+	var out debugStepOut
+	tool(t, h, debugToken(t, state), "get_step", `{"project":"CLR","issue":"CLR-1","run":"`+run+`","step":1,"min_seconds":20}`, &out)
+	var got []string
+	for _, e := range out.Events {
+		got = append(got, fmt.Sprint(e.Kind, " ", e.Seconds))
+	}
+	if want := []string{"thinking 30", "text 30", "tool_call 40", "text 30"}; !slices.Equal(got, want) {
+		t.Errorf("slow events = %q, want %q", got, want)
 	}
 }
 

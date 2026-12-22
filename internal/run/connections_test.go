@@ -365,6 +365,13 @@ func TestRunConnectionsChecks(t *testing.T) {
 	if _, states := f.p.runConnections("CSR-1", []cinderline.JobMcpServer{job[0], job[0]}, block, config.HostLevel{}); !slices.Equal(stateList(states), []string{"ok=loaded", "ok=failed"}) {
 		t.Errorf("a name twice: %q", stateList(states))
 	}
+	// CLR-511: a trailing dot names the same host.
+	for _, u := range []string{"https://localhost./mcp", "https://host.docker.internal./mcp"} {
+		dot := cinderline.McpServer{Name: "dot", URL: u}
+		if _, states := f.p.runConnections("CSR-1", []cinderline.JobMcpServer{{Name: dot.Name, URL: dot.URL}}, []cinderline.McpServer{dot}, config.HostLevel{Policy: config.HostsConsent}); stateList(states)[0] != "dot=failed" {
+			t.Errorf("%s: %q", u, stateList(states))
+		}
+	}
 	// A local entry trusts even a private address, as in the proxy.
 	f.p.ProxyHosts = []string{"10.0.0.5:443"}
 	if _, states := f.p.runConnections("CSR-1", job[5:6], block, config.HostLevel{Policy: config.HostsStrict}); stateList(states)[0] != "private=loaded" {

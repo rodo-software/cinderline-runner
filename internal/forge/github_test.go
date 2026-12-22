@@ -671,10 +671,10 @@ func TestGitHubMergeStateActionsFallback(t *testing.T) {
 	wantURLs(t, *reqs, list, checks)
 }
 
-// CLR-466: a 403 that says a rate limit stands (X-RateLimit-Remaining: 0, or
-// a Retry-After) is not the fine-grained token's refusal: MergeState gives
-// it back as an error the runner tries again, without spending more requests
-// on the Actions fallback.
+// CLR-466: a 403 that says a rate limit stands (X-RateLimit-Remaining: 0, a
+// Retry-After, or only its message, CLR-511) is not the fine-grained token's
+// refusal: MergeState gives it back as an error the runner tries again,
+// without spending more requests on the Actions fallback.
 func TestGitHubMergeStateRateLimit403(t *testing.T) {
 	const repo = "GET https://api.github.com/repos/willem/cinderline"
 	const list = repo + "/pulls?state=all&head=willem%3Acinderline%2FEMBER-1"
@@ -686,6 +686,7 @@ func TestGitHubMergeStateRateLimit403(t *testing.T) {
 	}{
 		{"quota spent", map[string]string{"X-RateLimit-Remaining": "0"}},
 		{"retry after", map[string]string{"Retry-After": "60"}},
+		{"message only", nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var urls []string

@@ -245,11 +245,11 @@ func gitlabRunning(state string) bool {
 	return false
 }
 
-// CheckLog reads the job's trace, which the token's api scope covers.
 func (g *GitLab) CompareURL(start, branch string) string {
 	return g.web + "/-/compare/" + start + "..." + branch
 }
 
+// CheckLog reads the job's trace, which the token's api scope covers.
 func (g *GitLab) CheckLog(ctx context.Context, c Check) (string, error) {
 	if c.job == "" {
 		return "", nil
