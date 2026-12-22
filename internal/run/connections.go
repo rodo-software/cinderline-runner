@@ -40,13 +40,18 @@ func named(name string) func(config.Connection) bool {
 
 // served are the connections of the last list the runner can serve now:
 // those that expect no credential, and those whose credential is stored
-// for the address listed. Never nil.
+// for the address listed. One kept because its credential could not be
+// deleted (takeConnections) comes after the app's own, so it never takes
+// the place of one of those. Never nil.
 // shortcut: one keychain read per credential connection per poll (an exec of
 // `security` on macOS); cache it in the loop, cleared on renew, if projects
 // come to list many.
 func (l *loop) served() []cinderline.McpServer {
 	out := []cinderline.McpServer{}
 	for _, c := range l.connections {
+		if len(out) == cinderline.MaxMcpServers || slices.ContainsFunc(out, func(s cinderline.McpServer) bool { return s.Name == c.Name }) {
+			continue
+		}
 		if c.Credential {
 			if _, err := l.p.Secrets.ConnectionCredential(l.p.Config, c); err != nil {
 				continue // none, or one for another address
@@ -59,10 +64,11 @@ func (l *loop) served() []cinderline.McpServer {
 
 // takeConnections takes an answer's project block list and hand-overs.
 // It deletes the credential of each connection the list drops or now lists
-// without one, saves the list, then stores each hand-over of a connection
-// the list expects a credential for, bound to the url and header it came
-// with, and keeps its id for the next report. One stored before by this
-// process is confirmed again, not stored again.
+// without one, saves the list, with those whose delete failed after it so
+// the next answer tries again (CLR-505), then stores each hand-over of a
+// connection the list expects a credential for, bound to the url and header
+// it came with, and keeps its id for the next report. One stored before by
+// this process is confirmed again, not stored again.
 func (l *loop) takeConnections(servers []cinderline.McpServer, creds []cinderline.McpServerCredential) {
 	p, key := l.p, l.p.Config.Key
 	if l.handedOver == nil {
@@ -72,19 +78,21 @@ func (l *loop) takeConnections(servers []cinderline.McpServer, creds []cinderlin
 		redact.Add("connection credential", h.Value) // as secrets labels it
 	}
 	next := listed(servers)
+	keep := slices.Clone(next)
 	for _, old := range l.connections {
 		if i := slices.IndexFunc(next, named(old.Name)); i < 0 || old.Credential && !next[i].Credential {
 			if err := p.Secrets.Delete(p.Config, secrets.Connection(old.Name)); err != nil {
 				p.Log.Warn("connection's credential not deleted", "project", key, "connection", old.Name, "err", err)
+				keep = append(keep, old)
 				continue
 			}
 			p.Log.Info("connection's credential deleted: Cinderline no longer expects one", "project", key, "connection", old.Name)
 		}
 	}
-	if !slices.Equal(next, l.connections) {
-		l.connections = next
+	if !slices.Equal(keep, l.connections) {
+		l.connections = keep
 		if p.SaveConnections != nil {
-			if err := p.SaveConnections(next); err != nil {
+			if err := p.SaveConnections(keep); err != nil {
 				p.Log.Warn("connections Cinderline lists not saved in config.json", "project", key, "err", err)
 			}
 		}

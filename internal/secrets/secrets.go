@@ -11,9 +11,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 
+	"github.com/godbus/dbus/v5"
 	"github.com/zalando/go-keyring"
 
 	"github.com/rodo-software/cinderline-runner/internal/config"
@@ -261,13 +263,36 @@ func (s *Secrets) Set(p config.Project, k Kind, value string) (Store, error) {
 }
 
 // Delete removes the secret from both stores. A missing secret is not an
-// error; keychain errors are treated as the keychain not holding it.
+// error, nor is a machine without a keychain; any other keychain error is
+// returned, as the secret may still be there (decision
+// 2026-12-22-keychain-delete-errors). The file's copy is removed either way.
 func (s *Secrets) Delete(p config.Project, k Kind) error {
 	e := entry(p, k)
-	keyring.Delete(name.Name, e)
+	kerr := keyring.Delete(name.Name, e)
+	if errors.Is(kerr, keyring.ErrNotFound) || noKeychain(kerr) {
+		kerr = nil
+	}
+	if kerr != nil {
+		kerr = fmt.Errorf("deleting %s of project %s at %s from the keychain: %w", k, p.Key, p.URL, kerr)
+	}
 	mu.Lock()
 	defer mu.Unlock()
-	return s.updateFile(func(m map[string]string) bool { _, ok := m[e]; delete(m, e); return ok })
+	return errors.Join(kerr, s.updateFile(func(m map[string]string) bool { _, ok := m[e]; delete(m, e); return ok }))
+}
+
+// noKeychain says the keychain's error err means this machine has none, as
+// a Linux server: no Secret Service on the D-Bus session, or no session. An
+// error reply of the bus itself proves there is a session.
+func noKeychain(err error) bool {
+	var reply dbus.Error
+	if errors.As(err, &reply) {
+		return reply.Name == "org.freedesktop.DBus.Error.ServiceUnknown"
+	}
+	if err == nil || runtime.GOOS != "linux" {
+		return false
+	}
+	_, err = dbus.SessionBus() // the connection go-keyring shares
+	return err != nil
 }
 
 // CopyModelCredentials sets on to every model credential from holds. Runner

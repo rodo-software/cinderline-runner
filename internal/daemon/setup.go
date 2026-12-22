@@ -91,7 +91,10 @@ func (s *setupAsker) status() *localapi.SetupWindow {
 func (s *setupAsker) ask(ctx context.Context) {
 	sc, ok, err := manage.StoredSetupCode(s.sec, s.now())
 	if err != nil {
-		s.log.Warn("setup code could not be read", "err", err)
+		s.log.Warn("setup code could not be read, or an ended one not deleted", "err", err)
+		if w := s.status(); w != nil && !s.now().Before(w.Until) {
+			s.set(nil) // the end holds, also while the code cannot be deleted
+		}
 		return
 	}
 	if !ok || sc.Code == s.closed {

@@ -31,6 +31,7 @@ A new decision gets its own dated record next to this file, `YYYY-MM-DD-topic.md
 
 - Go's standard library first; every dependency needs a one-line reason in a record. The allowed ones:
   - `github.com/zalando/go-keyring`: the OS keychain on three systems without cgo. (2026-11-05-go-keyring)
+  - `github.com/godbus/dbus/v5`: tells a Linux machine without a keychain from one whose keychain fails; go-keyring already brings it in. (2026-12-22-keychain-delete-errors)
   - `github.com/kardianos/service`: the LaunchAgent and the systemd user unit. (2026-11-07-kardianos-service)
   - `golang.org/x/term`: hidden input in `key set`; the Go team's, adding only `x/sys`. (2026-11-16-x-term)
   - `go.yaml.in/yaml/v3`: parses a compose file's YAML, with aliases and merge keys, for the compose preflight; Go's standard library has no YAML parser. (2026-11-19-compose-local-files)
@@ -139,6 +140,7 @@ A new decision gets its own dated record next to this file, `YYYY-MM-DD-topic.md
 ## Secrets and redaction
 
 - Secrets are in the OS keychain; when the keychain fails, a 0600 file in the state folder. (2026-11-05-go-keyring)
+- A delete the keychain refuses is reported, as the secret may still be there. Only a secret it does not hold, and a machine without a keychain (Linux without a D-Bus session or a Secret Service on it), are no error. A connection whose credential could not be deleted stays in the project's `connections`, and each poll's answer tries again. (2026-12-22-keychain-delete-errors)
 - No secret enters an agent container except the one model credential the turn needs and its scoped token. (AGENTS.md)
 - Every secret the runner holds (runner token, git tokens, model and provider keys, connections' credentials, scoped agent tokens) is replaced by a marker in log lines, in everything sent to the app, and in pull request titles and bodies, also base64, hex and URL-encoded. Values under 16 characters are skipped. It is a second line of defence only. (2026-11-11-secret-redaction; 2026-11-17-local-model-providers)
 - A connection's credential is the project's secret `connection:NAME`, held with the `url` and `header` it arrived with in one keychain entry, from a poll's `mcp_server_credentials` or from `key set connection:NAME` and the page, which bind it to the address the project block listed last and refuse while it lists no such connection with a credential. It is served only for that exact address: another `url` or `header` under the same name has no credential. The loop saves the block's connections (never a credential) in the project's `connections` in config.json, for `secrets.Kinds` and `key set`; it deletes the credential of a connection the block drops or lists without one, confirms each stored hand-over in the next report's `mcp_server_credentials_stored`, and reports in `mcp_servers`, always sent, the connections it can serve. The value is redacted from the moment it arrives. ([2026-12-20-connection-credentials](2026-12-20-connection-credentials.md))

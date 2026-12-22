@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/godbus/dbus/v5"
 	"github.com/zalando/go-keyring"
 
 	"github.com/rodo-software/cinderline-runner/internal/config"
@@ -68,7 +69,7 @@ func TestKeychainRoundTrip(t *testing.T) {
 }
 
 func TestFallbackOnKeychainFailure(t *testing.T) {
-	keyring.MockInitWithError(errors.New("no secret service"))
+	keyring.MockInitWithError(dbus.Error{Name: "org.freedesktop.DBus.Error.ServiceUnknown"})
 	dir := t.TempDir()
 	s := New(dir)
 	store, err := s.Set(projectA, GitToken, "git")
@@ -100,6 +101,37 @@ func TestFallbackOnKeychainFailure(t *testing.T) {
 	}
 	if _, _, err := s.Get(projectA, GitToken); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Get after Delete: %v, want ErrNotFound", err)
+	}
+}
+
+// CLR-505: a keychain that fails may still hold the secret, so Delete says
+// so; the file's copy goes all the same.
+func TestDeleteReportsAFailingKeychain(t *testing.T) {
+	locked := dbus.Error{Name: "org.freedesktop.Secret.Error.IsLocked"}
+	keyring.MockInitWithError(locked)
+	s := New(t.TempDir())
+	if store, err := s.Set(projectA, GitToken, "git"); err != nil || store != File {
+		t.Fatalf("Set = %q, %v", store, err)
+	}
+	if err := s.Delete(projectA, GitToken); !errors.As(err, new(dbus.Error)) || !strings.Contains(err.Error(), "git-token of project WEB") {
+		t.Errorf("Delete = %v, want the keychain's error and the secret's name", err)
+	}
+	if m, err := s.readFile(); err != nil || len(m) != 0 {
+		t.Errorf("file after Delete = %v, %v", m, err)
+	}
+}
+
+// Without a D-Bus session Linux has no keychain, so there is none to report;
+// macOS and Windows always have one.
+func TestDeleteWithoutASessionBus(t *testing.T) {
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path="+filepath.Join(t.TempDir(), "none"))
+	if c, err := dbus.SessionBus(); err == nil {
+		c.Close() // the shared connection TestRealKeychain left open
+	}
+	keyring.MockInitWithError(errors.New("exit status 36"))
+	err := New(t.TempDir()).Delete(projectA, GitToken)
+	if reported := err != nil; reported != (runtime.GOOS != "linux") {
+		t.Errorf("Delete = %v on %s", err, runtime.GOOS)
 	}
 }
 

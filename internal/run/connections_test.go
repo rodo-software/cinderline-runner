@@ -4,10 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/godbus/dbus/v5"
+	"github.com/zalando/go-keyring"
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/client"
@@ -149,6 +153,55 @@ func TestConnectionsFromConfigAtStart(t *testing.T) {
 	}
 	if _, _, err := f.p.Secrets.Get(f.p.Config, secrets.Connection("cms")); !errors.Is(err, secrets.ErrNotFound) {
 		t.Errorf("dropped by the app, cms keeps its credential: %v", err)
+	}
+}
+
+// CLR-505: a connection whose credential could not be deleted stays in the
+// saved list, after the app's own, until a later poll's delete works.
+func TestConnectionKeptUntilItsCredentialIsDeleted(t *testing.T) {
+	f := newFixture(t)
+	gone := config.Connection{Name: "cms", URL: "https://cms.example/mcp", Credential: true}
+	off := config.Connection{Name: "wiki", URL: "https://wiki.example/mcp"}
+	on := off
+	on.Credential = true // until the app lists wiki without one
+	var saved [][]config.Connection
+	f.p.SaveConnections = func(cs []config.Connection) error { saved = append(saved, cs); return nil }
+	l := &loop{p: f.p, connections: []config.Connection{gone, on}}
+	keyring.MockInitWithError(dbus.Error{Name: "org.freedesktop.Secret.Error.IsLocked"})
+	block := []cinderline.McpServer{cinderline.McpServer(off)}
+	l.takeConnections(block, nil)
+	l.takeConnections(block, nil) // fails again: nothing new to save
+	keyring.MockInit()
+	l.takeConnections(block, nil)
+	if want := [][]config.Connection{{off, gone, on}, {off}}; !reflect.DeepEqual(saved, want) {
+		t.Errorf("saved %+v, want %+v", saved, want)
+	}
+}
+
+// A kept connection never puts a name twice, nor more than the contract's
+// most, in the report.
+func TestServedWithKeptConnections(t *testing.T) {
+	f := newFixture(t)
+	l := &loop{p: f.p}
+	for i := range cinderline.MaxMcpServers {
+		l.connections = append(l.connections, config.Connection{Name: fmt.Sprintf("c%d", i), URL: "https://c.example/mcp"})
+	}
+	want := l.served()
+	twice := l.connections[0]
+	twice.Credential = true
+	kept := config.Connection{Name: "gone", URL: "https://gone.example/mcp", Credential: true}
+	for _, c := range []config.Connection{twice, kept} {
+		if _, err := f.p.Secrets.SetConnection(f.p.Config, c, "kept-0123456789abcdef"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l.connections = append(l.connections, twice, kept)
+	if got := l.served(); !slices.Equal(got, want) {
+		t.Errorf("served %+v, want %+v", got, want)
+	}
+	l.connections = []config.Connection{l.connections[0], twice}
+	if got := l.served(); !slices.Equal(got, want[:1]) {
+		t.Errorf("served %+v, want %+v", got, want[:1])
 	}
 }
 

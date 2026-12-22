@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/godbus/dbus/v5"
 	"github.com/zalando/go-keyring"
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
@@ -198,6 +199,27 @@ func TestSetupAsksUntilItsEnd(t *testing.T) {
 	}
 	if strings.Contains(log.String(), sc.Code) {
 		t.Errorf("the code is in the log:\n%s", log)
+	}
+}
+
+// CLR-505: an ended code whose delete fails still ends the window.
+func TestSetupEndsWhenItsCodeCannotBeDeleted(t *testing.T) {
+	s, clk, log := newAsker(t)
+	keyring.MockInitWithError(dbus.Error{Name: "org.freedesktop.Secret.Error.IsLocked"})
+	a := newSetupApp(t, cinderline.SetupWaiting)
+	ctx := context.Background()
+	sc, err := manage.MakeSetupCode(ctx, s.sec, "1.2.3", a.url, 1, clk.t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.ask(ctx)
+	clk.t = sc.ExpiresAt
+	s.ask(ctx)
+	if n := len(a.requests()); n != 1 || s.status() != nil {
+		t.Errorf("%d requests, status %+v; want one, and no window after its end", n, s.status())
+	}
+	if !strings.Contains(log.String(), "IsLocked") {
+		t.Errorf("the log does not say the delete failed:\n%s", log)
 	}
 }
 
@@ -558,7 +580,7 @@ func TestSetupItemsAfterTheClose(t *testing.T) {
 func TestSetupHeldRequestAfterTheClose(t *testing.T) {
 	s, clk, _ := newAsker(t)
 	// The fallback file: the mock keychain is not safe for the close beside the ask.
-	keyring.MockInitWithError(errors.New("no keychain"))
+	keyring.MockInitWithError(dbus.Error{Name: "org.freedesktop.DBus.Error.ServiceUnknown"})
 	a := newSetupApp(t, cinderline.SetupWaiting)
 	a.answer("", http.StatusTooManyRequests)
 	a.retryAfter = "1"
