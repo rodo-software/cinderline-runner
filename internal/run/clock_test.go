@@ -83,7 +83,7 @@ func TestStepsReportTheirTimes(t *testing.T) {
 	clk := useFakeClock(t)
 	f := newFixture(t)
 	kept := withTranscripts(t, f)
-	f.p.prepare = func(context.Context, cinderline.Project, string, func(string)) (int64, tools.Mount, error) {
+	f.p.prepare = func(context.Context, *environment.Compose, func(string)) (int64, tools.Mount, error) {
 		clk.add(40 * time.Second)
 		return 0, tools.Mount{}, nil
 	}

@@ -42,18 +42,14 @@ type Compose struct {
 	Service string // the service the agent runs in
 }
 
-// SetCompose makes the turns that start from now on run in c, or in the
-// default environment when c is nil.
-func (d *Docker) SetCompose(c *Compose) { d.compose.Store(c) }
-
-// AgentImage is the image agent turns run in: the agent service's,
-// pulled or built, or the default image. Memory is what one run takes of
-// the runner's memory budget (decision 2026-11-24-agent-memory-limit): the
-// agent container's limit plus, with a compose file, each other service's
-// mem_limit, or SideServiceMemory for one that sets none. onLine, if not
-// nil, gets the build's or pull's output a line at a time as it comes.
-func (d *Docker) AgentImage(ctx context.Context, onLine func(string)) (image string, memory int64, err error) {
-	c := d.compose.Load()
+// AgentImage is the image agent turns run in: c's agent service's, pulled
+// or built, or the default image when c is nil. Memory is what one run
+// takes of the runner's memory budget (decision
+// 2026-11-24-agent-memory-limit): the agent container's limit plus, with a
+// compose file, each other service's mem_limit, or SideServiceMemory for
+// one that sets none. onLine, if not nil, gets the build's or pull's output
+// a line at a time as it comes.
+func (d *Docker) AgentImage(ctx context.Context, c *Compose, onLine func(string)) (image string, memory int64, err error) {
 	if c == nil {
 		image, err = d.Image(ctx)
 		return image, d.Memory, err

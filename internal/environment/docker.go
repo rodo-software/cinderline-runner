@@ -122,8 +122,6 @@ type Docker struct {
 	// CA is the runner's CA folder (ca.Dir), whose certificate every agent
 	// and check container trusts; "": none, as in tests without one.
 	CA string
-
-	compose atomic.Pointer[Compose] // the project's own compose file; nil: the default environment
 }
 
 var _ Environment = (*Docker)(nil)
@@ -144,7 +142,7 @@ func streamCommand(ctx context.Context, env []string, stdin string, out io.Write
 // Run runs one agent turn: an internal network with the egress proxy
 // allowing d.Allow and s.Allow, then the hardened agent container with only
 // ProxyEnv and s.Env, limited to d.Memory without swap, stopped with docker
-// stop at s.Timeout. With a compose file (SetCompose), its services start
+// stop at s.Timeout. With a compose file (s.Compose), its services start
 // beside the proxy, and the agent runs as hardened in the agent service's
 // image with that service's environment too, and its mem_limit if it sets
 // one; a run killed at that limit returns an *OutOfMemoryError. Its output
@@ -171,9 +169,8 @@ func (d *Docker) Run(ctx context.Context, s Spec) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("run %s: %w", s.Issue, err)
 	}
-	compose := d.compose.Load()
 	image := ""
-	if compose == nil {
+	if s.Compose == nil {
 		i, err := d.Image(ctx)
 		if err != nil {
 			return "", err
@@ -213,8 +210,8 @@ func (d *Docker) Run(ctx context.Context, s Spec) (string, error) {
 		}
 	}()
 	env, memory := ProxyEnv, d.Memory
-	if compose != nil {
-		if p, err = d.composeProject(ctx, s.Issue, compose, nil); err != nil {
+	if s.Compose != nil {
+		if p, err = d.composeProject(ctx, s.Issue, s.Compose, nil); err != nil {
 			return "", err
 		}
 		if err := d.composeUp(ctx, p); err != nil {

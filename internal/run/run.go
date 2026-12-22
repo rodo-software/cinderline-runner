@@ -56,6 +56,10 @@ type job struct {
 	library          string              // the host folder of the library skills written, for every turn; "": none
 	librarySkills    []string            // the names of the library skills in library
 	tools            *tools.Mount        // the tools mount from the run's prepare, for every turn; nil: the CLI's
+	// compose is the compose file from the run's prepare, for every turn and
+	// check, so settings changed meanwhile wait for the next run (CLR-525);
+	// nil: the default environment.
+	compose *environment.Compose
 	// connections are the connections loaded for the run, with their
 	// credentials, for the gateway of every agent turn, never the check (CLR-479).
 	connections []environment.Connection
@@ -736,7 +740,7 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 		setError(last, err)
 		return last, nil
 	}
-	turn := client.Turn{Dir: j.dir, Isolated: j.isolate, OwnState: j.ownState, Attachments: attachmentsDir(p.State, p.Config, j.ref), Prompt: step.Prompt, MaxTurns: j.team.MaxTurns, MaxMinutes: j.team.MaxMinutes, Skills: j.skills, Library: j.library, LibrarySkills: j.librarySkills, Idle: j.idle, Allow: p.allowHosts(issue, step.AllowHosts, j.hosts), OpenHosts: j.hosts.Policy == config.HostsLog, Tools: j.tools}
+	turn := client.Turn{Dir: j.dir, Isolated: j.isolate, OwnState: j.ownState, Attachments: attachmentsDir(p.State, p.Config, j.ref), Prompt: step.Prompt, MaxTurns: j.team.MaxTurns, MaxMinutes: j.team.MaxMinutes, Skills: j.skills, Library: j.library, LibrarySkills: j.librarySkills, Idle: j.idle, Allow: p.allowHosts(issue, step.AllowHosts, j.hosts), OpenHosts: j.hosts.Policy == config.HostsLog, Tools: j.tools, Compose: j.compose}
 	var prev *client.Usage // the resumed session's usage total before the turn
 	var s session          // the session resumed
 	switch step.Session {
@@ -1123,7 +1127,7 @@ func (p *Project) checkStep(ctx context.Context, c *cinderline.Client, j *job, h
 	}
 	cctx, end := p.stoppable(ctx, j.ref)
 	ready := lap(&j.clock.setup) // until the container starts; all of the check, if it never did
-	failed, tail, err := p.runCheck(cctx, j.dir, j.isolate, check, j.team.MaxMinutes, p.allowHosts(issue, step.AllowHosts, j.hosts), j.hosts.Policy == config.HostsLog, j.tstep.Out, ready)
+	failed, tail, err := p.runCheck(cctx, j.dir, j.isolate, j.compose, check, j.team.MaxMinutes, p.allowHosts(issue, step.AllowHosts, j.hosts), j.hosts.Policy == config.HostsLog, j.tstep.Out, ready)
 	ready()
 	var oom *environment.OutOfMemoryError
 	switch {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/client"
+	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/tools"
 )
 
@@ -17,7 +18,7 @@ import (
 func TestRunKeepsItsToolsMount(t *testing.T) {
 	f := newFixture(t)
 	mount := tools.Mount{Args: []string{"-v", "cinderline-tools-0123456789ab:/opt/cinderline:ro"}}
-	f.p.prepare = func(context.Context, cinderline.Project, string, func(string)) (int64, tools.Mount, error) {
+	f.p.prepare = func(context.Context, *environment.Compose, func(string)) (int64, tools.Mount, error) {
 		return 0, mount, nil
 	}
 	f.cl.Runs = []client.RunReply{ok("s1", "Planned."), ok("w1", "Part done.")}

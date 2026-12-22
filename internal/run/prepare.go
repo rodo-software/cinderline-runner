@@ -245,10 +245,11 @@ func (p *Project) prepareRun(ctx context.Context, c *cinderline.Client, proj cin
 		p.prepMu.Lock()
 	}
 	defer p.prepMu.Unlock()
+	compose := composeOf(proj, base)
 	var mount *tools.Mount
 	if p.prepare != nil {
 		say("preparing the environment")
-		memory, m, err := p.prepare(ctx, proj, base, say)
+		memory, m, err := p.prepare(ctx, compose, say)
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("the run's environment could not be prepared: %w", err)
 		}
@@ -260,7 +261,7 @@ func (p *Project) prepareRun(ctx context.Context, c *cinderline.Client, proj cin
 	j := &job{
 		ref: ref, title: jb.Issue.Title, body: jb.Issue.Body, slot: p.slot(slot), branch: p.issueBranch(ref), base: base,
 		// Without a repository there is no repo volume to mount: the folder is isolated.
-		ciAllowed: jb.CIFilesAllowed, start: jb.StartCommit, isolate: jb.IsolateBranches || !repo, ownState: jb.IsolateBranches || len(jb.Entries) > 0, team: team, check: proj.CheckCommand, idle: time.Duration(max(proj.IdleMinutes, 0)) * time.Minute, mergeWait: mergeWait(proj), fg: fg, manager: manager, tools: mount,
+		ciAllowed: jb.CIFilesAllowed, start: jb.StartCommit, isolate: jb.IsolateBranches || !repo, ownState: jb.IsolateBranches || len(jb.Entries) > 0, team: team, check: proj.CheckCommand, idle: time.Duration(max(proj.IdleMinutes, 0)) * time.Minute, mergeWait: mergeWait(proj), fg: fg, manager: manager, tools: mount, compose: compose,
 	}
 	if len(p.Config.ExtraRepositories) > 0 {
 		say("fetching the extra repositories")

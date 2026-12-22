@@ -210,6 +210,7 @@ func (c *CLI) Run(ctx context.Context, t Turn) (Result, error) {
 		Issue:     path.Base(t.Dir), // the clone is RunsPath/<REF>
 		Dir:       t.Dir,
 		Mounts:    mounts,
+		Compose:   t.Compose,
 		Env:       slices.Concat(mount.Env, libs, k.env(c, t), workspace.Identity(t.Author)),
 		Cmd:       k.cmd(c, t, session),
 		Stdin:     stdin,

@@ -69,9 +69,9 @@ func TestIntegrationComposeVolumesOutliveTurns(t *testing.T) {
 	if out, err := workspace.RunCommand(ctx, nil, "docker", "run", "--rm", "-e", "COMPOSE="+storeCompose, "-v", repo+":"+workspace.RepoPath, "--entrypoint", "sh", workspace.GitImage, "-c", git); err != nil {
 		t.Fatalf("base branch: %v\n%s", err, out)
 	}
-	env.SetCompose(&environment.Compose{Base: "main", File: environment.DefaultComposeFile, Service: environment.DefaultAgentService})
+	compose := &environment.Compose{Base: "main", File: environment.DefaultComposeFile, Service: environment.DefaultAgentService}
 	turn := func(script string) (string, error) {
-		return env.Run(ctx, environment.Spec{Issue: issue, Dir: "/tmp", Cmd: []string{"sh", "-c", script}, Timeout: 5 * time.Minute})
+		return env.Run(ctx, environment.Spec{Issue: issue, Dir: "/tmp", Compose: compose, Cmd: []string{"sh", "-c", script}, Timeout: 5 * time.Minute})
 	}
 
 	// Retries: up --wait returns once the service runs, maybe before nc

@@ -92,7 +92,7 @@ func TestComposeRefusesIncludeBeforeDockerReadsHostFiles(t *testing.T) {
 				}
 				return record(ctx, env, argv...)
 			}
-			if _, _, err := d.AgentImage(t.Context(), nil); err == nil || !strings.Contains(err.Error(), "outside the repository") {
+			if _, _, err := d.AgentImage(t.Context(), testCompose, nil); err == nil || !strings.Contains(err.Error(), "outside the repository") {
 				t.Fatalf("got %v", err)
 			}
 			for _, call := range calls() {
@@ -175,7 +175,7 @@ func TestComposeUsesFrozenFile(t *testing.T) {
 				}
 				return "", nil
 			}
-			p, err := d.composeProject(t.Context(), "test", d.compose.Load(), nil)
+			p, err := d.composeProject(t.Context(), "test", testCompose, nil)
 			if p != nil {
 				defer os.RemoveAll(p.dir)
 			}
@@ -215,7 +215,7 @@ func TestComposeChecksEnvFileBeforeReadingIt(t *testing.T) {
 		}
 		return record(ctx, env, argv...)
 	}
-	if _, _, err := d.AgentImage(t.Context(), nil); err == nil || !strings.Contains(err.Error(), "outside the repository") {
+	if _, _, err := d.AgentImage(t.Context(), testCompose, nil); err == nil || !strings.Contains(err.Error(), "outside the repository") {
 		t.Fatalf("got %v", err)
 	}
 }

@@ -284,7 +284,7 @@ func TestANotStartedReportCarriesGitsReason(t *testing.T) {
 			}
 			return "", nil
 		}}
-	f.p.prepare = func(ctx context.Context, _ cinderline.Project, _ string, _ func(string)) (int64, tools.Mount, error) {
+	f.p.prepare = func(ctx context.Context, _ *environment.Compose, _ func(string)) (int64, tools.Mount, error) {
 		return 0, tools.Mount{}, ws.Fetch(ctx)
 	}
 	app := &fakeApp{onNext: stepsOf()}

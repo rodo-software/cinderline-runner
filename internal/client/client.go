@@ -83,6 +83,9 @@ type Turn struct {
 	// Tools is the run's tools mount, taken when it started, so a run keeps
 	// its CLIs while new ones go live (CLR-317); nil: the CLI's.
 	Tools *tools.Mount
+	// Compose is the run's compose file, as environment.Spec's; nil: the
+	// default environment.
+	Compose *environment.Compose
 	// OnLine is called with each line the turn's container prints, as it
 	// comes; nil: none.
 	OnLine func(line string)

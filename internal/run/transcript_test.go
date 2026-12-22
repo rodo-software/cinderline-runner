@@ -353,7 +353,7 @@ func TestThePrepareIsTheRunsFirstStep(t *testing.T) {
 	s := withTranscripts(t, f)
 	f.cl.Runs = fill(1, ok("sess-1", "Done."))
 	app := &fakeApp{onNext: stepsOf(runNew, `{"kind":"stop"}`)}
-	f.p.prepare = func(_ context.Context, _ cinderline.Project, _ string, onLine func(string)) (int64, tools.Mount, error) {
+	f.p.prepare = func(_ context.Context, _ *environment.Compose, onLine func(string)) (int64, tools.Mount, error) {
 		if r := s.List(); len(r) != 1 || r[0].Ended || r[0].Steps != 1 {
 			t.Errorf("runs while preparing = %+v, want one in flight", r)
 		}
@@ -401,7 +401,7 @@ func TestAPrepareThatDoesNotStartTheRunEndsIt(t *testing.T) {
 			if ok, _ := f.p.Budget.reserve(context.Background(), "other", 2<<30); !ok {
 				t.Fatal("other not reserved")
 			}
-			f.p.prepare = func(context.Context, cinderline.Project, string, func(string)) (int64, tools.Mount, error) {
+			f.p.prepare = func(context.Context, *environment.Compose, func(string)) (int64, tools.Mount, error) {
 				return 5 << 30, tools.Mount{}, nil
 			}
 		}, 0, "no_memory", "not_started", "not enough memory"},
@@ -412,7 +412,7 @@ func TestAPrepareThatDoesNotStartTheRunEndsIt(t *testing.T) {
 			f.ws.ForgeHeads = []workspace.HeadReply{{Commit: forgeHead}}
 		}, 0, "diverged", "not_started", "diverged from the forge's"},
 		{"an error", func(f *fixture) {
-			f.p.prepare = func(context.Context, cinderline.Project, string, func(string)) (int64, tools.Mount, error) {
+			f.p.prepare = func(context.Context, *environment.Compose, func(string)) (int64, tools.Mount, error) {
 				return 0, tools.Mount{}, errors.New("compose build failed")
 			}
 		}, 0, "failed", "failed", "could not be prepared: compose build failed"},
@@ -448,7 +448,7 @@ func TestADroppedRunsTranscriptIsDiscarded(t *testing.T) {
 	f := newFixture(t)
 	s := withTranscripts(t, f)
 	f.p.DiscardTranscripts = true
-	f.p.prepare = func(context.Context, cinderline.Project, string, func(string)) (int64, tools.Mount, error) {
+	f.p.prepare = func(context.Context, *environment.Compose, func(string)) (int64, tools.Mount, error) {
 		return 0, tools.Mount{}, errors.New("no")
 	}
 	if _, err := f.run(t, &fakeApp{onNext: stepsOf()}); err != nil {

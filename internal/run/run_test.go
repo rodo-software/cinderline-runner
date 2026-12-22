@@ -766,7 +766,7 @@ func TestTheBaseIsInitialisedBeforeTheRunPrepares(t *testing.T) {
 	f = newFixture(t)
 	f.ws.InitBaseErr = errors.New("protected branch")
 	prepared := false
-	f.p.prepare = func(context.Context, cinderline.Project, string, func(string)) (int64, tools.Mount, error) {
+	f.p.prepare = func(context.Context, *environment.Compose, func(string)) (int64, tools.Mount, error) {
 		prepared = true
 		return 0, tools.Mount{}, nil
 	}

@@ -268,6 +268,16 @@ func TestComposeCheckAcceptsServiceKeys(t *testing.T) {
 	}
 }
 
+// testCompose is the compose file composeRunner scripts.
+var testCompose = &Compose{Base: "main", File: DefaultComposeFile, Service: DefaultAgentService}
+
+// composeTurn is turn in testCompose.
+func composeTurn() Spec {
+	s := turn
+	s.Compose = testCompose
+	return s
+}
+
 // composeRunner is runner with the base branch's tar and the normalised
 // config scripted; it records the override the runner wrote.
 func composeRunner(t *testing.T, config string) (*Docker, func() []execCall, *string) {
@@ -300,7 +310,6 @@ func composeRunner(t *testing.T, config string) (*Docker, func() []execCall, *st
 		}
 		return out, err
 	}
-	d.SetCompose(&Compose{Base: "main", File: DefaultComposeFile, Service: DefaultAgentService})
 	return d, calls, override
 }
 
@@ -329,7 +338,7 @@ func TestRunInCompose(t *testing.T) {
 		}
 		return out, err
 	}
-	out, err := d.Run(context.Background(), turn)
+	out, err := d.Run(context.Background(), composeTurn())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +437,7 @@ func TestRunInCompose(t *testing.T) {
 // A refused file runs no agent and leaves nothing behind.
 func TestRunInComposeRefused(t *testing.T) {
 	d, calls, _ := composeRunner(t, `{"services": {"agent": {"image": "php:8.4", "ports": [{"target": 80, "published": "8080"}]}}}`)
-	_, err := d.Run(context.Background(), turn)
+	_, err := d.Run(context.Background(), composeTurn())
 	if err == nil || !strings.Contains(err.Error(), "service agent sets ports") {
 		t.Fatalf("Run = %v, want the ports refused", err)
 	}
@@ -444,10 +453,9 @@ func TestRunInComposeRefused(t *testing.T) {
 }
 
 // Without a compose file the default environment is unchanged.
-func TestSetComposeNilIsTheDefault(t *testing.T) {
+func TestNoComposeIsTheDefault(t *testing.T) {
 	d, _, _ := composeRunner(t, "")
-	d.SetCompose(nil)
-	got, memory, err := d.AgentImage(context.Background(), nil)
+	got, memory, err := d.AgentImage(context.Background(), nil, nil)
 	if err != nil || got != imageTag() || memory != d.Memory {
 		t.Errorf("AgentImage = %q, %d, %v, want the default image and the project's memory", got, memory, err)
 	}
@@ -455,8 +463,8 @@ func TestSetComposeNilIsTheDefault(t *testing.T) {
 
 func TestComposeFileMustBeInTheRepository(t *testing.T) {
 	d, _, _ := composeRunner(t, "")
-	d.SetCompose(&Compose{Base: "main", File: "../compose.yml", Service: "agent"})
-	if _, _, err := d.AgentImage(context.Background(), nil); err == nil {
+	c := &Compose{Base: "main", File: "../compose.yml", Service: "agent"}
+	if _, _, err := d.AgentImage(context.Background(), c, nil); err == nil {
 		t.Error("a file outside the repository was accepted")
 	}
 }
@@ -467,7 +475,7 @@ func TestComposeFileMustBeInTheRepository(t *testing.T) {
 // names it.
 func TestRunInComposeReachesALocalProviderThroughTheProxyOnly(t *testing.T) {
 	d, calls, _ := composeRunner(t, `{"services": {"agent": {"image": "php:8.4"}, "db": {"image": "postgres:17"}}}`)
-	s := turn
+	s := composeTurn()
 	s.Allow = []string{"host.docker.internal:11434"}
 	if _, err := d.Run(context.Background(), s); err != nil {
 		t.Fatal(err)
@@ -517,7 +525,7 @@ func TestRunInComposeMemLimit(t *testing.T) {
 			}
 			return record(ctx, env, argv...)
 		}
-		if _, err := d.Run(context.Background(), turn); err != nil {
+		if _, err := d.Run(context.Background(), composeTurn()); err != nil {
 			t.Fatalf("%s: %v", tt.agent, err)
 		}
 		var agent []string
@@ -537,7 +545,7 @@ func TestRunInComposeMemLimit(t *testing.T) {
 
 func TestRunInComposeRefusesABadMemLimit(t *testing.T) {
 	d, _, _ := composeRunner(t, `{"services": {"agent": {"image": "php:8.4", "mem_limit": "-1"}}}`)
-	if _, err := d.Run(context.Background(), turn); err == nil || !strings.Contains(err.Error(), "mem_limit") {
+	if _, err := d.Run(context.Background(), composeTurn()); err == nil || !strings.Contains(err.Error(), "mem_limit") {
 		t.Errorf("Run = %v, want the mem_limit refused", err)
 	}
 }
@@ -557,7 +565,7 @@ func TestAgentImageMemory(t *testing.T) {
 	} {
 		d, _, _ := composeRunner(t, tt.config)
 		d.Memory = 8 << 30
-		image, memory, err := d.AgentImage(context.Background(), nil)
+		image, memory, err := d.AgentImage(context.Background(), testCompose, nil)
 		if err != nil || image != "php:8.4" || memory != tt.want {
 			t.Errorf("%s: AgentImage = %q, %d, %v, want php:8.4, %d", tt.config, image, memory, err, tt.want)
 		}
@@ -591,7 +599,7 @@ func TestAgentImageSaysWhatItBuildsAndPulls(t *testing.T) {
 			return out, err
 		}
 		var got []string
-		if _, _, err := d.AgentImage(context.Background(), func(l string) { got = append(got, l) }); err != nil {
+		if _, _, err := d.AgentImage(context.Background(), testCompose, func(l string) { got = append(got, l) }); err != nil {
 			t.Fatal(err)
 		}
 		if !slices.Equal(got, tt.want) {
