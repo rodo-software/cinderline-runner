@@ -777,10 +777,6 @@ func (l *loop) ended(e ended) {
 		h.at = h.since.Add(h.wait)
 		msg := notStartedMessage(e.err)
 		h.notStarted = &cinderline.ReportError{Kind: cinderline.KindNotStarted, Issue: e.ref, Message: msg, MessageCode: "not_started", MessageValues: map[string]any{"error": msg}}
-		if c := text.Of(e.err); c.Code == "start_commit_missing" {
-			// The one code the app acts on: it blocks the entry (app decision 2026-12-13-agent-comparisons).
-			h.notStarted.MessageCode, h.notStarted.MessageValues = c.Code, c.Values
-		}
 		p.Log.Warn("run did not start", "project", p.Config.Key, "issue", e.ref, "err", e.err, "retry_in", h.wait)
 	case e.started:
 		if !e.began.Before(h.since) {

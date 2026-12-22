@@ -102,8 +102,7 @@ func TestAnEntryWithoutChangesIsUnchanged(t *testing.T) {
 }
 
 // CL-771: a start commit the repository lacks is reported as a failed
-// prepare (CL-805) with the code start_commit_missing and the commit, the
-// one code the app acts on.
+// prepare (CL-805) with the code start_commit_missing and the commit.
 func TestAMissingStartCommitIsReported(t *testing.T) {
 	f := newFixture(t)
 	f.ws.Prepares = []workspace.PrepareReply{{Err: text.Wrap(errors.New("the repository has no commit deadbee, the start commit of the comparison"),
