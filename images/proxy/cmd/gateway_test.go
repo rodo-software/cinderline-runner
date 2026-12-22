@@ -67,7 +67,7 @@ func startGateway(t *testing.T, config gatewayConfig, allow ...string) (string, 
 	}
 	b, _ := json.Marshal(config)
 	log := &syncBuffer{}
-	g, err := newGateway(string(b), set, log)
+	g, err := newGateway(string(b), set, newLogger(log))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -334,12 +334,16 @@ func TestGatewayServesOnlyHostsThePolicyAllows(t *testing.T) {
 		{"consent-private-ipv6", false, "https://[fc00::1]:8443/mcp", nil, privateAddress},
 	} {
 		gw, log := startGateway(t, gatewayConfig{Strict: tc.strict, Connections: []connection{{Name: "mcp", URL: tc.url, Credential: "c"}}}, tc.allow...)
-		got := gatewayRefusals(t, log.String())
+		atStart := log.String()
+		got := gatewayRefusals(t, atStart)
 		if len(got) != 1 || got[0]["connection"] != "mcp" || got[0]["reason"] != tc.reason {
 			t.Errorf("%s: refusals at start = %v, want one %s", tc.name, got, tc.reason)
 		}
 		if resp := get(t, gw+"/mcp"); resp.StatusCode != http.StatusForbidden {
 			t.Errorf("%s: served with %d", tc.name, resp.StatusCode)
+		}
+		if log.String() != atStart {
+			t.Errorf("%s: a request logged the refusal again: %s", tc.name, log)
 		}
 	}
 	if n, _, _ := s.last(); n != 0 {
@@ -403,8 +407,8 @@ func TestGatewayLogsNoHeaderOrBody(t *testing.T) {
 		io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
 	}
-	if len(gatewayRefusals(t, log.String())) != 4 {
-		t.Errorf("want four refusals in %s", log)
+	if len(gatewayRefusals(t, log.String())) != 3 {
+		t.Errorf("want three refusals in %s", log)
 	}
 	for _, secret := range []string{"credential-value", "refused-credential", "client-token", "session-value", "client-body-text", "server-body-text", "X-Key"} {
 		if strings.Contains(log.String(), secret) {
@@ -417,11 +421,11 @@ func TestGatewayLogsNoHeaderOrBody(t *testing.T) {
 // which the proxy then clears; the arguments take only host:port entries.
 func TestGatewayConfigComesFromTheEnvironmentOnly(t *testing.T) {
 	t.Setenv("PROXY_GATEWAY", "")
-	if g, err := gatewayFromEnv(nil, io.Discard); g != nil || err != nil {
+	if g, err := gatewayFromEnv(nil, newLogger(io.Discard)); g != nil || err != nil {
 		t.Fatalf("unset = %v, %v; want no gateway", g, err)
 	}
 	t.Setenv("PROXY_GATEWAY", `{"connections":[{"name":"mcp","url":"https://mcp.example/mcp","credential":"secret"}]}`)
-	g, err := gatewayFromEnv(nil, io.Discard)
+	g, err := gatewayFromEnv(nil, newLogger(io.Discard))
 	if err != nil || g == nil || g.routes["mcp"] == nil {
 		t.Fatalf("gateway = %v, %v", g, err)
 	}
@@ -447,7 +451,7 @@ func TestGatewayRefusesABadConfiguration(t *testing.T) {
 		"bad port":      `{"connections":[{"name":"a","url":"https://a.example:0/"}]}`,
 		"bad header":    `{"connections":[{"name":"a","url":"https://a.example","header":"X Key: v"}]}`,
 	} {
-		_, err := newGateway(config, nil, io.Discard)
+		_, err := newGateway(config, nil, newLogger(io.Discard))
 		if err == nil {
 			t.Errorf("%s: accepted", name)
 		} else if strings.Contains(err.Error(), "credential-secret") {

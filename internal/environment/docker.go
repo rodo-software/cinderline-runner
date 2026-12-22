@@ -359,7 +359,8 @@ type Refusal struct {
 // hands it to OnRefused for the runner report: a blocked host fails
 // visibly, and a model that probes once in many turns still shows up. The
 // URL is the agent's text, so only the report carries it. Each host log
-// mode opened goes to OnOpened the same way.
+// mode opened goes to OnOpened the same way. The proxy stops logging
+// refusals at a fixed number, so past it none is counted either (CLR-498).
 func (d *Docker) refused(ctx context.Context, issue string) {
 	log := d.log().With("project", d.Project, "issue", issue)
 	out, err := d.exec(ctx, "docker", "logs", d.network(issue)+"-proxy")
@@ -369,7 +370,11 @@ func (d *Docker) refused(ctx context.Context, issue string) {
 	}
 	for _, line := range strings.Split(out, "\n") {
 		var e struct{ Time, Msg, Host, Port, Reason, Method, URL string }
-		if json.Unmarshal([]byte(line), &e) != nil || e.Msg != "refused" && e.Msg != "opened" {
+		if json.Unmarshal([]byte(line), &e) != nil || e.Msg != "refused" && e.Msg != "opened" && e.Msg != "more refusals not logged" {
+			continue
+		}
+		if e.Msg == "more refusals not logged" {
+			log.Warn("more refused hosts not logged", "at", e.Time)
 			continue
 		}
 		if e.Msg == "opened" {

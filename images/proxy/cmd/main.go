@@ -2,10 +2,11 @@
 // run's internal network and on an outside one, and lets the agent reach
 // exactly the host:port pairs given as its arguments: CONNECT tunnels for
 // HTTPS, never decrypted, forwarded requests for plain HTTP. It resolves
-// names itself. Every refusal is one JSON line on standard output with the
-// host, the port, the reason, the time and, when the proxy saw it, the first
-// request's method and URL without its query (app decision
-// 2026-11-25-blocked-host-urls); headers and bodies are never logged.
+// names itself. Every refusal, up to maxRefusals, is one JSON line on
+// standard output with the host, the port, the reason, the time and, when
+// the proxy saw it, the first request's method and URL without its query
+// (app decision 2026-11-25-blocked-host-urls); headers and bodies are never
+// logged.
 //
 // To see that URL over HTTPS, a refused CONNECT is answered 200 and its TLS
 // is ended with a certificate for the host, signed by the turn's
@@ -70,7 +71,8 @@ func main() {
 	}
 	os.Unsetenv("PROXY_CA")
 	open := os.Getenv("PROXY_OPEN") == "1"
-	gw, err := gatewayFromEnv(allow, os.Stdout)
+	log := newLogger(os.Stdout)
+	gw, err := gatewayFromEnv(allow, log)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "proxy:", err)
 		os.Exit(2)
@@ -82,11 +84,37 @@ func main() {
 			os.Exit(1)
 		}()
 	}
-	slog.New(slog.NewJSONHandler(os.Stdout, nil)).Info("listening", "addr", ":3128", "allowed", len(allow), "intercepts", iss != nil, "open", open, "gateway", gw != nil)
-	srv := &http.Server{Addr: ":3128", Handler: newProxy(allow, open, iss, os.Getenv("PROXY_NAME"), os.Stdout), ReadHeaderTimeout: 30 * time.Second}
+	log.Info("listening", "addr", ":3128", "allowed", len(allow), "intercepts", iss != nil, "open", open, "gateway", gw != nil)
+	srv := &http.Server{Addr: ":3128", Handler: newProxy(allow, open, iss, os.Getenv("PROXY_NAME"), log), ReadHeaderTimeout: 30 * time.Second}
 	if err := srv.ListenAndServe(); err != nil {
 		fmt.Fprintln(os.Stderr, "proxy:", err)
 		os.Exit(1)
+	}
+}
+
+// maxRefusals bounds the refusals logged, the proxy's and the gateway's
+// together: the runner reads the whole log into memory after the turn, and
+// a retry loop on a blocked host would fill it (CLR-498). They are not
+// logged once per host, as the runner counts every refused connection.
+const maxRefusals = 10_000
+
+// logger is the log the proxy and its gateway share.
+type logger struct {
+	*slog.Logger
+	refusals atomic.Int64
+}
+
+func newLogger(out io.Writer) *logger {
+	return &logger{Logger: slog.New(slog.NewJSONHandler(out, nil))}
+}
+
+// refused logs one refusal as msg; past maxRefusals only that more follow, once.
+func (l *logger) refused(msg string, args ...any) {
+	switch n := l.refusals.Add(1); {
+	case n <= maxRefusals:
+		l.Warn(msg, args...)
+	case n == maxRefusals+1:
+		l.Warn("more refusals not logged")
 	}
 }
 
@@ -183,7 +211,7 @@ type proxy struct {
 	open    bool    // log mode: any host but the runner's machine, at public addresses
 	issuer  *issuer // nil: refused CONNECTs are not intercepted
 	block   string  // the body of a 403
-	log     *slog.Logger
+	log     *logger
 	forward *httputil.ReverseProxy
 
 	mu     sync.Mutex
@@ -193,14 +221,14 @@ type proxy struct {
 // newProxy serves allow, and with open any public host too (log mode);
 // iss, if set, signs the certificates of refused HTTPS hosts; product
 // names the egress block in a 403's body.
-func newProxy(allow map[string]bool, open bool, iss *issuer, product string, out io.Writer) http.Handler {
+func newProxy(allow map[string]bool, open bool, iss *issuer, product string, log *logger) http.Handler {
 	p := &proxy{
 		allow:  allow,
 		open:   open,
 		opened: map[string]bool{},
 		issuer: iss,
 		block:  "Blocked by " + cmp.Or(product, "the runner") + "'s egress proxy: this host is not allowed for this run.",
-		log:    slog.New(slog.NewJSONHandler(out, nil)),
+		log:    log,
 	}
 	// A no-op Rewrite keeps the request's absolute URL as the target.
 	// A Transport without Proxy ignores proxy variables.
@@ -268,14 +296,20 @@ func runnersMachine(host string) bool {
 	return host == "localhost" || host == "host.docker.internal" || err == nil && ip.Unmap().IsLoopback()
 }
 
+// maxLogged bounds a refused host and method in the log, the agent's text of
+// up to a megabyte. It is over the runner's own limits on both, so a cut one
+// is still left out of its report.
+const maxLogged = 300
+
 // refuse logs one refusal; method and url only when the proxy read the
 // request.
 func (p *proxy) refuse(host, port, reason, method, url string) {
+	host, method = host[:min(len(host), maxLogged)], method[:min(len(method), maxLogged)]
 	args := []any{"host", host, "port", port, "reason", reason}
 	if url != "" {
 		args = append(args, "method", method, "url", url)
 	}
-	p.log.Warn("refused", args...)
+	p.log.refused("refused", args...)
 }
 
 // httpTarget is the host:port of an absolute http:// URL, port 80 when it
@@ -584,19 +618,19 @@ const (
 type gateway struct {
 	routes  map[string]http.Handler
 	refused map[string]string // the reason, by name, of a connection refused at start
-	log     *slog.Logger
+	log     *logger
 }
 
 // gatewayFromEnv reads the gateway's configuration from $PROXY_GATEWAY,
 // never from the arguments (decision 2026-11-11-no-tokens-in-shell-arguments),
 // and removes it from the process's environment; nil when it is unset.
-func gatewayFromEnv(allow map[string]bool, out io.Writer) (*gateway, error) {
+func gatewayFromEnv(allow map[string]bool, log *logger) (*gateway, error) {
 	config := os.Getenv("PROXY_GATEWAY")
 	os.Unsetenv("PROXY_GATEWAY")
 	if config == "" {
 		return nil, nil
 	}
-	return newGateway(config, allow, out)
+	return newGateway(config, allow, log)
 }
 
 // newGateway serves the connections of config. allow is the proxy's: a
@@ -604,12 +638,12 @@ func gatewayFromEnv(allow map[string]bool, out io.Writer) (*gateway, error) {
 // addresses; any other is refused under strict, and else reached at public
 // addresses only, as an app approval. A connection refused here is logged
 // once and not served. An error names no credential.
-func newGateway(config string, allow map[string]bool, out io.Writer) (*gateway, error) {
+func newGateway(config string, allow map[string]bool, log *logger) (*gateway, error) {
 	var c gatewayConfig
 	if json.Unmarshal([]byte(config), &c) != nil {
 		return nil, errors.New("PROXY_GATEWAY is not a gateway configuration")
 	}
-	g := &gateway{routes: map[string]http.Handler{}, refused: map[string]string{}, log: slog.New(slog.NewJSONHandler(out, nil))}
+	g := &gateway{routes: map[string]http.Handler{}, refused: map[string]string{}, log: log}
 	for i, conn := range c.Connections {
 		if !connectionName.MatchString(conn.Name) {
 			return nil, fmt.Errorf("PROXY_GATEWAY: connection %d has no valid name", i)
@@ -658,7 +692,7 @@ func newGateway(config string, allow map[string]bool, out io.Writer) (*gateway, 
 // refuse logs one refusal: the connection's name and the reason, never a
 // header or a body.
 func (g *gateway) refuse(name, reason string) {
-	g.log.Warn("connection refused", "connection", name, "reason", reason)
+	g.log.refused("connection refused", "connection", name, "reason", reason)
 }
 
 // forward is conn's reverse proxy: to target, at address, and nothing else, with the
@@ -737,8 +771,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.ServeHTTP(w, r)
 		return
 	}
-	if reason := g.refused[name]; reason != "" {
-		g.refuse(name, reason)
+	if g.refused[name] != "" { // logged at start
 		http.Error(w, "this connection's host is not allowed for this run", http.StatusForbidden)
 		return
 	}

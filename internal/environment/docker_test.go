@@ -493,7 +493,8 @@ func TestRunLogsAndCountsRefusedHosts(t *testing.T) {
 				`{"time":"2026-11-09T12:00:01Z","level":"INFO","msg":"listening","addr":":3128"}` + "\n" +
 				"not json\n" +
 				`{"time":"2026-11-09T12:00:02Z","level":"WARN","msg":"refused","host":"probe.example","port":"80","reason":"private_address"}` + "\n" +
-				`{"time":"2026-11-09T12:00:03Z","level":"INFO","msg":"opened","host":"open.example","port":"443"}` + "\n", nil
+				`{"time":"2026-11-09T12:00:03Z","level":"INFO","msg":"opened","host":"open.example","port":"443"}` + "\n" +
+				`{"time":"2026-11-09T12:00:04Z","level":"WARN","msg":"more refusals not logged"}` + "\n", nil
 		}
 		return record(ctx, env, argv...)
 	}
@@ -514,6 +515,9 @@ func TestRunLogsAndCountsRefusedHosts(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), `msg="host opened" project=CSR issue=CSR-31 host=open.example:443`) {
 		t.Errorf("run log lacks the host opened line:\n%s", logs)
+	}
+	if !strings.Contains(logs.String(), `msg="more refused hosts not logged" project=CSR issue=CSR-31`) {
+		t.Errorf("run log does not say that refusals were left out:\n%s", logs)
 	}
 	if strings.Contains(logs.String(), "path-marker") {
 		t.Errorf("the run log holds the URL:\n%s", logs)

@@ -251,7 +251,7 @@ func serveProxy(t *testing.T, open bool, allow []string) (string, *syncBuffer) {
 		t.Fatal(err)
 	}
 	log := &syncBuffer{}
-	srv := httptest.NewServer(newProxy(set, open, nil, "cinderline", log))
+	srv := httptest.NewServer(newProxy(set, open, nil, "cinderline", newLogger(log)))
 	t.Cleanup(srv.Close)
 	return srv.Listener.Addr().String(), log
 }
@@ -525,5 +525,60 @@ func TestTheWebPageIsNeverReachable(t *testing.T) {
 	defer reached.Unlock()
 	if hits != 0 {
 		t.Errorf("the page got %d requests, want none", hits)
+	}
+}
+
+// CLR-498: the proxy and its gateway log maxRefusals refusals between them,
+// then one closing line and nothing more; every request is still refused.
+func TestRefusalsPastTheCapWriteOneClosingLine(t *testing.T) {
+	buf := &syncBuffer{}
+	log := newLogger(buf)
+	log.refusals.Store(maxRefusals - 2)
+	gw, err := newGateway(`{}`, nil, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxySrv, gwSrv := httptest.NewServer(newProxy(nil, false, nil, "cinderline", log)), httptest.NewServer(gw)
+	t.Cleanup(proxySrv.Close)
+	t.Cleanup(gwSrv.Close)
+	for range 4 {
+		if status, _, _ := connect(t, proxySrv.Listener.Addr().String(), "evil.example:443"); status != http.StatusForbidden {
+			t.Errorf("CONNECT = %d, want 403", status)
+		}
+		if resp := get(t, gwSrv.URL+"/x"); resp.StatusCode != http.StatusNotFound {
+			t.Errorf("gateway = %d, want 404", resp.StatusCode)
+		}
+	}
+	var msgs []string
+	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		var m struct{ Msg string }
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			t.Fatalf("log line %q is not JSON: %v", line, err)
+		}
+		msgs = append(msgs, m.Msg)
+	}
+	if want := []string{"refused", "connection refused", "more refusals not logged"}; !reflect.DeepEqual(msgs, want) {
+		t.Errorf("log = %q, want %q", msgs, want)
+	}
+}
+
+// The host and the method are the agent's text: the cap on lines bounds the
+// log only when a line is bounded too.
+func TestARefusalsHostAndMethodAreCutInTheLog(t *testing.T) {
+	proxy, log := startProxy(t)
+	long := strings.Repeat("a", 100_000)
+	connect(t, proxy, long+":443")
+	connect(t, proxy, long) // no port
+	req, _ := http.NewRequest(long, "http://"+long+"/", nil)
+	resp, err := viaProxy(proxy).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if n := len(refusals(t, log.String())); n != 3 {
+		t.Errorf("%d refusals, want 3", n)
+	}
+	if n := len(log.String()); n > 5000 {
+		t.Errorf("three refusals took %d bytes of log", n)
 	}
 }
