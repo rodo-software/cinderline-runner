@@ -113,7 +113,7 @@ func TestForgejoOpenPullRequestFindsEarlier(t *testing.T) {
 		reply{200, `[{"number":1,"head":{"label":"cinderline/EMB-1","ref":"cinderline/EMB-1"}},{"number":2,"html_url":"u","head":{"label":"cinderline/EMB-3","ref":"cinderline/EMB-3"}}]`})
 
 	pr, err := f.OpenPullRequest(context.Background(), input)
-	if err != nil || pr != (PullRequest{Number: 2, URL: "u"}) {
+	if err != nil || pr != (PullRequest{Number: 2, URL: "u", AlreadyOpen: true}) {
 		t.Errorf("OpenPullRequest = %+v, %v", pr, err)
 	}
 	wantURLs(t, *reqs, "POST "+pulls, "GET "+pulls+"?state=open&sort=recentupdate&limit=50&page=1")
@@ -147,7 +147,7 @@ func TestForgejoFindPullRequest(t *testing.T) {
 		reply{200, `[{"number":1,"head":{"label":"cinderline/EMB-1","ref":"cinderline/EMB-1"}}]`})
 	ctx := context.Background()
 
-	if pr, found, err := f.FindPullRequest(ctx, "cinderline/EMB-3"); pr != (PullRequest{2, "u"}) || !found || err != nil {
+	if pr, found, err := f.FindPullRequest(ctx, "cinderline/EMB-3"); pr != (PullRequest{Number: 2, URL: "u"}) || !found || err != nil {
 		t.Errorf("FindPullRequest = %+v, %v, %v", pr, found, err)
 	}
 	if pr, found, err := f.FindPullRequest(ctx, "cinderline/EMB-3"); pr != (PullRequest{}) || found || err != nil {
@@ -423,7 +423,7 @@ func TestForgejoFindPullRequestByLabel(t *testing.T) {
 	f, reqs, _ := recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git",
 		reply{200, `[` + strings.Join(others, ",") + `]`},
 		reply{200, `[{"number":2,"html_url":"u","head":{"label":"cinderline/EMB-3","ref":"cinderline/EMB-3"}}]`})
-	if pr, found, err := f.FindPullRequest(context.Background(), "cinderline/EMB-3"); pr != (PullRequest{2, "u"}) || !found || err != nil {
+	if pr, found, err := f.FindPullRequest(context.Background(), "cinderline/EMB-3"); pr != (PullRequest{Number: 2, URL: "u"}) || !found || err != nil {
 		t.Errorf("FindPullRequest = %+v, %v, %v", pr, found, err)
 	}
 	wantURLs(t, *reqs, "GET "+pulls+"?state=open&sort=recentupdate&limit=50&page=1", "GET "+pulls+"?state=open&sort=recentupdate&limit=50&page=2")
@@ -612,5 +612,21 @@ func TestForgejoCancelMerge(t *testing.T) {
 			}
 			wantURLs(t, *reqs, "DELETE "+pulls+"/7/merge")
 		})
+	}
+}
+
+// SetBody sends the body alone: Forgejo changes only the fields it gets.
+func TestForgejoSetBody(t *testing.T) {
+	f, reqs, _ := recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git",
+		reply{201, `{"number":7}`}, reply{404, `{"message":"The target couldn't be found."}`})
+	if err := f.SetBody(context.Background(), PullRequest{Number: 7}, "B2"); err != nil {
+		t.Error(err)
+	}
+	if err := f.SetBody(context.Background(), PullRequest{Number: 7}, "B2"); err == nil || !strings.Contains(err.Error(), "404: The target couldn't be found.") {
+		t.Errorf("SetBody = %v, want the 404 and its message", err)
+	}
+	wantURLs(t, *reqs, "PATCH "+pulls+"/7", "PATCH "+pulls+"/7")
+	if got, want := (*reqs)[0].body, map[string]any{"body": "B2"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("body = %v, want %v", got, want)
 	}
 }

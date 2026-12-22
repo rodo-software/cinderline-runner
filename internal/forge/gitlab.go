@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -87,6 +88,7 @@ func (g *GitLab) OpenPullRequest(ctx context.Context, in PullRequestInput) (Pull
 	// GitLab answers 409 when the source branch already has an open merge request.
 	if status(err) == http.StatusConflict {
 		if found, ok, ferr := g.FindPullRequest(ctx, in.Branch); ferr == nil && ok {
+			found.AlreadyOpen = true
 			return found, nil
 		}
 	}
@@ -94,6 +96,18 @@ func (g *GitLab) OpenPullRequest(ctx context.Context, in PullRequestInput) (Pull
 		return PullRequest{}, err
 	}
 	return PullRequest{Number: mr.IID, URL: mr.WebURL}, nil
+}
+
+// quickAction is the start of a line GitLab may run as a quick action, such
+// as /close or /merge; it drops every \r before it looks.
+var quickAction = regexp.MustCompile(`(?m)^\r*/`)
+
+// SetBody puts a space before a line's leading slash: GitLab runs the quick
+// actions of a description it updates, which would change more than the body
+// (its lib/gitlab/quick_actions/extractor.rb, read 2026-12-22).
+func (g *GitLab) SetBody(ctx context.Context, pr PullRequest, body string) error {
+	return g.do(ctx, http.MethodPut, g.project+"/merge_requests/"+strconv.Itoa(pr.Number),
+		map[string]string{"description": quickAction.ReplaceAllString(body, " /")}, nil)
 }
 
 func (g *GitLab) FindPullRequest(ctx context.Context, branch string) (PullRequest, bool, error) {

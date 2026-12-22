@@ -106,7 +106,7 @@ func TestGitLabOpenPullRequestFindsEarlier(t *testing.T) {
 		reply{200, `[{"iid":4,"web_url":"x","source_branch":"other"},{"iid":5,"web_url":"u","source_branch":"cinderline/EMB-3"}]`})
 
 	pr, err := g.OpenPullRequest(context.Background(), input)
-	if err != nil || pr != (PullRequest{Number: 5, URL: "u"}) {
+	if err != nil || pr != (PullRequest{Number: 5, URL: "u", AlreadyOpen: true}) {
 		t.Errorf("OpenPullRequest = %+v, %v", pr, err)
 	}
 	wantURLs(t, *reqs, "POST "+mrs, "GET "+mrs+"?state=opened&source_branch=cinderline%2FEMB-3")
@@ -140,7 +140,7 @@ func TestGitLabFindPullRequest(t *testing.T) {
 		reply{200, `[]`})
 	ctx := context.Background()
 
-	if pr, found, err := g.FindPullRequest(ctx, "cinderline/EMB-3"); pr != (PullRequest{5, "u"}) || !found || err != nil {
+	if pr, found, err := g.FindPullRequest(ctx, "cinderline/EMB-3"); pr != (PullRequest{Number: 5, URL: "u"}) || !found || err != nil {
 		t.Errorf("FindPullRequest = %+v, %v, %v", pr, found, err)
 	}
 	if pr, found, err := g.FindPullRequest(ctx, "cinderline/EMB-3"); pr != (PullRequest{}) || found || err != nil {
@@ -311,7 +311,7 @@ func TestGitLabSkipsForkMergeRequest(t *testing.T) {
 	g, reqs := recordedGitLab(t, "https://gitlab.com/group/sub/repo.git",
 		reply{200, `[` + fork + `,` + own + `]`}, reply{200, `{"iid":5}`})
 	pr, found, err := g.FindPullRequest(ctx, "cinderline/EMB-3")
-	if pr != (PullRequest{5, "own"}) || !found || err != nil {
+	if pr != (PullRequest{Number: 5, URL: "own"}) || !found || err != nil {
 		t.Fatalf("FindPullRequest = %+v, %v, %v; want the project's own !5", pr, found, err)
 	}
 	if err := g.RequestMerge(ctx, pr, false); err != nil {
@@ -453,5 +453,22 @@ func TestGitLabCancelMerge(t *testing.T) {
 			}
 			wantURLs(t, *reqs, []string{"GET " + mrs + "/5", "POST " + mrs + "/5/cancel_merge_when_pipeline_succeeds"}[:len(tt.replies)]...)
 		})
+	}
+}
+
+// SetBody sends the description alone, with no line GitLab runs as a quick
+// action, which could close or merge the merge request.
+func TestGitLabSetBody(t *testing.T) {
+	g, reqs := recordedGitLab(t, "https://gitlab.com/group/sub/repo.git",
+		reply{200, `{"iid":5}`}, reply{403, `{"message":"403 Forbidden"}`})
+	if err := g.SetBody(context.Background(), PullRequest{Number: 5}, "/merge\nSee a/b.\n\n/close\n\r/title x\n"); err != nil {
+		t.Error(err)
+	}
+	if err := g.SetBody(context.Background(), PullRequest{Number: 5}, "B2"); err == nil || !strings.Contains(err.Error(), "403: 403 Forbidden") {
+		t.Errorf("SetBody = %v, want the 403 and its message", err)
+	}
+	wantURLs(t, *reqs, "PUT "+mrs+"/5", "PUT "+mrs+"/5")
+	if got, want := (*reqs)[0].body, map[string]any{"description": " /merge\nSee a/b.\n\n /close\n /title x\n"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("body = %q, want %q", got, want)
 	}
 }

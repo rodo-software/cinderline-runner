@@ -884,8 +884,9 @@ type Step struct {
 	// PushOnly (publish): commit and push the branch, nothing else; an
 	// entry of a comparison (app decision 2026-12-13-agent-comparisons).
 	PushOnly bool `json:"push_only"`
-	// Description (publish) is the body of a pull request it opens, untrusted
-	// markdown; "": the job's issue.body (app decision
+	// Description (publish) is the body of the pull request, also of one
+	// already open, untrusted markdown; "": the job's issue.body for a new
+	// one, and an open one keeps its body (app decision
 	// 2026-12-22-pull-request-descriptions).
 	Description string `json:"description"`
 }

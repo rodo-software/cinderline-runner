@@ -90,6 +90,7 @@ func (g *GitHub) OpenPullRequest(ctx context.Context, in PullRequestInput) (Pull
 	// GitHub answers 422 when the branch already has an open pull request; other 422s, such as no commits, find none.
 	if status(err) == http.StatusUnprocessableEntity {
 		if found, ok, ferr := g.FindPullRequest(ctx, in.Branch); ferr == nil && ok {
+			found.AlreadyOpen = true
 			return found, nil
 		}
 	}
@@ -97,6 +98,10 @@ func (g *GitHub) OpenPullRequest(ctx context.Context, in PullRequestInput) (Pull
 		return PullRequest{}, err
 	}
 	return PullRequest{Number: pr.Number, URL: pr.HTMLURL}, nil
+}
+
+func (g *GitHub) SetBody(ctx context.Context, pr PullRequest, body string) error {
+	return g.do(ctx, http.MethodPatch, g.repo+"/pulls/"+strconv.Itoa(pr.Number), map[string]string{"body": body}, nil)
 }
 
 func (g *GitHub) FindPullRequest(ctx context.Context, branch string) (PullRequest, bool, error) {

@@ -450,3 +450,58 @@ func TestThePullRequestsBodyIsTheStepsDescription(t *testing.T) {
 		})
 	}
 }
+
+// CLR-555: a pull request that was already open gets the step's description
+// as its body, once and redacted, before the merge is asked for; without a
+// description it keeps its body, and a new one has it from the open call. A
+// refused call changes nothing in the report, and the warning has no text of
+// the description.
+func TestAnOpenPullRequestGetsTheStepsDescription(t *testing.T) {
+	redact.Add("test secret", "secret-value-1234567890")
+	const described = `{"kind":"publish","merge":true,"description":"It fixes secret-value-1234567890."}`
+	open := forge.PullRequest{Number: 7, URL: "u", AlreadyOpen: true}
+	for _, tc := range []struct {
+		name, step string
+		pr         forge.PullRequest
+		reply      error
+		set, warn  bool
+	}{
+		{"open", described, open, nil, true, false},
+		{"open, refused", described, open, forge.RefusedError("GitHub", 403, "Forbidden"), true, true},
+		{"open, no description", `{"kind":"publish","merge":true}`, open, nil, false, false},
+		{"new", described, forge.PullRequest{Number: 7, URL: "u"}, nil, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var f *fixture
+			var log bytes.Buffer
+			last := publishOnce(t, tc.step, func(fx *fixture) {
+				f = fx
+				f.p.Log = slog.New(slog.NewTextHandler(&log, nil))
+				f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: tc.pr}}
+				f.fg.Bodies = []error{tc.reply}
+				f.fg.Merges = []error{nil}
+				f.fg.MergeStates = []forge.MergeStateReply{noPull, {State: forge.MergeMerged}}
+			})
+			if last.Outcome != "published" || deref(last.PullRequest) != "u" || deref(last.Merge) != "merged" || last.Error != nil {
+				t.Errorf("last = %+v, want published and merged without an error", last)
+			}
+			var got []string
+			for _, c := range f.fg.Calls() {
+				got = append(got, c.Method)
+				if want := "Resolves CSR-1 in Cinderline.\n\nIt fixes [redacted test secret]."; c.Method == "SetBody" && (c.Args[0] != tc.pr || c.Args[1] != want) {
+					t.Errorf("SetBody of %+v = %q, want %q", c.Args[0], c.Args[1], want)
+				}
+			}
+			want := []string{"MergeState", "OpenPullRequest", "SetBody", "RequestMerge", "MergeState"}
+			if !tc.set {
+				want = slices.Delete(want, 2, 3)
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("forge calls %q, want %q", got, want)
+			}
+			if warned := strings.Contains(log.String(), "description of the open pull request not updated"); warned != tc.warn || strings.Contains(log.String(), "fixes") {
+				t.Errorf("warned = %v, want %v, and no text of the description in the log:\n%s", warned, tc.warn, log.String())
+			}
+		})
+	}
+}

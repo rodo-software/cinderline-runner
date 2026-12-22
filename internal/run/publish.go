@@ -32,7 +32,8 @@ const (
 )
 
 // publishStep commits, merges the base in, pushes, opens or finds the pull
-// request and, when asked, asks the forge to merge it and waits. A pull
+// request, gives one it found the step's description, if any, and, when
+// asked, asks the forge to merge it and waits. A pull
 // request the forge already merged with the clone's head, whose files are
 // all in the base, is reported as published and merged, without a base
 // merge or push (CLR-393, CLR-425). With resolve_conflicts a conflicting
@@ -143,6 +144,13 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 		return last, nil
 	}
 	last.PullRequest, last.Conflicts = &pr.URL, conflicts
+	if step.Description != "" && pr.AlreadyOpen {
+		// Over a person's own edits, and never failing the publish (decision
+		// 2026-12-22-open-pull-request-descriptions).
+		if err := j.fg.SetBody(ctx, pr, pullRequestBody(j.ref, step.Description)); err != nil {
+			log.Warn("description of the open pull request not updated", "pull_request", pr.URL, "err", err)
+		}
+	}
 	if !step.Merge {
 		return last, nil
 	}

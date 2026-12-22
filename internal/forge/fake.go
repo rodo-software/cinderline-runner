@@ -72,6 +72,7 @@ type CheckLogReply struct {
 type Fake struct {
 	DefaultBranches []DefaultBranchReply
 	PullRequests    []PullRequestReply
+	Bodies          []error // replies to SetBody
 	Finds           []FindReply
 	Merges          []error // replies to RequestMerge
 	Cancels         []error // replies to CancelMerge
@@ -115,6 +116,18 @@ func (f *Fake) OpenPullRequest(_ context.Context, in PullRequestInput) (PullRequ
 	r := f.PullRequests[0]
 	f.PullRequests = f.PullRequests[1:]
 	return r.PullRequest, r.Err
+}
+
+func (f *Fake) SetBody(_ context.Context, pr PullRequest, body string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("SetBody", pr, body)
+	if len(f.Bodies) == 0 {
+		return fmt.Errorf("%w for SetBody", ErrNotScripted)
+	}
+	err := f.Bodies[0]
+	f.Bodies = f.Bodies[1:]
+	return err
 }
 
 func (f *Fake) FindPullRequest(_ context.Context, branch string) (PullRequest, bool, error) {

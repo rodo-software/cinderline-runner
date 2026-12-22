@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -102,6 +103,7 @@ func (b *Bitbucket) OpenPullRequest(ctx context.Context, in PullRequestInput) (P
 	// Bitbucket answers a duplicate with a plain 400, so any 400 looks for the open one before failing.
 	if status(err) == http.StatusBadRequest {
 		if found, ok, ferr := b.FindPullRequest(ctx, in.Branch); ferr == nil && ok {
+			found.AlreadyOpen = true
 			return found, nil
 		}
 	}
@@ -109,6 +111,26 @@ func (b *Bitbucket) OpenPullRequest(ctx context.Context, in PullRequestInput) (P
 		return PullRequest{}, err
 	}
 	return pr.pullRequest(), nil
+}
+
+// SetBody sends the pull request's own title and reviewers back with the
+// body: Atlassian's older reference of this PUT requires the title and says
+// reviewers left out are removed; the current one says nothing of either.
+func (b *Bitbucket) SetBody(ctx context.Context, pr PullRequest, body string) error {
+	u := b.repo + "/pullrequests/" + strconv.Itoa(pr.Number)
+	type reviewer struct {
+		UUID string `json:"uuid"`
+	}
+	var p struct {
+		Title       string     `json:"title"`
+		Description string     `json:"description"`
+		Reviewers   []reviewer `json:"reviewers,omitempty"`
+	}
+	if err := b.do(ctx, http.MethodGet, u, nil, &p); err != nil {
+		return err
+	}
+	p.Description = body
+	return b.do(ctx, http.MethodPut, u, p, nil)
 }
 
 func (b *Bitbucket) FindPullRequest(ctx context.Context, branch string) (PullRequest, bool, error) {

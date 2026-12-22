@@ -81,6 +81,7 @@ func (f *Forgejo) OpenPullRequest(ctx context.Context, in PullRequestInput) (Pul
 	// Forgejo answers 409 when the branch already has an open pull request.
 	if status(err) == http.StatusConflict {
 		if found, ok, ferr := f.FindPullRequest(ctx, in.Branch); ferr == nil && ok {
+			found.AlreadyOpen = true
 			return found, nil
 		}
 	}
@@ -88,6 +89,10 @@ func (f *Forgejo) OpenPullRequest(ctx context.Context, in PullRequestInput) (Pul
 		return PullRequest{}, err
 	}
 	return PullRequest{Number: pr.Number, URL: pr.HTMLURL}, nil
+}
+
+func (f *Forgejo) SetBody(ctx context.Context, pr PullRequest, body string) error {
+	return f.do(ctx, http.MethodPatch, f.repo+"/pulls/"+strconv.Itoa(pr.Number), map[string]string{"body": body}, nil)
 }
 
 func (f *Forgejo) FindPullRequest(ctx context.Context, branch string) (PullRequest, bool, error) {

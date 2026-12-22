@@ -128,7 +128,7 @@ func TestBitbucketOpenPullRequestFindsEarlier(t *testing.T) {
 		reply{200, `{"values":[{"id":2,"source":{"branch":{"name":"other"}},"links":{"html":{"href":"x"}}},` + bbPR + `]}`})
 
 	pr, err := b.OpenPullRequest(context.Background(), input)
-	if err != nil || pr.Number != 8 {
+	if err != nil || pr.Number != 8 || !pr.AlreadyOpen {
 		t.Errorf("OpenPullRequest = %+v, %v", pr, err)
 	}
 	wantURLs(t, *reqs, "POST "+bbPulls, "GET "+bbPulls+"?state=OPEN&q=source.branch.name%3D%22cinderline%2FEMB-3%22")
@@ -325,7 +325,7 @@ func TestBitbucketSkipsForkPullRequest(t *testing.T) {
 	ctx := context.Background()
 
 	b, _ := recordedBitbucket(t, reply{200, `{"values":[` + fork + `,` + own + `]}`}, reply{200, `{"values":[` + fork + `]}`})
-	if pr, found, err := b.FindPullRequest(ctx, "cinderline/EMB-3"); pr != (PullRequest{8, "own"}) || !found || err != nil {
+	if pr, found, err := b.FindPullRequest(ctx, "cinderline/EMB-3"); pr != (PullRequest{Number: 8, URL: "own"}) || !found || err != nil {
 		t.Errorf("FindPullRequest = %+v, %v, %v; want the repository's own #8", pr, found, err)
 	}
 	if pr, found, err := b.FindPullRequest(ctx, "cinderline/EMB-3"); found || err != nil {
@@ -360,5 +360,39 @@ func TestBitbucketCancelMerge(t *testing.T) {
 	b, reqs := recordedBitbucket(t)
 	if err := b.CancelMerge(context.Background(), PullRequest{Number: 8}); err != nil || len(*reqs) != 0 {
 		t.Errorf("CancelMerge = %v after %d requests, want nil and none", err, len(*reqs))
+	}
+}
+
+// SetBody keeps the pull request's title and reviewers, which Bitbucket may
+// require or remove when they are left out. A pull request that cannot be
+// read is not written.
+func TestBitbucketSetBody(t *testing.T) {
+	const get, put = "GET " + bbPulls + "/8", "PUT " + bbPulls + "/8"
+	refused := reply{403, `{"error":{"message":"no access"}}`}
+	for _, tt := range []struct {
+		name    string
+		replies []reply
+		urls    []string
+		body    map[string]any // the PUT's
+		want    string         // "": no error
+	}{
+		{"with reviewers", []reply{{200, `{"id":8,"title":"T","description":"B","reviewers":[{"uuid":"{r1}","display_name":"R"}]}`}, {200, bbPR}}, []string{get, put},
+			map[string]any{"title": "T", "description": "B2", "reviewers": []any{map[string]any{"uuid": "{r1}"}}}, ""},
+		{"without reviewers", []reply{{200, `{"id":8,"title":"T","reviewers":[]}`}, {200, bbPR}}, []string{get, put},
+			map[string]any{"title": "T", "description": "B2"}, ""},
+		{"not read", []reply{refused}, []string{get}, nil, "403: no access"},
+		{"refused", []reply{{200, `{"id":8,"title":"T"}`}, refused}, []string{get, put}, map[string]any{"title": "T", "description": "B2"}, "403: no access"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			b, reqs := recordedBitbucket(t, tt.replies...)
+			err := b.SetBody(context.Background(), PullRequest{Number: 8}, "B2")
+			if (err == nil) != (tt.want == "") || err != nil && !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("SetBody = %v, want %q", err, tt.want)
+			}
+			wantURLs(t, *reqs, tt.urls...)
+			if got := (*reqs)[len(*reqs)-1].body; !reflect.DeepEqual(got, tt.body) {
+				t.Errorf("body = %v, want %v", got, tt.body)
+			}
+		})
 	}
 }

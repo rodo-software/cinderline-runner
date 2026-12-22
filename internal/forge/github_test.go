@@ -177,7 +177,7 @@ func TestGitHubOpenPullRequestFindsEarlier(t *testing.T) {
 		reply{200, `[{"number":2,"html_url":"u","head":{"ref":"cinderline/EMB-3"}}]`})
 
 	pr, err := g.OpenPullRequest(context.Background(), input)
-	if err != nil || pr != (PullRequest{Number: 2, URL: "u"}) {
+	if err != nil || pr != (PullRequest{Number: 2, URL: "u", AlreadyOpen: true}) {
 		t.Errorf("OpenPullRequest = %+v, %v", pr, err)
 	}
 	wantURLs(t, *reqs,
@@ -209,7 +209,7 @@ func TestGitHubFindPullRequest(t *testing.T) {
 		reply{200, `[]`})
 	ctx := context.Background()
 
-	if pr, found, err := g.FindPullRequest(ctx, "cinderline/EMB-3"); pr != (PullRequest{2, "u"}) || !found || err != nil {
+	if pr, found, err := g.FindPullRequest(ctx, "cinderline/EMB-3"); pr != (PullRequest{Number: 2, URL: "u"}) || !found || err != nil {
 		t.Errorf("FindPullRequest = %+v, %v, %v", pr, found, err)
 	}
 	if pr, found, err := g.FindPullRequest(ctx, "cinderline/EMB-3"); pr != (PullRequest{}) || found || err != nil {
@@ -806,5 +806,22 @@ func TestGitHubCancelMerge(t *testing.T) {
 				t.Errorf("variables = %v, want %v", body["variables"], want)
 			}
 		})
+	}
+}
+
+// SetBody sends the body alone: GitHub leaves out what the request does.
+func TestGitHubSetBody(t *testing.T) {
+	g, reqs := recorded(t, "https://github.com/willem/cinderline.git",
+		reply{200, `{"number":7}`}, reply{403, `{"message":"Resource not accessible by personal access token"}`})
+	if err := g.SetBody(context.Background(), PullRequest{Number: 7}, "B2"); err != nil {
+		t.Error(err)
+	}
+	if err := g.SetBody(context.Background(), PullRequest{Number: 7}, "B2"); err == nil || !strings.Contains(err.Error(), "403: Resource not accessible") {
+		t.Errorf("SetBody = %v, want the 403 and its message", err)
+	}
+	const patch = "PATCH https://api.github.com/repos/willem/cinderline/pulls/7"
+	wantURLs(t, *reqs, patch, patch)
+	if got, want := (*reqs)[0].body, map[string]any{"body": "B2"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("body = %v, want %v", got, want)
 	}
 }

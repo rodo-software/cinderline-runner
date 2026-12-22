@@ -26,8 +26,10 @@ import (
 type Forge interface {
 	DefaultBranch(ctx context.Context) (string, error)
 	// OpenPullRequest opens a pull request for in.Branch, or returns the open
-	// one that already exists for it.
+	// one that already exists for it, unchanged and with AlreadyOpen.
 	OpenPullRequest(ctx context.Context, in PullRequestInput) (PullRequest, error)
+	// SetBody replaces the body of the open pull request pr and nothing else.
+	SetBody(ctx context.Context, pr PullRequest, body string) error
 	// FindPullRequest returns the open pull request of branch; found is
 	// false when none is open, so a pull request a person closed is not
 	// opened again.
@@ -79,6 +81,9 @@ type PullRequestInput struct {
 type PullRequest struct {
 	Number int
 	URL    string
+	// AlreadyOpen: OpenPullRequest found it instead of opening it, so it does
+	// not have the body it was given. FindPullRequest leaves it false.
+	AlreadyOpen bool
 }
 
 // MergeState is where a pull request stands.
