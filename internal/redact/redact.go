@@ -105,10 +105,10 @@ func Find(s string) (label string, ok bool) {
 	return strings.TrimSuffix(strings.TrimPrefix(patterns[best], "[redacted "), "]"), true
 }
 
-// Handler wraps h so the message and every string, error and Stringer
-// attribute of each record are redacted. The daemon's log goes through it;
-// agent output reaches it one complete line at a time, so a value split over
-// two writes of the stream is still caught.
+// Handler wraps h so the message and every string, []string, error and
+// Stringer attribute of each record are redacted. The daemon's log goes
+// through it; agent output reaches it one complete line at a time, so a value
+// split over two writes of the stream is still caught.
 func Handler(h slog.Handler) slog.Handler { return handler{h} }
 
 type handler struct{ slog.Handler }
@@ -150,6 +150,12 @@ func attr(a slog.Attr) slog.Attr {
 			return slog.String(a.Key, String(x.Error()))
 		case interface{ String() string }:
 			return slog.String(a.Key, String(x.String()))
+		case []string:
+			red := make([]string, len(x)) // a copy: the slice is the caller's
+			for i, e := range x {
+				red[i] = String(e)
+			}
+			return slog.Any(a.Key, red)
 		}
 	}
 	return slog.Attr{Key: a.Key, Value: v}

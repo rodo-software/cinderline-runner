@@ -60,13 +60,13 @@ func TestLongestValueWins(t *testing.T) {
 	}
 }
 
-func TestHandlerRedactsMessageAttrsErrorsAndGroups(t *testing.T) {
+func TestHandlerRedactsMessageAttrsErrorsGroupsAndLists(t *testing.T) {
 	const v = "ghp_handlertest0123456789"
 	Add("git token", v)
 	var buf bytes.Buffer
 	log := slog.New(Handler(slog.NewJSONHandler(&buf, nil))).With("pre", v)
-	log.WithGroup("g").Info("msg "+v, "line", "x"+v, "err", errors.New("failed: "+v), slog.Group("in", "deep", v))
-	if strings.Contains(buf.String(), v) || strings.Count(buf.String(), "[redacted git token]") != 5 {
+	log.WithGroup("g").Info("msg "+v, "line", "x"+v, "err", errors.New("failed: "+v), slog.Group("in", "deep", v), "files", []string{"a.txt", v + ".txt"})
+	if strings.Contains(buf.String(), v) || strings.Count(buf.String(), "[redacted git token]") != 6 {
 		t.Errorf("log line %s", buf.String())
 	}
 }
