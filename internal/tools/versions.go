@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -117,41 +118,55 @@ func (v Versions) valid() error {
 		if c == "vibe" && v.Vibe == "" && v.VibeWheels == nil || c == "agy" && v.Agy == "" && v.AgyBuild == "" && v.AgySRI == nil {
 			continue
 		}
-		if !VersionPat.MatchString(v.Version(c)) {
-			return fmt.Errorf("%s: bad version %q", c, v.Version(c))
+		if err := v.validClient(c); err != nil {
+			return fmt.Errorf("%s: %w", c, err)
 		}
 	}
-	for _, p := range platforms {
-		if !sha256Pat.MatchString(v.ClaudeSHA256[p]) || !sriPat.MatchString(v.OpenCodeSRI[p]) {
-			return fmt.Errorf("no hash of claude or opencode for %s", p)
+	return nil
+}
+
+// validClient checks client c's version and hashes.
+func (v Versions) validClient(c string) error {
+	if !VersionPat.MatchString(v.Version(c)) {
+		return fmt.Errorf("bad version %q", v.Version(c))
+	}
+	switch c {
+	case "claude":
+		return validHashes(sha256Pat, v.ClaudeSHA256, platforms)
+	case "opencode":
+		return validHashes(sriPat, v.OpenCodeSRI, platforms)
+	case "codex":
+		arches := slices.Collect(maps.Keys(codexTargets))
+		return cmp.Or(validHashes(sha256Pat, v.CodexSHA256, arches), validHashes(sha256Pat, v.CodexHostSHA256, arches))
+	case "gemini":
+		if !sriPat.MatchString(v.GeminiSRI) {
+			return errors.New("no hash")
 		}
-	}
-	for arch := range codexTargets {
-		if !sha256Pat.MatchString(v.CodexSHA256[arch]) || !sha256Pat.MatchString(v.CodexHostSHA256[arch]) {
-			return fmt.Errorf("no hash of codex for %s", arch)
-		}
-	}
-	if !sriPat.MatchString(v.GeminiSRI) {
-		return errors.New("no hash of gemini")
-	}
-	if v.Agy != "" {
+	case "agy":
 		if !agyBuildPat.MatchString(v.AgyBuild) {
-			return fmt.Errorf("agy: bad build %q", v.AgyBuild)
+			return fmt.Errorf("bad build %q", v.AgyBuild)
 		}
-		for _, p := range platforms {
-			if !sriPat.MatchString(v.AgySRI[p]) {
-				return fmt.Errorf("no hash of agy for %s", p)
+		return validHashes(sriPat, v.AgySRI, platforms)
+	case "vibe":
+		for arch := range codexTargets {
+			if len(v.VibeWheels[arch]) == 0 {
+				return fmt.Errorf("no wheels for %s", arch)
+			}
+			for _, w := range v.VibeWheels[arch] {
+				if !wheelURL.MatchString(w.URL) || !sha256Pat.MatchString(w.SHA256) {
+					return fmt.Errorf("bad wheel %q", w.URL)
+				}
 			}
 		}
 	}
-	for arch := range codexTargets {
-		if v.Vibe != "" && len(v.VibeWheels[arch]) == 0 {
-			return fmt.Errorf("no wheels of vibe for %s", arch)
-		}
-		for _, w := range v.VibeWheels[arch] {
-			if !wheelURL.MatchString(w.URL) || !sha256Pat.MatchString(w.SHA256) {
-				return fmt.Errorf("bad wheel of vibe %q", w.URL)
-			}
+	return nil
+}
+
+// validHashes says each of keys has a hash of the form pat.
+func validHashes(pat *regexp.Regexp, hashes map[string]string, keys []string) error {
+	for _, k := range keys {
+		if !pat.MatchString(hashes[k]) {
+			return fmt.Errorf("no hash for %s", k)
 		}
 	}
 	return nil
@@ -166,66 +181,86 @@ var (
 )
 
 // Resolve asks each vendor for its latest release, or the version pins
-// holds for the client, and the hashes it publishes for it: Claude Code's
-// stable channel (Willem, CLR-317; Updater.update may go ahead to its latest
-// one) and the release's manifest.json, npm's
-// latest dist-tag and dist.integrity for OpenCode and Gemini CLI, and
-// Codex's latest GitHub release with its assets' digests, Mistral Vibe's
-// latest PyPI release with its pinned packages' wheels (resolveVibe), and
-// Antigravity CLI's release in Google's manifests (resolveAgy). Those name
-// only the latest release, so Antigravity CLI takes no pin.
-func Resolve(ctx context.Context, hc *http.Client, pins map[string]string) (Versions, error) {
+// holds for the client, and the hashes it publishes for it. Each client is
+// resolved on its own (decision 2026-12-22-cli-updates-per-vendor): one whose
+// release cannot be read, or whose answer is refused, is in unread with why
+// and has no version in v. The error is a bad pin's only.
+func Resolve(ctx context.Context, hc *http.Client, pins map[string]string) (v Versions, unread map[string]error, err error) {
 	for c, p := range pins {
 		if !slices.Contains(Clients, c) || !VersionPat.MatchString(p) || c == "agy" {
-			return Versions{}, fmt.Errorf("bad pin %s %q", c, p)
+			return Versions{}, nil, fmt.Errorf("bad pin %s %q", c, p)
 		}
 	}
-	var v Versions
-	var err error
-	if v.Claude, v.ClaudeSHA256, err = resolveClaude(ctx, hc, cmp.Or(pins["claude"], "stable")); err != nil {
-		return Versions{}, fmt.Errorf("claude: %w", err)
+	unread = map[string]error{}
+	for _, c := range Clients {
+		r, err := resolveClient(ctx, hc, c, pins[c])
+		if err == nil {
+			err = r.validClient(c)
+		}
+		if err != nil {
+			unread[c] = err
+			continue
+		}
+		v = v.with(r, []string{c})
 	}
-	v.OpenCodeSRI = map[string]string{}
-	ver := cmp.Or(pins["opencode"], "latest")
+	return v, unread, nil
+}
+
+// resolveClient is client c's release alone: Claude Code's stable channel
+// (Willem, CLR-317; Updater.update may go ahead to its latest one) and the
+// release's manifest.json, npm's latest dist-tag and dist.integrity for
+// OpenCode and Gemini CLI, and Codex's latest GitHub release with its assets'
+// digests, Mistral Vibe's latest PyPI release with its pinned packages'
+// wheels (resolveVibe), and Antigravity CLI's release in Google's manifests
+// (resolveAgy). Those name only the latest release, so Antigravity CLI takes
+// no pin.
+func resolveClient(ctx context.Context, hc *http.Client, c, pin string) (v Versions, err error) {
+	switch c {
+	case "claude":
+		v.Claude, v.ClaudeSHA256, err = resolveClaude(ctx, hc, cmp.Or(pin, "stable"))
+	case "opencode":
+		v.OpenCode, v.OpenCodeSRI, err = resolveOpenCode(ctx, hc, cmp.Or(pin, "latest"))
+	case "codex":
+		v.Codex, v.CodexSHA256, v.CodexHostSHA256, err = resolveCodex(ctx, hc, pin)
+	case "gemini":
+		var g npmVersion
+		err = getJSON(ctx, hc, npmRegistry+"/@google/gemini-cli/"+cmp.Or(pin, "latest"), &g)
+		if err == nil && pin != "" && g.Version != pin {
+			err = fmt.Errorf("got %q, not %s", g.Version, pin)
+		}
+		v.Gemini, v.GeminiSRI = g.Version, g.Dist.Integrity
+	case "vibe":
+		v.Vibe, v.VibeWheels, err = resolveVibe(ctx, hc, pin)
+	case "agy":
+		v.Agy, v.AgyBuild, v.AgySRI, err = resolveAgy(ctx, hc)
+	}
+	return v, err
+}
+
+// resolveOpenCode resolves OpenCode's version ver, or its dist-tag "latest".
+func resolveOpenCode(ctx context.Context, hc *http.Client, ver string) (string, map[string]string, error) {
+	sri := map[string]string{}
 	for _, p := range platforms {
 		var n npmVersion
 		if err := getJSON(ctx, hc, npmRegistry+"/opencode-"+p+"/"+ver, &n); err != nil {
-			return Versions{}, fmt.Errorf("opencode: %w", err)
+			return "", nil, err
 		}
 		// The first platform's latest names the version of all four.
 		if ver == "latest" {
 			if !VersionPat.MatchString(n.Version) {
-				return Versions{}, fmt.Errorf("opencode: bad version %q", n.Version)
+				return "", nil, fmt.Errorf("bad version %q", n.Version)
 			}
 			ver = n.Version
 		}
 		if n.Version != ver {
-			return Versions{}, fmt.Errorf("opencode-%s is %q, not %s", p, n.Version, ver)
+			return "", nil, fmt.Errorf("opencode-%s is %q, not %s", p, n.Version, ver)
 		}
-		v.OpenCodeSRI[p] = n.Dist.Integrity
+		sri[p] = n.Dist.Integrity
 	}
-	v.OpenCode = ver
-	if v.Codex, v.CodexSHA256, v.CodexHostSHA256, err = resolveCodex(ctx, hc, pins["codex"]); err != nil {
-		return Versions{}, fmt.Errorf("codex: %w", err)
-	}
-	var g npmVersion
-	if err := getJSON(ctx, hc, npmRegistry+"/@google/gemini-cli/"+cmp.Or(pins["gemini"], "latest"), &g); err != nil {
-		return Versions{}, fmt.Errorf("gemini: %w", err)
-	}
-	if pins["gemini"] != "" && g.Version != pins["gemini"] {
-		return Versions{}, fmt.Errorf("gemini: got %q, not %s", g.Version, pins["gemini"])
-	}
-	v.Gemini, v.GeminiSRI = g.Version, g.Dist.Integrity
-	if v.Vibe, v.VibeWheels, err = resolveVibe(ctx, hc, pins["vibe"]); err != nil {
-		return Versions{}, fmt.Errorf("vibe: %w", err)
-	}
-	if v.Agy, v.AgyBuild, v.AgySRI, err = resolveAgy(ctx, hc); err != nil {
-		return Versions{}, fmt.Errorf("agy: %w", err)
-	}
-	return v, v.valid()
+	return ver, sri, nil
 }
 
-// npmVersion is the part of an npm registry version document Resolve reads.
+// npmVersion is the part of an npm registry version document the runner reads.
 type npmVersion struct {
 	Version string `json:"version"`
 	Dist    struct {
@@ -474,10 +509,12 @@ func (u *Updater) Run(ctx context.Context) {
 }
 
 // update makes the resolved versions live once they pass the check. A
-// client that fails keeps its live version and is tried again at the next
-// update; the others go live without it. Claude Code goes ahead of stable to
-// its latest release for a new model, and holds there until stable catches
-// up (decision 2026-12-21-claude-ahead-of-stable). Failures only log.
+// client whose release cannot be read, or that fails the check, keeps its
+// live version and is tried again at the next update; the others go live
+// without it (decision 2026-12-22-cli-updates-per-vendor). Claude Code goes
+// ahead of stable to its latest release for a new model, and holds there
+// until stable catches up (decision 2026-12-21-claude-ahead-of-stable).
+// Failures only log.
 func (u *Updater) update(ctx context.Context) {
 	l := loadLive(u.State)
 	cur := Current(u.State)
@@ -486,16 +523,26 @@ func (u *Updater) update(ctx context.Context) {
 		keep = append(keep, *l.Previous)
 	}
 	defer func() { u.prune(ctx, keep) }()
-	resolved, err := Resolve(ctx, u.HTTP, u.Pins)
-	if err != nil {
-		if ctx.Err() == nil {
-			u.Log.Warn("agent CLI releases not resolved, keeping the live ones", "live", cur.String(), "err", err)
-		}
+	resolved, unread, err := Resolve(ctx, u.HTTP, u.Pins)
+	if ctx.Err() != nil {
 		return
+	}
+	if err != nil {
+		u.Log.Warn("agent CLI releases not resolved, keeping the live ones", "live", cur.String(), "err", err)
+		return
+	}
+	for _, c := range Clients {
+		if err := unread[c]; err != nil {
+			u.Log.Warn("agent CLI release not read, keeping the live version", "client", c, "live", cmp.Or(cur.Version(c), "none"), "err", err)
+			resolved = resolved.with(cur, []string{c})
+		}
 	}
 	keep = append(keep, resolved) // its volume is filled: the next try need not download it again
 	pinned := u.Pins["claude"] != ""
-	if l.Ahead != nil && (pinned || compareVersions(resolved.Claude, l.Ahead.Version) >= 0) {
+	// Without stable's or the pin's release, resolved has the live Claude
+	// Code: that is no return to stable, and nothing to go ahead of.
+	claudeRead := unread["claude"] == nil
+	if l.Ahead != nil && claudeRead && (pinned || compareVersions(resolved.Claude, l.Ahead.Version) >= 0) {
 		u.Log.Info("Claude Code follows stable again", "ahead", l.Ahead.Version, "stable", resolved.Claude, "pinned", pinned)
 		l.Ahead = nil
 		if err := saveLive(u.State, l); err != nil {
@@ -507,7 +554,7 @@ func (u *Updater) update(ctx context.Context) {
 		base = base.with(cur, []string{"claude"}) // held: stable is older
 	}
 	cand, ahead, jump := base, l.Ahead, false
-	if !pinned {
+	if !pinned && claudeRead {
 		if next, models := u.latest(ctx, base, cur); len(models) > 0 {
 			cand, ahead, jump = next, &Ahead{Version: next.Claude, Models: models}, true
 		}

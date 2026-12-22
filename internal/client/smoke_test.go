@@ -177,7 +177,10 @@ func TestSmokeClients(t *testing.T) {
 		if v := os.Getenv("VIBE_VERSION"); v != "" {
 			pins["vibe"] = v
 		}
-		r, err := tools.Resolve(ctx, http.DefaultClient, pins)
+		r, unread, err := tools.Resolve(ctx, http.DefaultClient, pins)
+		if err == nil {
+			err = unread["vibe"]
+		}
 		if err != nil {
 			t.Fatal(err)
 		}

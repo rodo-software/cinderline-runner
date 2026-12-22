@@ -2,6 +2,7 @@ package tools
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -23,8 +25,14 @@ import (
 type vendors struct {
 	claude, opencode, codex, gemini, vibe, agy string // the latest of each, Claude Code's stable
 	claudeLatest                               string // Claude Code's latest channel; "": not found
+	missing                                    string // a part of the paths that answer 404; "": none
 	mu                                         sync.Mutex
 	paths                                      []string
+}
+
+// version is v's release of client.
+func (v *vendors) version(client string) string {
+	return map[string]string{"agy": v.agy, "claude": v.claude, "codex": v.codex, "gemini": v.gemini, "opencode": v.opencode, "vibe": v.vibe}[client]
 }
 
 func hex64(c string) string { return strings.Repeat(c, 64) }
@@ -42,6 +50,8 @@ func serveVendors(t *testing.T, v *vendors) *http.Client {
 		v.mu.Unlock()
 		p := r.URL.Path
 		switch {
+		case v.missing != "" && strings.Contains(p, v.missing):
+			http.NotFound(w, r)
 		case p == "/claude/stable":
 			_, _ = io.WriteString(w, v.claude+"\n")
 		case p == "/claude/latest" && v.claudeLatest != "":
@@ -134,9 +144,9 @@ func servePyPI(w http.ResponseWriter, r *http.Request, latest string) {
 
 func TestResolveLatest(t *testing.T) {
 	v := &vendors{claude: "2.1.326", opencode: "1.19.6", codex: "0.172.0", gemini: "0.71.1", vibe: "3.2.1", agy: "1.5.30"}
-	got, err := Resolve(context.Background(), serveVendors(t, v), nil)
-	if err != nil {
-		t.Fatal(err)
+	got, unread, err := Resolve(context.Background(), serveVendors(t, v), nil)
+	if err != nil || len(unread) > 0 {
+		t.Fatal(err, unread)
 	}
 	if got.Claude != "2.1.326" || got.OpenCode != "1.19.6" || got.Codex != "0.172.0" || got.Gemini != "0.71.1" {
 		t.Fatalf("resolved %s", got)
@@ -168,9 +178,9 @@ func TestResolveLatest(t *testing.T) {
 func TestResolvePins(t *testing.T) {
 	v := &vendors{claude: "2.1.326", opencode: "1.19.6", codex: "0.172.0", gemini: "0.71.1", vibe: "3.2.1", agy: "1.5.30"}
 	pins := map[string]string{"claude": "2.1.316", "opencode": "1.19.5", "codex": "0.167.0", "gemini": "0.67.0", "vibe": "3.1.5"}
-	got, err := Resolve(context.Background(), serveVendors(t, v), pins)
-	if err != nil {
-		t.Fatal(err)
+	got, unread, err := Resolve(context.Background(), serveVendors(t, v), pins)
+	if err != nil || len(unread) > 0 {
+		t.Fatal(err, unread)
 	}
 	if got.Claude != "2.1.316" || got.OpenCode != "1.19.5" || got.Codex != "0.167.0" || got.Gemini != "0.67.0" || got.Vibe != "3.1.5" {
 		t.Fatalf("resolved %s", got)
@@ -183,28 +193,36 @@ func TestResolvePins(t *testing.T) {
 }
 
 // What a vendor answers becomes part of a URL and a volume: an odd version
-// or a missing hash is refused, and so is a bad pin.
+// or a missing hash is refused, for that client alone, and a bad pin whole.
 func TestResolveRefuses(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		v    *vendors
-		pins map[string]string
+		name   string
+		v      *vendors
+		pins   map[string]string
+		unread string // the client refused; "": the pins are
 	}{
-		{"claude version with a path", &vendors{claude: "../../x", opencode: "1.0.0", codex: "1.0.0", gemini: "1.0.0", vibe: "1.0.0", agy: "1.5.30"}, nil},
-		{"codex not a version", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0?x=1", gemini: "1.0.0", vibe: "1.0.0", agy: "1.5.30"}, nil},
-		{"gemini empty", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0", gemini: "", vibe: "1.0.0", agy: "1.5.30"}, nil},
-		{"vibe not on PyPI", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0", gemini: "1.0.0", agy: "1.0.0"}, nil},
-		{"vibe not a version", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0", gemini: "1.0.0", vibe: "1.0.0/../x", agy: "1.5.30"}, nil},
-		{"pin of no client", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0", gemini: "1.0.0", vibe: "1.0.0", agy: "1.5.30"}, map[string]string{"cursor": "1.0.0"}},
-		{"pin not a version", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0", gemini: "1.0.0", vibe: "1.0.0", agy: "1.5.30"}, map[string]string{"claude": "1.0.0/../x"}},
+		{"claude version with a path", &vendors{claude: "../../x", opencode: "1.0.0", codex: "1.0.0", gemini: "1.0.0", vibe: "1.0.0", agy: "1.5.30"}, nil, "claude"},
+		{"codex not a version", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0?x=1", gemini: "1.0.0", vibe: "1.0.0", agy: "1.5.30"}, nil, "codex"},
+		{"gemini empty", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0", gemini: "", vibe: "1.0.0", agy: "1.5.30"}, nil, "gemini"},
+		{"vibe not on PyPI", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0", gemini: "1.0.0", agy: "1.0.0"}, nil, "vibe"},
+		{"vibe not a version", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0", gemini: "1.0.0", vibe: "1.0.0/../x", agy: "1.5.30"}, nil, "vibe"},
+		{"pin of no client", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0", gemini: "1.0.0", vibe: "1.0.0", agy: "1.5.30"}, map[string]string{"cursor": "1.0.0"}, ""},
+		{"pin not a version", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0", gemini: "1.0.0", vibe: "1.0.0", agy: "1.5.30"}, map[string]string{"claude": "1.0.0/../x"}, ""},
 		// Google's manifests name only the latest release.
-		{"pin of agy", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0", gemini: "1.0.0", vibe: "1.0.0", agy: "1.5.30"}, map[string]string{"agy": "1.5.26"}},
-		{"agy not a version", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0", gemini: "1.0.0", vibe: "1.0.0", agy: "1.5/../x"}, nil},
-		{"agy not in the manifests", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0", gemini: "1.0.0", vibe: "1.0.0"}, nil},
+		{"pin of agy", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0", gemini: "1.0.0", vibe: "1.0.0", agy: "1.5.30"}, map[string]string{"agy": "1.5.26"}, ""},
+		{"agy not a version", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0", gemini: "1.0.0", vibe: "1.0.0", agy: "1.5/../x"}, nil, "agy"},
+		{"agy not in the manifests", &vendors{claude: "1.0.0", opencode: "1.0.0", codex: "1.0.0", gemini: "1.0.0", vibe: "1.0.0"}, nil, "agy"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got, err := Resolve(context.Background(), serveVendors(t, tc.v), tc.pins); err == nil {
-				t.Fatalf("accepted %s", got)
+			got, unread, err := Resolve(context.Background(), serveVendors(t, tc.v), tc.pins)
+			if tc.unread == "" {
+				if err == nil {
+					t.Fatalf("accepted %s", got)
+				}
+				return
+			}
+			if err != nil || len(unread) != 1 || unread[tc.unread] == nil || got.Version(tc.unread) != "" {
+				t.Fatalf("got %s, unread %v, %v; want only %s refused", got, unread, err, tc.unread)
 			}
 		})
 	}
@@ -227,6 +245,44 @@ func TestResolveRefuses(t *testing.T) {
 	v.ClaudeSHA256 = map[string]string{"linux-x64": hex64("c")}
 	if v.valid() == nil {
 		t.Fatal("versions without every platform's hash accepted")
+	}
+}
+
+// Every client's hashes are checked, and a missing one is that client's alone.
+func TestValidClientHashes(t *testing.T) {
+	good := Pinned()
+	good.Vibe = "3.2.1"
+	wheel := []Wheel{{URL: "https://files.pythonhosted.org/packages/ab/cd/x-1.0-py3-none-any.whl", SHA256: hex64("e")}}
+	good.VibeWheels = map[string][]Wheel{"amd64": wheel, "arm64": wheel}
+	if err := good.valid(); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		client string
+		change func(v *Versions)
+	}{
+		"claude":     {"claude", func(v *Versions) { v.ClaudeSHA256 = nil }},
+		"opencode":   {"opencode", func(v *Versions) { v.OpenCodeSRI = nil }},
+		"codex":      {"codex", func(v *Versions) { v.CodexSHA256 = nil }},
+		"codex host": {"codex", func(v *Versions) { v.CodexHostSHA256 = nil }},
+		"gemini":     {"gemini", func(v *Versions) { v.GeminiSRI = "" }},
+		"agy":        {"agy", func(v *Versions) { v.AgySRI = nil }},
+		"agy build":  {"agy", func(v *Versions) { v.AgyBuild = "4/2" }},
+		"vibe":       {"vibe", func(v *Versions) { v.VibeWheels = map[string][]Wheel{"amd64": wheel} }},
+		"vibe url": {"vibe", func(v *Versions) {
+			v.VibeWheels = map[string][]Wheel{"amd64": wheel, "arm64": {{URL: "https://evil.example/x.whl", SHA256: hex64("e")}}}
+		}},
+	} {
+		v := good
+		tc.change(&v)
+		if v.valid() == nil {
+			t.Errorf("%s: accepted", name)
+		}
+		for _, c := range Clients {
+			if err := v.validClient(c); (err != nil) != (c == tc.client) {
+				t.Errorf("%s: %s: %v", name, c, err)
+			}
+		}
 	}
 }
 
@@ -363,9 +419,9 @@ func TestUpdate(t *testing.T) {
 			p.CodexSHA256 = map[string]string{"amd64": hex64("d"), "arm64": hex64("d")}
 			p.CodexHostSHA256, p.GeminiSRI = p.CodexSHA256, sri("n")
 			if tc.name == "nothing new" {
-				r, err := Resolve(context.Background(), hc, nil)
-				if err != nil {
-					t.Fatal(err)
+				r, unread, err := Resolve(context.Background(), hc, nil)
+				if err != nil || len(unread) > 0 {
+					t.Fatal(err, unread)
 				}
 				p.Vibe, p.VibeWheels = r.Vibe, r.VibeWheels
 				p.AgyBuild, p.AgySRI = r.AgyBuild, r.AgySRI
@@ -399,18 +455,114 @@ func latestHashes(c string) map[string]string {
 	return m
 }
 
-// A vendor that does not answer keeps the live versions and checks nothing.
+// With no vendor answering, nothing is checked or saved.
 func TestUpdateOffline(t *testing.T) {
-	srv := httptest.NewServer(http.NotFoundHandler())
-	defer srv.Close()
-	old := claudeReleases
-	claudeReleases = srv.URL
-	defer func() { claudeReleases = old }()
-	u := &Updater{State: t.TempDir(), Exec: noVolumes, HTTP: srv.Client(), Log: discardLog(),
-		Check: func(context.Context, Versions) ([]string, error) { t.Fatal("checked"); return nil, nil }}
-	u.update(context.Background())
-	if _, err := os.Stat(liveFile(u.State)); err == nil {
-		t.Fatal("state file written")
+	f := newAheadFixture(t)
+	f.v.missing = "/"
+	f.u.Check = func(context.Context, Versions) ([]string, error) { t.Error("checked"); return nil, nil }
+	if err := os.Remove(liveFile(f.u.State)); err != nil {
+		t.Fatal(err)
+	}
+	f.u.update(context.Background())
+	if _, err := os.Stat(liveFile(f.u.State)); err == nil {
+		t.Error("state file written")
+	}
+	if got := f.warnings(); !slices.Equal(got, Clients) {
+		t.Errorf("warnings for %v, want one for each of %v:\n%s", got, Clients, f.log.String())
+	}
+}
+
+// One vendor's failure keeps that CLI's live version and hashes, or none
+// where it had none, with one warning that names it; the others go live
+// (decision 2026-12-22-cli-updates-per-vendor).
+func TestUpdateOneVendorFails(t *testing.T) {
+	const newest = "agy 1.5.30, claude 2.1.400, codex 0.172.0, gemini 0.71.1, opencode 1.19.6, vibe 3.2.1"
+	for _, tc := range []struct{ client, name, missing string }{
+		{"agy", "manifest missing", "/agy/manifests/linux_amd64_musl"},
+		{"claude", "stable missing", "/claude/stable"},
+		{"claude", "manifest missing", "/manifest.json"},
+		{"codex", "release missing", "/gh/"},
+		{"gemini", "release missing", "/npm/@google/"},
+		{"opencode", "one platform missing", "/npm/opencode-linux-arm64-musl/"},
+		{"vibe", "one requirement missing", "/pypi/native/"},
+	} {
+		t.Run(tc.client+" "+tc.name, func(t *testing.T) {
+			f := newAheadFixture(t)
+			f.v.missing = tc.missing
+			before := Current(f.u.State)
+			f.u.update(context.Background())
+			l := loadLive(f.u.State)
+			if l.Previous == nil {
+				t.Fatalf("nothing went live:\n%s", f.log.String())
+			}
+			want := strings.Replace(newest, tc.client+" "+f.v.version(tc.client), tc.client+" "+cmp.Or(before.Version(tc.client), "none"), 1)
+			if l.Current.String() != want {
+				t.Errorf("live %s, want %s", l.Current, want)
+			}
+			if !same(*l.Current, l.Current.with(before, []string{tc.client})) {
+				t.Errorf("%s changed: %+v", tc.client, l.Current)
+			}
+			if got := f.warnings(); !slices.Equal(got, []string{tc.client}) || strings.Contains(f.log.String(), "agent CLI releases not resolved") {
+				t.Errorf("warnings for %v, want one for %s:\n%s", got, tc.client, f.log.String())
+			}
+		})
+	}
+}
+
+// Another vendor's failure stops neither Claude Code's jump for a new model
+// nor a pin.
+func TestUpdateOneVendorFailsJumpAndPin(t *testing.T) {
+	f := newAheadFixture(t)
+	f.v.missing = "/agy/manifests/linux_amd64_musl"
+	f.v.claudeLatest = "2.1.410"
+	f.lists["2.1.400"], f.lists["2.1.410"] = []string{"a"}, []string{"a", "b"}
+	f.u.Pins = map[string]string{"codex": "0.170.0"}
+	if c, a := f.update(t); c != "2.1.410" || a == nil || a.Version != "2.1.410" || !slices.Equal(a.Models, []string{"b"}) {
+		t.Fatalf("live claude %s, ahead %+v; want 2.1.410 for b", c, a)
+	}
+	if l := loadLive(f.u.State); l.Current.Codex != "0.170.0" || l.Current.Agy != AgyVersion {
+		t.Fatalf("live %s; want codex at its pin and agy as it was", l.Current)
+	}
+}
+
+// A pin whose release cannot be read keeps the live version; a pin that is
+// none stops the update, as before.
+func TestUpdatePinNotRead(t *testing.T) {
+	f := newAheadFixture(t)
+	f.v.missing = "/tags/rust-v0.170.0"
+	f.u.Pins = map[string]string{"codex": "0.170.0"}
+	f.u.update(context.Background())
+	if l := loadLive(f.u.State); l.Current.Codex != CodexVersion || l.Current.Gemini != "0.71.1" {
+		t.Fatalf("live %s; want codex %s and the others' latest", l.Current, CodexVersion)
+	}
+	if got := f.warnings(); !slices.Equal(got, []string{"codex"}) {
+		t.Fatalf("warnings for %v, want one for codex:\n%s", got, f.log.String())
+	}
+	before := loadLive(f.u.State)
+	f.v.missing, f.v.gemini, f.u.Pins = "", "0.72.0", map[string]string{"agy": "1.5.30"}
+	f.u.update(context.Background())
+	if l := loadLive(f.u.State); !same(*l.Current, *before.Current) || !strings.Contains(f.log.String(), "agent CLI releases not resolved") {
+		t.Fatalf("live %s after a bad pin, want %s kept:\n%s", l.Current, before.Current, f.log.String())
+	}
+}
+
+// A Claude Code ahead of stable whose stable, or whose pin, cannot be read
+// stays there with its mark: that is not stable catching up.
+func TestUpdateAheadHoldsWhenNotRead(t *testing.T) {
+	f := newAheadFixture(t)
+	f.v.claudeLatest = "2.1.410"
+	f.lists["2.1.400"], f.lists["2.1.410"] = []string{"a"}, []string{"a", "b"}
+	f.update(t)
+	f.v.claudeLatest, f.lists["2.1.420"] = "2.1.420", []string{"a", "b", "c"}
+	for missing, pins := range map[string]map[string]string{"/claude/stable": nil, "/claude/2.1.405/": {"claude": "2.1.405"}} {
+		f.v.missing, f.u.Pins = missing, pins
+		if c, a := f.update(t); c != "2.1.410" || a == nil || a.Version != "2.1.410" {
+			t.Fatalf("%s missing: live claude %s, ahead %+v; want 2.1.410 held", missing, c, a)
+		}
+	}
+	f.v.missing, f.u.Pins = "", nil
+	if c, a := f.update(t); c != "2.1.420" || a == nil {
+		t.Fatalf("stable read again: live claude %s, ahead %+v; want 2.1.420", c, a)
 	}
 }
 
@@ -517,6 +669,15 @@ func (f *aheadFixture) update(t *testing.T) (string, *Ahead) {
 	f.u.update(context.Background())
 	l := loadLive(f.u.State)
 	return l.Current.Claude, l.Ahead
+}
+
+// warnings are the clients whose release was not read, in the log's order.
+func (f *aheadFixture) warnings() []string {
+	var clients []string
+	for _, m := range regexp.MustCompile(`level=WARN msg="agent CLI release not read, keeping the live version" client=(\w+)`).FindAllStringSubmatch(f.log.String(), -1) {
+		clients = append(clients, m[1])
+	}
+	return clients
 }
 
 // Claude Code goes ahead of stable for a new model, holds there while

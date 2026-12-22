@@ -22,6 +22,8 @@ The runner's domain terms, as code, issues and decisions use them.
 
 **Ahead of stable**: a runner whose Claude Code is a `latest` release it took for a model the `stable` one lacked, until `stable` reaches that version (decision 2026-12-21-claude-ahead-of-stable).
 
+**Failed update** (of an agent CLI): a CLI whose release the runner could not read, or read and could not make live; it keeps its live version while the others go on (decision 2026-12-22-cli-updates-per-vendor).
+
 **Runner instance**: one running process of the runner, named by the random id it makes at start (decision 2026-12-05-one-active-runner).
 
 **Active instance**: the runner instance Cinderline serves for a runner token; every other one gets `423` while it is online (decision 2026-12-05-one-active-runner).
