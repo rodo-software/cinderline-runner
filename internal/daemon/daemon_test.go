@@ -593,6 +593,50 @@ func TestReload(t *testing.T) {
 	}
 }
 
+// CLR-509: a provider's server that does not answer while the daemon reloads
+// keeps its last good list in the polls from then on, with its age.
+func TestAReloadKeepsTheProvidersLastGoodModels(t *testing.T) {
+	keyring.MockInit()
+	a := newApp(t)
+	a.pollAfter.Store(1) // so a poll soon carries the first fetch
+	p := paths(t)
+	pa := project(a.url, "A")
+	var down atomic.Bool
+	lan := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if down.Load() {
+			<-r.Context().Done()
+			return
+		}
+		io.WriteString(w, `{"data":[{"id":"gemma"}]}`)
+	}))
+	t.Cleanup(lan.Close)
+	cfg := &config.Config{Projects: []config.Project{pa}, Providers: []config.Provider{{Name: "lan", BaseURL: lan.URL + "/v1"}}}
+	if err := cfg.Save(p.File); err != nil {
+		t.Fatal(err)
+	}
+	setToken(t, p, pa)
+	c, _ := start(t, p)
+	const list = `"provider_models":[{"provider":"lan","models":["gemma"],"models_age":`
+	waitFor(t, "a poll with the provider's models", func() bool {
+		poll, _ := a.last()
+		return strings.Contains(poll, list)
+	})
+
+	down.Store(true)
+	before := a.count()
+	if err := c.Reload(ctxT(t)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "two polls after the reload", func() bool { return a.count() >= before+2 })
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, poll := range a.polls[before:] {
+		if !strings.Contains(poll, list) {
+			t.Errorf("a poll after the reload lost the last good list: %s", poll)
+		}
+	}
+}
+
 func TestHeld(t *testing.T) {
 	keyring.MockInit()
 	p := paths(t)

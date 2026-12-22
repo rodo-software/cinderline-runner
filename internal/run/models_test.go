@@ -223,6 +223,59 @@ func TestAFailedFetchKeepsTheLastGoodListAndItsAge(t *testing.T) {
 	}
 }
 
+// CLR-509: the Models of a newer config takes the last good lists of the
+// servers that config still has, and a failed fetch then keeps each at its
+// own server, also when the servers' order changed.
+func TestKeepTakesTheListsOfTheServersStillInTheConfig(t *testing.T) {
+	at := time.Now().Add(-25 * time.Minute)
+	const down = "http://127.0.0.1:1/"
+	old := &Models{list: []modelList{
+		{"openrouter", "", []string{"or"}, at},
+		{"gone", down + "gone", []string{"g"}, at},
+		{"moved", down + "old", []string{"m"}, at},
+		{"lan", down + "a", []string{"x", "y"}, at},
+		{"lan", down + "b", []string{"y", "x"}, at},
+		{"grown", down + "c", []string{"z"}, at},
+	}}
+	providers := []config.Provider{
+		{Name: "lan", BaseURL: down + "b", More: []config.Server{{BaseURL: down + "a"}}},
+		{Name: "grown", BaseURL: down + "c", More: []config.Server{{BaseURL: down + "new"}}},
+		{Name: "moved", BaseURL: down + "new"},
+	}
+	m := &Models{}
+	m.Keep(old, providers, false)
+	want := []cinderline.ProviderModels{
+		{Provider: "lan", Models: []string{"y", "x"}, ModelsAge: age(0)},
+		{Provider: "grown", Models: []string{}}, // its new server has not answered yet
+		{Provider: "moved", Models: []string{}},
+	}
+	check := func(when string) {
+		t.Helper()
+		got := m.Get(true)
+		if !slices.EqualFunc(got, want, equalModels) {
+			t.Fatalf("%s: models = %+v, want %+v", when, got, want)
+		}
+		if a := *got[0].ModelsAge; a < 25*60 || a > 25*60+5 {
+			t.Errorf("%s: age %d, want about 1500", when, a)
+		}
+	}
+	check("after the reload")
+	var src []modelSource
+	for _, p := range providers {
+		for _, s := range p.Servers() {
+			src = append(src, modelSource{provider: p.Name, server: s.BaseURL, url: ProviderURL(s.BaseURL, "models")})
+		}
+	}
+	m.refresh(context.Background(), src, discard())
+	check("after a failed fetch")
+
+	m = &Models{}
+	m.Keep(old, nil, true)
+	if got := m.Get(true); len(got) != 1 || got[0].Provider != "openrouter" || !slices.Equal(got[0].Models, []string{"or"}) {
+		t.Errorf("with an OpenRouter key: %+v, want its last list", got)
+	}
+}
+
 // Decision 2026-11-24-model-lists: OpenRouter's models that take tools come
 // first, asked without a key, and only a project with a usable OpenRouter
 // key reports them.

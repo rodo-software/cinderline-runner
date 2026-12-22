@@ -142,6 +142,40 @@ func ageOf(at time.Time) *int {
 	return &age
 }
 
+// last is the last good list of provider's server, without ids when there is
+// none yet. The caller holds m.mu.
+func (m *Models) last(provider, server string) modelList {
+	for _, l := range m.list {
+		if l.name == provider && l.server == server {
+			return l
+		}
+	}
+	return modelList{name: provider, server: server}
+}
+
+// Keep takes over old's last good lists, with their age, of the servers that
+// providers still have, and OpenRouter's when openRouter, so a reload loses
+// none while a server does not answer (CLR-509). A server old has no list of
+// gets an empty entry: its provider offers nothing until it is asked, as in
+// sharedModels. Called before Watch; a nil old has none.
+func (m *Models) Keep(old *Models, providers []config.Provider, openRouter bool) {
+	if old == nil {
+		return
+	}
+	old.mu.Lock()
+	defer old.mu.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if openRouter {
+		m.list = append(m.list, old.last("openrouter", ""))
+	}
+	for _, p := range providers {
+		for _, s := range p.Servers() {
+			m.list = append(m.list, old.last(p.Name, s.BaseURL))
+		}
+	}
+}
+
 // modelSource is where one server's models are asked for, with the key of
 // that server; server is its base URL as configured, for the log.
 type modelSource struct{ provider, server, url, key string }
@@ -218,13 +252,7 @@ func (m *Models) refresh(ctx context.Context, sources []modelSource, log *slog.L
 	defer m.mu.Unlock()
 	for i, s := range sources {
 		if got[i].ids == nil {
-			// The sources keep their order between refreshes, so the entry at
-			// i is the same server; its last good list stays.
-			if i < len(m.list) && m.list[i].name == s.provider {
-				got[i] = m.list[i]
-			} else {
-				got[i].name, got[i].server = s.provider, s.server
-			}
+			got[i] = m.last(s.provider, s.server)
 		}
 	}
 	m.list = got

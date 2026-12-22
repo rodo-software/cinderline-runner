@@ -437,9 +437,11 @@ func (d *daemon) apply(cfg *config.Config) {
 	d.stopModels()
 	// The left-out servers outlive a reload, as the turns in flight do: the
 	// fetch of the new config asks them again (decision 2026-12-16-provider-servers).
+	old := d.models
 	d.models = &run.Models{Out: d.turns.Out}
 	sec := secrets.New(d.o.Paths.State)
 	openRouter := run.OpenRouterKeyed(sec, cfg.Projects)
+	d.models.Keep(old, cfg.Providers, openRouter)
 	if len(cfg.Projects) > 0 && (len(cfg.Providers) > 0 || openRouter) {
 		var ctx context.Context
 		ctx, d.stopModels = context.WithCancel(d.ctx)
