@@ -227,18 +227,23 @@ func New(kind, repository, token string) (Forge, error) {
 	if err != nil {
 		return nil, err
 	}
+	var f Forge
 	switch kind {
 	case "github":
-		return NewGitHub(repository, token)
+		f, err = NewGitHub(repository, token)
 	case "gitlab":
-		return NewGitLab(repository, token)
+		f, err = NewGitLab(repository, token)
 	case "forgejo":
-		return NewForgejo(repository, token)
+		f, err = NewForgejo(repository, token)
 	case "bitbucket":
-		return NewBitbucket(repository, token)
+		f, err = NewBitbucket(repository, token)
 	default:
 		return nil, fmt.Errorf("unsupported forge kind %q", kind)
 	}
+	if err != nil {
+		return nil, err // not f: it holds a nil *GitHub, which is not == nil (CLR-510)
+	}
+	return f, nil
 }
 
 // Kind is kind, or when it is empty the forge told from the repository's

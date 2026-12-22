@@ -155,6 +155,16 @@ func TestKind(t *testing.T) {
 	}
 }
 
+// CLR-510: a repository the kind refuses gives a Forge that is nil itself,
+// not one holding a nil *GitHub: tidy checks it with fg == nil.
+func TestNewRefused(t *testing.T) {
+	for _, k := range config.ForgeKinds {
+		if f, err := New(k, "https://bitbucket.org/o", "token"); err == nil || f != nil {
+			t.Errorf("New(%q) = %#v, %v; want nil and an error", k, f, err)
+		}
+	}
+}
+
 // CL-771: each forge's compare page from a start commit to a branch.
 func TestCompareURL(t *testing.T) {
 	const start, branch = "0123abc", "cinderline/CSR-1"
