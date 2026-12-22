@@ -66,6 +66,12 @@ type StrandedReply struct {
 	Err    error
 }
 
+// SaveReply is one scripted reply to SaveBranches.
+type SaveReply struct {
+	Saved []string
+	Err   error
+}
+
 // BehindReply is one scripted reply to Behind.
 type BehindReply struct {
 	Branches []string
@@ -105,6 +111,7 @@ type Fake struct {
 	Resets       []error
 	Logs         []LogReply
 	Strandeds    []StrandedReply
+	Saves        []SaveReply
 	Behinds      []BehindReply
 	FastForwards []error
 	Removes      []error
@@ -262,6 +269,11 @@ func (f *Fake) Log(_ context.Context, dir, base string) (string, error) {
 func (f *Fake) Stranded(_ context.Context) ([]Clone, error) {
 	r, err := pop(f, &f.Strandeds, "Stranded")
 	return r.Clones, cmp.Or(err, r.Err)
+}
+
+func (f *Fake) SaveBranches(_ context.Context, dir string) ([]string, error) {
+	r, err := pop(f, &f.Saves, "SaveBranches", dir)
+	return r.Saved, cmp.Or(err, r.Err)
 }
 
 func (f *Fake) Behind(_ context.Context, base string) ([]string, error) {

@@ -1185,7 +1185,8 @@ func (d *Docker) gitAs(ctx context.Context, dir, author string, args ...string) 
 // branch --contains fails; rev-list counts no commits in it, so it is not
 // listed (CLR-492). A clone git cannot read has no count and is listed.
 // That count includes side branches, tags and stashes, so the check on HEAD
-// stays: what to do with those is CLR-502 (Willem, answer A on CLR-492).
+// stays: a push never carries those, SaveBranches keeps the side branches
+// (Willem, answer A on CLR-492).
 // One docker run loops over every directory under /runs, checking with git
 // symbolic-ref and branch -r. It runs no cleanConfig, so lazy fetch is off
 // in its container (decision 2026-12-16-runner-git-no-lazy-fetch): branch -r
@@ -1228,6 +1229,61 @@ done`
 		clones = append(clones, Clone{Dir: dir, Branch: branch})
 	}
 	return clones, nil
+}
+
+// SaveBranches saves each branch as refs/kept/<REF>/<branch>/<commit> in the
+// helper's clone, never on the forge (decision
+// 2026-12-22-side-branches-saved). The commit is in the name so a later
+// clone's branch of the same name replaces nothing. Tags and stashes are not
+// saved. Reading the branches needs no commit on HEAD, so a half-made clone,
+// which has none, gives none (CLR-492).
+func (d *Docker) SaveBranches(ctx context.Context, dir string) ([]string, error) {
+	out, err := d.git(ctx, dir, "for-each-ref", "--format=%(HEAD) %(objectname) %(refname)", "refs/heads")
+	if err != nil {
+		return nil, err
+	}
+	ref := path.Base(dir)
+	var tips [][2]string // commit, ref
+	var args []string
+	not := []string{"--not", "--remotes"}
+	for line := range strings.Lines(out) {
+		head, rest := line[:1], strings.Fields(line[1:])
+		if len(rest) != 2 {
+			return nil, fmt.Errorf("save branches: cannot parse %q", line)
+		}
+		if head == "*" && rest[1] == "refs/heads/"+name.Name+"/"+ref {
+			not = append(not, rest[0]) // the caller's to push, or in the base
+			continue
+		}
+		tips, args = append(tips, [2]string(rest)), append(args, rest[0])
+	}
+	if len(tips) == 0 {
+		return nil, nil
+	}
+	// Remote branches hold a commit with all of its history, so a branch has
+	// unsaved commits only when its last one is unsaved.
+	if out, err = d.git(ctx, dir, append(append([]string{"rev-list"}, args...), not...)...); err != nil {
+		return nil, err
+	}
+	unsaved := strings.Fields(out)
+	var saved, specs []string
+	for _, t := range tips {
+		if slices.Contains(unsaved, t[0]) {
+			to := "refs/kept/" + ref + "/" + strings.TrimPrefix(t[1], "refs/heads/") + "/" + t[0]
+			saved, specs = append(saved, to), append(specs, t[1]+":"+to)
+		}
+	}
+	if len(saved) == 0 {
+		return nil, nil
+	}
+	d.repoMu.Lock()
+	defer d.repoMu.Unlock()
+	// As push fetches the issue's branch.
+	fetch := append([]string{"-c", "safe.directory=" + dir, "-C", RepoPath, "fetch", "--quiet", "--no-tags", dir}, specs...)
+	if err := d.helper(ctx, d.labels(ref), false, true, fetch...); err != nil {
+		return nil, err
+	}
+	return saved, nil
 }
 
 // behindScript lists the branches under refs/heads/$2/ of the helper's clone

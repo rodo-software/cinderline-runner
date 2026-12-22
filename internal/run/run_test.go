@@ -1066,6 +1066,53 @@ func TestAWorkOnAnotherBranchOrDetachedKeepsTheClone(t *testing.T) {
 	}
 }
 
+// CLR-502: side branches are saved before a fresh clone replaces the issue's,
+// after its own work is pushed, and the log names them; the run goes on. When
+// they cannot be saved the clone stays and the prepare fails.
+func TestAFreshCloneSavesSideBranches(t *testing.T) {
+	own := []workspace.Clone{{Dir: "/runs/CSR-1", Branch: "cinderline/CSR-1"}}
+	for _, tc := range []struct {
+		name     string
+		stranded []workspace.Clone
+		err      error
+		want     []string
+	}{
+		{"branch pushed", nil, nil, []string{"SaveBranches", "Prepare"}},
+		{"branch not pushed", own, nil, []string{"Push", "SaveBranches", "Prepare"}},
+		{"not saved", nil, errors.New("disk full"), []string{"SaveBranches"}},
+		{"branch not pushed, not saved", own, errors.New("disk full"), []string{"Push", "SaveBranches"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			var logs bytes.Buffer
+			f.p.Log = slog.New(slog.NewTextHandler(&logs, nil))
+			f.ws.Clones = []string{"/runs/CSR-1"}
+			f.ws.Strandeds = []workspace.StrandedReply{{Clones: tc.stranded}}
+			saved := "refs/kept/CSR-1/exp/abc123"
+			f.ws.Saves = []workspace.SaveReply{{Saved: []string{saved}, Err: tc.err}}
+			app := &fakeApp{onNext: stepsOf(`{"kind":"done","session":"paused"}`)}
+			if started, err := f.run(t, app); !started || err != nil {
+				t.Fatalf("run = %v, %v", started, err)
+			}
+			var got []string
+			for _, c := range calls(f.ws, "Push", "SaveBranches", "Prepare") {
+				got = append(got, c.Method)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("calls %v, want %v", got, tc.want)
+			}
+			l := app.lasts()
+			failed := len(l) == 1 && l[0].Outcome == "failed" && strings.Contains(deref(l[0].Error), "disk full")
+			if failed != (tc.err != nil) {
+				t.Errorf("lasts %+v, want the prepare failed: %v", l, tc.err != nil)
+			}
+			if named := strings.Contains(logs.String(), saved); named != (tc.err == nil) {
+				t.Errorf("the log names the branch: %v; log:\n%s", named, logs.String())
+			}
+		})
+	}
+}
+
 // A finished turn without usage is logged, as the app then records no cost
 // for it (CLR-399); one with usage is not.
 func TestAFinishedTurnWithoutUsageIsLogged(t *testing.T) {

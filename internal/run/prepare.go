@@ -457,8 +457,9 @@ func (p *Project) resume(ctx context.Context, j *job, chosen bool) (Note, bool, 
 // The push is guarded against base with allowed, as Workspace.Push. Work that
 // is all in base is not pushed when the forge has no such branch: that would
 // make a merged pull request's deleted branch again (decision
-// 2026-12-17-unchanged-publish-unstrands). A clone that is not there is no
-// error; an error keeps the clone.
+// 2026-12-17-unchanged-publish-unstrands). Side branches are saved last
+// (saveBranches). A clone that is not there is no error; an error keeps the
+// clone.
 func (p *Project) keepWork(ctx context.Context, ref, author, message, base, allowed string) error {
 	dir, branch := workspace.RunsPath+"/"+ref, name.Name+"/"+ref
 	if ok, err := p.Workspace.Exists(ctx, dir); !ok || err != nil {
@@ -501,6 +502,22 @@ func (p *Project) keepWork(ctx context.Context, ref, author, message, base, allo
 			}
 			p.Log.Info("unpushed work pushed", "project", p.Config.Key, "issue", ref, "branch", branch)
 		}
+	}
+	return p.saveBranches(ctx, ref, dir)
+}
+
+// saveBranches saves the side branches of ref's clone at dir that hold work
+// of their own in the runner's copy of the repository, before the clone goes.
+// They do not keep the clone: that would block the issue's next run until a
+// person removes them (Willem, answer A on CLR-502; decision
+// 2026-12-22-side-branches-saved). An error keeps it.
+func (p *Project) saveBranches(ctx context.Context, ref, dir string) error {
+	saved, err := p.Workspace.SaveBranches(ctx, dir)
+	if err != nil {
+		return fmt.Errorf("the side branches of the issue's clone could not be saved, so it is kept: %w", err)
+	}
+	if len(saved) > 0 {
+		p.Log.Info("side branches saved in the runner's copy of the repository", "project", p.Config.Key, "issue", ref, "refs", saved)
 	}
 	return nil
 }

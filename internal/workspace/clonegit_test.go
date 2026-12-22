@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -445,5 +446,96 @@ func TestDockerChangedOnALocalClone(t *testing.T) {
 				t.Errorf("Commit = %v after Changed = %v", committed, tc.want)
 			}
 		})
+	}
+}
+
+// CLR-502, verified with real git: a branch that is not checked out and has
+// commits of its own is saved in the helper's clone and outlives the agent's
+// clone, a pruning fetch and a later branch of the same name; it never
+// reaches the forge. A branch without commits of its own is not saved.
+func TestDockerSaveBranches(t *testing.T) {
+	ctx := context.Background()
+	w := newGitWorld(t)
+	save := func(want ...string) {
+		t.Helper()
+		if got, err := w.d.SaveBranches(ctx, w.dir); err != nil || !slices.Equal(got, want) {
+			t.Fatalf("SaveBranches = %q, %v; want %q", got, err, want)
+		}
+	}
+	// The issue's own unpushed work is its caller's to push.
+	commitFiles(t, w.clone, map[string]string{"a": "a"})
+	repoGit(t, w.clone, "branch", "same")
+	save()
+	if _, err := w.d.Push(ctx, w.dir, w.branch, "main", ""); err != nil {
+		t.Fatal(err)
+	}
+	save()
+
+	repoGit(t, w.clone, "checkout", "--quiet", "-b", "exp/one")
+	first := commitFiles(t, w.clone, map[string]string{"b": "b"})
+	repoGit(t, w.clone, "checkout", "--quiet", w.branch)
+	if s, err := w.d.Stranded(ctx); err != nil || len(s) != 0 {
+		t.Fatalf("Stranded = %+v, %v; the case needs a clone that is not stranded", s, err)
+	}
+	kept := "refs/kept/CSR-1/exp/one/"
+	save(kept + first)
+	save(kept + first) // again, as after a clone that could not be deleted
+
+	if err := errors.Join(os.RemoveAll(w.clone), w.d.Fetch(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	repoGit(t, filepath.Dir(w.clone), "clone", "--quiet", "--shared", w.repo, w.clone)
+	repoGit(t, w.clone, "checkout", "--quiet", "-b", w.branch, "origin/"+w.branch)
+	repoGit(t, w.clone, "checkout", "--quiet", "-b", "exp/one")
+	second := commitFiles(t, w.clone, map[string]string{"c": "c"})
+	repoGit(t, w.clone, "checkout", "--quiet", w.branch)
+	save(kept + second)
+	if err := w.d.Fetch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []string{first, second} {
+		if got := repoGit(t, w.repo, "rev-parse", kept+c+"^{commit}"); got != c {
+			t.Errorf("%s = %s", kept+c, got)
+		}
+	}
+	if refs := repoGit(t, w.forge, "for-each-ref", "--format=%(refname)"); strings.Contains(refs, "exp") {
+		t.Errorf("the forge has %q", refs)
+	}
+}
+
+// The issue's own branch is a side branch too while another is checked out;
+// one whose commit cannot be read is an error, so the clone is kept.
+func TestDockerSaveBranchesSavesTheIssuesBranchWhenNotCheckedOut(t *testing.T) {
+	ctx := context.Background()
+	w := newGitWorld(t)
+	head := commitFiles(t, w.clone, map[string]string{"a": "a"})
+	repoGit(t, w.clone, "checkout", "--quiet", "--detach", "origin/main")
+	want := []string{"refs/kept/CSR-1/" + w.branch + "/" + head}
+	if got, err := w.d.SaveBranches(ctx, w.dir); err != nil || !slices.Equal(got, want) {
+		t.Errorf("SaveBranches = %q, %v; want %q", got, err, want)
+	}
+	repoGit(t, w.clone, "checkout", "--quiet", w.branch)
+	head = commitFiles(t, w.clone, map[string]string{"b": "b"}) // not in the helper's clone, as the saved one is
+	repoGit(t, w.clone, "checkout", "--quiet", "--detach", "origin/main")
+	if err := os.Remove(filepath.Join(w.clone, ".git", "objects", head[:2], head[2:])); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := w.d.SaveBranches(ctx, w.dir); err == nil {
+		t.Errorf("SaveBranches = %q; want an error for the unreadable branch", got)
+	}
+}
+
+// A half-made clone (CLR-492) has nothing to save and is no error, so it
+// does not block its issue.
+func TestDockerSaveBranchesOfAHalfMadeClone(t *testing.T) {
+	w := newGitWorld(t)
+	runs := filepath.Dir(w.clone)
+	repoGit(t, w.repo, "symbolic-ref", "HEAD", "refs/heads/none")
+	repoGit(t, runs, "clone", "--quiet", "--shared", "--no-checkout", w.repo, filepath.Join(runs, "CSR-8"))
+	repoGit(t, runs, "init", "--quiet", filepath.Join(runs, "CSR-9"))
+	for _, dir := range []string{"/runs/CSR-8", "/runs/CSR-9"} {
+		if got, err := w.d.SaveBranches(context.Background(), dir); err != nil || len(got) != 0 {
+			t.Errorf("%s: SaveBranches = %q, %v; want none", dir, got, err)
+		}
 	}
 }

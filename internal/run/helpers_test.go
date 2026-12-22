@@ -252,6 +252,7 @@ func okWorkspace() *workspace.Fake {
 		Pushes:     fill(20, error(nil)),
 		Heads:      fill(20, workspace.HeadReply{Commit: "abc123"}),
 		Strandeds:  fill(5, workspace.StrandedReply{}),
+		Saves:      fill(5, workspace.SaveReply{}),
 	}
 }
 

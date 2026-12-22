@@ -94,6 +94,12 @@ type Workspace interface {
 	// (decision 2026-11-07-publish-resilience), on whichever branch, a
 	// detached HEAD named "" (CLR-458).
 	Stranded(ctx context.Context) ([]Clone, error)
+	// SaveBranches copies the clone's local branches with commits that no
+	// remote branch and not the issue's own checked-out branch has into the
+	// runner's copy of the repository, and returns the refs they are saved
+	// under there: a side branch no push reaches, before its clone goes
+	// (decision 2026-12-22-side-branches-saved).
+	SaveBranches(ctx context.Context, dir string) ([]string, error)
 	// Behind fetches once and lists the runner's branches on the remote
 	// that base has moved past: not merged into base and without base's
 	// head. The review timer makes a clone only for those.

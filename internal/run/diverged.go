@@ -89,10 +89,10 @@ func divergedCommits(cs []workspace.Commit) []cinderline.DivergedCommit {
 // clone, for a fact the project holds, while the forge's head is still the
 // commit they saw; else the push it tries reports the fact again.
 // keep_runner forces the clone's head over that commit; keep_forge pushes
-// the head to a rescue branch first and, once that went, deletes the clone,
-// so the next one starts from the forge's head; combine merges the forge's
-// branch in and pushes, or returns the conflict for the merge and resolve
-// steps. Without a fact or a clone there is nothing to choose between.
+// the head to a rescue branch first and, once that went and the side
+// branches are saved, deletes the clone, so the next one starts from the
+// forge's head; combine merges the forge's branch in and pushes, or returns
+// the conflict for the merge and resolve steps. Without a fact or a clone there is nothing to choose between.
 // With isolate, an entry of a comparison, combine fetches its own branch
 // only (decision 2026-12-15-comparison-entries point 7).
 func (p *Project) choose(ctx context.Context, ref, author, base, allowed string, isolate bool, ch cinderline.DivergedChoice) (*conflict, error) {
@@ -148,6 +148,9 @@ func (p *Project) choose(ctx context.Context, ref, author, base, allowed string,
 	// Named after the head the person saw, as the app's confirm names it.
 	rescue := name.Name + "/rescue/" + ref + "-" + fact.Local[:min(len(fact.Local), 7)]
 	if _, err := p.Workspace.PushTo(ctx, dir, branch, base, allowed, rescue, ""); err != nil {
+		return nil, err
+	}
+	if err := p.saveBranches(ctx, ref, dir); err != nil {
 		return nil, err
 	}
 	if err := p.Workspace.Remove(ctx, dir); err != nil {

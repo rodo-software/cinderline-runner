@@ -205,6 +205,31 @@ func TestAJobCarriesOutTheChoice(t *testing.T) {
 	}
 }
 
+// CLR-502: keep_forge deletes the clone too, so it saves the side branches
+// first, and keeps the clone and the fact when they cannot be saved.
+func TestKeepForgeSavesSideBranches(t *testing.T) {
+	for _, saveErr := range []error{nil, errors.New("disk full")} {
+		f := newFixture(t)
+		f.ws.Clones = []string{clone1.Dir}
+		f.ws.ForgeHeads = []workspace.HeadReply{{Commit: forgeHead}}
+		f.ws.Removes = []error{nil}
+		f.ws.Saves = []workspace.SaveReply{{Err: saveErr}}
+		f.p.keepDiverged("CSR-1", divergedAt(forgeHead))
+		_, err := f.p.choose(context.Background(), "CSR-1", "", "main", "", false, cinderline.DivergedChoice{Choice: "keep_forge", Forge: forgeHead})
+		want := []string{"PushTo", "SaveBranches", "Remove"}
+		if saveErr != nil {
+			want = want[:2]
+		}
+		var got []string
+		for _, c := range calls(f.ws, "PushTo", "SaveBranches", "Remove") {
+			got = append(got, c.Method)
+		}
+		if !errors.Is(err, saveErr) || !slices.Equal(got, want) || (len(factsHeld(f.p)) == 0) != (saveErr == nil) {
+			t.Errorf("save error %v: choose = %v, calls %v, want %v, held %v", saveErr, err, got, want, factsHeld(f.p))
+		}
+	}
+}
+
 // combine whose merge conflicts: the conflict is the run's first report,
 // in the clone as it is, for the merge and resolve steps, and names the
 // merged branch; the resolve is verified against the forge's branch, not

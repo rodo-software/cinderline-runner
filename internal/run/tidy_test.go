@@ -129,6 +129,31 @@ func TestTidyDropsComposeVolumes(t *testing.T) {
 	}
 }
 
+// CLR-502: tidying saves a clone's side branches before it deletes the
+// clone, and keeps the clone and its note when they cannot be saved.
+func TestTidySavesSideBranches(t *testing.T) {
+	for _, saveErr := range []error{nil, errors.New("disk full")} {
+		f := newFixture(t)
+		f.p.deleteSession = func(context.Context, string, string) error { return nil }
+		f.ws.Clones = []string{"/runs/CSR-9"}
+		f.ws.Removes = []error{nil}
+		f.ws.Saves = []workspace.SaveReply{{Err: saveErr}}
+		writeNote(t, f.p, "CSR-9", Note{Dir: "/runs/CSR-9", Session: "s9", Client: "claude", Origin: "kept"}, time.Now())
+		f.p.tidy(context.Background(), proj, []string{"CSR-9"}, []cinderline.HeldItem{{Ref: "CSR-9", Session: "drop"}}, nil)
+		want := []string{"SaveBranches", "Remove"}
+		if saveErr != nil {
+			want = want[:1]
+		}
+		var got []string
+		for _, c := range calls(f.ws, "SaveBranches", "Remove") {
+			got = append(got, c.Method)
+		}
+		if _, noted := f.p.readNote("CSR-9"); !slices.Equal(got, want) || noted != (saveErr != nil) {
+			t.Errorf("save error %v: calls %v, want %v; note kept %v", saveErr, got, want, noted)
+		}
+	}
+}
+
 // One upkeep pass: a stranded clone is pushed and gets its pull request, a
 // branch behind the base is updated and its merge asked for again, a
 // conflict is recorded without a push, and every item's pull request state
