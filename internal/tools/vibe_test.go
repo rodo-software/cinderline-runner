@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"errors"
 	"os"
 	"path"
 	"path/filepath"
@@ -219,7 +218,7 @@ func TestMountStagesVibe(t *testing.T) {
 	exec := func(ctx context.Context, env []string, argv ...string) (string, error) {
 		out, err := f.exec(ctx, env, argv...)
 		if len(f.calls) == 3 {
-			return "", errors.New("exit status 1")
+			return "", skillExit(1)
 		}
 		for _, a := range argv {
 			if st, ok := strings.CutSuffix(a, ":/s:ro"); ok {

@@ -158,9 +158,11 @@ func (t *Tools) fill(ctx context.Context, x workspace.Exec, s set) error {
 	if err := os.Chtimes(toolsLock(t.State, vol), now, now); err != nil {
 		return err
 	}
-	// A failed check means not filled (or not completely): fill it anew.
-	if _, err := x(ctx, nil, "docker", "run", "--rm", "--network", "none", "-v", vol+":/t:ro", "--entrypoint", "test", workspace.GitImage, "-f", "/t/complete"); err == nil {
-		return nil
+	// Only test's own exit 1 means not filled (or not completely). On any
+	// other failure a run may still have the volume mounted: keep it.
+	_, err = x(ctx, nil, "docker", "run", "--rm", "--network", "none", "-v", vol+":/t:ro", "--entrypoint", "test", workspace.GitImage, "-f", "/t/complete")
+	if filled, err := workspace.ExitedZero(err); err != nil || filled {
+		return err
 	}
 
 	if t.OnFill != nil {

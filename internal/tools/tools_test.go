@@ -413,7 +413,7 @@ func TestMountStagesGlibcNode(t *testing.T) {
 	exec := func(ctx context.Context, env []string, argv ...string) (string, error) {
 		out, err := f.exec(ctx, env, argv...)
 		if len(f.calls) == 3 {
-			return "", errors.New("exit status 1")
+			return "", skillExit(1)
 		}
 		for i, a := range argv {
 			if strings.HasSuffix(a, ":/s:ro") {
@@ -448,7 +448,7 @@ func TestMountRefusesTamperedRg(t *testing.T) {
 	exec := func(ctx context.Context, env []string, argv ...string) (string, error) {
 		out, err := f.exec(ctx, env, argv...)
 		if len(f.calls) == 3 {
-			return "", errors.New("exit status 1")
+			return "", skillExit(1)
 		}
 		return out, err
 	}
@@ -470,7 +470,7 @@ func TestMountRefusesTamperedGemini(t *testing.T) {
 	exec := func(ctx context.Context, env []string, argv ...string) (string, error) {
 		out, err := f.exec(ctx, env, argv...)
 		if len(f.calls) == 3 {
-			return "", errors.New("exit status 1")
+			return "", skillExit(1)
 		}
 		return out, err
 	}
@@ -494,7 +494,7 @@ func TestMountRefusesTamperedAgy(t *testing.T) {
 	exec := func(ctx context.Context, env []string, argv ...string) (string, error) {
 		out, err := f.exec(ctx, env, argv...)
 		if len(f.calls) == 3 {
-			return "", errors.New("exit status 1")
+			return "", skillExit(1)
 		}
 		return out, err
 	}
@@ -521,7 +521,7 @@ func TestMountRefusesTamperedCodex(t *testing.T) {
 		n++
 		out, err := f.exec(ctx, env, argv...)
 		if n == 3 {
-			return "", errors.New("exit status 1")
+			return "", skillExit(1)
 		}
 		return out, err
 	}
@@ -544,7 +544,7 @@ func TestMountFillsMissingVolume(t *testing.T) {
 	exec := func(ctx context.Context, env []string, argv ...string) (string, error) {
 		out, err := f.exec(ctx, env, argv...)
 		if len(f.calls) == 3 {
-			return "", errors.New("exit status 1")
+			return "", skillExit(1)
 		}
 		return out, err
 	}
@@ -597,6 +597,30 @@ func TestMountSkipsCompleteVolume(t *testing.T) {
 	}
 }
 
+// Only test's own exit 1 says the volume is not filled. Any other failure of
+// the check is returned, and the volume, maybe mounted by a run, is kept.
+func TestMountKeepsVolumeWhenCheckFails(t *testing.T) {
+	for _, fail := range []error{skillExit(125), errors.New("docker not found")} {
+		_, s := pinsServer(t, []byte("CLAUDE"), tgz(t, map[string]string{"package/bin/opencode": "OC"}))
+		f := &fakeDocker{answers: map[string]string{"docker version --format": "arm64\n", "docker run --rm": "musl\n"}}
+		exec := func(ctx context.Context, env []string, argv ...string) (string, error) {
+			out, err := f.exec(ctx, env, argv...)
+			if len(f.calls) == 3 {
+				return "", fail
+			}
+			return out, err
+		}
+		filled := false
+		tl := &Tools{State: t.TempDir(), Exec: exec, OnFill: func() { filled = true }, pins: func(string, bool) (set, error) { return s, nil }}
+		if _, err := tl.Mount(context.Background(), "img"); !errors.Is(err, fail) {
+			t.Fatalf("got %v, want %v", err, fail)
+		}
+		if filled || len(f.calls) != 3 {
+			t.Fatalf("%v: filled %v, calls %q", fail, filled, f.calls)
+		}
+	}
+}
+
 func TestMountRefusesTamperedDownload(t *testing.T) {
 	_, s := pinsServer(t, []byte("CLAUDE"), tgz(t, map[string]string{"package/bin/opencode": "OC"}))
 	s.ClaudeSHA256 = sha256Hex([]byte("something else"))
@@ -606,7 +630,7 @@ func TestMountRefusesTamperedDownload(t *testing.T) {
 		n++
 		out, err := f.exec(ctx, env, argv...)
 		if n == 3 {
-			return "", errors.New("exit status 1")
+			return "", skillExit(1)
 		}
 		return out, err
 	}

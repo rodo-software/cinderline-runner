@@ -99,7 +99,7 @@ func TestLoginFirstTimeLines(t *testing.T) {
 					return "glibc", nil
 				case strings.Contains(cmd, "/t/complete"):
 					if tc.toolsMissing {
-						return "", errors.New("not complete")
+						return "", exitStatus(1)
 					}
 				case strings.HasPrefix(cmd, "docker volume create"):
 					return "", errors.New("stop here")
