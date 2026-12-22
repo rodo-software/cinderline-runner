@@ -363,3 +363,44 @@ func TestKeySetConnection(t *testing.T) {
 		t.Errorf("unlisted: code %d, stdout %q, stderr %q", code, out.String(), errb.String())
 	}
 }
+
+// Decision 2026-12-22-connection-sign-in: `key list` says whether a
+// connection's sign-in is held, `key set` refuses it before asking, and
+// `key delete` removes it; none prints a token.
+func TestKeyConnectionSignIn(t *testing.T) {
+	crm := config.Connection{Name: "crm", URL: "https://crm.example/mcp", SignIn: true}
+	web := config.Project{Workspace: "default", URL: "https://a.example.com", Key: "WEB", Repository: "https://git.example.com/o/web", Connections: []config.Connection{crm}}
+	c, out, errb := newCLI(t, "typed-0123456789abcdef\n")
+	saveConfig(t, c, web)
+	const v = "crm-access-0123456789"
+	run := func(want int, args ...string) string {
+		t.Helper()
+		out.Reset()
+		errb.Reset()
+		if code := c.Run(append(args, "--project", "WEB")); code != want {
+			t.Fatalf("%q: code %d, stderr %q", args, code, errb.String())
+		}
+		if s := out.String() + errb.String(); strings.Contains(s, v) {
+			t.Errorf("%q prints the token: %s", args, s)
+		}
+		return out.String() + errb.String()
+	}
+	if got := run(0, "key", "list"); !strings.Contains(got, "connection:crm not signed in: sign in at the connection in Cinderline\n") {
+		t.Errorf("list %q", got)
+	}
+	if err := c.Secrets.SetSignIn(web, crm, secrets.SignIn{AccessToken: v}); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(0, "key", "list"); !strings.Contains(got, "connection:crm signed in, in the keychain\n") || strings.Contains(got, "connection-sign-in") {
+		t.Errorf("list %q", got)
+	}
+	if got := run(1, "key", "set", "connection:crm"); !strings.Contains(got, "uses a sign-in, not a key") || strings.Contains(got, "connection crm at") {
+		t.Errorf("set %q, want a refusal before the prompt", got)
+	}
+	if got := run(0, "key", "delete", "connection:crm"); !strings.Contains(got, "Deleted the sign-in of connection crm at https://crm.example/mcp of WEB\n") {
+		t.Errorf("delete %q", got)
+	}
+	if _, _, err := c.Secrets.SignIn(web, crm); !errors.Is(err, secrets.ErrNotFound) {
+		t.Errorf("after delete: %v, want ErrNotFound", err)
+	}
+}

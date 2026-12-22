@@ -19,16 +19,19 @@ import (
 
 // The project's connections (decision 2026-12-20-connection-credentials):
 // the loop keeps the app's last list of them, stores the credentials the
-// app hands over with the address each arrived with, deletes those the
-// list no longer expects, and reports the ones it can serve.
+// app hands over with the address each arrived with, deletes those and the
+// sign-ins (decision 2026-12-22-connection-sign-in) the list no longer
+// expects, and reports the ones it can serve.
 
 // listed are the connections of a project block the runner takes: a name
 // config.ConnectionName allows, each once, at most MaxMcpServers, so
 // neither a keychain entry nor the report can go wrong on the app's word.
+// One with a sign-in has no credential, whatever the app says.
 func listed(servers []cinderline.McpServer) []config.Connection {
 	var out []config.Connection
 	for _, s := range servers {
 		if len(out) < cinderline.MaxMcpServers && config.ConnectionName.MatchString(s.Name) && slices.IndexFunc(out, named(s.Name)) < 0 {
+			s.Credential = s.Credential && !s.SignIn
 			out = append(out, config.Connection(s))
 		}
 	}
@@ -39,21 +42,32 @@ func named(name string) func(config.Connection) bool {
 	return func(c config.Connection) bool { return c.Name == name }
 }
 
+// signedIn says a sign-in is held for exactly c's address.
+func (l *loop) signedIn(c config.Connection) bool {
+	_, _, err := l.p.Secrets.SignIn(l.p.Config, c)
+	return err == nil
+}
+
 // served are the connections of the last list the runner can serve now:
-// those that expect no credential, and those whose credential is stored
-// for the address listed. One kept because its credential could not be
+// those that expect no credential, and those whose credential or sign-in is
+// stored for the address listed. One kept because its secret could not be
 // deleted (takeConnections) comes after the app's own, so it never takes
 // the place of one of those. Never nil.
-// shortcut: one keychain read per credential connection per poll (an exec of
-// `security` on macOS); cache it in the loop, cleared on renew, if projects
-// come to list many.
+// shortcut: one keychain read per credential connection per poll, up to three
+// per sign-in (an exec of `security` each on macOS); cache it in the loop,
+// cleared on renew, if projects come to list many.
 func (l *loop) served() []cinderline.McpServer {
 	out := []cinderline.McpServer{}
 	for _, c := range l.connections {
 		if len(out) == cinderline.MaxMcpServers || slices.ContainsFunc(out, func(s cinderline.McpServer) bool { return s.Name == c.Name }) {
 			continue
 		}
-		if c.Credential {
+		if c.SignIn {
+			if !l.signedIn(c) {
+				continue
+			}
+			c.SignIn, c.Credential = false, true // as the contract's report says it
+		} else if c.Credential {
 			if _, err := l.p.Secrets.ConnectionCredential(l.p.Config, c); err != nil {
 				continue // none, or one for another address
 			}
@@ -65,11 +79,12 @@ func (l *loop) served() []cinderline.McpServer {
 
 // takeConnections takes an answer's project block list and hand-overs.
 // It deletes the credential of each connection the list drops or now lists
-// without one, saves the list, with those whose delete failed after it so
-// the next answer tries again (CLR-505), then stores each hand-over of a
-// connection the list expects a credential for, bound to the url and header
-// it came with, and keeps its id for the next report. One stored before by
-// this process is confirmed again, not stored again.
+// without one, and the sign-in of each it drops, lists without one or lists
+// at another address, saves the list, with those whose delete failed after
+// it so the next answer tries again (CLR-505), then stores each hand-over of
+// a connection the list expects a credential for, bound to the url and
+// header it came with, and keeps its id for the next report. One stored
+// before by this process is confirmed again, not stored again.
 func (l *loop) takeConnections(servers []cinderline.McpServer, creds []cinderline.McpServerCredential) {
 	p, key := l.p, l.p.Config.Key
 	if l.handedOver == nil {
@@ -81,14 +96,27 @@ func (l *loop) takeConnections(servers []cinderline.McpServer, creds []cinderlin
 	next := listed(servers)
 	keep := slices.Clone(next)
 	for _, old := range l.connections {
-		if i := slices.IndexFunc(next, named(old.Name)); i < 0 || old.Credential && !next[i].Credential {
-			if err := p.Secrets.Delete(p.Config, secrets.Connection(old.Name)); err != nil {
-				p.Log.Warn("connection's credential not deleted", "project", key, "connection", old.Name, "err", err)
-				keep = append(keep, old)
-				continue
-			}
-			p.Log.Info("connection's credential deleted: Cinderline no longer expects one", "project", key, "connection", old.Name)
+		i := slices.IndexFunc(next, named(old.Name))
+		what, gone := "credential", i < 0 || old.Credential && !next[i].Credential
+		if old.SignIn {
+			// One held for the new address is newer than old's: it replaced it.
+			what, gone = "sign-in", i < 0 || !next[i].SignIn || next[i].URL != old.URL && !l.signedIn(next[i])
 		}
+		if !gone {
+			continue
+		}
+		var err error
+		if old.SignIn {
+			err = p.Secrets.DeleteSignIn(p.Config, old.Name)
+		} else {
+			err = p.Secrets.Delete(p.Config, secrets.Connection(old.Name))
+		}
+		if err != nil {
+			p.Log.Warn("connection's "+what+" not deleted", "project", key, "connection", old.Name, "err", err)
+			keep = append(keep, old)
+			continue
+		}
+		p.Log.Info("connection's "+what+" deleted: Cinderline no longer expects one", "project", key, "connection", old.Name)
 	}
 	if !slices.Equal(keep, l.connections) {
 		l.connections = keep

@@ -137,6 +137,9 @@ type Report struct {
 	// credential stored where one is expected. Never nil: sent, even
 	// empty, it says the runner speaks connections (CL-874).
 	McpServers []McpServer `json:"mcp_servers"`
+	// McpServerSignIns are how the sign-ins the app asked for stand. Never
+	// nil: sent, even empty, it says the runner speaks sign-in (CL-1075).
+	McpServerSignIns []McpServerSignIn `json:"mcp_server_sign_ins"`
 	// McpServerCredentialsStored are the ids of the hand-overs of the last
 	// answer the runner stored; left out: none.
 	McpServerCredentialsStored []string `json:"mcp_server_credentials_stored,omitempty"`
@@ -151,6 +154,18 @@ type McpServer struct {
 	URL        string `json:"url"`
 	Header     string `json:"header,omitempty"`
 	Credential bool   `json:"credential"`
+	// SignIn is the project block's only: the report says a held sign-in
+	// with Credential.
+	SignIn bool `json:"sign_in,omitempty"`
+}
+
+// McpServerSignIn is how one sign-in the app asked for stands: State ready,
+// with the AuthorizationURL, done, or failed, with the contract's Reason.
+type McpServerSignIn struct {
+	ID               string `json:"id"`
+	State            string `json:"state"`
+	AuthorizationURL string `json:"authorization_url,omitempty"`
+	Reason           string `json:"reason,omitempty"`
 }
 
 // McpServerCredential is a connection's credential the app hands over to

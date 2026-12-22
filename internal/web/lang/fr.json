@@ -455,6 +455,7 @@
     "Setup code, shown only this once:": "Code de configuration, affiché cette seule fois :",
     "Setup · Cinderline runner": "Configuration · Cinderline runner",
     "Sign in": "Connexion",
+    "Sign in at the connection in Cinderline.": "Connectez-vous depuis la connexion dans Cinderline.",
     "Sign in with your {sub} subscription:": "Connectez-vous avec votre abonnement {sub} :",
     "Sign-in not known while Docker does not run": "Connexion inconnue tant que Docker ne tourne pas",
     "Sign-ins": "Connexions",

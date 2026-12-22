@@ -1977,3 +1977,35 @@ func TestAPIConnectionKey(t *testing.T) {
 		t.Errorf("an answer or the log holds the credential:\n%s", &answers)
 	}
 }
+
+// Decision 2026-12-22-connection-sign-in: the page's list says whether a
+// connection's sign-in is held, PUT refuses it and DELETE removes it; no
+// answer holds a token.
+func TestAPIConnectionSignIn(t *testing.T) {
+	h, tok, paths, _ := configHandler(t, nil)
+	crm := config.Connection{Name: "crm", URL: "https://crm.example/mcp", SignIn: true}
+	if err := manage.SetConnections(paths, manage.Project{Key: "WEB"}, []config.Connection{crm}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := manage.FindProject(paths, "WEB")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const v = "crm-access-0123456789"
+	sec := secrets.New(paths.State)
+	if err := sec.SetSignIn(p, crm, secrets.SignIn{AccessToken: v}); err != nil {
+		t.Fatal(err)
+	}
+	do := func(method, path, body string, code int, want string) {
+		t.Helper()
+		w := send(t, h, method, tok, path, body)
+		if s := w.Body.String(); w.Code != code || !strings.Contains(s, want) || strings.Contains(s, v) {
+			t.Errorf("%s %s = %d %s, want %d with %s", method, path, w.Code, s, code, want)
+		}
+	}
+	const keys = "/api/projects/WEB/keys"
+	do("GET", keys, "", http.StatusOK, `{"kind":"connection:crm","set":true,"sign_in":true}`)
+	do("PUT", keys+"/connection:crm", `{"value": "typed-0123456789"}`, http.StatusBadRequest, "uses a sign-in")
+	do("DELETE", keys+"/connection:crm", "", http.StatusNoContent, "")
+	do("GET", keys, "", http.StatusOK, `{"kind":"connection:crm","set":false,"sign_in":true}`)
+}

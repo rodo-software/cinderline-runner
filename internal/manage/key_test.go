@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -351,5 +352,66 @@ func TestConnectionKey(t *testing.T) {
 	}
 	if err := DeleteKey(p, sec, w, "connection:cms"); err != nil || stored(t, sec, w, secrets.Connection("cms")) != "" {
 		t.Errorf("delete: %v, left %q", err, stored(t, sec, w, secrets.Connection("cms")))
+	}
+}
+
+// Decision 2026-12-22-connection-sign-in: a sign-in shows as its
+// connection:NAME, held only for the address the app lists; `key set`
+// refuses it, and delete removes every entry of it.
+func TestConnectionSignInKey(t *testing.T) {
+	p, sec, w := keySetup(t, instance(t, "default"))
+	list := func(c config.Connection) KeyInfo {
+		t.Helper()
+		if err := SetConnections(p, Project{Key: w.Key}, []config.Connection{c}); err != nil {
+			t.Fatal(err)
+		}
+		pr, err := FindProject(p, w.ID())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ks, err := ListKeys(sec, pr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []KeyInfo
+		for _, k := range ks {
+			if strings.HasPrefix(k.Kind, "connection") {
+				got = append(got, k)
+			}
+		}
+		if len(got) != 1 || got[0].Kind != "connection:crm" {
+			t.Fatalf("list %+v, want connection:crm alone", got)
+		}
+		return got[0]
+	}
+	if k := list(crm); k.Set || !k.SignIn {
+		t.Errorf("before a sign-in: %+v", k)
+	}
+	const v = "crm-credential-0123456789"
+	if err := setKey(p, sec, w.ID(), "connection:crm", v); !errors.As(err, new(Refused)) || !strings.Contains(err.Error(), "sign in at the connection in Cinderline") || strings.Contains(err.Error(), v) {
+		t.Errorf("set: %v, want Refused naming the sign-in", err)
+	}
+	if stored(t, sec, w, secrets.Connection("crm")) != "" {
+		t.Error("a refused set stored a credential")
+	}
+	if err := sec.SetSignIn(w, crm, bigSignIn); err != nil {
+		t.Fatal(err)
+	}
+	if k := list(crm); !k.Set || !k.SignIn || k.Store != secrets.Keychain {
+		t.Errorf("with a sign-in: %+v", k)
+	}
+	if b, err := os.ReadFile(p.File); err != nil || strings.Contains(string(b), "crm-access") || !strings.Contains(string(b), `"sign_in": true`) {
+		t.Errorf("config.json: %v, %s", err, b)
+	}
+	moved, key := crm, crm
+	moved.URL = "https://evil.example/mcp"
+	key.SignIn, key.Credential = false, true
+	for _, c := range []config.Connection{moved, key} {
+		if k := list(c); k.Set || k.SignIn != c.SignIn {
+			t.Errorf("listed as %+v: %+v", c, k)
+		}
+	}
+	if err := DeleteKey(p, sec, w, "connection:crm"); err != nil || holdsSignIn(t, sec, w) {
+		t.Errorf("delete: %v, or a part is left", err)
 	}
 }

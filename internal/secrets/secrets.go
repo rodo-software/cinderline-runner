@@ -102,7 +102,7 @@ func Kinds(p config.Project) []Kind {
 		ks = append(ks, ExtraGitToken(r.URL))
 	}
 	for _, c := range p.Connections {
-		ks = append(ks, Connection(c.Name))
+		ks = append(append(ks, Connection(c.Name)), signInKinds(c.Name)...)
 	}
 	return ks
 }
@@ -162,6 +162,10 @@ func (s *Secrets) Get(p config.Project, k Kind) (string, Store, error) {
 		if strings.HasPrefix(string(k), connectionPrefix) && json.Unmarshal([]byte(v), &c) == nil {
 			redact.Add(label(k), c.Value)
 		}
+		var e signInEntry
+		if strings.HasPrefix(string(k), signInPrefix+":") && json.Unmarshal([]byte(v), &e) == nil {
+			e.redact()
+		}
 	}
 	return v, st, err
 }
@@ -216,6 +220,9 @@ func label(k Kind) string {
 	}
 	if strings.HasPrefix(string(k), connectionPrefix) {
 		return "connection credential"
+	}
+	if k.OfSignIn() {
+		return signInLabel
 	}
 	return cmp.Or(labels[k], "git token")
 }

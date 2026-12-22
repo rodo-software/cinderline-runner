@@ -21,7 +21,9 @@ type KeyInfo struct {
 	Kind string `json:"kind"`
 	Set  bool   `json:"set"`
 	// SignIn: the value is a Claude `setup-token` token, which is a sign-in,
-	// not a key (decision 2026-12-14-key-and-sign-in-at-once).
+	// not a key (decision 2026-12-14-key-and-sign-in-at-once); or, of a
+	// connection:NAME, the app expects a sign-in there, held only when Set
+	// (decision 2026-12-22-connection-sign-in).
 	SignIn bool          `json:"sign_in,omitempty"`
 	Store  secrets.Store `json:"-"` // for the CLI's list only
 }
@@ -39,7 +41,7 @@ func keyName(k secrets.Kind) string {
 // KeyKind is the kind of secret `key` name sets: runner-token, git-token,
 // a client's model key (decision 2026-11-10-model-keys) or
 // connection:NAME, a connection's credential (decision
-// 2026-12-20-connection-credentials).
+// 2026-12-20-connection-credentials); DeleteKey takes its sign-in with it.
 func KeyKind(name string) (secrets.Kind, error) {
 	if k := secrets.Kind(name); k == secrets.RunnerToken || k == secrets.GitToken {
 		return k, nil
@@ -59,8 +61,9 @@ const connectionKey = "connection:"
 // Connection is p's connection that `key` key, connection:NAME, sets the
 // credential of: the one the app's project block listed last, with its
 // address, which the credential is bound to. It refuses while the app lists
-// none of that name, or lists it without a credential. ok is false when
-// key is no connection's.
+// none of that name, or lists it without a credential or with a sign-in,
+// which is made in Cinderline; c is then still the one listed. ok is false
+// when key is no connection's.
 func Connection(p config.Project, key string) (c config.Connection, ok bool, err error) {
 	n, ok := strings.CutPrefix(key, connectionKey)
 	if !ok {
@@ -70,7 +73,10 @@ func Connection(p config.Project, key string) (c config.Connection, ok bool, err
 	if i < 0 {
 		return c, true, Refused{fmt.Errorf("the app lists no connection %s for %s; add it there first and let the runner poll once", n, p.Key)}
 	}
-	if c = p.Connections[i]; !c.Credential {
+	if c = p.Connections[i]; c.SignIn {
+		return c, true, Refused{fmt.Errorf("the connection %s of %s uses a sign-in, not a key: sign in at the connection in Cinderline", n, p.Key)}
+	}
+	if !c.Credential {
 		return c, true, Refused{fmt.Errorf("the app lists the connection %s of %s without a credential; choose one there first", n, p.Key)}
 	}
 	return c, true, nil
@@ -124,10 +130,12 @@ func keyOwner(paths config.Paths, p config.Project, kind string) (config.Project
 }
 
 // ListKeys says which of p's secrets are set: its runner and git token (none
-// without a repository), each client's model key and each extra
-// repository's token. With the zero p, the runner's: each client's model key.
+// without a repository), each client's model key, each extra repository's
+// token and each connection's credential or sign-in. With the zero p, the
+// runner's: each client's model key.
 func ListKeys(sec *secrets.Secrets, p config.Project) ([]KeyInfo, error) {
-	kinds := secrets.Kinds(p)
+	// A sign-in shows as its connection:NAME, not by the entries that hold it.
+	kinds := slices.DeleteFunc(secrets.Kinds(p), secrets.Kind.OfSignIn)
 	if !p.HasRepository() {
 		kinds = slices.DeleteFunc(kinds, func(k secrets.Kind) bool { return k == secrets.GitToken }) // it has none
 	}
@@ -137,16 +145,20 @@ func ListKeys(sec *secrets.Secrets, p config.Project) ([]KeyInfo, error) {
 	var out []KeyInfo
 	for _, k := range kinds {
 		v, store, err := sec.Get(p, k)
+		c, ok, cerr := Connection(p, keyName(k))
+		if c.SignIn {
+			_, store, err = sec.SignIn(p, c)
+		}
 		if err != nil && !errors.Is(err, secrets.ErrNotFound) {
 			return nil, err
 		}
 		set := err == nil
-		if c, ok, cerr := Connection(p, keyName(k)); ok && set {
+		if ok && set && !c.SignIn {
 			// One stored for another address is no credential for this one.
 			_, gerr := sec.ConnectionCredential(p, c)
 			set = cerr == nil && gerr == nil
 		}
-		out = append(out, KeyInfo{Kind: keyName(k), Set: set, SignIn: k == secrets.AnthropicCredential && client.ClaudeOAuth(v), Store: store})
+		out = append(out, KeyInfo{Kind: keyName(k), Set: set, SignIn: c.SignIn || k == secrets.AnthropicCredential && client.ClaudeOAuth(v), Store: store})
 	}
 	return out, nil
 }
@@ -187,6 +199,8 @@ func SetKey(ctx context.Context, paths config.Paths, sec *secrets.Secrets, versi
 
 // DeleteKey deletes p's secret kind, or with the zero p the runner's key
 // of provider:NAME or of a client; one that is not stored is no error.
+// connection:NAME deletes the connection's credential and its sign-in,
+// whatever the app lists.
 func DeleteKey(paths config.Paths, sec *secrets.Secrets, p config.Project, kind string) error {
 	owner, k, err := keyOwner(paths, p, kind)
 	if err != nil {
@@ -195,7 +209,11 @@ func DeleteKey(paths config.Paths, sec *secrets.Secrets, p config.Project, kind 
 	if err := NewCredential(paths, p, kind); err != nil {
 		return fmt.Errorf("nothing was deleted: %w", err)
 	}
-	return sec.Delete(owner, k)
+	err = sec.Delete(owner, k)
+	if n, ok := strings.CutPrefix(kind, connectionKey); ok {
+		err = errors.Join(err, sec.DeleteSignIn(owner, n))
+	}
+	return err
 }
 
 // NewCredential forgets the subscription windows last seen for p's

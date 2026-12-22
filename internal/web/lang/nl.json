@@ -455,6 +455,7 @@
     "Setup code, shown only this once:": "Setupcode, alleen deze ene keer getoond:",
     "Setup · Cinderline runner": "Instelhulp · Cinderline runner",
     "Sign in": "Inloggen",
+    "Sign in at the connection in Cinderline.": "Log in bij de verbinding in Cinderline.",
     "Sign in with your {sub} subscription:": "Log in met je {sub}-abonnement:",
     "Sign-in not known while Docker does not run": "Login onbekend zolang Docker niet draait",
     "Sign-ins": "Logins",

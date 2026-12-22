@@ -538,6 +538,7 @@ func (l *loop) report() cinderline.Report {
 		r.Repository = new(bool) // false, and no forge (decision 2026-12-20-no-repository)
 	}
 	r.McpServers, r.McpServerCredentialsStored = l.served(), l.stored
+	r.McpServerSignIns = []cinderline.McpServerSignIn{} // never nil; nothing starts one yet (CLR-545)
 	if p.Update != nil {
 		u := p.Update()
 		r.Update = &u

@@ -11,6 +11,15 @@
 2. **One sign-in per connection** (Q2). Every run that carries the connection uses it, whoever queued the ticket. A new sign-in replaces the old one.
 3. **Automatic registration only** (Q3). By the app's published client document where the sign-in server reads them, else by registration on the spot. A server that takes neither is refused with a reason. A client id and secret typed by hand is a follow-up.
 
+## Where a sign-in is kept (CLR-544)
+
+- **What.** The access token and its end, the renewal token, the issuer, the token address, the client's id and, only where registration on the spot gave one, a client secret (`secrets.SignIn`). Nothing else of a registration's answer is kept: a renewal needs no more. All of it is bound to the connection's `url` alone, as a sign-in has no header of its own.
+- **The kinds.** `connection-sign-in:NAME` is the main entry. `connection-sign-in-access-a:NAME`, `connection-sign-in-renewal-a:NAME` and the same two with `b` hold the tokens of a split one. `secrets.Kinds` names all five for `remove`, `rename` and `uninstall`.
+- **The split.** Up to 2,560 bytes, everything is in the main entry. Over it, the two tokens each go to an entry of the slot, `a` or `b`, that is not in use; the main entry, written last, names the slot and holds a SHA-256 of both tokens; then the older entries are deleted. Two slots, so a runner that stops halfway still holds the older sign-in whole. The sum, so a lost or stale entry makes the sign-in "not found" and never half of one. A token, or the rest together, over 2,560 bytes by itself is `secrets.ErrTooLarge`, found before anything is written.
+- **One name by hand.** `key list`, `key delete` and the page name a sign-in `connection:NAME`, as they name a credential: a connection has only one of the two. `key delete` removes both, whatever the app lists.
+- **At a changed address** a sign-in is deleted, where a credential is only not served (decision 2026-12-20-connection-credentials): the contract asks for it, and nobody can type an old one again.
+- **The report** has no `sign_in` on its `mcp_servers` entries, as the contract has none there: `credential` true is what says it is held. A connection whose sign-in is not held is left out, as one without its credential is.
+
 ## Reason
 
 Many MCP servers offer no fixed token: they send a person through a sign-in and give tokens that expire. Those could not be a connection. With the runner doing the sign-in, a leak of the app exposes no token.

@@ -73,8 +73,12 @@ func (c *CLI) key(args []string) int {
 		if err != nil && args[0] == "set" {
 			return c.fail(err)
 		}
-		label = "the credential of connection " + strings.TrimPrefix(n, "connection:")
-		if err == nil {
+		what := "credential"
+		if conn.SignIn {
+			what = "sign-in"
+		}
+		label = "the " + what + " of connection " + strings.TrimPrefix(n, "connection:")
+		if err == nil || conn.SignIn {
 			label += " at " + conn.URL
 		}
 	}
@@ -164,7 +168,12 @@ func (c *CLI) keyList(args []string) int {
 		return c.fail(err)
 	}
 	for _, k := range ks {
+		conn := strings.HasPrefix(k.Kind, "connection:")
 		switch {
+		case conn && k.SignIn && k.Set:
+			fmt.Fprintf(c.Stdout, "%-13s signed in, in %s\n", k.Kind, c.storeName(k.Store))
+		case conn && k.SignIn:
+			fmt.Fprintf(c.Stdout, "%-13s not signed in: sign in at the connection in Cinderline\n", k.Kind)
 		case k.SignIn:
 			fmt.Fprintf(c.Stdout, "%-13s set, in %s: a setup-token token, a sign-in\n", k.Kind, c.storeName(k.Store))
 		case k.Set:

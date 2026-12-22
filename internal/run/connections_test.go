@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"slices"
 	"strings"
@@ -175,6 +176,114 @@ func TestConnectionKeptUntilItsCredentialIsDeleted(t *testing.T) {
 	l.takeConnections(block, nil)
 	if want := [][]config.Connection{{off, gone, on}, {off}}; !reflect.DeepEqual(saved, want) {
 		t.Errorf("saved %+v, want %+v", saved, want)
+	}
+}
+
+// Decision 2026-12-22-connection-sign-in: every report says the runner
+// speaks sign-in; a connection the block lists with one is reported, with
+// credential true, only while its sign-in is held for the listed address,
+// and never for a fixed credential stored there; the sign-in is deleted
+// once the block lists another address, lists it without one or drops it.
+// No token is in a report, a log line or the saved list.
+func TestConnectionSignIns(t *testing.T) {
+	crm := cinderline.McpServer{Name: "crm", URL: "https://crm.example/mcp", SignIn: true}
+	held := cinderline.McpServer{Name: "crm", URL: crm.URL, Credential: true}
+	moved, off, both := crm, crm, crm
+	moved.URL = "https://evil.example/mcp"
+	off.SignIn = false
+	both.Credential = true // against the contract: the sign-in counts
+	v := secrets.SignIn{AccessToken: "crm-access-" + strings.Repeat("a", 2000), RenewalToken: "crm-renewal-" + strings.Repeat("r", 2000)}
+	for what, c := range map[string]struct {
+		last   []cinderline.McpServer // the second answer's block, after crm's own
+		want   []cinderline.McpServer // the report after it
+		stays  bool
+		stored bool // a sign-in is stored at all
+	}{
+		"listed still":       {[]cinderline.McpServer{crm}, []cinderline.McpServer{held}, true, true},
+		"with a credential":  {[]cinderline.McpServer{both}, []cinderline.McpServer{held}, true, true},
+		"another address":    {[]cinderline.McpServer{moved}, nil, false, true},
+		"without a sign-in":  {[]cinderline.McpServer{off}, []cinderline.McpServer{off}, false, true},
+		"dropped":            {nil, nil, false, true},
+		"no sign-in is held": {[]cinderline.McpServer{crm}, nil, false, false},
+	} {
+		t.Run(what, func(t *testing.T) {
+			f := newFixture(t)
+			var log strings.Builder
+			f.p.Log = slog.New(slog.NewTextHandler(&log, nil)) // not redacted
+			var saved [][]config.Connection
+			f.p.SaveConnections = func(cs []config.Connection) error { saved = append(saved, cs); return nil }
+			if _, err := f.p.Secrets.SetConnection(f.p.Config, config.Connection(held), "crm-fixed-0123456789"); err != nil {
+				t.Fatal(err)
+			}
+			if c.stored {
+				if err := f.p.Secrets.SetSignIn(f.p.Config, config.Connection(crm), v); err != nil {
+					t.Fatal(err)
+				}
+			}
+			polls := runLoop(t, f, &fakeApp{}, nil, nil, func(n int, _ cinderline.PollRequest, stop func()) reply {
+				pr := proj
+				pr.McpServers = []cinderline.McpServer{crm}
+				if n > 0 {
+					pr.McpServers = c.last
+				}
+				if n == 2 {
+					stop()
+				}
+				return answer(t, pr, "")
+			})
+			first := []cinderline.McpServer{held}
+			if !c.stored {
+				first = nil
+			}
+			for i, want := range [][]cinderline.McpServer{nil, first, c.want} {
+				if got := polls[i].Report.McpServers; !slices.Equal(got, want) {
+					t.Errorf("poll %d: mcp_servers %+v, want %+v", i, got, want)
+				}
+				b, _ := json.Marshal(polls[i])
+				if !strings.Contains(string(b), `"mcp_server_sign_ins":[]`) || strings.Contains(string(b), "crm-access") || strings.Contains(string(b), "crm-renewal") {
+					t.Errorf("poll %d: %s", i, b)
+				}
+			}
+			if _, _, err := f.p.Secrets.SignIn(f.p.Config, config.Connection(crm)); (err == nil) != c.stays {
+				t.Errorf("the sign-in after it: %v, want it there: %v", err, c.stays)
+			}
+			if s := fmt.Sprint(saved, log.String()); strings.Contains(s, "crm-access") || strings.Contains(s, "crm-renewal") {
+				t.Errorf("a token in the saved list or the log: %s", s)
+			}
+		})
+	}
+}
+
+// A sign-in that could not be deleted is tried again at the next answer,
+// as a credential is; one made meanwhile for the new address stays.
+func TestSignInKeptUntilDeleted(t *testing.T) {
+	old := config.Connection{Name: "crm", URL: "https://old.example/mcp", SignIn: true}
+	moved := old
+	moved.URL = "https://new.example/mcp"
+	for _, again := range []bool{false, true} {
+		f := newFixture(t)
+		var saved [][]config.Connection
+		f.p.SaveConnections = func(cs []config.Connection) error { saved = append(saved, cs); return nil }
+		l := &loop{p: f.p, connections: []config.Connection{old}}
+		keyring.MockInitWithError(dbus.Error{Name: "org.freedesktop.Secret.Error.IsLocked"})
+		block := []cinderline.McpServer{cinderline.McpServer(moved)}
+		l.takeConnections(block, nil)
+		l.takeConnections(block, nil) // fails again: nothing new to save
+		keyring.MockInit()
+		at := old // what the keychain holds once it works again
+		if again {
+			at = moved
+		}
+		if err := f.p.Secrets.SetSignIn(f.p.Config, at, secrets.SignIn{AccessToken: "crm-access-0123456789"}); err != nil {
+			t.Fatal(err)
+		}
+		l.takeConnections(block, nil)
+		if want := [][]config.Connection{{moved, old}, {moved}}; !reflect.DeepEqual(saved, want) {
+			t.Errorf("saved %+v, want %+v", saved, want)
+		}
+		if _, _, err := f.p.Secrets.SignIn(f.p.Config, at); (err == nil) != again {
+			t.Errorf("the sign-in for %s: %v, want it there: %v", at.URL, err, again)
+		}
 	}
 }
 

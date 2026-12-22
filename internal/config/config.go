@@ -413,21 +413,23 @@ type Project struct {
 	// (app decision 2026-11-11-extra-repositories-in-runner).
 	ExtraRepositories []ExtraRepository `json:"extra_repositories,omitempty"`
 	// Connections are the project's connections as the app's project block
-	// listed them last, saved by the loop: which credentials secrets.Kinds
-	// names, and the address `key set` binds one to (decision
-	// 2026-12-20-connection-credentials). Never a credential.
+	// listed them last, saved by the loop: which credentials and sign-ins
+	// secrets.Kinds names, and the address `key set` binds one to (decision
+	// 2026-12-20-connection-credentials). Never a credential or a token.
 	Connections []Connection `json:"connections,omitempty"`
 }
 
 // Connection is a remote MCP server of a project: its name, its address
 // (URL, and Header, the header its credential goes in; "": Authorization
 // with Bearer) and whether it has a fixed credential (decision
-// 2026-12-19-connection-gateway).
+// 2026-12-19-connection-gateway) or a sign-in (decision
+// 2026-12-22-connection-sign-in), never both.
 type Connection struct {
 	Name       string `json:"name"`
 	URL        string `json:"url"`
 	Header     string `json:"header,omitempty"`
 	Credential bool   `json:"credential"`
+	SignIn     bool   `json:"sign_in,omitempty"`
 }
 
 // ConnectionName is what a connection's name may be, as the app's rules

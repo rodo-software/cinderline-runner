@@ -31,6 +31,19 @@ func withSecrets(t *testing.T, sec *secrets.Secrets, ps ...config.Project) {
 	}
 }
 
+// crm is a connection the app expects a sign-in for, bigSignIn one that
+// takes more than one entry, and holdsSignIn whether p keeps any part of it.
+var (
+	crm       = config.Connection{Name: "crm", URL: "https://crm.example/mcp", SignIn: true}
+	bigSignIn = secrets.SignIn{AccessToken: "crm-access-" + strings.Repeat("a", 2000), RenewalToken: "crm-renewal-" + strings.Repeat("r", 2000), Issuer: "https://login.example", TokenURL: "https://login.example/token", ClientID: "https://app.example/connections/client"}
+)
+
+func holdsSignIn(t *testing.T, sec *secrets.Secrets, p config.Project) bool {
+	t.Helper()
+	p.Connections = []config.Connection{crm}
+	return slices.ContainsFunc(secrets.Kinds(p), func(k secrets.Kind) bool { return k.OfSignIn() && stored(t, sec, p, k) != "" })
+}
+
 // noWarning fails the test on a warning.
 func noWarning(t *testing.T) func(error) {
 	return func(err error) { t.Errorf("warning: %v", err) }
@@ -42,10 +55,13 @@ func noWarning(t *testing.T) func(error) {
 func TestRemoveProject(t *testing.T) {
 	a, b := web, web
 	b.URL = "https://b.example.com"
-	b.Connections = []config.Connection{cms}
+	b.Connections = []config.Connection{cms, crm}
 	p, sec := addSetup(t, a, b)
 	withSecrets(t, sec, a, b)
 	if _, err := sec.SetConnection(b, cms, "cms-credential-0123456789"); err != nil {
+		t.Fatal(err)
+	}
+	if err := sec.SetSignIn(b, crm, bigSignIn); err != nil {
 		t.Fatal(err)
 	}
 
@@ -73,8 +89,11 @@ func TestRemoveProject(t *testing.T) {
 			t.Errorf("%s is gone before DropLocal", k)
 		}
 	}
+	if !holdsSignIn(t, sec, b) {
+		t.Error("the sign-in is gone before DropLocal")
+	}
 	DropLocal(context.Background(), p, sec, (&docker{}).exec, got, noWarning(t))
-	if stored(t, sec, b, secrets.RunnerToken) != "" || stored(t, sec, b, secrets.GitToken) != "" || stored(t, sec, b, secrets.Connection("cms")) != "" {
+	if stored(t, sec, b, secrets.RunnerToken) != "" || stored(t, sec, b, secrets.GitToken) != "" || stored(t, sec, b, secrets.Connection("cms")) != "" || holdsSignIn(t, sec, b) {
 		t.Error("the removed project's secrets are still there")
 	}
 	if stored(t, sec, a, secrets.RunnerToken) == "" || stored(t, sec, a, secrets.GitToken) == "" {
@@ -169,11 +188,14 @@ func TestDropLocal(t *testing.T) {
 // with one ID that nothing changed.
 func TestRenameProject(t *testing.T) {
 	u := instance(t, "default") // says the key is WEB
-	old := config.Project{LocalID: "OLD", Workspace: "default", URL: u, Key: "OLD", Repository: "https://git.example.com/o/web", Connections: []config.Connection{cms}}
+	old := config.Project{LocalID: "OLD", Workspace: "default", URL: u, Key: "OLD", Repository: "https://git.example.com/o/web", Connections: []config.Connection{cms, crm}}
 	p, sec := addSetup(t, old)
 	withSecrets(t, sec, old)
 	const credential = "cms-credential-0123456789"
 	if _, err := sec.SetConnection(old, cms, credential); err != nil {
+		t.Fatal(err)
+	}
+	if err := sec.SetSignIn(old, crm, bigSignIn); err != nil {
 		t.Fatal(err)
 	}
 	idle := func() (localapi.Status, error) { return localapi.Status{}, nil }
@@ -215,6 +237,9 @@ func TestRenameProject(t *testing.T) {
 	}
 	if v, err := sec.ConnectionCredential(want, cms); v != credential || err != nil || stored(t, sec, old, secrets.Connection("cms")) != "" {
 		t.Errorf("the connection's credential did not move with its address: %q, %v", v, err)
+	}
+	if v, _, err := sec.SignIn(want, crm); v != bigSignIn || err != nil || holdsSignIn(t, sec, old) {
+		t.Errorf("the connection's sign-in did not move whole: %v", err)
 	}
 
 	if before, after, err := RenameProject(context.Background(), p, sec, (&docker{}).exec, "test", "", idle, Project{Key: "WEB"}, "", noWarning(t)); err != nil || before.ID() != after.ID() {

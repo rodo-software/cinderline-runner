@@ -145,8 +145,10 @@
       // An extra repository's token, git-token:URL, is set with its repository:
       // the keys routes refuse it. The others are the two tokens, the
       // clients' model keys and the connections' credentials, connection:NAME,
-      // which the runner binds to the address Cinderline listed last.
+      // which the runner binds to the address Cinderline listed last. A
+      // connection's sign-in is made in Cinderline, so it has no field here.
       const connection = k.kind.startsWith("connection:");
+      const signIn = connection && k.sign_in;
       const own = !k.kind.includes(":") || connection;
       const client = own && !connection && k.kind !== "runner-token" && k.kind !== "git-token";
       const input = el("input");
@@ -166,9 +168,10 @@
         // Not set: the project's sign-in, else the runner's key, is used
         // (decision 2026-11-30-runner-wide-credentials).
         client ? el("div", "", k.kind, el("p", "hint", t("It sits beside a login: a step that names one runs on it, and a step that names neither on the key."),
-          ...k.set ? [] : [" ", ...around(t("Without it or a login, the {link} is used when there is one."), link(t("runner's key"), "/settings.html#keys"))])) : k.kind,
-        el("span", "status" + (k.set ? " ok" : ""), k.sign_in ? t("set: a setup-token token, a sign-in") : k.set ? t("set") : t("not set")),
-        own ? form : "",
+          ...k.set ? [] : [" ", ...around(t("Without it or a login, the {link} is used when there is one."), link(t("runner's key"), "/settings.html#keys"))]))
+          : signIn && !k.set ? el("div", "", k.kind, el("p", "hint", t("Sign in at the connection in Cinderline."))) : k.kind,
+        el("span", "status" + (k.set ? " ok" : ""), signIn ? (k.set ? t("Signed in") : t("not signed in")) : k.sign_in ? t("set: a setup-token token, a sign-in") : k.set ? t("set") : t("not set")),
+        own && !signIn ? form : "",
         own && k.set ? button(t("Delete"), "danger", t("Delete {name}", { name: k.kind }), (b) => confirmed(t("Delete the secret {name} of {key}?",
           { name: k.kind, key: p.key }), t("Delete")).then((yes) => yes && act(b, "DELETE", url))) : "",
       ];
