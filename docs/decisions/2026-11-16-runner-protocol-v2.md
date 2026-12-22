@@ -140,11 +140,11 @@ A `run` or `check` with `out_of_memory` goes on as after `failed`: a retry, a fi
 | Request | Field | Cap |
 | --- | --- | --- |
 | `poll` | `report.runner_version` | 100 |
-| | `report.clients` | 50 items; `name`, `version` 100 each |
+| | `report.clients` | 10 items; `name`, `version` 100 each |
 | | `report.environments` | 10 items |
 | | `report.errors` | 50 items; `message` 2,000, `issue` 50 |
 | | `report.model_providers` | 50 items of 50 |
-| | `report.provider_models` | 50 items; `provider` 50; `models` 200 items of 150 |
+| | `report.provider_models` | 20 items; `provider` 50; `models` 500 items of 150 |
 | | `running` | 20 items of 50 |
 | | `held` | 200 items of 50 |
 | | `review` | 200 items; `ref` 50; `conflicts` 1,000 items of 1,000 |

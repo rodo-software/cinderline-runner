@@ -722,8 +722,8 @@ func TestAQueuedRequestWaitsWhileAProxyAnswersForTheApp(t *testing.T) {
 }
 
 // Decisions 2026-11-17-provider-models and 2026-11-24-model-lists: at most
-// 50 providers and 500 model ids each; an id the app would refuse is left
-// out, and the age goes along.
+// 20 providers (the app refuses a poll with more, CLR-506) and 500 model ids
+// each; an id the app would refuse is left out, and the age goes along.
 func TestProviderModelsFitTheAppsLimits(t *testing.T) {
 	s := &server{status: []int{200}, body: `{"poll_after":30}`}
 	c := s.client(t)
@@ -742,7 +742,7 @@ func TestProviderModelsFitTheAppsLimits(t *testing.T) {
 	var poll PollRequest
 	_ = json.Unmarshal([]byte(s.bodies[0]), &poll)
 	pm := poll.Report.ProviderModels
-	if len(pm) != maxProviders || pm[0].Provider != "studio" || pm[1].Provider != "down" || pm[1].Models == nil || len(pm[1].Models) != 0 {
+	if len(pm) != 20 || pm[0].Provider != "studio" || pm[1].Provider != "down" || pm[1].Models == nil || len(pm[1].Models) != 0 {
 		t.Fatalf("provider_models = %d entries, first %+v", len(pm), pm[:min(2, len(pm))])
 	}
 	got := pm[0].Models
@@ -833,8 +833,8 @@ func TestPollLimitsFreeProvidersToReportedProviders(t *testing.T) {
 
 // CLR-253, decision 2026-11-25-provider-places in the app repository: the
 // poll carries the free places of the providers with a limit, the first 50,
-// and leaves the field out without one; a job names the provider it takes
-// a place on, "" for null or an older app.
+// each at most 200 (CLR-506), and leaves the field out without one; a job
+// names the provider it takes a place on, "" for null or an older app.
 func TestPollProviderPlaces(t *testing.T) {
 	s := &server{status: []int{200}, body: `{"poll_after":30,"jobs":[{"issue":{"ref":"CSR-1","title":"T","body":""},"team":{"name":"Dev","max_minutes":1,"max_turns":1,"agents":[{"name":"X","client":"opencode"}]},"provider":"lan"},{"issue":{"ref":"CSR-2","title":"T","body":""},"team":{"name":"Dev","max_minutes":1,"max_turns":1,"agents":[{"name":"X","client":"claude"}]},"provider":null}],"manager_job":{"issue":{"ref":"CSR-3","title":"T","body":""},"team":{"name":"PM","max_minutes":1,"max_turns":1,"agents":[{"name":"X","client":"claude"}]}}}`}
 	c := s.client(t)
@@ -842,6 +842,7 @@ func TestPollProviderPlaces(t *testing.T) {
 	for i := range places {
 		places[i] = ProviderPlace{Provider: "p" + strconv.Itoa(i), Free: i}
 	}
+	places[1].Free, places[2].Free = 200, 300
 	ans, err := c.Poll(context.Background(), PollRequest{ProviderPlaces: places})
 	if err != nil {
 		t.Fatal(err)
@@ -853,8 +854,13 @@ func TestPollProviderPlaces(t *testing.T) {
 	if err := json.Unmarshal([]byte(s.bodies[0]), &req); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(req.ProviderPlaces, places[:50]) || !strings.Contains(s.bodies[0], `"provider_places":[{"provider":"p0","free":0},`) {
-		t.Errorf("provider_places = %+v, want the first 50, a 0 sent too", req.ProviderPlaces)
+	if places[2].Free != 300 {
+		t.Error("the caller's places must stay")
+	}
+	want := slices.Clone(places[:50])
+	want[2].Free = 200
+	if !slices.Equal(req.ProviderPlaces, want) || !strings.Contains(s.bodies[0], `"provider_places":[{"provider":"p0","free":0},`) {
+		t.Errorf("provider_places = %+v, want the first 50, a 0 sent too and 300 cut to 200", req.ProviderPlaces)
 	}
 	if _, err := c.Poll(context.Background(), PollRequest{}); err != nil {
 		t.Fatal(err)
@@ -874,8 +880,12 @@ func TestRequestsFitTheAppsLimits(t *testing.T) {
 	}
 	long := strings.Repeat("é", 3000)
 	conflicts := slices.Repeat([]string{long}, 1200)
+	clients := make([]ReportClient, 11)
+	for i := range clients {
+		clients[i].Name = "c" + strconv.Itoa(i)
+	}
 	if _, err := c.Poll(context.Background(), PollRequest{
-		Report:  Report{Errors: []ReportError{{Kind: KindNotStarted, Message: long}}, ModelProviders: append([]string{strings.Repeat("p", 51)}, refs...)},
+		Report:  Report{Clients: clients, Errors: []ReportError{{Kind: KindNotStarted, Message: long}}, ModelProviders: append([]string{strings.Repeat("p", 51)}, refs...)},
 		Running: append([]string{strings.Repeat("R", 60)}, refs...), Held: refs,
 		Waiting: []WaitingRun{{Ref: strings.Repeat("R", 60), Provider: "lan"}, {Ref: "CSR-1", Provider: "lan"}, {Ref: "CSR-30", Provider: "lan"}},
 		Review:  []ReviewFact{{Ref: "CSR-1", PullRequest: "open", Conflicts: conflicts}},
@@ -889,6 +899,9 @@ func TestRequestsFitTheAppsLimits(t *testing.T) {
 		len(poll.Review[0].Conflicts) != maxConflicts || utf8.RuneCountInString(poll.Review[0].Conflicts[0]) != maxText ||
 		len(poll.Report.ModelProviders) != maxProviders || poll.Report.ModelProviders[0] != "CSR-0" {
 		t.Errorf("poll sent running %d, held %d, message %d, conflicts %d", len(poll.Running), len(poll.Held), utf8.RuneCountInString(poll.Report.Errors[0].Message), len(poll.Review[0].Conflicts))
+	}
+	if got := poll.Report.Clients; len(got) != 10 || got[0].Name != "c0" {
+		t.Errorf("poll sent %d clients, want the first 10", len(got))
 	}
 	if want := []WaitingRun{{Ref: "CSR-1", Provider: "lan"}}; !slices.Equal(poll.Waiting, want) {
 		t.Errorf("poll sent waiting %+v, want only the run of running %+v", poll.Waiting, want)

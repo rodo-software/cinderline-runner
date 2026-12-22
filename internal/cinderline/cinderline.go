@@ -185,7 +185,7 @@ func (c *Client) Poll(ctx context.Context, r PollRequest) (PollAnswer, error) {
 	r.Report.FreeProviders = free
 	models := []ProviderModels{}
 	for _, pm := range r.Report.ProviderModels {
-		if len(models) < maxProviders && utf8.RuneCountInString(pm.Provider) <= maxProviderName {
+		if len(models) < maxProviderModels && utf8.RuneCountInString(pm.Provider) <= maxProviderName {
 			if pm.Models = modelIDs(pm.Models, maxProviderModel); pm.Models == nil {
 				pm.Models = []string{} // the app needs the key
 			}
@@ -193,7 +193,10 @@ func (c *Client) Poll(ctx context.Context, r PollRequest) (PollAnswer, error) {
 		}
 	}
 	r.Report.ProviderModels = models
-	r.ProviderPlaces = first(r.ProviderPlaces, maxProviders)
+	r.ProviderPlaces = slices.Clone(first(r.ProviderPlaces, maxProviders))
+	for i, p := range r.ProviderPlaces {
+		r.ProviderPlaces[i].Free = min(p.Free, maxFreePlaces)
+	}
 	r.Running = refs(r.Running, maxRunning)
 	// Only runs of running may wait, so it fits running's limit too.
 	r.Waiting = slices.DeleteFunc(slices.Clone(r.Waiting), func(w WaitingRun) bool { return !slices.Contains(r.Running, w.Ref) })
