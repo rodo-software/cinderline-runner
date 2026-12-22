@@ -14,6 +14,8 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1657,9 +1659,12 @@ func projectHandler(t *testing.T, u string, draining *atomic.Bool) (h http.Handl
 		return localapi.Status{}
 	}
 	h = Handler(dir, port, Handlers{Paths: paths, Reload: func() error { *reloads++; return nil }, Status: status, Tick: time.Millisecond,
-		Secrets: sec, Exec: d.exec, Log: slog.New(slog.NewTextHandler(&logged, nil)), Version: "test"})
+		Secrets: sec, Exec: d.exec, Log: slog.New(slog.NewTextHandler(&logged, nil)), Version: "test", Instance: instanceID})
 	return h, token(t, dir), paths, reloads, d
 }
+
+// instanceID is the runner instance id of projectHandler's daemon.
+const instanceID = "k3J9x0Qa2LmZ"
 
 // recorder is a docker that records its calls and lists one volume.
 type recorder struct {
@@ -1767,7 +1772,22 @@ func TestAPIRemoveProject(t *testing.T) {
 // reloads; a new_key other than the instance's is a 400, one that is the
 // key already a 204 without a reload.
 func TestAPIRenameProject(t *testing.T) {
-	h, tok, paths, reloads, d := projectHandler(t, addInstance(t), new(atomic.Bool)) // the instance says NEW
+	u, err := url.Parse(addInstance(t)) // the instance says NEW
+	if err != nil {
+		t.Fatal(err)
+	}
+	// CLR-520: the daemon that serves the page is the token's active instance,
+	// so the app answers its id only (decision 2026-12-05-one-active-runner).
+	app := httputil.NewSingleHostReverseProxy(u)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Cinderline-Runner-Instance") != instanceID {
+			w.WriteHeader(http.StatusLocked)
+			return
+		}
+		app.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	h, tok, paths, reloads, d := projectHandler(t, srv.URL, new(atomic.Bool))
 	confirmRefused(t, h, tok, "POST", "/api/projects/WEB/rename", paths, reloads, `{"confirm": "NEW"}`, `{"new_key": "NEW"}`, ``)
 	if w := send(t, h, "POST", tok, "/api/projects/NOPE/rename", `{"confirm": "NOPE"}`); w.Code != http.StatusNotFound {
 		t.Errorf("unknown project = %d %s, want 404", w.Code, w.Body)

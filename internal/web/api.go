@@ -200,7 +200,7 @@ func configRoutes(mux *http.ServeMux, h *Handlers) {
 			return nil, err
 		}
 		status := func() (localapi.Status, error) { return h.Status(), nil }
-		old, p, err := manage.RenameProject(r.Context(), h.Paths, h.Secrets, h.Exec, h.Version, status, which, b.NewKey, h.warn(which.Key))
+		old, p, err := manage.RenameProject(r.Context(), h.Paths, h.Secrets, h.Exec, h.Version, h.Instance, status, which, b.NewKey, h.warn(which.Key))
 		if err != nil {
 			return nil, err
 		}

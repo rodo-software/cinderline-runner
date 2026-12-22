@@ -155,7 +155,7 @@ func TestRenameProject(t *testing.T) {
 	}
 	idle := func() (localapi.Status, error) { return localapi.Status{}, nil }
 	rename := func(newKey string, status func() (localapi.Status, error)) (config.Project, config.Project, error) {
-		return RenameProject(context.Background(), p, sec, (&docker{}).exec, "test", status, Project{Key: "OLD"}, newKey, noWarning(t))
+		return RenameProject(context.Background(), p, sec, (&docker{}).exec, "test", "", status, Project{Key: "OLD"}, newKey, noWarning(t))
 	}
 
 	busy := func() (localapi.Status, error) {
@@ -172,7 +172,7 @@ func TestRenameProject(t *testing.T) {
 			t.Errorf("%s changed the config or the secrets: %+v", what, ps)
 		}
 	}
-	if _, _, err := RenameProject(context.Background(), p, sec, (&docker{}).exec, "test", idle, Project{Key: "NOPE"}, "", noWarning(t)); !errors.As(err, new(NotFound)) {
+	if _, _, err := RenameProject(context.Background(), p, sec, (&docker{}).exec, "test", "", idle, Project{Key: "NOPE"}, "", noWarning(t)); !errors.As(err, new(NotFound)) {
 		t.Errorf("unknown project: %v, want NotFound", err)
 	}
 
@@ -194,7 +194,7 @@ func TestRenameProject(t *testing.T) {
 		t.Errorf("the connection's credential did not move with its address: %q, %v", v, err)
 	}
 
-	if before, after, err := RenameProject(context.Background(), p, sec, (&docker{}).exec, "test", idle, Project{Key: "WEB"}, "", noWarning(t)); err != nil || before.ID() != after.ID() {
+	if before, after, err := RenameProject(context.Background(), p, sec, (&docker{}).exec, "test", "", idle, Project{Key: "WEB"}, "", noWarning(t)); err != nil || before.ID() != after.ID() {
 		t.Errorf("rename again: %+v, %+v, %v; want one ID", before, after, err)
 	}
 }
@@ -209,7 +209,7 @@ func TestRenameProjectWithoutRepository(t *testing.T) {
 		t.Fatal(err)
 	}
 	idle := func() (localapi.Status, error) { return localapi.Status{}, nil }
-	_, after, err := RenameProject(context.Background(), p, sec, (&docker{}).exec, "test", idle, Project{Key: "OLD"}, "", noWarning(t))
+	_, after, err := RenameProject(context.Background(), p, sec, (&docker{}).exec, "test", "", idle, Project{Key: "OLD"}, "", noWarning(t))
 	if err != nil || after.Key != "WEB" || !after.NoRepository || !reflect.DeepEqual(loadProjects(t, p), []config.Project{after}) || stored(t, sec, after, secrets.RunnerToken) != goodToken {
 		t.Errorf("renamed to %+v, %v; config %+v", after, err, loadProjects(t, p))
 	}

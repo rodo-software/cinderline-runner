@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/rodo-software/cinderline-runner/internal/config"
+	"github.com/rodo-software/cinderline-runner/internal/localapi"
+	"github.com/rodo-software/cinderline-runner/internal/manage"
 	"github.com/rodo-software/cinderline-runner/internal/run"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
@@ -153,4 +155,32 @@ func TestRename(t *testing.T) {
 	if code := c.Run([]string{"rename", "--project", "CLR"}); code != 1 || !strings.Contains(errb.String(), "no runner token") {
 		t.Errorf("no token: code %d, stderr %q", code, errb.String())
 	}
+}
+
+// CLR-520: the app answers the CLI, which sends no instance id, 423 while a
+// runner is online (decision 2026-12-05-one-active-runner): this machine's
+// own is to be stopped first, unless it does not run or stands by itself.
+func TestRenameWhileTheRunnerIsOnline(t *testing.T) {
+	u := instanceIn(t, "CLR", repoURL, "acme")
+	c, _, errb := daemonCLI(t, "")
+	old := config.Project{LocalID: "CSR", URL: u, Key: "CSR", Workspace: "acme", Repository: repoURL}
+	saveConfig(t, c, old)
+	if _, err := c.Secrets.Set(old, secrets.RunnerToken, inUseToken); err != nil {
+		t.Fatal(err)
+	}
+	refused := func(why string) {
+		t.Helper()
+		errb.Reset()
+		if code := c.Run([]string{"rename", "--project", "CSR"}); code != 1 || !strings.Contains(errb.String(), why) || projects(t, c)[0].Key != "CSR" {
+			t.Errorf("code %d, stderr %q, projects %+v; want a refusal with %q", code, errb.String(), projects(t, c), why)
+		}
+	}
+	refused(manage.ErrTokenInUse.Error())
+	var standingBy string
+	serve(t, c, localapi.Handlers{Version: "4.5.6", Status: func() []localapi.ProjectStatus {
+		return []localapi.ProjectStatus{{Project: old.Label(), StandingBy: standingBy}}
+	}})
+	refused("`cinderline stop --drain`")
+	standingBy = "another runner uses this project's runner token."
+	refused(manage.ErrTokenInUse.Error())
 }

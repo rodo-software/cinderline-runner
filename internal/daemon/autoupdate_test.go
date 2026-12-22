@@ -314,6 +314,12 @@ func TestAutoUpdateAndTheButtonNeverTogether(t *testing.T) {
 // postUpdate presses the page's Update button on port.
 func postUpdate(t *testing.T, p config.Paths, port int) int {
 	t.Helper()
+	return postPage(t, p, port, "/api/daemon/update", "")
+}
+
+// postPage posts body to path of the page on port and returns the status.
+func postPage(t *testing.T, p config.Paths, port int, path, body string) int {
+	t.Helper()
 	origin := "http://127.0.0.1:" + strconv.Itoa(port)
 	var resp *http.Response
 	waitFor(t, "the page", func() bool {
@@ -321,7 +327,7 @@ func postUpdate(t *testing.T, p config.Paths, port int) int {
 		if err != nil {
 			return false
 		}
-		req, _ := http.NewRequest("POST", origin+"/api/daemon/update", strings.NewReader(""))
+		req, _ := http.NewRequest("POST", origin+path, strings.NewReader(body))
 		req.Header.Set("Origin", origin)
 		req.AddCookie(&http.Cookie{Name: name.Name, Value: tok})
 		resp, err = http.DefaultClient.Do(req)

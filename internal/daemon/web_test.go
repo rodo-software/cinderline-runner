@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -155,5 +156,29 @@ func TestWebReloadMovesThePort(t *testing.T) {
 	}
 	if serves(second) {
 		t.Error("web off, but the page still answers")
+	}
+}
+
+// CLR-520: a rename on the page asks the app with the instance id of the
+// process's project loops: any other gets 423 while they poll (decision
+// 2026-12-05-one-active-runner).
+func TestRenameOnThePageSendsTheInstanceID(t *testing.T) {
+	keyring.MockInit()
+	a, p, port := newApp(t), paths(t), freePort(t)
+	pr := project(a.url, "A")
+	if err := (&config.Config{Projects: []config.Project{pr}, Web: "on", WebPort: port}).Save(p.File); err != nil {
+		t.Fatal(err)
+	}
+	setToken(t, p, pr)
+	start(t, p)
+	waitFor(t, "A to poll", func() bool { return a.countOf("A") > 0 })
+	if code := postPage(t, p, port, "/api/projects/A/rename", `{"confirm": "A"}`); code != http.StatusNoContent {
+		t.Fatalf("rename = %d, want 204", code)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	i := slices.Index(a.polls, "Bearer tok-A ") // the rename's poll: it carries no report
+	if i < 0 || a.instances[i] != a.instances[0] || a.instances[0] == "A " {
+		t.Errorf("polls %q from instances %q; want the rename's from the loop's instance", a.polls, a.instances)
 	}
 }

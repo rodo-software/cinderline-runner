@@ -165,7 +165,7 @@ func SetKey(ctx context.Context, paths config.Paths, sec *secrets.Secrets, versi
 		return "", Refused{errors.New("empty value; nothing was stored")}
 	}
 	if k == secrets.RunnerToken {
-		proj, err := TokenProject(ctx, owner, value, version)
+		proj, err := TokenProject(ctx, owner, value, version, "")
 		if err != nil {
 			return "", err
 		}
@@ -214,9 +214,13 @@ func NewCredential(paths config.Paths, p config.Project, client string) error {
 
 // TokenProject asks p's instance which project runner token v is for. A
 // token the instance refuses is Refused, one in use Refused with
-// ErrTokenInUse; no error holds v.
-func TokenProject(ctx context.Context, p config.Project, v, version string) (cinderline.Project, error) {
-	proj, err := cinderline.New(p.URL, v, version).Project(ctx)
+// ErrTokenInUse; no error holds v. While a runner is online with v, the app
+// answers only that runner's instance id; empty sends none (decision
+// 2026-12-05-one-active-runner).
+func TokenProject(ctx context.Context, p config.Project, v, version, instance string) (cinderline.Project, error) {
+	c := cinderline.New(p.URL, v, version)
+	c.Instance = instance
+	proj, err := c.Project(ctx)
 	var apiErr *cinderline.APIError
 	if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden) {
 		return proj, Refused{errors.New("the instance rejected this runner token")}

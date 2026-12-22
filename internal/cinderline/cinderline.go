@@ -243,7 +243,7 @@ func (c *Client) Setup(ctx context.Context, r SetupRequest) (SetupAnswer, error)
 }
 
 // Project asks which project the token belongs to, with a poll that carries
-// no report: the app then stores, blocks and offers nothing. For add and key.
+// no report: the app then stores, blocks and offers nothing. For add, key and rename.
 func (c *Client) Project(ctx context.Context) (Project, error) {
 	var out PollAnswer
 	err := c.call(ctx, "poll", "POST", "/poll", struct{}{}, &out)

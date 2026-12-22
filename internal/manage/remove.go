@@ -50,14 +50,15 @@ func RemoveProject(paths config.Paths, sec *secrets.Secrets, which Project, warn
 // RenameProject sets the key of the project which names to the one its
 // instance gives it now, asked with its stored runner token, and its ID
 // with it: a remove and an add in one, that keeps the config entry and the
-// secrets (decision 2026-11-17-rename-moves-local-names). newKey, when not
+// secrets (decision 2026-11-17-rename-moves-local-names). instance is
+// TokenProject's: the daemon's own id, or empty from the CLI. newKey, when not
 // empty, must be that key. It refuses while Busy, with the daemon's status
 // that status answers once the instance has. It copies the secrets to the
 // new ID, saves, then deletes the old ones; one not deleted goes to warn.
 // It returns the project before and after: with one ID it had the key
 // already, and nothing changed. The old ID's Docker volumes, notes and
 // outbox are DropLocal's, once its loop has ended.
-func RenameProject(ctx context.Context, paths config.Paths, sec *secrets.Secrets, x workspace.Exec, version string, status func() (localapi.Status, error), which Project, newKey string, warn func(error)) (old, p config.Project, err error) {
+func RenameProject(ctx context.Context, paths config.Paths, sec *secrets.Secrets, x workspace.Exec, version, instance string, status func() (localapi.Status, error), which Project, newKey string, warn func(error)) (old, p config.Project, err error) {
 	cfg, err := Load(paths)
 	if err != nil {
 		return old, p, err
@@ -73,7 +74,7 @@ func RenameProject(ctx context.Context, paths config.Paths, sec *secrets.Secrets
 	if err != nil {
 		return old, p, Refused{fmt.Errorf("%s has no runner token to ask its instance with: %w", old.Key, err)}
 	}
-	proj, err := TokenProject(ctx, old, token, version)
+	proj, err := TokenProject(ctx, old, token, version, instance)
 	if err != nil {
 		return old, p, fmt.Errorf("%s: %w", old.Key, err)
 	}

@@ -599,7 +599,7 @@ func (d *daemon) serveWeb(cfg *config.Config) {
 	}
 	d.web = &http.Server{Handler: web.Handler(d.o.Paths.State, ln.Addr().(*net.TCPAddr).Port, web.Handlers{Status: d.snapshot, Follow: d.follow,
 		Transcripts: *d.transcript, Config: d.shown.Load, Stats: d.stats, Paths: d.o.Paths, Reload: d.reload, Subscriptions: d.subs,
-		Secrets: secrets.New(d.o.Paths.State), Exec: webExec, Log: d.log, Version: d.o.Version,
+		Secrets: secrets.New(d.o.Paths.State), Exec: webExec, Log: d.log, Version: d.o.Version, Instance: d.instance,
 		Stop: d.stop, Drain: d.drain, SetupChanged: d.setupChanged, Update: func() bool { return d.startUpdate("") }, ServiceInstalled: manage.ServiceInstalled})}
 	go d.web.Serve(ln)
 	d.log.Info("web page served", "url", "http://"+addr+"/")

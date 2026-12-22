@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/rodo-software/cinderline-runner/internal/localapi"
 	"github.com/rodo-software/cinderline-runner/internal/manage"
@@ -30,7 +31,13 @@ func (c *CLI) rename(args []string) int {
 		}
 		return st, err
 	}
-	old, p, err := manage.RenameProject(context.Background(), c.Paths, c.Secrets, c.exec, c.Version, status, manage.Project{Key: q.Key, URL: q.URL, Workspace: q.Workspace}, "", c.warn)
+	old, p, err := manage.RenameProject(context.Background(), c.Paths, c.Secrets, c.exec, c.Version, "", status, manage.Project{Key: q.Key, URL: q.URL, Workspace: q.Workspace}, "", c.warn)
+	if errors.Is(err, manage.ErrTokenInUse) {
+		// By this machine's own runner, unless that stands by for another one (CLR-520).
+		if st, serr := status(); serr == nil && slices.ContainsFunc(st.Projects, func(s localapi.ProjectStatus) bool { return s.Project == q.Label() && s.StandingBy == "" }) {
+			err = fmt.Errorf("%s: the runner on this machine serves this project, and %s answers only that runner meanwhile; stop it first (`%s stop --drain`), then rename", q.Key, name.Name, name.Name)
+		}
+	}
 	if err != nil {
 		return c.fail(err)
 	}

@@ -47,6 +47,9 @@ type Handlers struct {
 	Exec    workspace.Exec
 	Log     *slog.Logger
 	Version string // the build's, sent when a runner token is checked
+	// Instance is the daemon's runner instance id, which a rename asks the
+	// app with: any other gets 423 while the daemon polls (CLR-520).
+	Instance string
 	// ServiceInstalled is manage.ServiceInstalled; nil: no service.
 	ServiceInstalled func() (bool, error)
 
