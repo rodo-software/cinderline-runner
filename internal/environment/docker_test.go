@@ -171,6 +171,36 @@ func TestUpFailureLeavesNothing(t *testing.T) {
 	}
 }
 
+// A stop cancels the turn's context while the proxy starts or is connected:
+// the removal must still run.
+func TestUpCancelledLeavesNothing(t *testing.T) {
+	for _, during := range []string{"run --detach", "network connect"} {
+		t.Run(during, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var got []string
+			// Like exec.CommandContext, it runs nothing on a cancelled context.
+			d := &Docker{Project: "CSR", Exec: func(ctx context.Context, _ []string, argv ...string) (string, error) {
+				if ctx.Err() != nil {
+					return "", ctx.Err()
+				}
+				call := strings.Join(argv[1:3], " ")
+				got = append(got, call)
+				if call == during {
+					cancel()
+				}
+				return "", ctx.Err()
+			}}
+			if err := d.up(ctx, "CSR-31", "cinderline-proxy:abc", nil, false, false, nil, nil); !errors.Is(err, context.Canceled) {
+				t.Errorf("up = %v, want context.Canceled", err)
+			}
+			if want := []string{during, "rm --force", "network rm"}; len(got) < 3 || !reflect.DeepEqual(got[len(got)-3:], want) {
+				t.Errorf("calls = %q, want them to end with %q", got, want)
+			}
+		})
+	}
+}
+
 // A network a turn's failed removal left is removed and made again, so the
 // issue's later turns still run (decision 2026-11-11-audit-fixes).
 func TestUpRemovesALeftoverNetwork(t *testing.T) {

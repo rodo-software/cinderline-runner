@@ -590,7 +590,8 @@ func (d *Docker) network(issue string) string {
 // its credentials. Both go by name, their values in the docker command's
 // environment, never its argv. What an earlier
 // turn left under these names is removed first when it is in the way. A
-// failure leaves nothing behind.
+// failure after the network was made leaves nothing behind, also when a stop
+// cancelled ctx.
 func (d *Docker) up(ctx context.Context, issue, proxyImage string, allow []string, hostGateway, open bool, intermediate []byte, gateway *Gateway) error {
 	labels := workspace.Labels(d.Project, issue)
 	net := d.network(issue)
@@ -621,16 +622,16 @@ func (d *Docker) up(ctx context.Context, issue, proxyImage string, allow []strin
 	if gateway != nil {
 		b, err := json.Marshal(gateway)
 		if err != nil {
-			return errors.Join(err, d.down(ctx, issue))
+			return errors.Join(err, d.down(context.WithoutCancel(ctx), issue))
 		}
 		proxy, env = append(proxy, "-e", "PROXY_GATEWAY"), append(env, "PROXY_GATEWAY="+string(b))
 	}
 	proxy = slices.Concat(proxy, hardening, []string{"--read-only"}, memoryLimit(proxyMemory), []string{proxyImage}, allow)
 	if _, err := d.Exec(ctx, env, proxy...); err != nil {
-		return errors.Join(err, d.down(ctx, issue))
+		return errors.Join(err, d.down(context.WithoutCancel(ctx), issue))
 	}
 	if _, err := d.exec(ctx, "docker", "network", "connect", "bridge", net+"-proxy"); err != nil {
-		return errors.Join(err, d.down(ctx, issue))
+		return errors.Join(err, d.down(context.WithoutCancel(ctx), issue))
 	}
 	return nil
 }
