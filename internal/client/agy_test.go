@@ -156,7 +156,7 @@ func TestAgyShell(t *testing.T) {
 		`[ -w "${HOME:-/}" ] || export HOME="$(mktemp -d)"`,
 		`ln -s /state/agy/.gemini "$HOME/.gemini"`,
 		`(umask 077 && printf '%s' "$CINDERLINE_AGY_MCP" > /tmp/cinderline-agy-mcp.json)`,
-		`ln -sfn /tmp/cinderline-agy-mcp.json /state/agy/.gemini/config/mcp_config.json`,
+		`{ [ "$(readlink /state/agy/.gemini/config/mcp_config.json)" = /tmp/cinderline-agy-mcp.json ] || ln -sfn /tmp/cinderline-agy-mcp.json /state/agy/.gemini/config/mcp_config.json; }`,
 		`exec "$0" "$@"`,
 	} {
 		if !strings.Contains(agyShell, want) {

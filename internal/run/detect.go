@@ -157,7 +157,7 @@ func checkKey(ctx context.Context, exec workspace.Exec, mount tools.Mount, image
 	var url, header, prefix, version string
 	switch name {
 	case "claude":
-		if strings.HasPrefix(cred, "sk-ant-oat") {
+		if client.ClaudeOAuth(cred) {
 			// shortcut: setup-token keys are not checked, add a check once
 			// a free endpoint accepts OAuth tokens
 			return "ready"

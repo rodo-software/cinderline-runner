@@ -140,6 +140,16 @@ func TestCodexSignInMove(t *testing.T) {
 		t.Errorf("link to the runner's sign-in is now %q", link)
 	}
 
+	// The link, with no sign-in behind it, is left: ln would fail here.
+	old := os.Getenv("PATH")
+	bin := t.TempDir()
+	if err := os.WriteFile(bin+"/ln", []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+old)
+	sh(codexShell(true))
+	t.Setenv("PATH", old)
+
 	write("one")
 	sh(codexSignInMove)
 	check("moved", "one")

@@ -74,7 +74,8 @@ const codexSignInMove = "mkdir -p /s/" + codexSignInDir + "/codex && chown " + w
 // codexShell starts Codex. On a sign-in at signInPath, the runner's or for a
 // turn with Turn.OwnState the project's, it first links its auth.json to
 // that one, unless there is a sign-in already: the link, or one of the
-// project's own (a file, or codexSignInMove's link). A link, not a file
+// project's own (a file, or codexSignInMove's link). The right link stays
+// also when nothing is behind it, as in agyShell. A link, not a file
 // mount as for Claude Code: Codex writes a refreshed token to a temporary file next to
 // the link's target and renames it over the target (it resolves the link
 // first), so the refresh lands in the sign-in's folder, while a rename onto
@@ -85,8 +86,9 @@ func codexShell(link bool) string {
 	if !link {
 		return codexMkdir + rgExec
 	}
-	return codexMkdir + `{ [ -s ` + codexAuth + ` ] || ln -sfn ` +
-		signInPath + "/codex/auth.json " + codexAuth + `; } && ` + rgExec
+	const target = signInPath + "/codex/auth.json"
+	return codexMkdir + `{ [ -s ` + codexAuth + ` ] || [ "$(readlink ` + codexAuth + `)" = ` + target + ` ] || ln -sfn ` +
+		target + " " + codexAuth + `; } && ` + rgExec
 }
 
 // codexSkills is $CODEX_HOME/skills, the one skill root under CODEX_HOME.

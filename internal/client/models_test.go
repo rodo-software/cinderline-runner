@@ -285,7 +285,7 @@ func TestGeminiWithAVertexKeyListsTheCLIsModels(t *testing.T) {
 	}
 	// The CLI runs bare, without a shell that would write a settings file
 	// over the shared state volume (CLR-460).
-	if argv := strings.Join(x.argv, " "); !strings.HasSuffix(argv, "/gemini/bundle/gemini.js models list --output-format json") || strings.Contains(argv, "settings") {
+	if argv := strings.Join(x.argv, " "); !strings.HasSuffix(argv, " img:1 timeout 60 "+tools.Path+"/bin/node "+tools.Path+"/gemini/bundle/gemini.js models list --output-format json") || strings.Contains(argv, "settings") {
 		t.Errorf("argv %q", argv)
 	}
 	if !slices.ContainsFunc(x.env, func(kv string) bool { return strings.Contains(kv, `"vertex-ai"`) }) {
@@ -312,6 +312,22 @@ func TestGeminiWithAnAPIKeyAddsGooglesModels(t *testing.T) {
 	c.Vertex = true
 	if got, _, err := c.Models(context.Background(), "img:1"); err != nil || len(got) != 3 || *seen != nil {
 		t.Errorf("vertex: %q, %v; Google asked: %v", got, err, *seen != nil)
+	}
+}
+
+// Nothing but timeout ends a hanging Gemini CLI or Antigravity CLI in its
+// container, and only under --init: busybox's timeout makes the CLI PID 1
+// otherwise, which ignores its signal (CLR-537).
+func TestListingsEndInTheirContainer(t *testing.T) {
+	for _, name := range []string{"gemini", "agy"} {
+		x := &listExec{err: errors.New("exit status 143")}
+		if _, _, err := (&CLI{Name: name, Project: "WEB", Exec: x.exec}).Models(context.Background(), "img:1"); err == nil {
+			t.Errorf("%s: a listing that timed out is no error", name)
+		}
+		i := slices.Index(x.argv, "img:1")
+		if i < 0 || !slices.Contains(x.argv[:i], "--init") || !slices.Equal(x.argv[i+1:][:2], []string{"timeout", "60"}) {
+			t.Errorf("%s: argv %q", name, x.argv)
+		}
 	}
 }
 

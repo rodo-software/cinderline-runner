@@ -88,7 +88,7 @@ func (c *CLI) Models(ctx context.Context, image string) (ids []string, w *Window
 		if out, err = c.list(ctx, image, append([]string{tools.Path + "/bin/node", "-e", askScript, tools.Path + "/bin/claude"}, claudeListArgs...), claudeAsk); err == nil {
 			ids, err = parseClaudeModels(out)
 		}
-		if err == nil && c.Credential != "" && !strings.HasPrefix(c.Credential, "sk-ant-oat") {
+		if err == nil && c.Credential != "" && !ClaudeOAuth(c.Credential) {
 			var api []string
 			api, err = fetchIDs(ctx, anthropicModels, map[string]string{"x-api-key": c.Credential, "anthropic-version": "2023-06-01"}, anthropicIDs)
 			ids = defaultFirst(ids[:min(1, len(ids))], api)
@@ -116,7 +116,7 @@ func (c *CLI) Models(ctx context.Context, image string) (ids []string, w *Window
 		// (getAuthTypeFromEnv in 0.67.0: GEMINI_API_KEY, or Vertex's two
 		// variables, which geminiEnv always sets), and models list reads
 		// no MCP servers and no turn settings.
-		argv := []string{tools.Path + "/bin/node", tools.Path + "/gemini/bundle/gemini.js", "models", "list", "--output-format", "json"}
+		argv := []string{"timeout", "60", tools.Path + "/bin/node", tools.Path + "/gemini/bundle/gemini.js", "models", "list", "--output-format", "json"}
 		if out, err = c.list(ctx, image, argv, ""); err == nil {
 			ids, err = parseGeminiModels(out)
 		}
@@ -129,7 +129,7 @@ func (c *CLI) Models(ctx context.Context, image string) (ids []string, w *Window
 		ids, err = fetchIDs(ctx, vibeModels, map[string]string{"Authorization": "Bearer " + c.Credential}, vibeIDs)
 	case "agy":
 		var out string
-		if out, err = c.list(ctx, image, []string{"sh", "-c", agyHome + ` && exec "$0" "$@"`, agyBin, "models"}, ""); err == nil {
+		if out, err = c.list(ctx, image, []string{"timeout", "60", "sh", "-c", agyHome + ` && exec "$0" "$@"`, agyBin, "models"}, ""); err == nil {
 			ids, err = parseAgyModels(out)
 		}
 	default:
@@ -148,6 +148,9 @@ var claudeListArgs = []string{"-p", "--input-format", "stream-json", "--output-f
 // tools and the client's environment, as a turn has them but on Docker's
 // default network, as detection's key check; the request goes in as $REQ.
 // Every value of the environment goes by name: it may be the credential.
+// argv must end by itself: stopping docker run leaves the container running.
+// --init is for argv's timeout: busybox's runs the command in its own
+// process, which as PID 1 would ignore the signal (CLR-537).
 func (c *CLI) list(ctx context.Context, image string, argv []string, req string) (string, error) {
 	k := kinds[c.Name]
 	hide, err := c.prepareState(ctx)
@@ -159,7 +162,7 @@ func (c *CLI) list(ctx context.Context, image string, argv []string, req string)
 	if req != "" {
 		env = append(env, "REQ="+req)
 	}
-	docker := slices.Concat([]string{"docker", "run", "--rm", "--user", workspace.AgentUser}, stateMounts(c.Project, c.Name, c.RunnerLogin))
+	docker := slices.Concat([]string{"docker", "run", "--rm", "--init", "--user", workspace.AgentUser}, stateMounts(c.Project, c.Name, c.RunnerLogin))
 	docker = append(docker, mount.Args...)
 	if hide {
 		docker = append(docker, hideLoginMount(c.Name, mount)...)
@@ -168,7 +171,7 @@ func (c *CLI) list(ctx context.Context, image string, argv []string, req string)
 		name, _, _ := strings.Cut(kv, "=")
 		docker = append(docker, "-e", name)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute) // the script stops the CLI after one
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute) // argv stops the CLI after one
 	defer cancel()
 	return c.Exec(ctx, env, append(append(docker, image), argv...)...)
 }

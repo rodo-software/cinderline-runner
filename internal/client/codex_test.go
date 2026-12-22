@@ -300,7 +300,7 @@ func TestCodexRunStateVolumeFails(t *testing.T) {
 // unless the project has a sign-in of its own; its model list too. A turn on
 // anything else gets neither the volume nor the link.
 func TestCodexRunnerLogin(t *testing.T) {
-	const link = `mkdir -p "$CODEX_HOME" && { [ -s "$CODEX_HOME/auth.json" ] || ln -sfn /signin/codex/auth.json "$CODEX_HOME/auth.json"; } && export PATH="/opt/cinderline/rg:$PATH" && exec "$0" "$@"`
+	const link = `mkdir -p "$CODEX_HOME" && { [ -s "$CODEX_HOME/auth.json" ] || [ "$(readlink "$CODEX_HOME/auth.json")" = /signin/codex/auth.json ] || ln -sfn /signin/codex/auth.json "$CODEX_HOME/auth.json"; } && export PATH="/opt/cinderline/rg:$PATH" && exec "$0" "$@"`
 	const plain = `mkdir -p "$CODEX_HOME" && export PATH="/opt/cinderline/rg:$PATH" && exec "$0" "$@"`
 	for _, runner := range []bool{true, false} {
 		env := &environment.Fake{Runs: make([]environment.RunReply, 1)}

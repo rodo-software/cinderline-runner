@@ -63,8 +63,13 @@ const agyHome = `{ [ -w "${HOME:-/}" ] || export HOME="$(mktemp -d)"; } && rm -r
 // other's.
 const agyMCPFile = "/tmp/" + name.Name + "-agy-mcp.json"
 
-// agyShell links the home, writes the turn's MCP config and runs the CLI ("$0").
-var agyShell = agyHome + ` && mkdir -p ` + agyGemini + `/config && (umask 077 && printf '%s' "$` + agyMCPVar + `" > ` + agyMCPFile + `) && ln -sfn ` + agyMCPFile + ` ` + agyGemini + `/config/mcp_config.json && exec "$0" "$@"`
+// agyMCPLink is where Antigravity CLI reads its MCP config.
+const agyMCPLink = agyGemini + "/config/mcp_config.json"
+
+// agyShell links the home, writes the turn's MCP config and runs the CLI
+// ("$0"). It leaves a config link that is right: busybox's ln -f removes it
+// first, so two turns starting at once could fail each other (CLR-537).
+var agyShell = agyHome + ` && mkdir -p ` + agyGemini + `/config && (umask 077 && printf '%s' "$` + agyMCPVar + `" > ` + agyMCPFile + `) && { [ "$(readlink ` + agyMCPLink + `)" = ` + agyMCPFile + ` ] || ln -sfn ` + agyMCPFile + ` ` + agyMCPLink + `; } && exec "$0" "$@"`
 
 // agyMCPVar holds the turn's MCP config.
 var agyMCPVar = strings.ToUpper(name.Name) + "_AGY_MCP"

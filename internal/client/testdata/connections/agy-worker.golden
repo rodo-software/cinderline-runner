@@ -2,7 +2,7 @@
   "cmd": [
     "sh",
     "-c",
-    "{ [ -w \"${HOME:-/}\" ] || export HOME=\"$(mktemp -d)\"; } \u0026\u0026 rm -rf \"$HOME/.gemini\" \u0026\u0026 ln -s /state/agy/.gemini \"$HOME/.gemini\" \u0026\u0026 mkdir -p /state/agy/.gemini/config \u0026\u0026 (umask 077 \u0026\u0026 printf '%s' \"$CINDERLINE_AGY_MCP\" \u003e /tmp/cinderline-agy-mcp.json) \u0026\u0026 ln -sfn /tmp/cinderline-agy-mcp.json /state/agy/.gemini/config/mcp_config.json \u0026\u0026 exec \"$0\" \"$@\"",
+    "{ [ -w \"${HOME:-/}\" ] || export HOME=\"$(mktemp -d)\"; } \u0026\u0026 rm -rf \"$HOME/.gemini\" \u0026\u0026 ln -s /state/agy/.gemini \"$HOME/.gemini\" \u0026\u0026 mkdir -p /state/agy/.gemini/config \u0026\u0026 (umask 077 \u0026\u0026 printf '%s' \"$CINDERLINE_AGY_MCP\" \u003e /tmp/cinderline-agy-mcp.json) \u0026\u0026 { [ \"$(readlink /state/agy/.gemini/config/mcp_config.json)\" = /tmp/cinderline-agy-mcp.json ] || ln -sfn /tmp/cinderline-agy-mcp.json /state/agy/.gemini/config/mcp_config.json; } \u0026\u0026 exec \"$0\" \"$@\"",
     "/opt/cinderline/bin/agy",
     "--input-format",
     "stream-json",
