@@ -577,7 +577,8 @@ var (
 // privateAddress and runnerMachine for a connection's host.
 const (
 	unknownConnection = "unknown_connection"
-	badPath           = "bad_path" // a . or .. segment, which would leave the connection's path
+	badMethod         = "bad_method" // TRACE or CONNECT
+	badPath           = "bad_path"   // a . or .. segment, which would leave the connection's path
 )
 
 type gateway struct {
@@ -721,6 +722,13 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	name, _, _ := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/"), "/")
 	name, _ = url.PathUnescape(name)
 	if h := g.routes[name]; h != nil {
+		// A server may answer TRACE with the request as it got it, the
+		// credential included (CLR-495).
+		if r.Method == http.MethodTrace || r.Method == http.MethodConnect {
+			g.refuse(name, badMethod)
+			http.Error(w, "this method is not allowed", http.StatusMethodNotAllowed)
+			return
+		}
 		if slices.ContainsFunc(strings.Split(r.URL.Path, "/"), func(s string) bool { return s == "." || s == ".." }) {
 			g.refuse(name, badPath)
 			http.Error(w, "the path may not leave the connection's", http.StatusBadRequest)

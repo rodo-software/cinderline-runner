@@ -282,6 +282,37 @@ func TestGatewayRefusesUnknownNamesAndPathsOutside(t *testing.T) {
 	}
 }
 
+// A server may answer TRACE with the request it received, the credential
+// included, so neither method reaches it (CLR-495).
+func TestGatewayRefusesTraceAndConnect(t *testing.T) {
+	srv, s := backend(t)
+	gw, log := startGateway(t, gatewayConfig{Strict: true, Connections: []connection{{Name: "mcp", URL: srv.URL, Credential: "c"}}}, hostOf(srv))
+	for _, method := range []string{http.MethodTrace, http.MethodConnect} {
+		// A raw request line: Go's client sends a CONNECT without its path.
+		c, err := net.Dial("tcp", strings.TrimPrefix(gw, "http://"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.WriteString(c, method+" /mcp/ HTTP/1.1\r\nHost: proxy\r\nConnection: close\r\n\r\n")
+		resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		c.Close()
+		if resp.StatusCode != http.StatusMethodNotAllowed {
+			t.Errorf("%s = %d, want 405", method, resp.StatusCode)
+		}
+	}
+	if n, _, _ := s.last(); n != 0 {
+		t.Errorf("the server got %d requests", n)
+	}
+	got := gatewayRefusals(t, log.String())
+	if len(got) != 2 || got[0]["reason"] != badMethod || got[1]["reason"] != badMethod {
+		t.Errorf("refusals = %v, want two %s", got, badMethod)
+	}
+}
+
 // Under strict only the runner's own allowlist counts; under log or consent
 // a host is approved as from the app: never the runner's machine and never
 // a private address.
