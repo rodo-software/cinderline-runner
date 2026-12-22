@@ -494,6 +494,34 @@ func TestSetupResultsUntilSent(t *testing.T) {
 	}
 }
 
+// CLR-513: an item id is remembered within its window only: an item of a
+// later window with the same id is handled, and its own result is sent.
+func TestSetupSameItemIDInALaterWindow(t *testing.T) {
+	s, clk, _ := newAsker(t)
+	a := newSetupApp(t, cinderline.SetupOpen)
+	ctx := context.Background()
+	window := func(item string) []cinderline.SetupResult {
+		t.Helper()
+		a.setItems("[" + item + "]")
+		if _, err := manage.MakeSetupCode(ctx, s.sec, "1.2.3", a.url, 1, clk.t); err != nil {
+			t.Fatal(err)
+		}
+		s.ask(ctx)
+		s.ask(ctx) // carries the result
+		got := a.requests()
+		return got[len(got)-1].Body.Results
+	}
+	if got, want := window(`{"id":"1","kind":"add_project","project_key":"WEB","runner_token":"`+webToken+`","no_repository":true}`), []cinderline.SetupResult{{ID: "1", Outcome: "added"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("first window's results %+v, want %+v", got, want)
+	}
+	if got, want := window(`{"id":"1","kind":"add_project","project_key":"LOCKED","runner_token":"`+lockedToken+`","no_repository":true}`), []cinderline.SetupResult{{ID: "1", Outcome: "refused", Code: "runner_token_in_use"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("second window's results %+v, want %+v", got, want)
+	}
+	if n := a.pollCount(); n != 2 {
+		t.Errorf("%d token checks, want one per window", n)
+	}
+}
+
 // CLR-486: an answer that arrives after the end, by the runner's clock,
 // changes nothing.
 func TestSetupItemsAfterTheEnd(t *testing.T) {

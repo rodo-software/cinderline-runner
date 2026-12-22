@@ -46,8 +46,9 @@ type setupAsker struct {
 	c       *cinderline.Client
 	unknown bool   // the 404 is logged, once per code
 	closed  string // the code the app answered closed, never asked with again
-	// handled is every item this process handled, by id, so one is done
-	// once however often it arrives, as a connection's hand-over is.
+	// handled is every item of this code's window handled, by id, so one is
+	// done once however often it arrives, as a connection's hand-over is. Not
+	// across windows: the contract does not say ids are unique there (CLR-513).
 	handled map[string]cinderline.SetupResult
 	results []cinderline.SetupResult // for the next request, until one carrying them succeeded
 }
@@ -109,7 +110,7 @@ func (s *setupAsker) ask(ctx context.Context) {
 	if sc.Code != s.code {
 		s.c = cinderline.New(sc.URL, sc.Code, s.version)
 		s.c.Log = s.log
-		s.code, s.unknown, s.results = sc.Code, false, nil
+		s.code, s.unknown, s.handled, s.results = sc.Code, false, nil, nil
 		s.set(&localapi.SetupWindow{URL: sc.URL, Until: sc.ExpiresAt, State: cinderline.SetupWaiting})
 		w = s.status() // a copy: the status may be read while w changes
 		s.log.Info("setup window waiting for its code to be entered", "url", sc.URL, "until", sc.ExpiresAt)
@@ -174,10 +175,10 @@ func (s *setupAsker) set(w *localapi.SetupWindow) {
 
 // take handles items, the open answer's, while sc is still the runner's
 // code and has not ended by its clock: an answer that arrives after the end,
-// the close or a new code changes nothing. An item handled before is not
-// handled again; its result is sent again. Each one handled is a log line
-// and an entry of w for the page, and a project added is served at once, as
-// after any add.
+// the close or a new code changes nothing. An item handled before in this
+// window is not handled again; its result is sent again. Each one handled is
+// a log line and an entry of w for the page, and a project added is served
+// at once, as after any add.
 func (s *setupAsker) take(ctx context.Context, sc manage.SetupCode, w *localapi.SetupWindow, items []cinderline.SetupItem) {
 	for _, it := range items {
 		redact.Add("runner token", it.RunnerToken) // as they arrive, also when dropped
