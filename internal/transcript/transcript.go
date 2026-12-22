@@ -127,8 +127,9 @@ func (s *Store) Begin(project, issue string, start time.Time) *Run {
 		dir: filepath.Join(s.Dir, project, issue, start.UTC().Format(RunID))}
 }
 
-// Step starts the run's next step, numbered from 1, and writes its start
-// line. A file that cannot be created is logged; the step then writes nothing.
+// Step starts the run's next step, numbered from 1, or on from the steps
+// already in the run's folder, and writes its start line. A file that cannot
+// be created is logged; the step then writes nothing.
 func (r *Run) Step(kind string, meta Start) *Step {
 	if r == nil {
 		return nil
@@ -139,6 +140,14 @@ func (r *Run) Step(kind string, meta Start) *Step {
 		return nil
 	}
 	r.mu.Lock()
+	if r.steps == 0 {
+		// An earlier run of the issue that began in the same second shares
+		// the folder: number on after its steps (CLR-514). It has ended, as
+		// the loop runs an issue once at a time.
+		if there := r.store.Steps(r.project, r.issue, filepath.Base(r.dir)); len(there) > 0 {
+			r.steps = there[len(there)-1].N
+		}
+	}
 	r.steps++
 	name := filepath.Join(r.dir, fmt.Sprintf("%02d-%s.ndjson", r.steps, kind))
 	r.mu.Unlock()

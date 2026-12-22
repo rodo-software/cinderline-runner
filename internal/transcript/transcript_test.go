@@ -242,6 +242,25 @@ func TestPathEscapingNameRefused(t *testing.T) {
 	}
 }
 
+// CLR-514: a run that starts in the second an earlier run of the issue did
+// shares its folder; its steps are numbered after the earlier run's, whatever
+// their kinds.
+func TestTwoRunsOfOneSecond(t *testing.T) {
+	s := &Store{Dir: t.TempDir()}
+	a, b := s.Begin("CLR", "CLR-514", start), s.Begin("CLR", "CLR-514", start.Add(time.Millisecond))
+	a.Step("prepare", Start{}).End("ok", "")
+	a.Step("run", Start{}).End("not_started", "taken")
+	b.Step("prepare", Start{}).End("ok", "")
+	b.Step("run", Start{}).End("ok", "")
+	var got []string
+	for _, st := range s.Steps("CLR", "CLR-514", start.UTC().Format(RunID)) {
+		got = append(got, fmt.Sprint(st.N, " ", st.Kind, " ", st.Outcome))
+	}
+	if want := []string{"1 prepare ok", "2 run not_started", "3 prepare ok", "4 run ok"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("steps = %q, want %q", got, want)
+	}
+}
+
 func TestWriteErrorLoggedOnce(t *testing.T) {
 	var buf bytes.Buffer
 	dir := t.TempDir()
