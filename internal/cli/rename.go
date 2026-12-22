@@ -39,7 +39,7 @@ func (c *CLI) rename(args []string) int {
 		return 0
 	}
 	c.dropLocal(old)
-	fmt.Fprintf(c.Stdout, "Renamed %s to %s at %s. Its secrets moved with it. Its Docker volumes are removed: the clones come back with the next run, kept sessions are gone, and a client signed in with `%s login` must sign in again.\n",
+	fmt.Fprintf(c.Stdout, "Renamed %s to %s at %s. Its secrets moved with it. Its Docker volumes do not move with it: the clones come back with the next run, kept sessions are gone, and a client signed in with `%s login` must sign in again.\n",
 		old.ID(), p.ID(), manage.Where(p), name.Name)
 	return 0
 }

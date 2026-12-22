@@ -141,23 +141,25 @@ func (c *CLI) removeRepo(args []string) int {
 	return 0
 }
 
-// reload makes a running daemon read the config again; it only warns. A
-// project whose loop drains takes the change once its runs have finished,
-// so the command says which still run on the old config (decision
-// 2026-12-09-reload-in-place).
-func (c *CLI) reload() {
+// reload makes a running daemon read the config again. It warns when that
+// fails and returns the error, ErrNotRunning without a warning; only
+// waitProject needs it, as the change itself is saved. A project whose loop
+// drains takes the change once its runs have finished, so the command says
+// which still run on the old config (decision 2026-12-09-reload-in-place).
+func (c *CLI) reload() error {
 	cl := localapi.Client{Socket: c.Paths.Socket}
 	if err := cl.Reload(context.Background()); err != nil {
 		if !errors.Is(err, localapi.ErrNotRunning) {
 			fmt.Fprintf(c.Stdout, "Warning: daemon reload failed: %v.\n", err)
 		}
-		return
+		return err
 	}
 	if st, err := cl.Status(context.Background()); err == nil {
 		if issues := inFlight(draining(st, "")); len(issues) > 0 {
 			fmt.Fprintf(c.Stdout, "%s still run on the old config; each project takes the change once its runs have finished.\n", strings.Join(issues, ", "))
 		}
 	}
+	return nil
 }
 
 // startAgain starts the service, after a stop the person chose ended the

@@ -42,8 +42,7 @@ func (c *CLI) remove(args []string) int {
 // finished its runs and ended, then removes what is named by p's ID and is
 // not in the config or the keychain (manage.DropLocal). It only warns.
 func (c *CLI) dropLocal(p config.Project) {
-	c.reload()
-	// The reload drains the project's loop; its runs hold its volumes.
+	// Its runs hold its volumes.
 	if c.waitProject(p) {
 		manage.DropLocal(context.Background(), c.Paths, c.exec, p, c.warn)
 	}
@@ -52,13 +51,18 @@ func (c *CLI) dropLocal(p config.Project) {
 // warn prints err as a warning: what fails once the change is saved.
 func (c *CLI) warn(err error) { fmt.Fprintln(c.Stderr, "warning:", err) }
 
-// waitProject waits until a running daemon's loop of p has ended, with s
-// then y to stop the daemon at once, which starts the service again after.
-// It says false, with a warning, when it stopped waiting before.
+// waitProject makes a running daemon reload, which drains its loop of p, and
+// waits until that loop has ended, with s then y to stop the daemon at once,
+// which starts the service again after. It says false, with a warning, when it
+// stopped waiting before or the daemon refused the reload: status then does
+// not show p's live loop as draining (CLR-517).
 func (c *CLI) waitProject(p config.Project) bool {
+	err := c.reload()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	err := c.waitRuns(ctx, true, p.Label())
+	if err == nil {
+		err = c.waitRuns(ctx, true, p.Label())
+	}
 	switch {
 	case errors.Is(err, localapi.ErrNotRunning): // no daemon, no loop
 		return true

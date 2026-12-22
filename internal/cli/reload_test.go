@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -22,7 +23,8 @@ type fakeRunner struct {
 	mu                         sync.Mutex
 	drained, stopped, reloaded bool
 	polls                      int
-	finished                   bool // CLR's draining loop has ended
+	finished                   bool  // CLR's draining loop has ended
+	refuse                     error // what a reload answers, which then drains nothing
 }
 
 func (f *fakeRunner) state() (drained, stopped, reloaded bool) {
@@ -49,9 +51,14 @@ func serveFakeRunner(t *testing.T, c *CLI, issue string, long bool) *fakeRunner 
 	f := &fakeRunner{}
 	srv := &http.Server{}
 	srv.Handler = localapi.Handler(localapi.Handlers{
-		Drain:  func() { f.mu.Lock(); f.drained = true; f.mu.Unlock() },
-		Stop:   func() { f.mu.Lock(); f.stopped = true; f.mu.Unlock(); go srv.Close() },
-		Reload: func() error { f.mu.Lock(); f.reloaded = true; f.mu.Unlock(); return nil },
+		Drain: func() { f.mu.Lock(); f.drained = true; f.mu.Unlock() },
+		Stop:  func() { f.mu.Lock(); f.stopped = true; f.mu.Unlock(); go srv.Close() },
+		Reload: func() error {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.reloaded = f.refuse == nil
+			return f.refuse
+		},
 		Status: func() []localapi.ProjectStatus {
 			f.mu.Lock()
 			defer f.mu.Unlock()
@@ -196,5 +203,31 @@ func TestRemoveInterrupted(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "kept") {
 		t.Errorf("stdout %q, want it to say the volumes are kept", out.String())
+	}
+}
+
+// CLR-517: a runner that refuses the reload, as one that drains does, shows
+// CLR's live loop as not draining; remove then leaves Docker alone and says
+// the volumes are kept.
+func TestRemoveReloadRefused(t *testing.T) {
+	c, out, _ := reloadCLI(t, "")
+	f := serveFakeRunner(t, c, "CLR-7", true)
+	f.mu.Lock()
+	f.refuse = errors.New("stopping")
+	f.mu.Unlock()
+	c.exec = func(_ context.Context, _ []string, args ...string) (string, error) {
+		t.Errorf("docker call %q, want none", args)
+		return "", nil
+	}
+	if code := c.Run([]string{"remove", "CLR"}); code != 0 {
+		t.Fatalf("code %d, stderr %q", code, c.Stderr)
+	}
+	if len(projects(t, c)) != 0 {
+		t.Error("CLR is still in the config")
+	}
+	for _, want := range []string{"stopping", "Docker volumes, session notes and outbox are kept"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("stdout %q, want %q in it", out.String(), want)
+		}
 	}
 }
