@@ -70,7 +70,7 @@ func configRoutes(mux *http.ServeMux, h *Handlers) {
 		// "" clears a project's or a provider's own; the runner-wide one is
 		// always one of the three.
 		if b.Policy == "" && b.Key == "" && b.Provider == "" {
-			return manage.Refused{Err: errors.New("policy must be log, consent or strict")}
+			return manage.Refused{Err: errNoPolicy}
 		}
 		return manage.SetHostPolicy(h.Paths, b.Project, b.Provider, b.Policy)
 	})
@@ -408,6 +408,8 @@ func runnerClient(r *http.Request) (string, error) {
 	}
 	return c, nil
 }
+
+var errNoPolicy = errors.New("policy must be log, consent or strict")
 
 // errUnchanged is a write that changed nothing: answered 204 without a
 // reload, which would build every project again for nothing.

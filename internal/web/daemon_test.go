@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -71,7 +72,8 @@ func TestAPIUpdate(t *testing.T) {
 			return localapi.Status{Update: "running"}
 		}
 		return localapi.Status{}
-	}, Update: func() bool { return running.CompareAndSwap(false, true) }})
+	}, Update: func() bool { return running.CompareAndSwap(false, true) },
+		Config: func() *config.Config { return &config.Config{WebLanguage: "nl"} }})
 	tok := token(t, dir)
 	if w := send(t, h, "POST", tok, "/api/daemon/update", ""); w.Code != http.StatusAccepted {
 		t.Fatalf("POST = %d %s, want 202", w.Code, w.Body)
@@ -80,7 +82,7 @@ func TestAPIUpdate(t *testing.T) {
 	if getJSON(t, h, tok, "/api/status", &st); st.Update != "running" {
 		t.Errorf("update %q while it runs, want running", st.Update)
 	}
-	if w := send(t, h, "POST", tok, "/api/daemon/update", ""); w.Code != http.StatusConflict {
-		t.Errorf("second POST = %d %s, want 409", w.Code, w.Body)
+	if w := send(t, h, "POST", tok, "/api/daemon/update", ""); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "er loopt al een update") {
+		t.Errorf("second POST = %d %s, want 409 in Dutch", w.Code, w.Body)
 	}
 }

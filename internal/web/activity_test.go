@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/transcript"
 )
 
@@ -42,7 +43,7 @@ func TestActivity(t *testing.T) {
 			for _, l := range tc.out {
 				st.Out(l)
 			}
-			got := activity(s, "CLR", "CLR-291", t1.Format(transcript.RunID))
+			got := activity(s, "en", "CLR", "CLR-291", t1.Format(transcript.RunID))
 			if got != tc.want {
 				t.Errorf("activity = %q, want %q", got, tc.want)
 			}
@@ -51,7 +52,7 @@ func TestActivity(t *testing.T) {
 			}
 		})
 	}
-	if got := activity(transcript.Store{Dir: t.TempDir()}, "CLR", "CLR-1", t1.Format(transcript.RunID)); got != "" {
+	if got := activity(transcript.Store{Dir: t.TempDir()}, "en", "CLR", "CLR-1", t1.Format(transcript.RunID)); got != "" {
 		t.Errorf("a run without steps: %q", got)
 	}
 }
@@ -69,6 +70,27 @@ func TestRunsActivityOfLiveRunsOnly(t *testing.T) {
 			t.Errorf("%s: live %v, activity %v", r.Issue, r.Live, r.Activity)
 		} else if r.Live && r.Activity != "agent turn" { // CLR-12.1: a run step without output
 			t.Errorf("%s: activity %q", r.Issue, r.Activity)
+		}
+	}
+}
+
+// The runner's own words for a step are in the page's language; what an
+// agent or a prepare step's output says stays as it is.
+func TestRunsActivityInThePagesLanguage(t *testing.T) {
+	s := transcript.Store{Dir: t.TempDir()}
+	s.Begin("CLR", "CLR-1", t1).Step("check", transcript.Start{})
+	s.Begin("CLR", "CLR-2", t2).Step("prepare", transcript.Start{}).Out("stopping")
+	dir := t.TempDir()
+	h := Handler(dir, port, Handlers{Transcripts: s, Config: func() *config.Config { return &config.Config{WebLanguage: "nl"} }})
+	var got []struct{ Issue, Activity string }
+	getJSON(t, h, token(t, dir), "/api/runs", &got)
+	want := map[string]string{"CLR-1": "het controlecommando uitvoeren", "CLR-2": "stopping"}
+	if len(got) != len(want) {
+		t.Fatalf("got %d runs: %+v", len(got), got)
+	}
+	for _, r := range got {
+		if r.Activity != want[r.Issue] {
+			t.Errorf("%s: activity %q, want %q", r.Issue, r.Activity, want[r.Issue])
 		}
 	}
 }

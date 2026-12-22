@@ -98,7 +98,7 @@ func runRoutes(mux *http.ServeMux, h *Handlers) {
 		}
 		runs := h.Transcripts.List()
 		slices.SortStableFunc(runs, func(a, b transcript.RunInfo) int { return b.Start.Compare(a.Start) })
-		cfg := h.Config()
+		cfg, lang := h.Config(), h.language(nil)
 		out := []any{} // [] rather than null when there are none
 		for _, ri := range runs {
 			if len(out) == n {
@@ -107,7 +107,7 @@ func runRoutes(mux *http.ServeMux, h *Handlers) {
 			if project == "" || ri.Project == project {
 				var now string // left out of a finished run, which does nothing now
 				if !ri.Ended {
-					now = activity(h.Transcripts, ri.Project, ri.Issue, ri.Run)
+					now = activity(h.Transcripts, lang, ri.Project, ri.Issue, ri.Run)
 				}
 				out = append(out, struct {
 					runJSON

@@ -31,14 +31,15 @@ var stepWords = map[string]string{
 // activity is one line of what a run does now, from its last step: for an
 // agent turn its newest tool call or text, as its client's parser reads the
 // out lines at the end of its file, for a prepare its last out line
-// (CLR-445), else the step's kind in words. Empty for a run without steps.
-func activity(s transcript.Store, project, issue, run string) string {
+// (CLR-445), else the step's kind in words, in lang. Empty for a run
+// without steps.
+func activity(s transcript.Store, lang, project, issue, run string) string {
 	steps := s.Steps(project, issue, run)
 	if len(steps) == 0 {
 		return ""
 	}
 	st := steps[len(steps)-1]
-	now := cmp.Or(stepWords[st.Kind], st.Kind)
+	now := cmp.Or(translate(lang, stepWords[st.Kind]), st.Kind)
 	if st.Kind == "run" || st.Kind == "resolve" || st.Kind == "prepare" {
 		for line := range bytes.Lines(s.Tail(project, issue, run, st.N, activityTail)) {
 			var l struct{ Type, Line string }

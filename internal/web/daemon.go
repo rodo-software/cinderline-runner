@@ -2,10 +2,13 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/rodo-software/cinderline-runner/internal/manage"
 )
+
+var errUpdateRuns = errors.New("an update runs already")
 
 // daemonRoutes adds the daemon's actions to mux: stop, drain, update and
 // rotating the CA, each a POST without a body (CLR-303).
@@ -35,7 +38,7 @@ func daemonRoutes(mux *http.ServeMux, h *Handlers) {
 		if !h.Update() {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusConflict)
-			json.NewEncoder(w).Encode(map[string]string{"error": "an update runs already"})
+			json.NewEncoder(w).Encode(map[string]string{"error": translate(h.language(nil), errUpdateRuns.Error())})
 			return
 		}
 		w.WriteHeader(http.StatusAccepted)
