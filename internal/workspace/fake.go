@@ -42,7 +42,7 @@ type CommitReply struct {
 	Err       error
 }
 
-// MergeBaseReply is one scripted reply to MergeBase.
+// MergeBaseReply is one scripted reply to MergeBase or Conflicts.
 type MergeBaseReply struct {
 	Conflicts []string
 	Err       error
@@ -113,6 +113,7 @@ type Fake struct {
 	Strandeds    []StrandedReply
 	Saves        []SaveReply
 	Behinds      []BehindReply
+	Trials       []MergeBaseReply // replies to Conflicts
 	FastForwards []error
 	Removes      []error
 	Frees        []FreeReply
@@ -279,6 +280,11 @@ func (f *Fake) SaveBranches(_ context.Context, dir string) ([]string, error) {
 func (f *Fake) Behind(_ context.Context, base string) ([]string, error) {
 	r, err := pop(f, &f.Behinds, "Behind", base)
 	return r.Branches, cmp.Or(err, r.Err)
+}
+
+func (f *Fake) Conflicts(_ context.Context, branch, base string) ([]string, error) {
+	r, err := pop(f, &f.Trials, "Conflicts", branch, base)
+	return r.Conflicts, cmp.Or(err, r.Err)
 }
 
 // FreeReply is one scripted reply to Free.

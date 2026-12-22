@@ -77,9 +77,11 @@ type loop struct {
 	upkeepDone chan []cinderline.ReviewFact // room for one: one pass at a time
 	facts      []cinderline.ReviewFact      // the last pass's facts; nil until one ended
 	lastUpkeep time.Time
-	review     time.Duration               // the app's review_after
-	checked    []cinderline.MergeCheckFact // the merge checks of the last answer, for the next poll
-	unmerged   []string                    // the refs of the last answer with no merge scheduled any more, for the next poll
+	review     time.Duration                    // the app's review_after
+	checked    []cinderline.MergeCheckFact      // the merge checks of the last answer, for the next poll
+	watching   bool                             // a pass of watchChecks is in flight
+	watchDone  chan []cinderline.MergeCheckFact // room for one: one pass at a time
+	unmerged   []string                         // the refs of the last answer with no merge scheduled any more, for the next poll
 
 	lastTidy time.Time // zero: due, as at start and after a run
 	cleaned  bool      // what an earlier process left is removed
@@ -132,7 +134,7 @@ type startHold struct {
 func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan struct{}) {
 	n := p.Config.Parallel(p.MaxParallelRuns)
 	// Room for the most slots a reload can give it, plus the manager's.
-	l := &loop{p: p, c: c, ctx: ctx, drain: drain, running: make([]string, n), slots: n, runDone: make(chan ended, config.MaxParallel+1), forge: p.Config.Forge, upkeepDone: make(chan []cinderline.ReviewFact, 1), review: defaultReviewAfter, pollAfter: defaultPollAfter, connections: p.Config.Connections, signInDone: make(chan signInFound)}
+	l := &loop{p: p, c: c, ctx: ctx, drain: drain, running: make([]string, n), slots: n, runDone: make(chan ended, config.MaxParallel+1), forge: p.Config.Forge, upkeepDone: make(chan []cinderline.ReviewFact, 1), watchDone: make(chan []cinderline.MergeCheckFact, 1), review: defaultReviewAfter, pollAfter: defaultPollAfter, connections: p.Config.Connections, signInDone: make(chan signInFound)}
 	var endSignIns context.CancelFunc
 	l.signInCtx, endSignIns = context.WithCancel(ctx)
 	defer endSignIns()
@@ -146,7 +148,7 @@ func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan s
 	}
 	restarted := p.Restarted
 	for {
-		if l.draining && !l.teamBusy() && l.manager == "" && !l.upkeep && !(restarted != nil && l.restarting()) {
+		if l.draining && !l.teamBusy() && l.manager == "" && !l.upkeep && !l.watching && !(restarted != nil && l.restarting()) {
 			return
 		}
 		select {
@@ -158,6 +160,9 @@ func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan s
 			}
 			if l.upkeep {
 				<-l.upkeepDone
+			}
+			if l.watching {
+				<-l.watchDone
 			}
 			return
 		case <-drain:
@@ -173,6 +178,8 @@ func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan s
 			l.upkeep, l.upkeepRefs, l.facts, l.lastUpkeep = false, nil, facts, time.Now()
 			p.setUpkeep(false)
 			timer.Reset(0) // its facts, and a job the pass held back, need not wait for poll_after
+		case facts := <-l.watchDone:
+			l.watching, l.checked = false, append(l.checked, facts...) // for the next poll, which need not come sooner
 		case f := <-l.signInDone:
 			l.foundSignIn(f)
 			timer.Reset(0) // an admin waits for it
@@ -400,10 +407,18 @@ func (l *loop) poll() (wait time.Duration) {
 	if req.MergeChecks != nil {
 		l.checked = nil // delivered
 		if !l.draining {
+			// A pass still in flight leaves the watched refs out: the app
+			// lists each again after five minutes, answered or not.
+			if len(ans.MergeWatches) > 0 && !l.watching {
+				l.watching = true
+				try := l.dockerOK // the trial is Docker work, reading the forge is not
+				go func() { l.watchDone <- p.watchChecks(l.ctx, proj, ans.MergeWatches, try) }()
+			}
 			// shortcut: read here, after the jobs started, so the loop waits
 			// on the forge for each ref; the app lists few, and only for about
 			// a minute after a person asks. Move it off the loop if that bites.
-			l.checked = p.mergeChecks(l.ctx, proj, ans.MergeChecks)
+			asked := slices.DeleteFunc(slices.Clone(ans.MergeChecks), func(ref string) bool { return slices.Contains(ans.MergeWatches, ref) })
+			l.checked = p.mergeChecks(l.ctx, proj, asked)
 		}
 	}
 	if req.CancelMerges != nil {

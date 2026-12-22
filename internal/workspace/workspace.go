@@ -104,6 +104,11 @@ type Workspace interface {
 	// that base has moved past: not merged into base and without base's
 	// head. The review timer makes a clone only for those.
 	Behind(ctx context.Context, base string) ([]string, error)
+	// Conflicts fetches and returns the files a merge of base into the
+	// remote's branch conflicts in; none means it merges cleanly. It tries
+	// the merge in the runner's copy of the repository: no clone is made or
+	// touched, and nothing is committed or pushed.
+	Conflicts(ctx context.Context, branch, base string) ([]string, error)
 	// List returns the dir of every issue's clone, with or without a note
 	// or unpushed commits.
 	List(ctx context.Context) ([]string, error)

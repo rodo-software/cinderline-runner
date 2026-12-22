@@ -1161,7 +1161,9 @@ components:
             Review. Any other state only adds a note on the issue saying what
             the forge reported, or with `unknown` that it could not be
             determined and why; it never moves the issue, and never sends it
-            back to To do. Send `unknown` only to an app whose contract has it:
+            back to To do. For a ref of `merge_watches` nobody asked about, the
+            other states write nothing, but for a conflict with the base
+            (`conflicts`). Send `unknown` only to an app whose contract has it:
             an older app refuses the whole poll with 422.
         running:
           type: boolean
@@ -1189,11 +1191,28 @@ components:
             note, quoted. Left out or null, the note says only that the runner
             could not read the forge (`unknown`) or nothing about merging
             (`open`, `failed`). Ignored with any other state. The English
-            fallback of `reason_code` (`TextCode`).
+            fallback of `reason_code` (`TextCode`). For a ref of
+            `merge_watches` whose base merge the runner tried and that
+            conflicts, `base_conflicts` in place of the forge's own answer.
         reason_code:
           $ref: '#/components/schemas/TextCode'
         reason_values:
           $ref: '#/components/schemas/TextValues'
+        conflicts:
+          type: array
+          maxItems: 1000
+          description: >-
+            Only for a ref of the answer's `merge_watches`, with `open` or
+            `failed` and `reason_code` `base_conflicts`: the files of the merge
+            of the base the runner tried, as a `ReviewFact`'s (decision
+            2026-12-22-watched-merge-problems). `base_conflicts`, or
+            `merge_check_conflicts` without files, sends a watched issue back
+            to To do, counted with the CI fixes; once those are used up it
+            stays in Blocked and is not watched any more. Left out, no merge
+            was tried or it did not conflict.
+          items:
+            type: string
+            maxLength: 1000
 
     ReviewFact:
       type: object
@@ -1637,7 +1656,26 @@ components:
             forge's own answer on merging it (decision
             2026-12-20-merge-check-notes). It never pushes, opens a pull
             request, merges the base, asks for a merge or reads logs for
-            them; that upkeep is for `review` only.
+            them; that upkeep is for `review` only. The refs of
+            `merge_watches` are in this list too, after the persons' asks, so a
+            runner that predates that key reads them as well.
+          items:
+            type: string
+        merge_watches:
+          type: array
+          maxItems: 50
+          description: >-
+            Whenever the answer has `merge_checks`: those of its refs that no
+            person asked about but the app watches (decision
+            2026-12-22-watched-merge-problems), the issues a refused merge
+            moved to Blocked. Each is listed once every 5 minutes, answered or
+            not, for at most 7 days. For these the runner reads the pull
+            request as for the others and, when it is open or failed and the
+            forge says it conflicts or cannot be merged as it is, also tries
+            the merge of the base in a clone: a conflict is reported with its
+            files (`conflicts`, `reason_code` `base_conflicts`). It pushes
+            nothing, opens nothing and asks for no merge. The fact may come at
+            a later poll than the next.
           items:
             type: string
         cancel_merges:

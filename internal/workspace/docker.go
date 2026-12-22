@@ -1308,6 +1308,29 @@ func (d *Docker) Behind(ctx context.Context, base string) ([]string, error) {
 	return strings.Fields(out), err
 }
 
+// Conflicts merges with merge-tree in the helper's clone, which writes
+// objects but no commit or ref. The merge reads the branch's .gitattributes,
+// as MergeBase's does in a checkout: a bare repository reads none by itself,
+// and a file with merge=union would then conflict.
+func (d *Docker) Conflicts(ctx context.Context, branch, base string) ([]string, error) {
+	if err := d.Fetch(ctx); err != nil {
+		return nil, err
+	}
+	ours := "refs/heads/" + branch
+	out, mergeErr := d.helperOutput(ctx, d.labels(""), false, false, "-C", RepoPath, "-c", "attr.tree="+ours,
+		"merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", ours, "refs/heads/"+base)
+	if clean, err := ExitedZero(mergeErr); clean || err != nil {
+		return nil, err
+	}
+	// The tree, then each file. Exit 1 without files is no conflict: git
+	// gives it for a missing branch too.
+	_, files, _ := strings.Cut(strings.TrimSuffix(out, "\x00"), "\x00")
+	if files == "" {
+		return nil, mergeErr
+	}
+	return strings.Split(files, "\x00"), nil
+}
+
 // runsShell runs script as root in a throwaway container with the runs
 // volume and no network, with args as $1...; root, as the volume's root
 // belongs to root.

@@ -375,6 +375,53 @@ func (p *Project) mergeChecks(ctx context.Context, proj cinderline.Project, refs
 	return facts
 }
 
+// watchChecks is mergeChecks for the refs the app watches, which no person
+// asked about: with try it also tries the base merge of each whose forge
+// says it conflicts or cannot be merged, and a conflict with its files
+// replaces the forge's reason (app decision
+// 2026-12-22-watched-merge-problems). A trial that merges cleanly or fails
+// leaves the fact as the forge gave it. It pushes nothing, opens nothing and
+// asks for no merge.
+func (p *Project) watchChecks(ctx context.Context, proj cinderline.Project, refs []string, try bool) (facts []cinderline.MergeCheckFact) {
+	defer func() {
+		if r := recover(); r != nil {
+			p.Log.Error("panic in the watched merge checks", "project", p.Config.Key, "err", fmt.Sprint(r), "stack", string(debug.Stack()))
+		}
+	}()
+	facts = p.mergeChecks(ctx, proj, refs)
+	fg, err := p.Forge(proj.Forge)
+	if !try || err != nil { // without a forge every fact is unknown
+		return facts
+	}
+	base := ""
+	for i := range facts {
+		f := &facts[i]
+		if f.ReasonCode != "merge_check_conflicts" && f.ReasonCode != "merge_check_unmergeable" {
+			continue
+		}
+		log := p.Log.With("project", p.Config.Key, "issue", f.Ref)
+		var files []string
+		var err error
+		if base == "" {
+			base, err = baseBranch(ctx, proj, fg)
+		}
+		if err == nil {
+			files, err = p.Workspace.Conflicts(ctx, name.Name+"/"+f.Ref, base)
+		}
+		switch {
+		case ctx.Err() != nil:
+			return facts
+		case err != nil:
+			log.Warn("base merge not tried for a watched merge problem", "err", err)
+		case len(files) > 0:
+			log.Info("watched merge problem: conflicts with the base", "base", base, "conflicts", files)
+			f.Conflicts = files
+			f.Reason, f.ReasonCode, f.ReasonValues = conflictReason(base, files)
+		}
+	}
+	return facts
+}
+
 // mergeReason is what the forge says about merging the open pull request,
 // the most telling first; none when it says nothing (app decision
 // 2026-12-20-merge-check-notes).

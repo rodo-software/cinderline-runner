@@ -17,7 +17,7 @@ const (
 	maxListed         = 200   // poll held, review, merge_checks and cancel_merges
 	maxErrors         = 50    // poll report.errors
 	MaxErrorMessage   = 2000  // poll report.errors[].message
-	maxConflicts      = 1000  // conflicts of a review fact or a step
+	maxConflicts      = 1000  // conflicts of a review fact, a merge check or a step
 	maxText           = 1000  // one conflict or workspace note
 	maxNotes          = 20    // workspace.notes
 	maxWorkspaceList  = 50    // workspace.extra_repositories and linked_projects

@@ -71,6 +71,32 @@ func TestReasonFitsAndLosesURLs(t *testing.T) {
 	}
 }
 
+// A merge check's conflicts go as a review fact's, redacted and cut to the
+// limits, and no key without them, as an app before them never asks for a
+// trial (app decision 2026-12-22-watched-merge-problems).
+func TestMergeCheckConflictsFit(t *testing.T) {
+	redact.Add("test secret", "merge-check-secret")
+	s := &server{status: []int{200}, body: `{"merge_watches":["CSR-1"]}`}
+	c := s.client(t)
+	files := []string{"merge-check-secret.txt", strings.Repeat("é", maxText+1)}
+	for range maxConflicts {
+		files = append(files, "a.go")
+	}
+	ans, err := c.Poll(context.Background(), PollRequest{MergeChecks: []MergeCheckFact{{Ref: "CSR-1", PullRequest: "open", Conflicts: files}, {Ref: "CSR-2", PullRequest: "open"}}})
+	if err != nil || len(ans.MergeWatches) != 1 {
+		t.Fatalf("merge_watches = %v, %v; want CSR-1", ans.MergeWatches, err)
+	}
+	var poll PollRequest
+	_ = json.Unmarshal([]byte(s.bodies[0]), &poll)
+	got := poll.MergeChecks[0].Conflicts
+	if len(got) != maxConflicts || strings.Contains(got[0], "merge-check-secret") || utf8.RuneCountInString(got[1]) != maxText {
+		t.Errorf("sent %d conflicts, first %.40q", len(got), got[0])
+	}
+	if !strings.Contains(s.bodies[0], `{"ref":"CSR-2","pull_request":"open"}`) {
+		t.Errorf("sent %.300s, want CSR-2 without conflicts", s.bodies[0])
+	}
+}
+
 // A merge check's failed checks go as a review fact's: the first 20 with a
 // name, each name clipped and without URLs (app decision
 // 2026-12-20-merge-check-notes); a fact without them sends no key.

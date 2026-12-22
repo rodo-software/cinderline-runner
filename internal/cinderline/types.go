@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "0844832d19ce31a887b0ab80f3493ccf6590c325ab16c5d8a267015f0046bdc7"
+const contractSHA256 = "0deba2282fafdfac32a86a17954239cd66176632f11b0dea570290de602208c2"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -329,9 +329,14 @@ type MergeCheckFact struct {
 	// decision 2026-12-20-merge-check-notes).
 	Running bool          `json:"running,omitempty"`
 	Checks  []FailedCheck `json:"checks,omitempty"`
+	// Conflicts are, for a ref of the answer's MergeWatches only, the files
+	// of the base merge the runner tried (app decision
+	// 2026-12-22-watched-merge-problems).
+	Conflicts []string `json:"conflicts,omitempty"`
 	// Reason is, with unknown, why the runner could not read the forge;
-	// with open or failed, what the forge says about merging it; nil when
-	// there is none (app decision 2026-12-20-merge-check-notes).
+	// with open or failed, what the forge says about merging it, or the
+	// base merge's Conflicts; nil when there is none (app decision
+	// 2026-12-20-merge-check-notes).
 	Reason *string `json:"reason,omitempty"`
 	// ReasonCode and ReasonValues are the code and values of Reason
 	// (TextCode, decision 2026-12-01-runner-text-codes).
@@ -380,9 +385,13 @@ type PollAnswer struct {
 	// Held, Review, MergeChecks and CancelMerges are nil when the poll did not ask for them.
 	Held   []HeldItem   `json:"held"`
 	Review []ReviewItem `json:"review"`
-	// MergeChecks are the refs whose pull request a person asked the
-	// runner to read; only read, never kept current.
+	// MergeChecks are the refs whose pull request the app asks the runner
+	// to read; only read, never kept current.
 	MergeChecks []string `json:"merge_checks"`
+	// MergeWatches are the refs of MergeChecks no person asked about: for
+	// these the runner also tries the base merge (app decision
+	// 2026-12-22-watched-merge-problems); nil from an app before it.
+	MergeWatches []string `json:"merge_watches"`
 	// CancelMerges are the refs whose merge scheduled on the forge must go,
 	// each at every poll until a request's CancelMerges names it.
 	CancelMerges []string `json:"cancel_merges"`

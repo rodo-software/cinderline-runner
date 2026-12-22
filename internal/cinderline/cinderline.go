@@ -218,6 +218,7 @@ func (c *Client) Poll(ctx context.Context, r PollRequest) (PollAnswer, error) {
 		checked := []MergeCheckFact{}
 		for _, f := range r.MergeChecks {
 			if len(checked) < maxListed && utf8.RuneCountInString(f.Ref) <= maxRef {
+				f.Conflicts = redactClipAll(f.Conflicts, maxConflicts, maxText)
 				f.Checks = checks(f.Checks)
 				f.Reason = reason(f.Reason)
 				f.ReasonCode, f.ReasonValues = coded(f.Reason != nil, f.ReasonCode, f.ReasonValues, maxReason)
