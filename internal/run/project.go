@@ -899,7 +899,7 @@ func (p *Project) Status() localapi.ProjectStatus {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	st := p.status
-	st.Project, st.NoRepository = p.Config.Label(), p.Config.NoRepository
+	st.Project, st.Key, st.NoRepository = p.Config.Label(), p.Config.Key, p.Config.NoRepository
 	return st
 }
 

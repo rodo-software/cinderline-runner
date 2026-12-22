@@ -78,19 +78,19 @@
     $("attention").replaceChildren(...attention.length ? attention : [el("p", "all-good", el("span", "status ok", t("Nothing right now")))]);
 
     const runs = projects.flatMap((p) => [
-      ...(p.issues || []).map((ref) => [ref, p.project, ""]),
-      ...p.manager ? [[p.manager, p.project, " · " + t("Project Manager")]] : [],
+      ...(p.issues || []).map((ref) => [ref, p, ""]),
+      ...p.manager ? [[p.manager, p, " · " + t("Project Manager")]] : [],
     ]);
     const ids = new Set();
-    const lis = runs.map(([ref, key, what]) => {
-      const r = live.get(key + "\n" + ref);
-      const id = [key, ref, what, r ? runHref(r) : ""].join("\n");
+    const lis = runs.map(([ref, p, what]) => {
+      const r = live.get(p.key + "\n" + ref);
+      const id = [p.project, ref, what, r ? runHref(r) : ""].join("\n");
       let x = items.get(id);
       if (!x) {
         const a = r ? el("a", "", ref) : ref; // no link until its transcript is there
         if (r) a.href = runHref(r);
         const now = el("span", "now small muted");
-        x = { now, li: el("li", "", el("span", "badge running", t("run")), el("span", "title", a, what), now, el("span", "meta", key)) };
+        x = { now, li: el("li", "", el("span", "badge running", t("run")), el("span", "title", a, what), now, el("span", "meta", p.project)) };
         items.set(id, x);
       }
       x.now.textContent = r?.activity || "";

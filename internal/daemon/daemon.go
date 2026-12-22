@@ -471,7 +471,7 @@ func (d *daemon) apply(cfg *config.Config) {
 	seen := map[string]bool{}
 	for i, p := range cfg.Projects {
 		ids[i] = p.ID()
-		projects[i] = localapi.ProjectStatus{Project: p.Label(), NoRepository: p.NoRepository} // the key: the ID is another name for an entry of an older runner
+		projects[i] = localapi.ProjectStatus{Project: p.Label(), Key: p.Key, NoRepository: p.NoRepository} // the label: the ID is another name for an entry of an older runner
 		// Volumes, containers and networks are named by the ID, so two
 		// projects with one ID would share them.
 		if seen[ids[i]] {

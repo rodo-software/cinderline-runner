@@ -770,6 +770,18 @@ func TestSetupCodeOffers(t *testing.T) {
 	}
 }
 
+// CLR-532: /api/runs names a project by its key, so the Overview finds a run
+// in flight by the status's key, not by its label.
+func TestOverviewFindsRunsByKey(t *testing.T) {
+	js, err := fs.ReadFile(static, "overview.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(js), `live.get(p.key + "\n" + ref)`) {
+		t.Error("overview.js does not look a run in flight up by its project's key")
+	}
+}
+
 // CLR-332: the welcome is on the Overview, and overview.js shows it only
 // while there is no project.
 func TestOverviewHasTheWelcome(t *testing.T) {

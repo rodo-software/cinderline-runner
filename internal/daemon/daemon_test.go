@@ -377,6 +377,27 @@ func TestSameKeyInTwoWorkspacesRuns(t *testing.T) {
 	waitFor(t, "both to poll", func() bool { m := status(t, c); return m["acme-A"].Connected && m["beta-A"].Connected })
 }
 
+// CLR-532: the status carries the key next to the label, for a project that
+// runs and for one that does not: transcripts name a project by its key.
+func TestStatusCarriesTheKeyNextToTheLabel(t *testing.T) {
+	keyring.MockInit()
+	a := newApp(t)
+	p := paths(t)
+	runs, noToken := project(a.url, "A"), project(a.url, "B")
+	runs.Workspace, noToken.Workspace = "acme", "acme"
+	writeConfig(t, p, runs, noToken)
+	setToken(t, p, runs)
+	c, _ := start(t, p)
+	waitFor(t, "acme-A to poll", func() bool { return status(t, c)["acme-A"].Connected })
+	m := status(t, c)
+	if got := m["acme-A"].Key; got != "A" {
+		t.Errorf("key of acme-A = %q, want A", got)
+	}
+	if got := m["acme-B"]; got.LastError == "" || got.Key != "B" {
+		t.Errorf("acme-B = %+v, want not started, with key B", got)
+	}
+}
+
 // Each project polls at start with its whole report; update's release is
 // null before the first check (CLR-372).
 func TestPollAtStart(t *testing.T) {
