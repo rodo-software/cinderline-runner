@@ -371,8 +371,9 @@ func objectKeys(b []byte) []string {
 // serviceKeys and buildKeys, bind mounts and every host path outside the
 // repository, other or external networks, volumes that are external, have a
 // driver or options or a name of their own, an image name for a built
-// service, and secrets taken from the environment. It names every problem,
-// so one fix round is enough.
+// service, the proxy's name, service names and images docker would read as
+// flags, and secrets taken from the environment. It names every problem, so
+// one fix round is enough.
 func (cfg composeConfig) check(src, agent string) error {
 	var errs []error
 	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
@@ -381,15 +382,23 @@ func (cfg composeConfig) check(src, agent string) error {
 	} else if s.Image == "" && s.Build == nil {
 		bad("agent service %s has neither image nor build", agent)
 	}
-	if _, ok := cfg.Services["proxy"]; ok {
-		bad("service proxy: the name is the runner's egress proxy's")
-	}
 	outside := func(path string) bool {
 		rel, err := filepath.Rel(src, path)
 		return err != nil || !filepath.IsLocal(rel)
 	}
 	for _, n := range slices.Sorted(maps.Keys(cfg.Services)) {
 		s := cfg.Services[n]
+		// Docker's DNS may match names without regard to case.
+		if strings.EqualFold(n, "proxy") {
+			bad("service %s: the name is the runner's egress proxy's", n)
+		}
+		// Both reach docker's argv, where they would be read as flags.
+		if strings.HasPrefix(n, "-") {
+			bad("service %s: a name may not start with -", n)
+		}
+		if strings.HasPrefix(s.Image, "-") {
+			bad("service %s sets image %s: an image may not start with -", n, s.Image)
+		}
 		for _, k := range s.keys {
 			if !slices.Contains(serviceKeys, k) {
 				bad("service %s sets %s, which the runner does not allow", n, k)

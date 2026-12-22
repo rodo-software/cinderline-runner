@@ -390,7 +390,8 @@ A file is refused, with the reason in a progress line on the issue, when:
 
 - a service sets a key outside `build`, `cap_drop`, `command`, `configs`, `cpus`, `depends_on`, `entrypoint`, `env_file`, `environment`, `expose`, `healthcheck`, `image`, `init`, `mem_limit`, `networks`, `pids_limit`, `platform`, `pull_policy`, `read_only`, `restart`, `secrets`, `shm_size`, `stdin_open`, `stop_grace_period`, `stop_signal`, `tmpfs`, `tty`, `ulimits`, `user`, `volumes` and `working_dir`. So no `privileged`, `cap_add`, `security_opt`, `runtime`, `devices`, `ports`, `network_mode`, `pid`, `volumes_from`, `extra_hosts`, `labels` and so on;
 - a build sets a key outside `context`, `dockerfile`, `dockerfile_inline`, `args`, `target` and `additional_contexts`, or its service also sets `image`;
-- a service has a bind mount, joins another network than the default one or sets options such as aliases on it, or is named `proxy`;
+- a service has a bind mount, joins another network than the default one or sets options such as aliases on it, or is named `proxy` (in any case);
+- a service's name or image starts with `-`;
 - a volume is external or sets anything (`driver`, `driver_opts`, `name`, `labels`), or a network is external;
 - a secret or config comes from the environment;
 - a build context, Dockerfile, `env_file`, secret or config file lies outside the repository. Symlinks in the repository are left out of the copy compose reads.

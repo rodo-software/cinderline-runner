@@ -183,6 +183,9 @@ func TestComposeCheckRefuses(t *testing.T) {
 		// Another name could be the runner's own volume with the clones.
 		{"volume name", func(c *composeConfig) { c.Volumes["data"]["name"] = "cinderline-CSR-repo" }, "volume data is named cinderline-CSR-repo, not p_data"},
 		{"service named proxy", func(c *composeConfig) { c.Services["proxy"] = composeService{Image: "x"} }, "service proxy"},
+		{"service named PROXY", func(c *composeConfig) { c.Services["PROXY"] = composeService{Image: "x"} }, "service PROXY: the name is the runner's egress proxy's"},
+		{"service named as a flag", func(c *composeConfig) { c.Services["--build"] = composeService{Image: "x"} }, "service --build: a name may not start with -"},
+		{"image named as a flag", svc("db", func(s *composeService) { s.Image = "--privileged" }), "service db sets image --privileged: an image may not start with -"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := goodConfig()
