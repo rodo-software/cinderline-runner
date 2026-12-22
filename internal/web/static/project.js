@@ -291,7 +291,7 @@
   $("remove").addEventListener("click", () => {
     const p = cur;
     typed(p, t("Remove {name}", { name: p.key }), [
-      t("Removes {key} from this runner: the project and its secrets. Its Docker containers, networks and volumes and its session notes go once its runs in flight have ended. Nothing changes in Cinderline.", { key: p.key }),
+      t("Removes {key} from this runner. Its secrets, its Docker containers, networks and volumes and its session notes go once its runs in flight have ended. Nothing changes in Cinderline.", { key: p.key }),
     ], [], t("Remove project"),
     (b, f) => send(b, "DELETE", byKey(p), { confirm: f.confirm.value, url: p.url, workspace: p.workspace })
       .then((ok) => ok && location.assign("/projects.html")));

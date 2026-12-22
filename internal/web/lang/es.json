@@ -403,7 +403,7 @@
     "Remove {name}": "Quitar {name}",
     "Removes everything: the service, containers, volumes, images, config and secrets.": "Lo quita todo: el servicio, los contenedores, los volúmenes, las imágenes, la configuración y los secretos.",
     "Removes the project from this runner, with its secrets. Nothing changes in Cinderline.": "Quita el proyecto de este runner, con sus secretos. En Cinderline no cambia nada.",
-    "Removes {key} from this runner: the project and its secrets. Its Docker containers, networks and volumes and its session notes go once its runs in flight have ended. Nothing changes in Cinderline.": "Quita {key} de este runner: el proyecto y sus secretos. Sus contenedores, redes y volúmenes de Docker y sus notas de sesión desaparecen en cuanto terminen sus ejecuciones en curso. En Cinderline no cambia nada.",
+    "Removes {key} from this runner. Its secrets, its Docker containers, networks and volumes and its session notes go once its runs in flight have ended. Nothing changes in Cinderline.": "Quita {key} de este runner. Sus secretos, sus contenedores, redes y volúmenes de Docker y sus notas de sesión desaparecen en cuanto terminen sus ejecuciones en curso. En Cinderline no cambia nada.",
     "Rename": "Renombrar",
     "Rename {name}": "Renombrar {name}",
     "Replace": "Reemplazar",

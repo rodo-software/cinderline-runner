@@ -185,7 +185,7 @@ func configRoutes(mux *http.ServeMux, h *Handlers) {
 		if err != nil {
 			return nil, err
 		}
-		p, err := manage.RemoveProject(h.Paths, h.Secrets, which, h.warn(which.Key))
+		p, err := manage.RemoveProject(h.Paths, which)
 		if err != nil {
 			return nil, err
 		}
@@ -526,13 +526,13 @@ func (h *Handlers) warn(project string) func(error) {
 	return func(err error) { h.Log.Warn("not all removed", "project", project, "err", err) }
 }
 
-// dropWhenEnded removes p's Docker volumes, session notes and outbox
+// dropWhenEnded removes p's secrets, Docker volumes, session notes and outbox
 // (manage.DropLocal) once the daemon's loop of p has ended, as `remove`
 // does after its wait, in the background: the request does not wait for
 // runs that may take hours (decision 2026-11-28-web-remove-project). When
 // the daemon stops first they stay; the log line says how to find them.
 func (h *Handlers) dropWhenEnded(p config.Project) {
-	h.Log.Info("removing the project's Docker volumes, session notes and outbox once its runs have ended; if the runner stops first, list its volumes with docker volume ls --filter",
+	h.Log.Info("removing the project's stored secrets, Docker volumes, session notes and outbox once its runs have ended; if the runner stops first, list its volumes with docker volume ls --filter",
 		"project", p.Key, "filter", "label="+workspace.ProjectLabel(p.ID()))
 	go func() {
 		for slices.ContainsFunc(h.Status().Projects, func(s localapi.ProjectStatus) bool { return s.Project == p.Label() && s.Draining }) {
@@ -540,8 +540,8 @@ func (h *Handlers) dropWhenEnded(p config.Project) {
 		}
 		manage.Writes.Lock() // so no write adds a project with p's ID meanwhile
 		defer manage.Writes.Unlock()
-		manage.DropLocal(context.Background(), h.Paths, h.Exec, p, h.warn(p.Key))
-		h.Log.Info("removed the project's Docker volumes, session notes and outbox", "project", p.Key)
+		manage.DropLocal(context.Background(), h.Paths, h.Secrets, h.Exec, p, h.warn(p.Key))
+		h.Log.Info("removed the project's stored secrets, Docker volumes, session notes and outbox", "project", p.Key)
 	}()
 }
 

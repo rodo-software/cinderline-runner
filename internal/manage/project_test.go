@@ -127,7 +127,7 @@ func TestAddProjectWithoutRepository(t *testing.T) {
 	if err != nil || len(ks) == 0 || slices.ContainsFunc(ks, func(k KeyInfo) bool { return k.Kind == string(secrets.GitToken) }) {
 		t.Errorf("keys %+v, %v; want no git token", ks, err)
 	}
-	if _, err := RemoveProject(p, sec, Project{Key: "WEB"}, noWarning(t)); err != nil || len(loadProjects(t, p)) != 0 || stored(t, sec, want, secrets.RunnerToken) != "" {
+	if _, err := RemoveProject(p, Project{Key: "WEB"}); err != nil || len(loadProjects(t, p)) != 0 {
 		t.Errorf("remove: %v, projects %+v", err, loadProjects(t, p))
 	}
 }

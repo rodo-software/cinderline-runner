@@ -1715,9 +1715,9 @@ func confirmRefused(t *testing.T, h http.Handler, tok, method, path string, path
 	}
 }
 
-// CLR-302: DELETE /api/projects/{key} removes the project and its secrets
-// only with its key typed, and reloads; its session notes and Docker
-// volumes go once its loop has ended (Willem: the request does not wait).
+// CLR-302: DELETE /api/projects/{key} removes the project only with its key
+// typed, and reloads; its secrets (CLR-522), session notes and Docker volumes
+// go once its loop has ended (Willem: the request does not wait).
 func TestAPIRemoveProject(t *testing.T) {
 	var draining atomic.Bool
 	h, tok, paths, reloads, d := projectHandler(t, "https://a.example.com", &draining)
@@ -1738,12 +1738,12 @@ func TestAPIRemoveProject(t *testing.T) {
 		t.Errorf("config %+v, %v; want no project", cfg, err)
 	}
 	web := config.Project{LocalID: "WEB", Workspace: "default", URL: "https://a.example.com", Key: "WEB"}
+	time.Sleep(20 * time.Millisecond) // many ticks of a draining loop
 	for _, k := range []secrets.Kind{secrets.RunnerToken, secrets.GitToken} {
-		if _, _, err := secrets.New(paths.State).Get(web, k); !errors.Is(err, secrets.ErrNotFound) {
-			t.Errorf("%s: %v, want deleted", k, err)
+		if _, _, err := secrets.New(paths.State).Get(web, k); err != nil {
+			t.Errorf("%s while the loop still drains: %v, want it kept", k, err)
 		}
 	}
-	time.Sleep(20 * time.Millisecond) // many ticks of a draining loop
 	d.mu.Lock()
 	early := len(d.calls)
 	d.mu.Unlock()
@@ -1764,6 +1764,11 @@ func TestAPIRemoveProject(t *testing.T) {
 	}
 	if calls := dropped(t, paths, web.URL, d); !slices.Contains(calls, "docker volume rm --force cinderline-WEB-repo") {
 		t.Errorf("docker calls %q, want the volume removed", calls)
+	}
+	for _, k := range []secrets.Kind{secrets.RunnerToken, secrets.GitToken} {
+		if _, _, err := secrets.New(paths.State).Get(web, k); !errors.Is(err, secrets.ErrNotFound) {
+			t.Errorf("%s: %v, want deleted", k, err)
+		}
 	}
 }
 

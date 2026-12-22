@@ -34,7 +34,8 @@ func noWarning(t *testing.T) func(error) {
 }
 
 // CLR-302: RemoveProject removes the one project its key, URL and
-// workspace name from config.json, then its secrets; a namesake keeps its own.
+// workspace name from config.json. CLR-522: its secrets stay, as its runs
+// still read them, until DropLocal; a namesake keeps its own.
 func TestRemoveProject(t *testing.T) {
 	a, b := web, web
 	b.URL = "https://b.example.com"
@@ -45,11 +46,11 @@ func TestRemoveProject(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := RemoveProject(p, sec, Project{Key: "WEB"}, noWarning(t)); !errors.As(err, new(Refused)) || !strings.Contains(err.Error(), "-url") {
+	if _, err := RemoveProject(p, Project{Key: "WEB"}); !errors.As(err, new(Refused)) || !strings.Contains(err.Error(), "-url") {
 		t.Errorf("a key two projects have: %v, want Refused naming -url", err)
 	}
 	for _, which := range []Project{{Key: "NOPE"}, {Key: "WEB", URL: "https://c.example.com"}} {
-		if _, err := RemoveProject(p, sec, which, noWarning(t)); !errors.As(err, new(NotFound)) {
+		if _, err := RemoveProject(p, which); !errors.As(err, new(NotFound)) {
 			t.Errorf("%+v: %v, want NotFound", which, err)
 		}
 	}
@@ -57,13 +58,19 @@ func TestRemoveProject(t *testing.T) {
 		t.Fatalf("a refused remove changed the config: %+v", ps)
 	}
 
-	got, err := RemoveProject(p, sec, Project{Key: "WEB", URL: b.URL + "/"}, noWarning(t))
+	got, err := RemoveProject(p, Project{Key: "WEB", URL: b.URL + "/"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if ps := loadProjects(t, p); got.URL != b.URL || len(ps) != 1 || ps[0].URL != a.URL {
 		t.Errorf("removed %+v, config %+v; want %s gone, the other kept", got, loadProjects(t, p), b.URL)
 	}
+	for _, k := range []secrets.Kind{secrets.RunnerToken, secrets.GitToken, secrets.Connection("cms")} {
+		if stored(t, sec, b, k) == "" {
+			t.Errorf("%s is gone before DropLocal", k)
+		}
+	}
+	DropLocal(context.Background(), p, sec, (&docker{}).exec, got, noWarning(t))
 	if stored(t, sec, b, secrets.RunnerToken) != "" || stored(t, sec, b, secrets.GitToken) != "" || stored(t, sec, b, secrets.Connection("cms")) != "" {
 		t.Error("the removed project's secrets are still there")
 	}
@@ -86,25 +93,28 @@ func (d *docker) exec(_ context.Context, _ []string, argv ...string) (string, er
 // CLR-302: DropLocal removes the Docker containers, networks and volumes,
 // the session notes and the outbox of p's ID, the Docker ones only when no
 // project in config.json still has the ID and the notes and outbox only
-// when no project has both the same URL and the ID (CLR-468).
+// when no project has both the same URL and the ID (CLR-468). Of a project
+// added again it deletes only the secrets the new entry cannot hold (CLR-522).
 func TestDropLocal(t *testing.T) {
 	gone := web
 	gone.URL = "https://b.example.com"
+	again := gone
+	gone.Connections = []config.Connection{cms}
 	for _, tt := range []struct {
 		what   string
 		inCfg  *config.Project // a project config.json also holds
 		docker bool            // want the Docker volumes removed
-		notes  bool            // want the notes and outbox deleted
+		notes  bool            // want the notes, outbox and tokens deleted
 	}{
 		{"not in the config", nil, true, true},
 		{"same ID at another instance", &web, false, true},
-		{"added again at the same URL", &gone, false, false},
+		{"added again at the same URL", &again, false, false},
 	} {
 		var ps []config.Project
 		if tt.inCfg != nil {
 			ps = append(ps, *tt.inCfg)
 		}
-		p, _ := addSetup(t, append(ps, config.Project{Workspace: "default", URL: "https://c.example.com", Key: "API", Repository: "https://git.example.com/o/api"})...)
+		p, sec := addSetup(t, append(ps, config.Project{Workspace: "default", URL: "https://c.example.com", Key: "API", Repository: "https://git.example.com/o/api"})...)
 		notes, outbox := run.PausedDir(p.State, gone), run.OutboxFile(p.State, gone)
 		for _, f := range []string{filepath.Join(notes, "WEB-1.json"), outbox} {
 			if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
@@ -114,8 +124,18 @@ func TestDropLocal(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		withSecrets(t, sec, gone)
+		if _, err := sec.SetConnection(gone, cms, "cms-credential-0123456789"); err != nil {
+			t.Fatal(err)
+		}
 		d := &docker{list: map[string]string{"docker volume ls --quiet --filter label=cinderline.project=WEB": "cinderline-WEB-repo\n"}}
-		DropLocal(context.Background(), p, d.exec, gone, noWarning(t))
+		DropLocal(context.Background(), p, sec, d.exec, gone, noWarning(t))
+		if kept := stored(t, sec, gone, secrets.GitToken) != ""; kept == tt.notes {
+			t.Errorf("%s: git token kept %v, want %v", tt.what, kept, !tt.notes)
+		}
+		if stored(t, sec, gone, secrets.Connection("cms")) != "" {
+			t.Errorf("%s: a credential no project in the config lists is still there", tt.what)
+		}
 		want := [][]string{
 			{"docker", "ps", "--all", "--quiet", "--filter", "label=cinderline.project=WEB"},
 			{"docker", "network", "ls", "--quiet", "--filter", "label=cinderline.project=WEB"},

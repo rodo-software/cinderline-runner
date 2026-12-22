@@ -19,11 +19,10 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
-// RemoveProject deletes the project which names from config.json, then its
-// secrets from sec, and returns it. A secret that is not deleted goes to
-// warn: the project is removed by then. What its ID names outside the
-// config and the keychain is DropLocal's, once its loop has ended.
-func RemoveProject(paths config.Paths, sec *secrets.Secrets, which Project, warn func(error)) (config.Project, error) {
+// RemoveProject deletes the project which names from config.json and
+// returns it. Its secrets, which its runs in flight still read (CLR-522),
+// and what its ID names elsewhere are DropLocal's, once its loop has ended.
+func RemoveProject(paths config.Paths, which Project) (config.Project, error) {
 	cfg, err := Load(paths)
 	if err != nil {
 		return config.Project{}, err
@@ -32,17 +31,11 @@ func RemoveProject(paths config.Paths, sec *secrets.Secrets, which Project, warn
 	if err != nil {
 		return config.Project{}, err
 	}
-	// The config first, so a failed save keeps the project's tokens (CLR-233).
 	cfg.Projects = slices.DeleteFunc(cfg.Projects, func(q config.Project) bool {
 		return q.URL == p.URL && q.Workspace == p.Workspace && q.Key == p.Key
 	})
 	if err := cfg.Save(paths.File); err != nil {
 		return config.Project{}, err
-	}
-	for _, k := range secrets.Kinds(p) {
-		if err := sec.Delete(p, k); err != nil {
-			warn(err)
-		}
 	}
 	return p, nil
 }
@@ -187,15 +180,17 @@ func Busy(ctx context.Context, paths config.Paths, x workspace.Exec, st localapi
 	return nil
 }
 
-// DropLocal removes what p's ID names outside config.json and the
-// keychain: its Docker containers, networks and volumes (the clones and
-// the clients' sign-ins, decision 2026-11-11-audit-fixes) unless a project
-// in config.json still has the ID, and its session notes and its outbox
-// unless a project there still has both p's URL and its ID (CLR-468): a
-// project removed and added again keeps what its runs left there. Its runs
-// hold them: call it once p's loop has ended. It only warns.
-func DropLocal(ctx context.Context, paths config.Paths, x workspace.Exec, p config.Project, warn func(error)) {
+// DropLocal removes what p's ID names outside config.json: its Docker
+// containers, networks and volumes (the clones and the clients' sign-ins,
+// decision 2026-11-11-audit-fixes) unless a project in config.json still
+// has the ID, and its secrets, its session notes and its outbox unless a
+// project there still has both p's URL and its ID (CLR-468): a project
+// removed and added again keeps what its runs left there, and the secrets
+// it may hold itself. Its runs hold them: call it once p's loop has ended.
+// It only warns.
+func DropLocal(ctx context.Context, paths config.Paths, sec *secrets.Secrets, x workspace.Exec, p config.Project, warn func(error)) {
 	keepNotes := false
+	var keepSecrets []secrets.Kind
 	// Docker names carry only the ID, so a namesake on another instance still uses them.
 	if cfg, err := Load(paths); err != nil {
 		warn(err)
@@ -207,7 +202,17 @@ func DropLocal(ctx context.Context, paths config.Paths, x workspace.Exec, p conf
 			}
 		}
 		// A project added again at the same URL keeps the notes and outbox its old runs left (CLR-468).
-		keepNotes = slices.ContainsFunc(cfg.Projects, func(q config.Project) bool { return q.URL == p.URL && q.ID() == p.ID() })
+		if i := slices.IndexFunc(cfg.Projects, func(q config.Project) bool { return q.URL == p.URL && q.ID() == p.ID() }); i >= 0 {
+			keepNotes, keepSecrets = true, secrets.Kinds(cfg.Projects[i])
+		}
+	}
+	for _, k := range secrets.Kinds(p) {
+		if slices.Contains(keepSecrets, k) {
+			continue
+		}
+		if err := sec.Delete(p, k); err != nil {
+			warn(err)
+		}
 	}
 	if !keepNotes {
 		if err := os.RemoveAll(run.PausedDir(paths.State, p)); err != nil {

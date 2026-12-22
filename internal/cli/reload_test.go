@@ -14,6 +14,7 @@ import (
 
 	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/localapi"
+	"github.com/rodo-software/cinderline-runner/internal/secrets"
 )
 
 // fakeRunner is a daemon on c's socket whose project CLR runs issue (none
@@ -207,14 +208,18 @@ func TestRemoveInterrupted(t *testing.T) {
 }
 
 // CLR-517: a runner that refuses the reload, as one that drains does, shows
-// CLR's live loop as not draining; remove then leaves Docker alone and says
-// the volumes are kept.
+// CLR's live loop as not draining; remove then leaves Docker and the secrets
+// alone (CLR-522), says they are kept and how to find them.
 func TestRemoveReloadRefused(t *testing.T) {
 	c, out, _ := reloadCLI(t, "")
 	f := serveFakeRunner(t, c, "CLR-7", true)
 	f.mu.Lock()
 	f.refuse = errors.New("stopping")
 	f.mu.Unlock()
+	clr := projects(t, c)[0]
+	if _, err := c.Secrets.Set(clr, secrets.AnthropicCredential, "key"); err != nil {
+		t.Fatal(err)
+	}
 	c.exec = func(_ context.Context, _ []string, args ...string) (string, error) {
 		t.Errorf("docker call %q, want none", args)
 		return "", nil
@@ -225,7 +230,10 @@ func TestRemoveReloadRefused(t *testing.T) {
 	if len(projects(t, c)) != 0 {
 		t.Error("CLR is still in the config")
 	}
-	for _, want := range []string{"stopping", "Docker volumes, session notes and outbox are kept"} {
+	if secret(t, c, clr, secrets.AnthropicCredential) == "" {
+		t.Error("CLR's key was deleted under its live loop")
+	}
+	for _, want := range []string{"stopping", "secrets, Docker volumes, session notes and outbox are kept", "that end in `CLR https://a.example.com`"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("stdout %q, want %q in it", out.String(), want)
 		}

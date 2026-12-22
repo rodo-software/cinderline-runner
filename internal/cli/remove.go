@@ -12,12 +12,13 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/localapi"
 	"github.com/rodo-software/cinderline-runner/internal/manage"
+	"github.com/rodo-software/cinderline-runner/internal/name"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
-// remove deletes a project's config entry and its secrets, makes a running
-// runner drop it, and removes its Docker containers, networks and volumes
-// (the clones and the clients' sign-ins) and its paused notes (decision
+// remove deletes a project's config entry, makes a running runner drop it,
+// and removes its secrets, its Docker containers, networks and volumes (the
+// clones and the clients' sign-ins) and its paused notes (decision
 // 2026-11-11-audit-fixes). What comes after the config is saved only warns:
 // the project is removed by then.
 func (c *CLI) remove(args []string) int {
@@ -29,7 +30,7 @@ func (c *CLI) remove(args []string) int {
 	if _, err := c.loadConfig(); err != nil {
 		return c.fail(err)
 	}
-	p, err := manage.RemoveProject(c.Paths, c.Secrets, manage.Project{Key: f.Arg(0), URL: *instance, Workspace: *ws}, c.warn)
+	p, err := manage.RemoveProject(c.Paths, manage.Project{Key: f.Arg(0), URL: *instance, Workspace: *ws})
 	if err != nil {
 		return c.fail(err)
 	}
@@ -40,11 +41,11 @@ func (c *CLI) remove(args []string) int {
 
 // dropLocal makes a running runner reload, waits until p's loop has
 // finished its runs and ended, then removes what is named by p's ID and is
-// not in the config or the keychain (manage.DropLocal). It only warns.
+// not in the config (manage.DropLocal). It only warns.
 func (c *CLI) dropLocal(p config.Project) {
-	// Its runs hold its volumes.
+	// Its runs hold its volumes and read its secrets.
 	if c.waitProject(p) {
-		manage.DropLocal(context.Background(), c.Paths, c.exec, p, c.warn)
+		manage.DropLocal(context.Background(), c.Paths, c.Secrets, c.exec, p, c.warn)
 	}
 }
 
@@ -67,8 +68,8 @@ func (c *CLI) waitProject(p config.Project) bool {
 	case errors.Is(err, localapi.ErrNotRunning): // no daemon, no loop
 		return true
 	case err != nil:
-		fmt.Fprintf(c.Stdout, "Warning: stopped waiting (%v): %s still finishes its runs, and its Docker volumes, session notes and outbox are kept; remove its volumes once they have ended, listed with `docker volume ls --filter label=%s`.\n",
-			err, p.Key, workspace.ProjectLabel(p.ID()))
+		fmt.Fprintf(c.Stdout, "Warning: stopped waiting (%v): %s still finishes its runs, and its stored secrets, Docker volumes, session notes and outbox are kept; once they have ended, remove its volumes, listed with `docker volume ls --filter label=%s`, and its secrets, the entries of `%s` in the keychain or in secrets.json in %s that end in `%s %s`.\n",
+			err, p.Key, workspace.ProjectLabel(p.ID()), name.Name, c.Paths.State, p.ID(), p.URL)
 		return false
 	}
 	if _, err := (localapi.Client{Socket: c.Paths.Socket}).Status(ctx); errors.Is(err, localapi.ErrNotRunning) {
