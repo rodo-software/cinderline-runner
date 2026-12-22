@@ -57,7 +57,7 @@ func TestDockerJudge(t *testing.T) {
 	if got := repoGit(t, clone, "status", "--porcelain"); got != "" {
 		t.Errorf("working tree not clean: %q", got)
 	}
-	const neutral = "Entry entry@localhost 2000-01-01T00:00:00+00:00 Entry entry@localhost 2000-01-01T00:00:00+00:00 Entry"
+	const neutral = "Entry entry@localhost 946684800 Entry entry@localhost 946684800 Entry"
 	for name, real := range map[string]string{"entry-a": "cinderline/CSR-5", "entry-b": "cinderline/CSR-6"} {
 		if got := repoGit(t, clone, "rev-list", "--parents", "-n", "1", name); got != repoGit(t, clone, "rev-parse", name)+" "+w.base {
 			t.Errorf("%s: rev-list --parents = %q, want one parent, the start", name, got)
@@ -65,7 +65,7 @@ func TestDockerJudge(t *testing.T) {
 		if got, want := repoGit(t, clone, "rev-parse", name+"^{tree}"), repoGit(t, w.forge, "rev-parse", real+"^{tree}"); got != want {
 			t.Errorf("%s: tree %s, want %s's %s", name, got, real, want)
 		}
-		if got := repoGit(t, clone, "log", "-1", "--format=%an %ae %aI %cn %ce %cI %B", name); got != neutral {
+		if got := repoGit(t, clone, "log", "-1", "--format=%an %ae %at %cn %ce %ct %B", name); got != neutral {
 			t.Errorf("%s: %q, want %q", name, got, neutral)
 		}
 	}
