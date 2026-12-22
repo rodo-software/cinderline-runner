@@ -171,7 +171,7 @@ type daemon struct {
 
 // Run serves until ctx is done, a signal arrives or the local API asks it to
 // stop, and returns nil after a clean stop. A held socket gives localapi.ErrHeld.
-func Run(ctx context.Context, o Options) error {
+func Run(ctx context.Context, o Options) (err error) {
 	signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
 	if runtime.GOOS != "windows" {
 		// Subscribing would undo nohup (decision 2026-12-21-hang-up-is-a-clean-stop).
@@ -210,18 +210,24 @@ func Run(ctx context.Context, o Options) error {
 	d.releases = newReleases(o.Version, log)
 	go d.releases.Run(ctx)
 	setup := &setupAsker{paths: o.Paths, sec: secrets.New(o.Paths.State), version: o.Version, log: log, now: time.Now, wake: make(chan struct{}, 1)}
+	var restarting atomic.Bool
 	defer func() {
 		d.stopModels()
 		d.stopTools()
 		if d.web != nil {
 			d.web.Close()
 		}
+		// The socket and the page answer until here, also during the leaving
+		// polls: a stop or drain they took since Run chose to restart wins too (CLR-507).
+		if err == ErrRestart && (ctx.Err() != nil || !restarting.Load()) {
+			log.Info("stopped: a stop came before the restart")
+			err = nil
+		}
 	}()
 
 	reloads := make(chan chan error)
 	drain := make(chan struct{})
 	var drainOnce sync.Once // a second drain request must not close it again
-	var restarting atomic.Bool
 	api := localapi.Handlers{
 		Version: o.Version,
 		Status:  d.status,

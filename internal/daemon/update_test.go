@@ -6,13 +6,17 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/zalando/go-keyring"
 
+	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/name"
+	"github.com/rodo-software/cinderline-runner/internal/run"
 	"github.com/rodo-software/cinderline-runner/internal/web"
 )
 
@@ -99,5 +103,46 @@ func TestDrainAfterTheUpdateDrainWins(t *testing.T) {
 	}
 	if len(f.cuts()) != 0 {
 		t.Errorf("runs cut: %v", f.cuts())
+	}
+}
+
+// CLR-507: a drain or stop that arrives while a restart sends its leaving
+// polls, after the last loop has ended, still wins: the socket answers it, so
+// Run returns nil, not ErrRestart.
+func TestStopDuringTheRestartsLeavingPollsWins(t *testing.T) {
+	for _, how := range []string{"drain", "stop"} {
+		t.Run(how, func(t *testing.T) {
+			updatesTo(t, "v9.9.9", "9.9.9", time.Hour)
+			busyAs(t)
+			f, p, pr, release := rolling(t, "A")
+			close(release) // no run in flight
+			left := make(chan struct{})
+			leavePoll = func(*cinderline.Client, context.Context) error { <-left; return nil }
+			var daemonCtx atomic.Value
+			loop := runLoop
+			runLoop = func(p *run.Project, ctx context.Context, c *cinderline.Client, drain <-chan struct{}) {
+				daemonCtx.Store(&ctx)
+				loop(p, ctx, c, drain)
+			}
+			saveConfig(t, p, nil, pr...)
+			c, done := start(t, p)
+			leave := sync.OnceFunc(func() { close(left) })
+			t.Cleanup(leave) // a failed test: Run waits for the poll
+			waitFor(t, "the restart", func() bool { return logged(p, "restarting with the new binary\"") })
+			// Both are answered before they take effect: wait for that, or the poll's end may come first.
+			if how == "drain" {
+				if err := c.Drain(ctxT(t)); err != nil {
+					t.Fatal(err)
+				}
+				waitFor(t, "the drain to win", func() bool { return !f.current("A").Update().Restarting })
+			} else {
+				if err := c.Stop(ctxT(t)); err != nil {
+					t.Fatal(err)
+				}
+				waitFor(t, "the stop", func() bool { return (*daemonCtx.Load().(*context.Context)).Err() != nil })
+			}
+			leave()
+			waitStopped(t, done)
+		})
 	}
 }
