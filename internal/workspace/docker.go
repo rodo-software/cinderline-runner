@@ -1181,6 +1181,11 @@ func (d *Docker) gitAs(ctx context.Context, dir, author string, args ...string) 
 // Stranded lists clones whose HEAD has commits that no remote branch has
 // (decision 2026-11-07-publish-resilience), whichever branch they are on
 // and a detached HEAD too (CLR-458): the branch name, empty when detached.
+// A clone that failed before its checkout has an unborn HEAD, on which
+// branch --contains fails; rev-list counts no commits in it, so it is not
+// listed (CLR-492). A clone git cannot read has no count and is listed.
+// That count includes side branches, tags and stashes, so the check on HEAD
+// stays: what to do with those is CLR-502 (Willem, answer A on CLR-492).
 // One docker run loops over every directory under /runs, checking with git
 // symbolic-ref and branch -r. It runs no cleanConfig, so lazy fetch is off
 // in its container (decision 2026-12-16-runner-git-no-lazy-fetch): branch -r
@@ -1194,6 +1199,7 @@ func (d *Docker) Stranded(ctx context.Context) ([]Clone, error) {
   [ -d "$d" ] || continue
   [ -e "$d/.git" ] || continue
   branch=$(git -C "$d" symbolic-ref --quiet --short HEAD 2>/dev/null)
+  n=$(git -C "$d" rev-list --count --all --not --remotes 2>/dev/null); [ "$n" = 0 ] && continue
   if git -C "$d" branch -r --contains HEAD 2>/dev/null | grep -q .; then
     continue
   fi

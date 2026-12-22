@@ -146,6 +146,37 @@ func TestDockerStrandedSeesOtherBranchesAndDetachedHeads(t *testing.T) {
 	}
 }
 
+// CLR-492: a clone that failed before its checkout, after git clone
+// --no-checkout or after a bare git init, has an unborn HEAD and no commits
+// of its own: it is not listed, so the next run may replace it. A clone git
+// cannot read is still listed: its work is unknown, so it is kept.
+func TestDockerStrandedSkipsHalfMadeClones(t *testing.T) {
+	ctx := context.Background()
+	w := newGitWorld(t)
+	runs := filepath.Dir(w.clone)
+	// As in the runner's bare clone, HEAD names a branch the remote lacks.
+	repoGit(t, w.repo, "symbolic-ref", "HEAD", "refs/heads/none")
+	half, empty := filepath.Join(runs, "CSR-8"), filepath.Join(runs, "CSR-9")
+	repoGit(t, runs, "clone", "--quiet", "--shared", "--no-checkout", w.repo, half)
+	repoGit(t, runs, "init", "--quiet", empty)
+	for _, dir := range []string{half, empty} {
+		if err := exec.Command("git", "-C", dir, "rev-parse", "--verify", "--quiet", "HEAD").Run(); err == nil {
+			t.Fatalf("%s has a commit on HEAD; the case needs an unborn one", dir)
+		}
+	}
+	if s, err := w.d.Stranded(ctx); err != nil || len(s) != 0 {
+		t.Errorf("Stranded = %+v, %v; want no half-made clone", s, err)
+	}
+
+	head := commitFiles(t, w.clone, map[string]string{"a": "a"})
+	if err := os.Remove(filepath.Join(w.clone, ".git", "objects", head[:2], head[2:])); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := w.d.Stranded(ctx); err != nil || !slices.Equal(s, []Clone{{Dir: w.clone, Branch: w.branch}}) {
+		t.Errorf("Stranded = %+v, %v; want the unreadable clone kept", s, err)
+	}
+}
+
 // CLR-472 (audit CLR-455 finding 12), verified with real git: a branch
 // squash-merged into the base, the forge deleting it, and a later run that
 // changes no file. The publish's base merge makes a merge commit no remote
