@@ -65,11 +65,12 @@ const caBundle = "/tmp/" + name.Name + "-ca-bundle.pem"
 // store; instead it writes a bundle of the image's own roots, the ones its
 // SSL_CERT_FILE names first, plus the CA, and points the variables OpenSSL,
 // curl, git and Python read at it. The image's own roots, not a fixed list,
-// so a compose image's private roots keep working. An image without a
+// so a compose image's private roots keep working. The echo is for a bundle
+// without a final newline (CLR-540). An image without a
 // bundle at a known place keeps its roots and only Node trusts the CA.
 const trustScript = `for f in "${SSL_CERT_FILE:-}" /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem /etc/ssl/ca-bundle.pem; do
   if [ -s "$f" ]; then
-    if cat "$f" ` + CAPath + ` > ` + caBundle + ` 2>/dev/null; then
+    if { cat "$f" && echo && cat ` + CAPath + `; } > ` + caBundle + ` 2>/dev/null; then
       export SSL_CERT_FILE=` + caBundle + ` REQUESTS_CA_BUNDLE=` + caBundle + ` CURL_CA_BUNDLE=` + caBundle + ` GIT_SSL_CAINFO=` + caBundle + `
     fi
     break
@@ -589,7 +590,7 @@ func (d *Docker) network(issue string) string {
 // refused HTTPS host; gateway, if set, the gateway's configuration with
 // its credentials. Both go by name, their values in the docker command's
 // environment, never its argv. What an earlier
-// turn left under these names is removed first when it is in the way. A
+// turn of the issue left is removed first when it is in the way. A
 // failure after the network was made leaves nothing behind, also when a stop
 // cancelled ctx.
 func (d *Docker) up(ctx context.Context, issue, proxyImage string, allow []string, hostGateway, open bool, intermediate []byte, gateway *Gateway) error {
@@ -598,7 +599,10 @@ func (d *Docker) up(ctx context.Context, issue, proxyImage string, allow []strin
 	create := append(append([]string{"docker", "network", "create", "--internal"}, labels...), net)
 	if _, err := d.exec(ctx, create...); err != nil {
 		// A turn whose removal failed left the network: without this every
-		// later turn of the issue fails until a restart. One more try.
+		// later turn of the issue fails until a restart. One more try, first
+		// without any container of the issue, as down does not know a compose
+		// service's and one still attached keeps the network (CLR-540).
+		_ = d.remove(ctx, []string{"docker", "ps", "--all", "--quiet", "--filter", "label=" + labels[1], "--filter", "label=" + labels[3]}, "docker", "rm", "--force", "--volumes")
 		_ = d.down(ctx, issue)
 		if _, err := d.exec(ctx, create...); err != nil {
 			return err

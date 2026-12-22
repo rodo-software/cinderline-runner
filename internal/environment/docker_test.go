@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -202,9 +203,11 @@ func TestUpCancelledLeavesNothing(t *testing.T) {
 }
 
 // A network a turn's failed removal left is removed and made again, so the
-// issue's later turns still run (decision 2026-11-11-audit-fixes).
+// issue's later turns still run (decision 2026-11-11-audit-fixes). Every
+// container of the issue goes first, also a compose service's: one still
+// attached would keep the network (CLR-540).
 func TestUpRemovesALeftoverNetwork(t *testing.T) {
-	d, calls := scripted(nil, map[int]error{0: errors.New("network already exists")})
+	d, calls := scripted([]string{"", "c1\nc2\n"}, map[int]error{0: errors.New("network already exists")})
 	if err := d.up(context.Background(), "CSR-31", "cinderline-proxy:abc", nil, false, false, nil, nil); err != nil {
 		t.Fatalf("up = %v", err)
 	}
@@ -212,8 +215,15 @@ func TestUpRemovesALeftoverNetwork(t *testing.T) {
 	for _, c := range *calls {
 		got = append(got, strings.Join(c.Argv[1:3], " "))
 	}
-	if want := []string{"network create", "rm --force", "network rm", "network create", "run --detach", "network connect"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("calls = %q, want %q", got, want)
+	if want := []string{"network create", "ps --all", "rm --force", "rm --force", "network rm", "network create", "run --detach", "network connect"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("calls = %q, want %q", got, want)
+	}
+	want := []execCall{
+		{nil, []string{"docker", "ps", "--all", "--quiet", "--filter", "label=cinderline.project=CSR", "--filter", "label=cinderline.issue=CSR-31"}},
+		{nil, []string{"docker", "rm", "--force", "--volumes", "c1", "c2"}},
+	}
+	if !reflect.DeepEqual((*calls)[1:3], want) {
+		t.Errorf("calls =\n%q\nwant\n%q", (*calls)[1:3], want)
 	}
 }
 
@@ -815,7 +825,7 @@ func TestRunWithoutServicesRunsNoAgent(t *testing.T) {
 	if _, err := d.Run(context.Background(), turn); !errors.Is(err, boom) {
 		t.Errorf("Run = %v, want boom", err)
 	}
-	if got := calls(); len(got) != 6 || got[5].Argv[2] != "create" {
+	if got := calls(); len(got) != 7 || got[6].Argv[2] != "create" {
 		t.Errorf("calls = %q, want the two image inspects, network create, the leftovers removed and one more create", got)
 	}
 }
@@ -1139,6 +1149,55 @@ func TestRunTrustsTheRunnersCA(t *testing.T) {
 	if bytes.Equal(key.Bytes, own) {
 		t.Error("the proxy gets the CA's own key")
 	}
+}
+
+// CLR-540: trustScript in a real sh, its two fixed paths moved to a temporary
+// folder. The image's bundle and the CA stay on separate lines, also when
+// the bundle has no final newline; a bundle that cannot be read is not
+// replaced by one with the CA alone.
+func TestTrustScript(t *testing.T) {
+	const image, own = "-----BEGIN CERTIFICATE-----\nimage\n-----END CERTIFICATE-----", "-----BEGIN CERTIFICATE-----\nown\n-----END CERTIFICATE-----\n"
+	run := func(t *testing.T, dir, certFile string) string {
+		t.Helper()
+		caFile := filepath.Join(dir, "ca.crt")
+		if err := os.WriteFile(caFile, []byte(own), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		script := strings.NewReplacer(CAPath, caFile, caBundle, filepath.Join(dir, "bundle.pem")).Replace(trustScript)
+		cmd := exec.Command("sh", "-c", script, "sh", "sh", "-c", `printf %s "$SSL_CERT_FILE"`)
+		cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+certFile)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	t.Run("no final newline", func(t *testing.T) {
+		dir := t.TempDir()
+		certFile := filepath.Join(dir, "image.pem")
+		if err := os.WriteFile(certFile, []byte(image), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		bundle := run(t, dir, certFile)
+		if want := filepath.Join(dir, "bundle.pem"); bundle != want {
+			t.Fatalf("SSL_CERT_FILE = %q, want %q", bundle, want)
+		}
+		got, err := os.ReadFile(bundle)
+		if err != nil || !strings.HasPrefix(string(got), image+"\n") || !strings.HasSuffix(string(got), "\n"+own) {
+			t.Errorf("bundle = %q, %v, want the two certificates on separate lines", got, err)
+		}
+	})
+	t.Run("unreadable bundle", func(t *testing.T) {
+		dir := t.TempDir()
+		// A folder: cat fails on it also as root. The file in it gives it a size.
+		certFile := filepath.Join(dir, "folder")
+		if err := os.MkdirAll(filepath.Join(certFile, "x"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if got := run(t, dir, certFile); got != certFile {
+			t.Errorf("SSL_CERT_FILE = %q, want it unchanged, %q", got, certFile)
+		}
+	})
 }
 
 // A CA folder that cannot be written fails the turn before anything starts.
