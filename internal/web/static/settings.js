@@ -275,21 +275,26 @@
       : r.behind ? " · " + t("A newer release is available: {version}, published {date}.", { version: r.latest, date: new Date(r.published).toLocaleDateString(locale) })
         : " · " + t("This is the latest release."));
     $("update").disabled = u === "running";
-    if (u === "running") seen = true;
-    else if (from && st.version !== from) {
+    const failed = u.startsWith("failed:");
+    if (u === "running") {
+      seen = true;
+      said = ""; // an earlier outcome must not hide this one
+    } else if (from && st.version !== from) {
       said = t("Updated to {version}.", { version: st.version });
       keep(null);
     } else if (from && seen) {
-      said = t("Already at the latest release.");
+      if (!failed) said = t("Already at the latest release.");
       keep(null);
     }
     const runs = (st.projects || []).flatMap((p) => [...p.issues || [], ...p.manager ? [p.manager] : []]);
     const [text, cls] = u === "running" ? [t("Updating… The runner restarts with the new version once its runs in flight have finished."), ""]
-      : u.startsWith("failed:") && !st.update_sentence ? [t("The update failed: {error}", { error: u.slice("failed:".length).trim() }), "field-error"]
-        : draining ? [runs.length ? t("Draining: the runner stops once its runs in flight have finished: {runs}.", { runs: runs.join(", ") })
-          : t("Draining: the runner stops once its runs in flight have finished."), ""]
-          : [said, ""];
-    // Behind with auto-update off, or a failed update; it names the failure itself (decision 2026-12-05-auto-update).
+      : draining ? [runs.length ? t("Draining: the runner stops once its runs in flight have finished: {runs}.", { runs: runs.join(", ") })
+        : t("Draining: the runner stops once its runs in flight have finished."), ""]
+        : said ? [said, ""]
+          // With auto-update off the sentence does not name the failure (CLR-527).
+          : failed && (!st.auto_update || !st.update_sentence) ? [t("The update failed: {error}", { error: u.slice("failed:".length).trim() }), "field-error"]
+            : ["", ""];
+    // Behind with auto-update off, or a failed update with it on, which it names itself (decision 2026-12-05-auto-update).
     $("update-sentence").textContent = st.update_sentence || "";
     $("update-sentence").hidden = !st.update_sentence;
     $("runner-now").textContent = text;
