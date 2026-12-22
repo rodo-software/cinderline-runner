@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -99,6 +100,30 @@ func TestFallbackOnKeychainFailure(t *testing.T) {
 	}
 	if _, _, err := s.Get(projectA, GitToken); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Get after Delete: %v, want ErrNotFound", err)
+	}
+}
+
+// CLR-504: the daemon makes several Secrets on one state folder; writes through
+// different ones at once all stay in the file.
+func TestInstancesShareTheFileLock(t *testing.T) {
+	keyring.MockInitWithError(errors.New("no secret service"))
+	dir := t.TempDir()
+	const writes = 50
+	var wg sync.WaitGroup
+	for _, p := range []config.Project{projectA, projectB} {
+		s := New(dir)
+		wg.Go(func() {
+			for i := range writes {
+				if _, err := s.Set(p, ProviderKey(fmt.Sprint(i)), "v"); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	m, err := New(dir).readFile()
+	if err != nil || len(m) != 2*writes {
+		t.Fatalf("file holds %d secrets, %v, want %d", len(m), err, 2*writes)
 	}
 }
 

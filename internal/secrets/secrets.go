@@ -131,8 +131,11 @@ var ErrNotFound = errors.New("secret not found")
 // Secrets reads and writes secrets. Safe for concurrent use within one process.
 type Secrets struct {
 	file string
-	mu   sync.Mutex // guards the read-modify-write of file
 }
+
+// mu guards the read-modify-write of the fallback file. It is the package's,
+// not one per Secrets: the daemon makes several on one file (CLR-504).
+var mu sync.Mutex
 
 // New returns the secrets of this machine with the fallback file in stateDir.
 func New(stateDir string) *Secrets {
@@ -219,8 +222,8 @@ func (s *Secrets) get(p config.Project, k Kind) (string, Store, error) {
 	if v, err := keyring.Get(name.Name, entry(p, k)); err == nil {
 		return v, Keychain, nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	mu.Lock()
+	defer mu.Unlock()
 	m, err := s.readFile()
 	if err != nil {
 		return "", "", err
@@ -242,8 +245,8 @@ func (s *Secrets) Set(p config.Project, k Kind, value string) (Store, error) {
 	}
 	e := entry(p, k)
 	kerr := keyring.Set(name.Name, e, value)
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	mu.Lock()
+	defer mu.Unlock()
 	if kerr == nil {
 		// Remove an older file copy so a later keychain failure cannot surface a stale value.
 		if err := s.updateFile(func(m map[string]string) bool { _, ok := m[e]; delete(m, e); return ok }); err != nil {
@@ -262,8 +265,8 @@ func (s *Secrets) Set(p config.Project, k Kind, value string) (Store, error) {
 func (s *Secrets) Delete(p config.Project, k Kind) error {
 	e := entry(p, k)
 	keyring.Delete(name.Name, e)
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	mu.Lock()
+	defer mu.Unlock()
 	return s.updateFile(func(m map[string]string) bool { _, ok := m[e]; delete(m, e); return ok })
 }
 
