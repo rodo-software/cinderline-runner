@@ -23,13 +23,15 @@ esac
 
 FILE="cinderline_${OS}_${ARCH}.tar.gz"
 
-TMPDIR=$(mktemp -d)
-trap 'rm -rf "$TMPDIR"' EXIT
+# Not named TMPDIR: that is exported on macOS, and the binary finds the daemon's
+# socket under it.
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
 
-curl -fsSL -o "$TMPDIR/$FILE" "$BASE/$FILE"
-curl -fsSL -o "$TMPDIR/checksums.txt" "$BASE/checksums.txt"
+curl -fsSL -o "$WORK/$FILE" "$BASE/$FILE"
+curl -fsSL -o "$WORK/checksums.txt" "$BASE/checksums.txt"
 
-EXPECTED=$(awk '$2 == "'"$FILE"'" { print $1 }' "$TMPDIR/checksums.txt")
+EXPECTED=$(awk '$2 == "'"$FILE"'" { print $1 }' "$WORK/checksums.txt")
 
 if [ -z "$EXPECTED" ]; then
 	echo "checksum: no checksum found for $FILE in checksums.txt; refusing to install" >&2
@@ -37,9 +39,9 @@ if [ -z "$EXPECTED" ]; then
 fi
 
 if command -v sha256sum >/dev/null 2>&1; then
-	ACTUAL=$(sha256sum "$TMPDIR/$FILE" | awk '{print $1}')
+	ACTUAL=$(sha256sum "$WORK/$FILE" | awk '{print $1}')
 else
-	ACTUAL=$(shasum -a 256 "$TMPDIR/$FILE" | awk '{print $1}')
+	ACTUAL=$(shasum -a 256 "$WORK/$FILE" | awk '{print $1}')
 fi
 
 if [ "$ACTUAL" != "$EXPECTED" ]; then
@@ -50,9 +52,9 @@ fi
 # cinderline update sets the folder: the one of the binary it replaces.
 DIR="${CINDERLINE_INSTALL_DIR:-$HOME/.local/bin}"
 
-tar -xzf "$TMPDIR/$FILE" -C "$TMPDIR"
+tar -xzf "$WORK/$FILE" -C "$WORK"
 mkdir -p "$DIR"
-cp "$TMPDIR/cinderline" "$DIR/.cinderline.tmp"
+cp "$WORK/cinderline" "$DIR/.cinderline.tmp"
 chmod 755 "$DIR/.cinderline.tmp"
 mv "$DIR/.cinderline.tmp" "$DIR/cinderline"
 

@@ -22,11 +22,11 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/name"
 )
 
-// binary is a fake cinderline: it appends its arguments to $FAKE_CALLS, when
-// set, and exits with $FAKE_SERVICE_EXIT on service and $FAKE_STATUS_EXIT on
+// binary is a fake cinderline: it appends its arguments to $FAKE_CALLS and its
+// TMPDIR to $FAKE_CALLS.tmpdir, when FAKE_CALLS is set, and exits with $FAKE_SERVICE_EXIT on service and $FAKE_STATUS_EXIT on
 // status, 0 by default.
 var binary = []byte(`#!/bin/sh
-[ -z "${FAKE_CALLS:-}" ] || echo "$*" >>"$FAKE_CALLS"
+[ -z "${FAKE_CALLS:-}" ] || { echo "$*" >>"$FAKE_CALLS"; echo "${TMPDIR:-}" >>"$FAKE_CALLS.tmpdir"; }
 case "$1" in
 service) exit "${FAKE_SERVICE_EXIT:-0}" ;;
 status) exit "${FAKE_STATUS_EXIT:-0}" ;;
@@ -492,6 +492,21 @@ func TestInstallShLeavesTheServiceAloneOnLinuxAndUnderUpdate(t *testing.T) {
 		if got := calls(t, file); got != "" {
 			t.Errorf("%s: called the binary with %q", tc.desc, got)
 		}
+	}
+}
+
+// CLR-519: on macOS the binary looks for the daemon's socket under TMPDIR, so
+// the script must hand it the caller's, not a folder of its own.
+func TestInstallShOnMacKeepsTheCallersTmpdir(t *testing.T) {
+	env, file := system(t, "Darwin")
+	tmp := t.TempDir()
+	_, out, err := runSh(t, release(t, false), append(env, "TMPDIR="+tmp)...)
+	if err != nil {
+		t.Fatalf("install.sh failed: %v\n%s", err, out)
+	}
+	// One line each for service install, status and web.
+	if got, want := calls(t, file+".tmpdir"), strings.Repeat(tmp+"\n", 3); got != want {
+		t.Fatalf("the binary ran with TMPDIR %q, want %q\n%s", got, want, out)
 	}
 }
 
