@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -311,9 +312,75 @@ func TestRipgrepPins(t *testing.T) {
 	}
 }
 
+// A failed step stops the fill script before it writes the complete marker:
+// a marked volume is never filled again (CLR-518).
+func TestFillScriptMarksOnlyACompleteFill(t *testing.T) {
+	sitePackages := "vibe/python/lib/" + pythonLib + "/site-packages"
+	for _, tc := range []struct {
+		name   string
+		block  []string // folders already in the volume, which make a step fail
+		gemini []byte   // the gemini package, when not a good one
+		ok     bool
+	}{
+		{name: "every step works", ok: true},
+		{name: "node copy fails", block: []string{"bin/node"}},
+		{name: "rg copy fails", block: []string{"rg/rg"}},
+		{name: "agy copy fails", block: []string{"bin/agy"}},
+		{name: "gemini unpack fails", gemini: []byte("not a tarball")},
+		{name: "vibe folder fails", block: []string{sitePackages, "vibe/python/bin"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src, dst := t.TempDir(), t.TempDir()
+			files := map[string][]byte{
+				"gemini.tgz":         tgz(t, map[string]string{"package/bundle/gemini.js": "GEMINI"}),
+				"python.tgz":         tgz(t, map[string]string{"python/bin/python3": "PY", "python/lib/" + pythonLib + "/site-packages/pip.py": "PIP"}),
+				"site-packages/x.py": []byte("X"),
+				"scripts/vibe":       []byte("VIBE"),
+			}
+			for _, n := range []string{"claude", "opencode", "codex", "codex-code-mode-host", "node", "rg", "agy"} {
+				files[n] = []byte(n)
+			}
+			if tc.gemini != nil {
+				files["gemini.tgz"] = tc.gemini
+			}
+			for n, b := range files {
+				p := filepath.Join(src, n)
+				if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, b, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, d := range tc.block {
+				if err := os.MkdirAll(filepath.Join(dst, d), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			script := strings.NewReplacer("cd /t\n", "cd "+dst+"\n", "/s/", src+"/").Replace(fillScript)
+			out, err := exec.Command("sh", "-c", script).CombinedOutput()
+			_, statErr := os.Stat(filepath.Join(dst, "complete"))
+			if !tc.ok {
+				if err == nil || !os.IsNotExist(statErr) {
+					t.Fatalf("a failed fill passed: script %v, marker %v\n%s", err, statErr, out)
+				}
+				return
+			}
+			if err != nil || statErr != nil {
+				t.Fatalf("script %v, marker %v\n%s", err, statErr, out)
+			}
+			for _, n := range []string{"bin/claude", "bin/node", "rg/rg", "bin/agy", "gemini/bundle/gemini.js", sitePackages + "/x.py", "vibe/python/bin/vibe"} {
+				if _, err := os.Stat(filepath.Join(dst, n)); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+}
+
 // The fill script puts a downloaded rg alone in RgDir, which agents get on PATH.
 func TestFillScriptInstallsRg(t *testing.T) {
-	if RgDir != Path+"/rg" || !strings.Contains(fillScript, "if [ -f /s/rg ]; then mkdir -p rg && cp /s/rg rg/ && chmod 755 rg/rg; fi") {
+	if RgDir != Path+"/rg" || !strings.Contains(fillScript, "if [ -f /s/rg ]; then\n  mkdir -p rg\n  cp /s/rg rg/\n  chmod 755 rg/rg\nfi") {
 		t.Fatalf("fill script does not install rg in %s:\n%s", RgDir, fillScript)
 	}
 }
@@ -415,7 +482,7 @@ func TestMountRefusesTamperedGemini(t *testing.T) {
 
 // The fill script puts Antigravity CLI next to the other CLIs, as agy.
 func TestFillScriptInstallsAgy(t *testing.T) {
-	if !strings.Contains(fillScript, "if [ -f /s/agy ]; then cp /s/agy bin/ && chmod 755 bin/agy; fi") {
+	if !strings.Contains(fillScript, "if [ -f /s/agy ]; then\n  cp /s/agy bin/\n  chmod 755 bin/agy\nfi") {
 		t.Fatalf("fill script does not install agy:\n%s", fillScript)
 	}
 }

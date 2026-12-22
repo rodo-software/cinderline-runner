@@ -39,18 +39,31 @@ const Path = "/opt/" + name.Name
 const RgDir = Path + "/rg"
 
 // fillScript fills the volume at /t from the checked downloads at /s. The
-// marker comes last, so an interrupted fill is redone.
+// marker comes last, so an interrupted fill is redone. One command per line:
+// set -e ignores a failure before the last && of a list.
 const fillScript = `set -e
 cd /t
 mkdir -p bin
 cp /s/claude /s/opencode /s/codex /s/codex-code-mode-host bin/
 chmod 755 bin/claude bin/opencode bin/codex bin/codex-code-mode-host
-if [ -f /s/node ]; then cp /s/node bin/ && chmod 755 bin/node; fi
-if [ -f /s/rg ]; then mkdir -p rg && cp /s/rg rg/ && chmod 755 rg/rg; fi
-if [ -f /s/agy ]; then cp /s/agy bin/ && chmod 755 bin/agy; fi
-tar -xzf /s/gemini.tgz && mv package gemini
+if [ -f /s/node ]; then
+  cp /s/node bin/
+  chmod 755 bin/node
+fi
+if [ -f /s/rg ]; then
+  mkdir -p rg
+  cp /s/rg rg/
+  chmod 755 rg/rg
+fi
+if [ -f /s/agy ]; then
+  cp /s/agy bin/
+  chmod 755 bin/agy
+fi
+tar -xzf /s/gemini.tgz
+mv package gemini
 if [ -f /s/python.tgz ]; then
-  mkdir vibe && tar -xzf /s/python.tgz -C vibe
+  mkdir vibe
+  tar -xzf /s/python.tgz -C vibe
   cp -R /s/site-packages/. vibe/python/lib/` + pythonLib + `/site-packages/
   cp -R /s/scripts/. vibe/python/bin/
 fi
