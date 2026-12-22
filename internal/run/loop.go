@@ -129,7 +129,7 @@ func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan s
 	detected := p.detected
 	var placesFreed <-chan struct{} // nil without Turns: never
 	if p.Turns != nil {
-		placesFreed = p.Turns.placesFreed()
+		placesFreed = p.Turns.placesFreed(p.Config.ID())
 	}
 	restarted := p.Restarted
 	for {
@@ -154,7 +154,7 @@ func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan s
 			l.ended(e)
 			timer.Reset(0) // the app may have the next job
 			if placesFreed != nil {
-				placesFreed = p.Turns.placesFreed() // a place this run freed: this poll tells it already
+				placesFreed = p.Turns.placesFreed(p.Config.ID()) // a place this run freed: this poll tells it already
 			}
 		case facts := <-l.upkeepDone:
 			l.upkeep, l.upkeepRefs, l.facts, l.lastUpkeep = false, nil, facts, time.Now()
@@ -169,9 +169,10 @@ func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan s
 			timer.Reset(0) // the first poll that can take a job
 		case <-placesFreed:
 			// A run of any project left a provider with a limit, or a turn
-			// started or stopped waiting for one: the app hears it at once,
-			// not after poll_after (CLR-253, CLR-254).
-			placesFreed = p.Turns.placesFreed()
+			// started or stopped waiting for one, or places this project's
+			// poll missed were given back: the app hears it at once, not
+			// after poll_after (CLR-253, CLR-254, CLR-508).
+			placesFreed = p.Turns.placesFreed(p.Config.ID())
 			timer.Reset(0)
 
 		case <-timer.C:

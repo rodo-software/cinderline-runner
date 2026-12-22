@@ -3,6 +3,7 @@ package run
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"testing"
@@ -318,7 +319,7 @@ func TestATurnPutsItsRunInPlay(t *testing.T) {
 // that leaves only providers without a limit does not.
 func TestLeavingAProviderWakes(t *testing.T) {
 	var turns ProviderTurns
-	freed := turns.placesFreed()
+	freed := turns.placesFreed("WEB")
 	turns.enter("CSR", config.Provider{Name: "open"}, "")
 	turns.leave("CSR", []config.Provider{{Name: "open"}})
 	select {
@@ -334,10 +335,103 @@ func TestLeavingAProviderWakes(t *testing.T) {
 		t.Error("not woken when a place on lan was freed")
 	}
 	select {
-	case <-turns.placesFreed():
+	case <-turns.placesFreed("WEB"):
 		t.Error("the next channel is closed already")
 	default:
 	}
+}
+
+// CLR-508: a poll that gives places back wakes the projects whose own poll
+// missed them, once no poll holds a place, and no other: an idle project
+// that woke itself, or two that woke each other, would poll without end.
+func TestPlacesGivenBackWakeWhoMissedThem(t *testing.T) {
+	lan, wan := config.Provider{Name: "lan", MaxAgents: 2}, config.Provider{Name: "wan", MaxAgents: 1}
+	both := []config.Provider{lan, wan}
+	setup := func() (*ProviderTurns, func(what string, want ...string)) {
+		turns := &ProviderTurns{}
+		left := map[string]<-chan struct{}{}
+		for _, id := range []string{"A", "B", "C"} {
+			left[id] = turns.placesFreed(id)
+		}
+		return turns, func(what string, want ...string) {
+			t.Helper()
+			var woken []string
+			for _, id := range []string{"A", "B", "C"} {
+				select {
+				case <-left[id]:
+					woken = append(woken, id)
+					left[id] = turns.placesFreed(id)
+				default:
+				}
+			}
+			if !slices.Equal(woken, want) {
+				t.Errorf("%s: woken %v, want %v", what, woken, want)
+			}
+		}
+	}
+
+	turns, woken := setup()
+	turns.reserve("A", both)
+	turns.unreserve("A")
+	woken("an idle poll alone")
+
+	turns.reserve("A", both)
+	turns.reserve("B", both)
+	turns.enter("A/0", lan, "")
+	woken("A's poll still out")
+	turns.unreserve("A")
+	woken("A used one of lan's two places", "B")
+	turns.unreserve("B")
+	woken("B's poll, which held none")
+	turns.reserve("B", both)
+	turns.unreserve("B")
+	woken("B's next poll, alone and unused")
+
+	turns, woken = setup()
+	turns.reserve("A", []config.Provider{lan})
+	turns.reserve("B", []config.Provider{lan})
+	turns.enter("A/0", lan, "")
+	turns.enter("A/1", lan, "")
+	turns.unreserve("A")
+	turns.unreserve("B")
+	woken("A used every place")
+
+	// Three idle polls at once: each round of wakes is smaller than the last.
+	turns, woken = setup()
+	for _, round := range [][]string{{"A", "B", "C"}, {"B", "C"}, {"C"}} {
+		for _, id := range round {
+			turns.reserve(id, both)
+		}
+		for _, id := range round {
+			turns.unreserve(id)
+		}
+		woken(fmt.Sprintf("after the polls of %v", round), round[1:]...)
+	}
+
+	// A run that ends between two polls splits the places, so each misses
+	// some of the other's. They are woken when neither holds any, not each
+	// by the other while it polls, which would never end.
+	turns, woken = setup()
+	turns.enter("C/0", wan, "")
+	turns.reserve("A", both) // lan's two
+	turns.leave("C/0", both)
+	woken("a run left wan", "A", "B", "C")
+	turns.reserve("B", both) // wan's one, and misses lan's
+	turns.unreserve("A")
+	woken("B's poll holds wan's place")
+	turns.reserve("A", both) // lan's two again, and misses wan's
+	turns.unreserve("B")
+	woken("A's poll holds lan's places")
+	turns.unreserve("A")
+	woken("no poll holds a place", "A", "B")
+	turns.reserve("A", both)
+	turns.reserve("B", both)
+	turns.unreserve("A")
+	woken("A had every place", "B")
+	turns.unreserve("B")
+	turns.reserve("B", both)
+	turns.unreserve("B")
+	woken("B had every place")
 }
 
 // twoServers is provider lan with servers a and b, each of max places.

@@ -1023,8 +1023,8 @@ func (p *Project) setTurn(ref string, cancel context.CancelCauseFunc) {
 // setWaiting records that run ref's turn waits for a place on provider;
 // "": it no longer does. The poll reports it as waiting (CLR-254), and the
 // loop polls at once so the app hears it before poll_after. CLR-254 keeps
-// that to a signal the loop already selects on, placesFreed, which every
-// project's loop shares, so the other projects poll once for nothing.
+// that to a signal the loop already selects on, placesFreed, and wake wakes
+// every project's loop, so the other projects poll once for nothing.
 func (p *Project) setWaiting(ref, provider string) {
 	p.mu.Lock()
 	if provider == "" {

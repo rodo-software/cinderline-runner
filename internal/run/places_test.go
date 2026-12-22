@@ -331,6 +331,47 @@ func TestAFreedPlaceWakesTheOtherLoops(t *testing.T) {
 	}
 }
 
+// CLR-508: two projects poll at once for a provider's two places. CSR's poll
+// holds both and uses one; WEB, which was told 0, polls again as soon as
+// CSR gives the other back, not after its poll_after. Neither polls on.
+func TestAPlaceGivenBackWakesTheLoopThatMissedIt(t *testing.T) {
+	waitFor = func(d time.Duration) time.Duration { return d } // the answers' 30 seconds
+	t.Cleanup(func() { waitFor = func(time.Duration) time.Duration { return time.Millisecond } })
+	turns := &ProviderTurns{}
+	providers := []config.Provider{{Name: "lan", MaxAgents: 2}}
+	g := newGate("/runs/CSR-1")
+	a, w := placesProject(t, "CSR", turns, providers, g), placesProject(t, "WEB", turns, providers, newGate())
+	appA, appW := &fakeApp{onNext: perRef(map[string][]string{"CSR-1": {runNew}})}, &fakeApp{}
+	var pollsA, pollsW pollLog
+	missed := make(chan struct{}) // closed once WEB has polled next to CSR
+	pollsA.record(appA, func(n int) reply {
+		if n == 0 {
+			<-missed
+			return answer(t, proj, jobOn("lan", "claude", ""))
+		}
+		return answer(t, proj, "")
+	})
+	pollsW.record(appW, func(int) reply { return answer(t, proj, "") })
+	ctx, cancel := context.WithCancel(context.Background())
+	doneA := loopIn(ctx, t, a, appA)
+	defer func() { cancel(); <-doneA }()
+	pollsA.waitPolls(t, 0, 1)
+	doneW := loopIn(ctx, t, w, appW)
+	defer func() { cancel(); <-doneW }()
+	if first := pollsW.waitPolls(t, 0, 1)[0]; !maps.Equal(placesIn(first), map[string]int{"lan": 0}) {
+		t.Errorf("WEB next to CSR's poll: places %v, want lan 0", placesIn(first))
+	}
+	close(missed)
+	next := pollsW.waitPolls(t, 1, 1)[0] // until gives up after 10 seconds, before poll_after
+	if !maps.Equal(placesIn(next), map[string]int{"lan": 1}) {
+		t.Errorf("WEB after CSR's poll: places %v, want lan 1", placesIn(next))
+	}
+	time.Sleep(100 * time.Millisecond) // loops that woke themselves or each other would poll hundreds of times
+	if a, w := pollsA.count(), pollsW.count(); a != 1 || w != 2 {
+		t.Errorf("CSR polled %d times and WEB %d, want 1 and 2", a, w)
+	}
+}
+
 // A reload keeps the count: a run of the older config stays in play while
 // it finishes, and a project's loop on the new config counts it.
 func TestAReloadKeepsTheCount(t *testing.T) {

@@ -30,7 +30,10 @@ type ProviderTurns struct {
 	// reserved are the places each poll in flight offered, by project ID,
 	// then by provider: a place is in one outstanding poll at a time.
 	reserved map[string]map[string]int
-	left     chan struct{} // closed, and replaced, when a run leaves a limited provider
+	// missed are the providers a project's last poll offered fewer places on
+	// than were free, as other polls held them, by project ID.
+	missed map[string][]config.Provider
+	left   map[string]chan struct{} // by project ID: closed, and dropped, when its loop is woken
 
 	// Out says which servers are left out, shared with the model fetch
 	// (Models); nil leaves every server in.
@@ -407,17 +410,20 @@ func (t *ProviderTurns) leave(run string, providers []config.Provider) bool {
 }
 
 // placesFreed is closed when a run next leaves a provider with a limit,
-// or wake is called.
-func (t *ProviderTurns) placesFreed() <-chan struct{} {
+// wake is called, or places project's poll missed are given back.
+func (t *ProviderTurns) placesFreed(project string) <-chan struct{} {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.left == nil {
-		t.left = make(chan struct{})
+		t.left = map[string]chan struct{}{}
 	}
-	return t.left
+	if t.left[project] == nil {
+		t.left[project] = make(chan struct{})
+	}
+	return t.left[project]
 }
 
-// wake closes placesFreed without a place freed: a turn started or stopped
+// wake closes every placesFreed without a place freed: a turn started or stopped
 // waiting, which its project's next poll reports (CLR-254).
 func (t *ProviderTurns) wake() {
 	t.mu.Lock()
@@ -426,10 +432,26 @@ func (t *ProviderTurns) wake() {
 }
 
 func (t *ProviderTurns) wakeLocked() {
-	if t.left != nil {
-		close(t.left)
+	for project := range t.left {
+		t.wakeProjectLocked(project)
 	}
-	t.left = make(chan struct{})
+}
+
+func (t *ProviderTurns) wakeProjectLocked(project string) {
+	if ch := t.left[project]; ch != nil {
+		close(ch)
+		delete(t.left, project)
+	}
+}
+
+// freeLocked is how many places p has that no run in play takes, those a
+// poll holds included; a server left out has none.
+func (t *ProviderTurns) freeLocked(p config.Provider) int {
+	free := 0
+	for _, s := range t.Out.kept(p.Name, p.Servers()) {
+		free += max(s.MaxAgents+s.Lookahead-t.runsOnLocked(p.Name, s.BaseURL), 0)
+	}
+	return free
 }
 
 // reserve holds, for project's poll, every free place of each of providers
@@ -440,22 +462,27 @@ func (t *ProviderTurns) wakeLocked() {
 func (t *ProviderTurns) reserve(project string, providers []config.Provider) []cinderline.ProviderPlace {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	delete(t.missed, project)
 	var places []cinderline.ProviderPlace
 	held := map[string]int{}
 	for _, pr := range providers {
 		if !limited(pr) {
 			continue
 		}
-		free := 0
-		for _, s := range t.Out.kept(pr.Name, pr.Servers()) {
-			free += max(s.MaxAgents+s.Lookahead-t.runsOnLocked(pr.Name, s.BaseURL), 0)
-		}
+		all := t.freeLocked(pr)
+		free := all
 		for other, r := range t.reserved {
 			if other != project {
 				free -= r[pr.Name]
 			}
 		}
 		free = max(free, 0)
+		if free < all {
+			if t.missed == nil {
+				t.missed = map[string][]config.Provider{}
+			}
+			t.missed[project] = append(t.missed[project], pr)
+		}
 		held[pr.Name] = free
 		places = append(places, cinderline.ProviderPlace{Provider: pr.Name, Free: free})
 	}
@@ -470,9 +497,27 @@ func (t *ProviderTurns) reserve(project string, providers []config.Provider) []c
 	return places
 }
 
-// unreserve gives back what project's poll held.
+// unreserve gives back what project's poll held. Once no poll holds a
+// place, it wakes the projects that missed one that is free (decision
+// 2026-12-22-missed-places-wake). Not every project, and not while a poll
+// still holds one: idle projects would then wake themselves or each other
+// for ever. This way the first woken to poll misses nothing, so each round
+// wakes fewer.
 func (t *ProviderTurns) unreserve(project string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	delete(t.reserved, project)
+	for _, held := range t.reserved {
+		for _, n := range held {
+			if n > 0 {
+				return
+			}
+		}
+	}
+	for other, providers := range t.missed {
+		if slices.ContainsFunc(providers, func(p config.Provider) bool { return t.freeLocked(p) > 0 }) {
+			t.wakeProjectLocked(other)
+		}
+	}
+	clear(t.missed)
 }
