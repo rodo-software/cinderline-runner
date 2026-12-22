@@ -2,6 +2,7 @@ package run
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -67,8 +68,8 @@ func TestProjectCheckToolsListsTheListed(t *testing.T) {
 }
 
 // A new model is one Claude Code of v lists that the project's live list
-// lacks; a project whose live Claude Code is not ready or listed none asks
-// nothing, and one whose v lists none could not tell.
+// lacks; a project whose live Claude Code is not ready or listed none says it
+// did not ask, and one whose v lists none could not tell.
 func TestProjectNewModels(t *testing.T) {
 	p := &Project{shared: &shared{
 		clients: []cinderline.ReportClient{{Name: "claude", State: "ready"}},
@@ -88,7 +89,11 @@ func TestProjectNewModels(t *testing.T) {
 		t.Fatal("no list taken as no new model")
 	}
 	p.clients[0].State, asked = "missing_credential", nil
-	if m, err := p.NewModels(context.Background(), tools.Pinned()); m != nil || err != nil || asked != nil {
-		t.Fatalf("claude not ready: new %v, %v, asked %v", m, err, asked)
+	if m, err := p.NewModels(context.Background(), tools.Pinned()); m != nil || !errors.Is(err, ErrNotAsked) || asked != nil {
+		t.Fatalf("claude not ready: new %v, %v, asked %v; want ErrNotAsked", m, err, asked)
+	}
+	p.clients[0].State, p.models = "ready", nil
+	if m, err := p.NewModels(context.Background(), tools.Pinned()); m != nil || !errors.Is(err, ErrNotAsked) || asked != nil {
+		t.Fatalf("claude listed none: new %v, %v, asked %v; want ErrNotAsked", m, err, asked)
 	}
 }

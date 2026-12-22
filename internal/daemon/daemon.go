@@ -939,15 +939,21 @@ func (d *daemon) checkTools(ctx context.Context, v tools.Versions) ([]string, er
 }
 
 // newModels is the models Claude Code of v lists that a running project's
-// live one lacks, for any of them, each with its own credential.
+// live one lacks, for any of them, each with its own credential. A project
+// that cannot ask is skipped; when none could, that is an error, so the
+// updater asks the same version again.
 func (d *daemon) newModels(ctx context.Context, v tools.Versions) ([]string, error) {
 	projs := d.running()
 	if len(projs) == 0 {
 		return nil, errors.New("no project runs to list them with")
 	}
 	var models []string
+	asked := false
 	for _, p := range projs {
 		m, err := p.NewModels(ctx, v)
+		if errors.Is(err, run.ErrNotAsked) {
+			continue
+		}
 		if err != nil {
 			return nil, fmt.Errorf("project %s: %w", p.Config.Key, err)
 		}
@@ -956,6 +962,10 @@ func (d *daemon) newModels(ctx context.Context, v tools.Versions) ([]string, err
 				models = append(models, id)
 			}
 		}
+		asked = true
+	}
+	if !asked {
+		return nil, fmt.Errorf("no running project could list them: %w", run.ErrNotAsked)
 	}
 	return models, nil
 }

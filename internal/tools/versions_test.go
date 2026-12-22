@@ -583,6 +583,24 @@ func TestUpdateLatestWithoutNewModel(t *testing.T) {
 	}
 }
 
+// A latest no project could be asked about (decision
+// 2026-12-21-claude-ahead-of-stable, point 6: only one that listed no new
+// model is asked once) is asked again at the next update, and taken then.
+func TestUpdateLatestNotAskedIsAskedAgain(t *testing.T) {
+	f := newAheadFixture(t)
+	f.v.claudeLatest = "2.1.410"
+	f.lists["2.1.400"], f.lists["2.1.410"] = []string{"a"}, []string{"a", "b"}
+	list := f.u.NewModels
+	f.u.NewModels = func(context.Context, Versions) ([]string, error) { return nil, errors.New("not asked") }
+	if c, a := f.update(t); c != "2.1.400" || a != nil {
+		t.Fatalf("not asked: live claude %s, ahead %+v; want stable's", c, a)
+	}
+	f.u.NewModels = list // the user signed in
+	if c, a := f.update(t); c != "2.1.410" || a == nil || !slices.Equal(a.Models, []string{"b"}) {
+		t.Fatalf("live claude %s, ahead %+v; want 2.1.410 for b", c, a)
+	}
+}
+
 // A pinned Claude Code asks no latest, and pinning while ahead removes the mark.
 func TestUpdatePinnedNeverJumps(t *testing.T) {
 	f := newAheadFixture(t)

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -30,6 +31,7 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/run"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
 	"github.com/rodo-software/cinderline-runner/internal/text"
+	"github.com/rodo-software/cinderline-runner/internal/tools"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
@@ -975,5 +977,23 @@ func TestRebuildDrainsOnlyLoopsWithUnbuiltClients(t *testing.T) {
 	}
 	if !sb.stale || d.live[0] != nil || so.stale || d.live[1] != ok {
 		t.Errorf("A stale %v, live %v; B stale %v, live %v; want A drained and no longer live, B as it was", sb.stale, d.live[0], so.stale, d.live[1])
+	}
+}
+
+// When no running project could ask a Claude Code for its models, that is an
+// error and not "no new model", which the updater would remember.
+func TestNewModelsNotAsked(t *testing.T) {
+	keyring.MockInit()
+	state := paths(t).State
+	noDocker := func(context.Context, []string, ...string) (string, error) { return "", errors.New("no docker") }
+	// Never detected, so its Claude Code is not ready.
+	proj, err := run.NewProject(config.Project{URL: "http://cinderline.invalid", Key: "A", NoRepository: true}, nil, secrets.New(state), state,
+		&environment.Docker{Exec: noDocker}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &daemon{live: []*run.Project{proj}}
+	if m, err := d.newModels(t.Context(), tools.Pinned()); m != nil || !errors.Is(err, run.ErrNotAsked) {
+		t.Fatalf("new %v, %v; want ErrNotAsked", m, err)
 	}
 }
