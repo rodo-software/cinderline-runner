@@ -83,6 +83,55 @@ func TestARunPausedInBsTurnResumesBsSessionOnItsClient(t *testing.T) {
 	}
 }
 
+// A run whose lead ended on a lineup entry of another client leaves the
+// lead's session on that client. The next run holds only the sessions whose
+// client the job still gives their agent, and goes on in the clone: the app
+// sends an agent without a session the full prompt (decision
+// 2026-12-22-sessions-by-client).
+func TestANextRunHoldsTheSessionsOfItsAgentsClients(t *testing.T) {
+	a, b := cinderline.Session{Issue: "CSR-1", Agent: "A", Origin: "kept"}, cinderline.Session{Issue: "CSR-1", Agent: "B", Origin: "kept"}
+	for _, tc := range []struct {
+		name    string
+		clients []string // the next job's
+		want    []cinderline.Session
+	}{
+		{"the lead back on its first entry", []string{"claude", "claude", "claude"}, []cinderline.Session{b}},
+		{"the lead on the entry it ended on", []string{"codex", "claude", "claude"}, []cinderline.Session{a, b}},
+		{"another agent on another client", []string{"codex", "codex", "claude"}, []cinderline.Session{a}},
+		{"every agent on another client", []string{"claude", "codex", "claude"}, []cinderline.Session{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.p.Clients["codex"] = &client.Fake{Runs: []client.RunReply{ok("th-a", "Moved.")}}
+			f.cl.Runs = []client.RunReply{ok("sess-a", "A."), ok("sess-b", "B.")}
+			moved := strings.Replace(turnOf("A", "new"), `"agent":"A"`, `"agent":"A","client":"codex","model":"gpt-x","effort":null`, 1)
+			app := &fakeApp{onNext: stepsOf(turnOf("A", "new"), turnOf("B", "new"), moved)}
+			if _, err := f.p.run(t.Context(), app.client(t), proj, lineJob("claude", "claude", "claude"), 0); err != nil {
+				t.Fatal(err)
+			}
+			n, ok := f.p.readNote("CSR-1")
+			if !ok || n.Session != "th-a" || n.Client != "codex" || len(n.Others) != 1 {
+				t.Fatalf("note = %+v, %v; want A's codex session with B's", n, ok)
+			}
+			n.Dir = t.TempDir() // the clone, still there
+			f.p.saveNote("CSR-1", n)
+			f.ws.FastForwards = []error{nil}
+			before := len(methods(f.ws))
+
+			app = &fakeApp{onNext: stepsOf()}
+			if _, err := f.p.run(t.Context(), app.client(t), proj, lineJob(tc.clients...), 0); err != nil {
+				t.Fatal(err)
+			}
+			if s := app.requests()[0].Sessions; !slices.Equal(s, tc.want) {
+				t.Errorf("sessions = %+v, want %+v", s, tc.want)
+			}
+			if fresh := slices.Contains(methods(f.ws)[before:], "Prepare"); fresh != (len(tc.want) == 0) {
+				t.Errorf("fresh clone = %v with sessions %+v", fresh, tc.want)
+			}
+		})
+	}
+}
+
 // A note written before CLR-430, without others, still resumes the lead's session.
 func TestAnOldNoteResumesTheLeadsSession(t *testing.T) {
 	f := newFixture(t)

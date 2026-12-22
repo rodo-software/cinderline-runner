@@ -337,7 +337,7 @@ func (p *Project) prepareRun(ctx context.Context, c *cinderline.Client, proj cin
 	// The ticket's own servers, while its note names a session (CLR-443),
 	// taken before resume, which drops a solo run's note.
 	h.servers = p.noteServers(ref)
-	n, resumed, more := p.resume(ctx, j, lead.Client, chosen != nil)
+	n, resumed, more := p.resume(ctx, j, chosen != nil)
 	notes = append(notes, more...)
 	// A run's attachments come from its steps; another run's files must not linger.
 	if err := p.resetAttachments(ref); err != nil {
@@ -400,15 +400,15 @@ func (p *Project) managerResume(j *job, cl string) (Note, bool) {
 	return n, true
 }
 
-// resume returns the note of the session the run continues, if it can: a
-// session of this client, in a clone that is still there, of the run kind
-// the team has now. A kept session's clone is first fast-forwarded to the
-// remote branch, unless chosen: a combine that conflicted left the branch
-// still diverged, so the fast-forward cannot go and the run resolves the
-// conflict in the clone (CLR-463). What it had to drop gets a note for the
-// workspace. A solo run's note is removed, so a crash during it starts
-// fresh; a team's stays.
-func (p *Project) resume(ctx context.Context, j *job, cl string, chosen bool) (Note, bool, []wsNote) {
+// resume returns the note of the sessions the run continues, if it can:
+// those on the clients their agents have now, in a clone that is still
+// there. A kept session's clone is first fast-forwarded to the remote
+// branch, unless chosen: a combine that conflicted left the branch still
+// diverged, so the fast-forward cannot go and the run resolves the conflict
+// in the clone (CLR-463). What it had to drop gets a note for the workspace.
+// A solo run's note is removed, so a crash during it starts fresh; a team's
+// stays.
+func (p *Project) resume(ctx context.Context, j *job, chosen bool) (Note, bool, []wsNote) {
 	ref := j.ref
 	if !j.isTeam() {
 		defer p.dropNote(ref)
@@ -421,9 +421,8 @@ func (p *Project) resume(ctx context.Context, j *job, cl string, chosen bool) (N
 		p.dropNote(ref)
 		return Note{}, false, []wsNote{noted(prunedCodes[n.Pruned], map[string]any{"ref": ref},
 			"The agent's earlier session on "+ref+" was deleted because "+n.Pruned+", so this run starts a fresh session")}
-	case len(n.sessions()) == 0:
-		return Note{}, false, nil
-	case n.Client != cl: // the lead's client, as before CLR-430: no session of the note is resumed
+	}
+	if n = n.on(j.team); len(n.sessions()) == 0 {
 		return Note{}, false, nil
 	}
 	exists := p.Workspace.Exists

@@ -7,8 +7,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
+	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/client"
 	"github.com/rodo-software/cinderline-runner/internal/config"
 )
@@ -47,6 +49,19 @@ type NoteSession struct {
 	Client  string        `json:"client"`
 	Model   string        `json:"model,omitempty"`
 	Total   *client.Usage `json:"total,omitempty"`
+}
+
+// on is n without the sessions on another client than team gives their agent:
+// they cannot resume there, and the app sends the full prompt only to an agent
+// whose session the runner does not report (decision 2026-12-22-sessions-by-client).
+func (n Note) on(team cinderline.Team) Note {
+	if n.Client != team.Agents[0].Client {
+		n.Session, n.Client, n.Model, n.Total = "", "", "", nil
+	}
+	n.Others = slices.DeleteFunc(n.Others, func(o NoteSession) bool {
+		return slices.ContainsFunc(team.Agents, func(a cinderline.TeamAgent) bool { return a.Name == o.Agent && a.Client != o.Client })
+	})
+	return n
 }
 
 // sessions are the IDs of every session n keeps, the lead's first.
