@@ -239,8 +239,8 @@ func TestForgejoRequestMergeStops(t *testing.T) {
 }
 
 // pullRequestOutcome on Forgejo: the open pull request of the branch, else
-// the most recently updated one in any state, among the last 50, then the
-// combined commit status of its head.
+// the newest one in any state, on the pages read, then the combined commit
+// status of its head.
 func TestForgejoMergeState(t *testing.T) {
 	const open = "GET " + pulls + "?state=open&sort=recentupdate&limit=50&page=1"
 	const list = "GET " + pulls + "?state=all&sort=recentupdate&limit=50&page=1"
@@ -326,8 +326,8 @@ func TestForgejoMergeStateAfterBranchDeletion(t *testing.T) {
 }
 
 // CSR-81 point 1: with no open pull request, the list in any state is
-// walked page by page, most recently updated first, until the branch's pull request is found, the list ends or three
-// pages were read. A page shorter than 50 is the last one.
+// walked page by page, most recently updated first, until the list ends or
+// three pages were read. A page shorter than 50 is the last one.
 func TestForgejoMergeStatePagesUntilFound(t *testing.T) {
 	others := make([]string, 50)
 	for i := range others {
@@ -358,6 +358,32 @@ func TestForgejoMergeStatePagesUntilFound(t *testing.T) {
 				t.Errorf("MergeState = %q, %v; want %q", s.State, err, tt.want)
 			}
 			wantURLs(t, *reqs, tt.urls...)
+		})
+	}
+}
+
+// CLR-512: with no open pull request, the newest one of the branch counts,
+// not the one updated last: #1 merged, its follow-up #2 was closed, then
+// someone commented on #1. #2 may be on a later page of the list.
+func TestForgejoMergeStateNewestOfClosed(t *testing.T) {
+	const older = `{"number":1,"head":{"label":"cinderline/EMBER-1","ref":"refs/pull/1/head","sha":"old"},"merged":true,"state":"closed"}`
+	const newer = `{"number":2,"head":{"label":"cinderline/EMBER-1","ref":"cinderline/EMBER-1","sha":"new"},"merged":false,"state":"closed"}`
+	others := strings.Repeat(`,{"number":100,"head":{"label":"other","ref":"other","sha":"o"},"state":"closed"}`, 49)
+	none := reply{200, `[]`}
+	for _, tt := range []struct {
+		name    string
+		replies []reply
+	}{
+		{"on one page", []reply{none, {200, `[` + older + `,` + newer + `]`}}},
+		{"newer one listed first", []reply{none, {200, `[` + newer + `,` + older + `]`}}},
+		{"on the next page", []reply{none, {200, `[` + older + others + `]`}, {200, `[` + newer + `]`}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f, _, _ := recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git", tt.replies...)
+			s, err := f.MergeState(context.Background(), "cinderline/EMBER-1", false)
+			if s.State != MergeClosed || s.Head != "new" || err != nil {
+				t.Errorf("MergeState = %+v, %v; want closed at new", s, err)
+			}
 		})
 	}
 }

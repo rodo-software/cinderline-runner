@@ -91,7 +91,7 @@ func (f *Forgejo) OpenPullRequest(ctx context.Context, in PullRequestInput) (Pul
 }
 
 func (f *Forgejo) FindPullRequest(ctx context.Context, branch string) (PullRequest, bool, error) {
-	pr, err := f.find(ctx, "?state=open&sort=recentupdate&limit="+strconv.Itoa(forgejoPageSize), branch)
+	pr, err := f.find(ctx, "?state=open&sort=recentupdate&limit="+strconv.Itoa(forgejoPageSize), branch, false)
 	return PullRequest{Number: pr.Number, URL: pr.HTMLURL}, pr.Head.Label != "", err
 }
 
@@ -132,11 +132,11 @@ func alreadyScheduled(err error) bool {
 // MergeState reads the open pull request of branch first: the list is by
 // last update, so a closed older one someone commented on would otherwise
 // hide the newer open one (CLR-239). Only when none is open does it read
-// the list in any state.
+// the list in any state, and take the newest there (CLR-512).
 func (f *Forgejo) MergeState(ctx context.Context, branch string, _ bool) (PullState, error) {
-	pr, err := f.find(ctx, "?state=open&sort=recentupdate&limit="+strconv.Itoa(forgejoPageSize), branch)
+	pr, err := f.find(ctx, "?state=open&sort=recentupdate&limit="+strconv.Itoa(forgejoPageSize), branch, false)
 	if err == nil && pr.Head.Label == "" {
-		pr, err = f.find(ctx, "?state=all&sort=recentupdate&limit="+strconv.Itoa(forgejoPageSize), branch)
+		pr, err = f.find(ctx, "?state=all&sort=recentupdate&limit="+strconv.Itoa(forgejoPageSize), branch, true)
 	}
 	switch {
 	case err != nil:
@@ -266,7 +266,8 @@ const (
 	forgejoPages    = 3
 )
 
-// find is the first pull request of branch in the list query names,
+// find is the first pull request of branch in the list query names, or with
+// newest the one with the highest number on all the pages it may read,
 // matched by head.label, which survives branch deletion (decision
 // 2026-11-07-publish-resilience), or the zero pull request (empty Head.Label).
 // Forgejo's and Gitea's GET pulls/{base}/{head} returns any one of the pull
@@ -277,7 +278,8 @@ const (
 // requests only, as this runs per Review issue every review_after; a pull
 // request of the branch updated before 150 others is not found. Use the
 // list's head filter once Gitea has one.
-func (f *Forgejo) find(ctx context.Context, query, branch string) (forgejoPull, error) {
+func (f *Forgejo) find(ctx context.Context, query, branch string, newest bool) (forgejoPull, error) {
+	var found forgejoPull
 	for page := 1; page <= forgejoPages; page++ {
 		u := f.repo + "/pulls" + query + "&page=" + strconv.Itoa(page)
 		var prs []forgejoPull
@@ -285,15 +287,21 @@ func (f *Forgejo) find(ctx context.Context, query, branch string) (forgejoPull, 
 			return forgejoPull{}, err
 		}
 		for _, pr := range prs {
-			if pr.Head.Label == branch {
+			if pr.Head.Label != branch {
+				continue
+			}
+			if !newest {
 				return pr, nil
+			}
+			if found.Head.Label == "" || pr.Number > found.Number {
+				found = pr
 			}
 		}
 		if len(prs) < forgejoPageSize {
 			break
 		}
 	}
-	return forgejoPull{}, nil
+	return found, nil
 }
 
 // do sends one API request with in as its JSON body, when not nil, and
