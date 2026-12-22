@@ -66,7 +66,7 @@ How a bundle gets there (CLR-420):
 
 ## Connections and the gateway
 
-A connection is a remote MCP server an issue's run may use, with a fixed credential, a sign-in (below) or none (decision 2026-12-19-connection-gateway). Its credential never enters an agent's container: an agent reads what outside systems return, and that text can talk it into sending a key it holds anywhere it can reach.
+A connection is a remote MCP server an issue's run may use, with a fixed credential, a sign-in (below) or none (decision 2026-12-19-connection-gateway). Its credential, or its sign-in's token, never enters an agent's container: an agent reads what outside systems return, and that text can talk it into sending a key it holds anywhere it can reach.
 
 - **How it reaches the runner.** A person types it in Cinderline, which hands it to the project's active runner in one poll's answer and forgets it once the runner confirms, or after two minutes; Cinderline keeps no copy (decision 2026-12-20-connection-credentials). Or it is typed on this machine with `cinderline key set connection:NAME --project KEY` or on the project's page. Besides the git token and runner token of a project added through a setup window (below), it is the one secret that ever passes through Cinderline: model keys never do.
 - **Where it is stored.** In the keychain (or the 0600 fallback file), as the project's secret `connection:NAME`, in one entry with the `url` and `header` it arrived with. Never in `config.json` (which holds only the connections' names and addresses as Cinderline listed them last), a log line, a transcript or anything sent to Cinderline; it is redacted from the moment it arrives. `remove` deletes it, `rename` moves it with its address, and the runner deletes it when Cinderline no longer lists the connection, or lists it without a credential.
@@ -89,7 +89,14 @@ A connection may authenticate with a sign-in instead of a fixed credential (deci
 - **No redirect is followed, and no HTTP proxy is used.** A redirect fails the sign-in.
 - **Limits.** 10 seconds per request, 256 KiB of an answer's body and 64 KiB of its headers.
 - **What is never logged.** A header, a body, or an address a server named. A line has the connection's name and address, the step that failed and the reason.
-- **What is kept.** The runner's half of the sign-in (the PKCE half) and a client secret, if registration gave one, stay in the daemon's memory until the code is swapped, or for ten minutes, until the first poll answered after that. The tokens, and that client secret, are then in the OS keychain or the fallback file, bound to the connection's address, as the runner's other secrets are. All of these and the one-time code are redacted. The runner sends none of them to Cinderline, which gets only the address for the admin's browser and how the sign-in ended; the one-time code comes through Cinderline and is worth nothing without the runner's half.
+- **What is kept.** The runner's half of the sign-in (the PKCE half) and a client secret, if registration gave one, stay in the daemon's memory until the code is swapped, or for ten minutes, until the first poll answered after that. The tokens, and that client secret, are then in the OS keychain or the fallback file, bound to the connection's address, as the runner's other secrets are. No container ever holds the renewal token, not even the run's proxy. All of these and the one-time code are redacted. The runner sends none of them to Cinderline, which gets only the address for the admin's browser and how the sign-in ended; the one-time code comes through Cinderline and is worth nothing without the runner's half.
+
+During a run the gateway adds the access token as it adds a fixed credential, and everything under "Connections and the gateway" holds. What differs is how the token gets there:
+
+- **The token channel.** The gateway asks the daemon for the connection's access token at each request and keeps none. The two talk over the standard input and output of a `docker exec` that the daemon runs in the turn's proxy container, for as long as the turn. Nothing listens on your machine for it, and no secret opens it.
+- **Who can use it.** Only a process in the proxy's container: the channel enters there by a unix socket that exists in that container's own network namespace only. An agent's container and a compose service have their own, and the egress proxy cannot connect to it.
+- **What it carries.** Access tokens of that turn's own sign-in connections, and the token a server refused. No renewal token. The tokens are in no container's environment, arguments or files, and not in Docker's log of the proxy.
+- **What an agent can still do.** Use the connection during its turn, as with a fixed credential. When the sign-in is over, the gateway refuses its requests and logs one line with the reason `signed_out`.
 
 ## The local web page
 

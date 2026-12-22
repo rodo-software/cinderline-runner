@@ -8,16 +8,13 @@ import (
 	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/config"
+	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
 )
 
 // renewMargin is how long before its end an access token is renewed, so it
 // does not end on its way to the server.
 const renewMargin = time.Minute
-
-// errNoSignIn: the connection has no sign-in, or no longer; an admin has to
-// sign in.
-var errNoSignIn = errors.New("no sign-in")
 
 // renewal is one renewal of a connection's sign-in; token and err are what
 // it came to once done is closed.
@@ -36,7 +33,7 @@ func lapsed(v secrets.SignIn) bool {
 // name and url (decision 2026-12-22-connection-sign-in): the one held, or a
 // new one when that ends within renewMargin. refused is a token c's server
 // answered 401 to, "" for none: while it is the one held it is renewed too,
-// once. A sign-in that ended is deleted and is errNoSignIn; any other error
+// once. A sign-in that ended is deleted and is environment.ErrSignedOut; any other error
 // ends nothing, and the next call tries again.
 //
 // Many servers replace the renewal token at each renewal and end the sign-in
@@ -67,7 +64,7 @@ func (p *Project) renewalOf(ctx context.Context, c config.Connection, refused st
 	}
 	v, _, err := p.Secrets.SignIn(p.Config, c)
 	if errors.Is(err, secrets.ErrNotFound) {
-		return nil, "", errNoSignIn
+		return nil, "", environment.ErrSignedOut
 	}
 	if err != nil {
 		return nil, "", err
@@ -129,5 +126,5 @@ func (p *Project) endSignIn(c config.Connection, v secrets.SignIn, why string) e
 	} else {
 		log.Warn("connection's sign-in ended: an admin has to sign in again in Cinderline")
 	}
-	return errNoSignIn
+	return environment.ErrSignedOut
 }

@@ -778,10 +778,8 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 		on = a
 	}
 	turn.Model, turn.Effort, turn.Author = deref(agent.Model), deref(agent.Effort), gitAuthor(j.team, agent.Name)
-	if len(j.connections) > 0 {
-		// The turn's own host policy: the gateway refuses what it would not let this agent reach.
-		turn.Gateway = &environment.Gateway{Strict: j.hosts.Policy == config.HostsStrict, Connections: j.connections}
-	}
+	// The turn's own host policy: the gateway refuses what it would not let this agent reach.
+	turn.Gateway = p.turnGateway(j.hosts.Policy == config.HostsStrict, j.connections)
 	if turn.SessionID != "" {
 		p.resumeOn(&turn, &prev, s, agent, step.Client != "", issue)
 	}

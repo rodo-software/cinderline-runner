@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 	"github.com/zalando/go-keyring"
@@ -487,5 +488,65 @@ func TestRunConnectionsChecks(t *testing.T) {
 	f.p.ProxyHosts = []string{"10.0.0.5:443"}
 	if _, states := f.p.runConnections("CSR-1", job[5:6], block, config.HostLevel{Policy: config.HostsStrict}); stateList(states)[0] != "private=loaded" {
 		t.Errorf("a local entry's private address: %q", stateList(states))
+	}
+}
+
+// CLR-548: a sign-in connection is loaded only while a sign-in is held for
+// exactly its address, and the run goes on without it otherwise. The turn's
+// gateway gets no token in its configuration; it asks for one during the
+// turn, which may outlast it, and renews one the server refused.
+func TestRunServesASignedInConnection(t *testing.T) {
+	clk := useFakeClock(t)
+	r := newRenewing(t, func(v *secrets.SignIn) { v.Ends = v.Ends.Add(time.Minute) })
+	pr, jb := proj, soloJob()
+	pr.McpServers = []cinderline.McpServer{
+		{Name: "crm", URL: r.crm.URL, SignIn: true},
+		{Name: "elsewhere", URL: "https://new.example/mcp", SignIn: true},
+		{Name: "never", URL: "https://never.example/mcp", SignIn: true},
+		{Name: "ended", URL: "https://ended.example/mcp", SignIn: true},
+	}
+	r.hold(t, config.Connection{Name: "elsewhere", URL: "https://old.example/mcp"}, nil)
+	r.hold(t, config.Connection{Name: "ended", URL: "https://ended.example/mcp"}, func(v *secrets.SignIn) { v.RenewalToken, v.Ends = "", now() })
+	for _, s := range pr.McpServers {
+		jb.McpServers = append(jb.McpServers, cinderline.JobMcpServer{Name: s.Name, URL: s.URL})
+	}
+	r.cl.Runs = []client.RunReply{ok("s1", "Done.")}
+	app := &fakeApp{onNext: stepsOf(runNew, `{"kind":"done","session":"kept"}`)}
+	if started, err := r.p.run(t.Context(), app.client(t), pr, jb, 0); !started || err != nil {
+		t.Fatalf("run = %v, %v", started, err)
+	}
+	if got, want := stateList(app.requests()[0].Workspace.McpServers), []string{"crm=loaded", "elsewhere=failed", "never=failed", "ended=failed"}; !slices.Equal(got, want) {
+		t.Errorf("workspace.mcp_servers %q, want %q", got, want)
+	}
+	if n := strings.Count(r.log.String(), "no sign-in held for its address"); n != 3 {
+		t.Errorf("%d lines give the reason, want 3: %s", n, r.log)
+	}
+	ts := turns(r.cl)
+	if len(ts) != 1 || ts[0].Gateway == nil || ts[0].Gateway.Token == nil {
+		t.Fatalf("turns %+v, want one whose gateway may ask for a token", ts)
+	}
+	gw := ts[0].Gateway
+	crm := environment.Connection{Name: "crm", URL: r.crm.URL, SignIn: true}
+	if !slices.Equal(gw.Connections, []environment.Connection{crm}) {
+		t.Errorf("connections %+v, want %+v and no token", gw.Connections, crm)
+	}
+	asks := func(refused, want string, renewals int) {
+		t.Helper()
+		if got, err := gw.Token(t.Context(), crm, refused); got != want || err != nil || len(r.f.swapped()) != renewals {
+			t.Errorf("token = %q, %v after %d renewals, want %q after %d", got, err, len(r.f.swapped()), want, renewals)
+		}
+	}
+	asks("", oldAccess, 0)
+	clk.add(2 * time.Minute) // the first token's end
+	asks("", newAccess, 1)
+	asks("", newAccess, 1)
+	r.f.set("POST /token", object{"access_token": "third-access-0123456789"})
+	asks(newAccess, "third-access-0123456789", 2)
+	asks(newAccess, "third-access-0123456789", 2)
+	if err := r.p.Secrets.DeleteSignIn(r.p.Config, "crm"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := gw.Token(t.Context(), crm, ""); got != "" || !errors.Is(err, environment.ErrSignedOut) {
+		t.Errorf("signed out: %q, %v", got, err)
 	}
 }

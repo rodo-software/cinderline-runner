@@ -22,7 +22,8 @@ package client_test
 // or VIBE_VERSION, resolved from PyPI next to the other pinned CLIs. <CLIENT>_MODEL picks a client's
 // model; empty: the client's default, as an agent without a model gets.
 // Turn 1 also has a connection, the same MCP server behind the turn's
-// gateway at a plain http address, whose tool the agent must call (CLR-479).
+// gateway at a plain http address, whose tool the agent must call (CLR-479),
+// and a second one with a sign-in, whose token the gateway asks for (CLR-548).
 // Each check prints one line, "PASS <client> <check>" or "FAIL <client>
 // <check>: <why>", and a fail fails the test.
 
@@ -227,7 +228,16 @@ func TestSmokeClients(t *testing.T) {
 			// The same server as a connection, reached through the turn's gateway,
 			// which adds connToken; the client is given neither header nor token.
 			mcp.add(connToken, c.name+" connection")
-			gw := &environment.Gateway{Connections: []environment.Connection{{Name: "smoke", URL: "http://" + gateway + "/mcp", Credential: connToken}}}
+			// And as one with a sign-in, whose token is only given when the gateway asks.
+			signInToken := randomHex()
+			mcp.add(signInToken, c.name+" sign-in")
+			gw := &environment.Gateway{
+				Connections: []environment.Connection{
+					{Name: "smoke", URL: "http://" + gateway + "/mcp", Credential: connToken},
+					{Name: "smoke-sign-in", URL: "http://" + gateway + "/mcp", SignIn: true},
+				},
+				Token: func(context.Context, environment.Connection, string) (string, error) { return signInToken, nil },
+			}
 			cl := &client.CLI{Name: c.name, Project: project, Env: env, Exec: x, Credential: cred, MCPURL: "http://" + gateway + "/mcp", Tools: mount}
 			if c.runnerSignIn {
 				cl.Credential, cl.RunnerLogin = "", true
@@ -238,7 +248,7 @@ func TestSmokeClients(t *testing.T) {
 			remember := "word-" + randomHex()
 			turn := client.Turn{Dir: dir, MaxTurns: 10, MaxMinutes: 10, Model: model, Token: token, Skills: []client.SkillMount{skill},
 				Library: library, LibrarySkills: []string{"smoke-library"}, Gateway: gw,
-				Prompt: "Remember the word " + remember + ". Call the smoke_ping tool of the MCP server named smoke once. Then use your smoke-probe skill to find the code word and your smoke-library skill to find the second code word, and reply with only the two code words."}
+				Prompt: "Remember the word " + remember + ". Call the smoke_ping tool of the MCP server named smoke once, and that of the MCP server named smoke-sign-in once. Then use your smoke-probe skill to find the code word and your smoke-library skill to find the second code word, and reply with only the two code words."}
 			r1, err := cl.Run(ctx, turn)
 			s.check("turn", err == nil, "%v\n%s", err, r1.Tail)
 			s.check("session", r1.SessionID != "", "no session ID parsed")
@@ -246,6 +256,7 @@ func TestSmokeClients(t *testing.T) {
 			s.check("mcp", mcp.didList(c.name), "the CLI never listed the MCP server's tools with the turn's token")
 			// CLR-479: a plain http address on the run's network, through the gateway.
 			s.check("connection", mcp.didCall(c.name+" connection"), "the CLI never called the connection's tool through the gateway")
+			s.check("connection-sign-in", mcp.didCall(c.name+" sign-in"), "the CLI never called the sign-in connection's tool through the gateway")
 			s.check("skill", strings.Contains(r1.Report, word), "report %q lacks the skill's code word", r1.Report)
 			s.check("library", strings.Contains(r1.Report, libWord), "report %q lacks the library skill's code word", r1.Report)
 

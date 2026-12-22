@@ -63,6 +63,31 @@ On 2026-12-22 the code found the sign-in servers of Linear, Notion and Sentry an
 - **A sign-in made or deleted during a renewal** stands: the renewal's outcome is stored, or the sign-in deleted, only while the one it was for is still held (`secrets.ReplaceSignIn`).
 - **The order of writes.** The new tokens are stored whole before the old ones go and before any caller gets the access token. What no order can help: the server ends the old renewal token as it answers, so a runner that is killed, or an answer that is lost, between that and the store needs a new sign-in. A plain stop waits for the renewal, at most ten seconds.
 
+## How a run uses a sign-in (CLR-548)
+
+**The token channel.** For each turn with a sign-in connection the daemon runs `docker exec --interactive <the run's proxy> /proxy tokens`. That process joins its standard input and output to the gateway, over an abstract unix socket (`@tokens`) inside the proxy's container. The gateway writes an ask per request, a JSON line with a number, the connection's name and the last token its server refused; the daemon answers with the access token, or that the connection is signed out.
+
+- **Why this one.** The other way was a small HTTP server in the daemon, which the proxy calls at `host.docker.internal` with a secret from `PROXY_GATEWAY`. On Linux that server must listen beyond the loopback address, and there an agent's container reaches the machine through its own network's bridge: only the secret would keep it out, and a firewall of the machine may stop the proxy too. The `docker exec` needs no port on the machine and works wherever `docker` does, a remote daemon included.
+- **Who can use it.** The abstract socket is no file and no port, and exists only in the proxy container's own network namespace, which no other container shares: a compose file may not set `network_mode`. The egress proxy dials TCP only, so it is no way in. So no secret authorises the channel, and there is none that could leak: `PROXY_GATEWAY` says only `sign_in`.
+- **What it gives.** The daemon answers for the turn's own sign-in connections only, with an access token and never a renewal token. `docker logs` holds nothing of it, as the output of a `docker exec` is not logged.
+- **How long.** It ends before the turn's proxy is removed. When it breaks during the turn, the daemon logs that and opens it again after 5 seconds. A request waits at most 30 seconds for a token, then gets `502`.
+- **No token is kept in the gateway.** It asks at each request, so a renewal, a new sign-in or a delete counts at once and no end has to be told. The price is a read of the keychain per request.
+- **A `401`** goes back to the agent unchanged, and the gateway tells the daemon at once. It also sends the refused token with each later ask, so a request that overtakes that message still gets a new token. A server that answers `401` to every token makes one renewal per request of the agent.
+- **Signed out** is `403`, not `401`: a client that reads a `401` would start a sign-in of its own.
+
+**The smoke check.** Turn 1 has a second connection, `smoke-sign-in`, at the same server, whose bearer token the gateway gets over the channel; its line is `connection-sign-in`. The CLR-548 run had no Docker and no model keys, so every result is Willem's next smoke run:
+
+| Client | `connection-sign-in` check |
+| --- | --- |
+| claude | to run |
+| codex | to run |
+| gemini | to run |
+| opencode | to run |
+| vibe | to run |
+| agy | to run |
+
+What the run did check: `TestIntegrationConnection` with the real proxy binary, its socket and `proxy tokens`, but with a script in place of `docker` and no containers. That an agent's container has no such socket is in the same test, and is first proven when CI runs it with Docker.
+
 ## Reason
 
 Many MCP servers offer no fixed token: they send a person through a sign-in and give tokens that expire. Those could not be a connection. With the runner doing the sign-in, a leak of the app exposes no token.

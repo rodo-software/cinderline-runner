@@ -91,6 +91,11 @@ type Spec struct {
 type Gateway struct {
 	Strict      bool         `json:"strict"`
 	Connections []Connection `json:"connections"`
+	// Token gives a SignIn connection's current access token, which the
+	// gateway asks for at each request (serveTokens). refused is the last one
+	// its server answered 401 to, "" for none, which is then renewed. A
+	// sign-in that is over is ErrSignedOut. nil: no connection has a sign-in.
+	Token func(ctx context.Context, c Connection, refused string) (string, error) `json:"-"`
 }
 
 // Connection is a connection the gateway serves at GatewayURL/<Name>.
@@ -99,6 +104,8 @@ type Connection struct {
 	URL        string `json:"url"`
 	Header     string `json:"header"`     // "": Authorization, with "Bearer "
 	Credential string `json:"credential"` // "": none, no header added
+	// SignIn: no token is here, the gateway asks for it (Gateway.Token).
+	SignIn bool `json:"sign_in,omitempty"`
 }
 
 // GatewayURL is where an agent reaches its turn's connections, each at

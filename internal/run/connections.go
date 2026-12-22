@@ -1,6 +1,7 @@
 package run
 
 import (
+	"context"
 	"net"
 	"net/netip"
 	"net/url"
@@ -44,8 +45,8 @@ func named(name string) func(config.Connection) bool {
 
 // signedIn says a sign-in that can still be used or renewed is held for
 // exactly c's address.
-func (l *loop) signedIn(c config.Connection) bool {
-	v, _, err := l.p.Secrets.SignIn(l.p.Config, c)
+func (p *Project) signedIn(c config.Connection) bool {
+	v, _, err := p.Secrets.SignIn(p.Config, c)
 	return err == nil && !lapsed(v)
 }
 
@@ -65,7 +66,7 @@ func (l *loop) served() []cinderline.McpServer {
 			continue
 		}
 		if c.SignIn {
-			c.SignIn, c.Credential = false, l.signedIn(c) // as the contract's report says it
+			c.SignIn, c.Credential = false, l.p.signedIn(c) // as the contract's report says it
 		} else if c.Credential {
 			if _, err := l.p.Secrets.ConnectionCredential(l.p.Config, c); err != nil {
 				continue // none, or one for another address
@@ -99,7 +100,7 @@ func (l *loop) takeConnections(servers []cinderline.McpServer, creds []cinderlin
 		what, gone := "credential", i < 0 || old.Credential && !next[i].Credential
 		if old.SignIn {
 			// One held for the new address is newer than old's: it replaced it.
-			what, gone = "sign-in", i < 0 || !next[i].SignIn || next[i].URL != old.URL && !l.signedIn(next[i])
+			what, gone = "sign-in", i < 0 || !next[i].SignIn || next[i].URL != old.URL && !p.signedIn(next[i])
 		}
 		if !gone {
 			continue
@@ -157,10 +158,12 @@ var headerName = regexp.MustCompile(`^[A-Za-z0-9-]{1,100}$`)
 // project block lists it at the same url and header, its name is not the
 // runner's own server's, its url is https without user info, its credential
 // is stored for exactly that address where the block expects one (decision
-// 2026-12-20-connection-credentials), and hosts lets the gateway reach its
+// 2026-12-20-connection-credentials), or a sign-in where it expects that
+// (decision 2026-12-22-connection-sign-in), and hosts lets the gateway reach its
 // host (gatewayRefuses). A failed one is logged and left out: the run goes
 // on without it. The loaded ones come with their credentials, for the
-// gateway of every agent turn of the run.
+// gateway of every agent turn of the run; one with a sign-in comes without
+// its tokens, which the gateway asks for during the turn (turnGateway).
 func (p *Project) runConnections(ref string, job []cinderline.JobMcpServer, block []cinderline.McpServer, hosts config.HostLevel) ([]environment.Connection, []cinderline.SkillState) {
 	log := p.Log.With("project", p.Config.Key, "issue", ref)
 	var loaded []environment.Connection
@@ -181,7 +184,11 @@ func (p *Project) runConnections(ref string, job []cinderline.JobMcpServer, bloc
 			why = "the host policy does not let the gateway reach its host"
 		}
 		var credential string
-		if why == "" && block[i].Credential {
+		signIn := why == "" && block[i].SignIn
+		if signIn && !p.signedIn(config.Connection(block[i])) {
+			why = "no sign-in held for its address: an admin has to sign in at the connection in Cinderline"
+		}
+		if why == "" && !signIn && block[i].Credential {
 			if credential, err = p.Secrets.ConnectionCredential(p.Config, config.Connection(block[i])); err != nil {
 				why = "no credential stored for its address"
 			}
@@ -191,11 +198,27 @@ func (p *Project) runConnections(ref string, job []cinderline.JobMcpServer, bloc
 			state = cinderline.SkillFailed
 			log.Warn("connection not loaded: the run goes on without it", "connection", c.Name, "url", c.URL, "why", why, "host_policy", hosts.String())
 		} else {
-			loaded = append(loaded, environment.Connection{Name: c.Name, URL: c.URL, Header: c.Header, Credential: credential})
+			loaded = append(loaded, environment.Connection{Name: c.Name, URL: c.URL, Header: c.Header, Credential: credential, SignIn: signIn})
 		}
 		states = append(states, cinderline.SkillState{Name: c.Name, State: state})
 	}
 	return loaded, states
+}
+
+// turnGateway is the gateway of a turn with the run's connections. One with a
+// sign-in gets its access token from accessToken as the turn goes on, so a
+// turn may outlast a token; nil without connections.
+func (p *Project) turnGateway(strict bool, connections []environment.Connection) *environment.Gateway {
+	if len(connections) == 0 {
+		return nil
+	}
+	g := &environment.Gateway{Strict: strict, Connections: connections}
+	if slices.ContainsFunc(connections, func(c environment.Connection) bool { return c.SignIn }) {
+		g.Token = func(ctx context.Context, c environment.Connection, refused string) (string, error) {
+			return p.accessToken(ctx, config.Connection{Name: c.Name, URL: c.URL}, refused)
+		}
+	}
+	return g
 }
 
 // validPort says host:port hp has a port in 1-65535, as the gateway

@@ -63,3 +63,5 @@ The runner's domain terms, as code, issues and decisions use them.
 **Connection**: a remote MCP server of a project: a name, an address (`url` and the `header` its credential goes in) and a fixed credential, a sign-in (decision 2026-12-22-connection-sign-in), or none. The app calls it `McpServer`, the contract `mcp_servers` (decision 2026-12-19-connection-gateway).
 
 **Gateway**: the part of the run's proxy container that forwards an agent's MCP requests to a connection's address and adds its credential, so no agent holds it (decision 2026-12-19-connection-gateway).
+
+**Token channel**: how the gateway gets a sign-in connection's access token from the daemon during a turn: a `docker exec` in the run's proxy container (decision 2026-12-22-connection-sign-in).

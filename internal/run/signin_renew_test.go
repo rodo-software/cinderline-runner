@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/config"
+	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/redact"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
 )
@@ -220,8 +221,8 @@ func TestSignInEnds(t *testing.T) {
 				t.Errorf("reported held before: %v", held)
 			}
 			for range 2 {
-				if got, err := r.p.accessToken(t.Context(), r.crm, c.refused); got != "" || err != errNoSignIn {
-					t.Errorf("accessToken = %q, %v, want %v", got, err, errNoSignIn)
+				if got, err := r.p.accessToken(t.Context(), r.crm, c.refused); got != "" || err != environment.ErrSignedOut {
+					t.Errorf("accessToken = %q, %v, want %v", got, err, environment.ErrSignedOut)
 				}
 			}
 			if v := r.held(t); v != (secrets.SignIn{}) || r.reported(t) {
@@ -266,7 +267,7 @@ func TestRenewalFails(t *testing.T) {
 				}
 				before, right := r.held(t), r.f.pages["POST /token"]
 				r.f.pages["POST /token"] = page
-				if got, err := r.p.accessToken(t.Context(), r.crm, refused); got != "" || err == nil || errors.Is(err, errNoSignIn) || redact.String(err.Error()) != err.Error() {
+				if got, err := r.p.accessToken(t.Context(), r.crm, refused); got != "" || err == nil || errors.Is(err, environment.ErrSignedOut) || redact.String(err.Error()) != err.Error() {
 					t.Errorf("accessToken = %q, %v, want an error without a token", got, err)
 				}
 				if v := r.held(t); v != before || !r.reported(t) {

@@ -101,6 +101,7 @@ type Docker struct {
 	Project string         // project key, in names and labels
 	Exec    workspace.Exec // runs docker
 	Stream  Stream         // the agent container; nil means streamCommand
+	Pipe    Pipe           // the gateway's token channel; nil means pipeCommand
 	Log     *slog.Logger   // the agent's output, line by line; nil means slog.Default()
 	// Allow is the project's hosts every run may reach, as host:port
 	// (ProjectHosts); each run adds its client's Spec.Allow.
@@ -210,6 +211,9 @@ func (d *Docker) Run(ctx context.Context, s Spec) (string, error) {
 			d.log().Warn("run's containers not removed", "project", d.Project, "issue", s.Issue, "err", err)
 		}
 	}()
+	if s.Gateway != nil && s.Gateway.Token != nil {
+		defer d.serveTokens(ctx, s.Issue, s.Gateway)() // ends before the proxy is removed
+	}
 	env, memory := ProxyEnv, d.Memory
 	if s.Compose != nil {
 		if p, err = d.composeProject(ctx, s.Issue, s.Compose, nil); err != nil {

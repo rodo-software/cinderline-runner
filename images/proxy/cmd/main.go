@@ -20,7 +20,9 @@
 //
 // With $PROXY_GATEWAY it also runs the gateway on its own port, which
 // forwards MCP requests to the run's connections and adds their credentials
-// (CLR-476): see gatewayConfig.
+// (CLR-476): see gatewayConfig. Run as "proxy tokens" in the container of a
+// running proxy, it is the way in of that gateway's token channel instead:
+// see tokenAddr.
 //
 // It is built from this one file with the standard library only
 // (images/proxy/Dockerfile), so it holds everything it needs.
@@ -59,6 +61,13 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "tokens" { // no host:port, so never an allowlist
+		if err := relayTokens(os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "proxy: tokens:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	allow, err := parseAllow(os.Args[1:])
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "proxy:", err)
@@ -78,6 +87,12 @@ func main() {
 		os.Exit(2)
 	}
 	if gw != nil {
+		ln, err := net.Listen("unix", tokenAddr)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "proxy: tokens:", err)
+			os.Exit(1)
+		}
+		go gw.takeTokens(ln)
 		go func() {
 			srv := &http.Server{Addr: gatewayAddr, Handler: gw, ReadHeaderTimeout: 30 * time.Second}
 			fmt.Fprintln(os.Stderr, "proxy: gateway:", srv.ListenAndServe())
@@ -599,6 +614,9 @@ type connection struct {
 	URL        string `json:"url"`
 	Header     string `json:"header"`     // "": Authorization, with "Bearer "
 	Credential string `json:"credential"` // "": none, no header added
+	// SignIn: its access token comes from the token channel at each request
+	// and goes in Authorization (decision 2026-12-22-connection-sign-in).
+	SignIn bool `json:"sign_in"`
 }
 
 // The app's rules for a connection's name and header.
@@ -613,11 +631,13 @@ const (
 	unknownConnection = "unknown_connection"
 	badMethod         = "bad_method" // TRACE or CONNECT
 	badPath           = "bad_path"   // a . or .. segment, which would leave the connection's path
+	signedOut         = "signed_out" // the runner holds no sign-in for the connection any more
 )
 
 type gateway struct {
 	routes  map[string]http.Handler
 	refused map[string]string // the reason, by name, of a connection refused at start
+	asks    chan tokenAsk     // taken by the token channel, while there is one
 	log     *logger
 }
 
@@ -643,7 +663,7 @@ func newGateway(config string, allow map[string]bool, log *logger) (*gateway, er
 	if json.Unmarshal([]byte(config), &c) != nil {
 		return nil, errors.New("PROXY_GATEWAY is not a gateway configuration")
 	}
-	g := &gateway{routes: map[string]http.Handler{}, refused: map[string]string{}, log: log}
+	g := &gateway{routes: map[string]http.Handler{}, refused: map[string]string{}, asks: make(chan tokenAsk), log: log}
 	for i, conn := range c.Connections {
 		if !connectionName.MatchString(conn.Name) {
 			return nil, fmt.Errorf("PROXY_GATEWAY: connection %d has no valid name", i)
@@ -684,9 +704,176 @@ func newGateway(config string, allow map[string]bool, log *logger) (*gateway, er
 			g.refuse(conn.Name, reason)
 			continue
 		}
-		g.routes[conn.Name] = g.forward(conn, u, host+":"+port, trusted)
+		route := g.forward(conn, u, host+":"+port, trusted)
+		g.routes[conn.Name] = route
+		if conn.SignIn {
+			g.routes[conn.Name] = g.signedIn(conn.Name, route)
+		}
 	}
 	return g, nil
+}
+
+// tokenAddr is where the gateway gets the access tokens of its sign-in
+// connections: the runner's daemon runs "proxy tokens" in this container with
+// docker exec, which joins its standard input and output to this socket. The
+// socket is abstract (Linux): it is no file and no port, and exists in this
+// container's network namespace only, which no other container shares, so
+// neither an agent nor the egress proxy, which dials TCP, can reach it.
+const tokenAddr = "@tokens"
+
+// relayTokens joins in and out to the token channel of the proxy running in
+// this container, until either side ends.
+func relayTokens(in io.Reader, out io.Writer) error {
+	c, err := net.Dial("unix", tokenAddr)
+	for range 100 { // the container may have only just started
+		if err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+		c, err = net.Dial("unix", tokenAddr)
+	}
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	done := make(chan error, 2)
+	go func() { _, err := io.Copy(c, in); done <- err }()
+	go func() { _, err := io.Copy(out, c); done <- err }()
+	return <-done
+}
+
+// tokenAsk is one request for a connection's current access token. Refused
+// is the last one its server answered 401 to, "" for none, which the daemon
+// then renews.
+type tokenAsk struct {
+	ID         int    `json:"id"`
+	Connection string `json:"connection"`
+	Refused    string `json:"refused"`
+
+	answer chan tokenAnswer // holds one, so an asker that left blocks nobody
+}
+
+// tokenAnswer is the daemon's answer to the tokenAsk ID. Without a token the
+// sign-in is over (SignedOut), or the token could not be had this time.
+type tokenAnswer struct {
+	ID        int    `json:"id"`
+	Token     string `json:"token"`
+	SignedOut bool   `json:"signed_out"`
+}
+
+// takeTokens runs the token channel with whoever connects to ln, one at a
+// time: the daemon connects again when its docker exec ended.
+func (g *gateway) takeTokens(ln net.Listener) {
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "proxy: tokens:", err)
+			return
+		}
+		g.askOver(c)
+	}
+}
+
+// askOver sends each ask over c and hands on its answer, both as JSON lines,
+// until c ends. Answers may come in any order: a slow renewal of one
+// connection holds up no other.
+func (g *gateway) askOver(c io.ReadWriteCloser) {
+	answers, done := make(chan tokenAnswer), make(chan struct{})
+	waiting := map[int]chan tokenAnswer{}
+	defer func() {
+		close(done)
+		c.Close()
+		for _, w := range waiting {
+			w <- tokenAnswer{}
+		}
+	}()
+	go func() {
+		defer close(answers)
+		for lines := bufio.NewScanner(c); lines.Scan(); {
+			var a tokenAnswer
+			if json.Unmarshal(lines.Bytes(), &a) != nil {
+				return
+			}
+			select {
+			case answers <- a:
+			case <-done:
+				return
+			}
+		}
+	}()
+	out := json.NewEncoder(c)
+	for id := 1; ; id++ {
+		select {
+		case a := <-g.asks:
+			a.ID, waiting[id] = id, a.answer
+			if out.Encode(a) != nil {
+				return
+			}
+		case a, ok := <-answers:
+			if !ok {
+				return
+			}
+			if w := waiting[a.ID]; w != nil {
+				delete(waiting, a.ID)
+				w <- a
+			}
+		}
+	}
+}
+
+// askTimeout is longer than a renewal in the daemon takes.
+const askTimeout = 30 * time.Second
+
+// token asks the daemon for connection's current access token.
+func (g *gateway) token(ctx context.Context, connection, refused string) tokenAnswer {
+	ctx, cancel := context.WithTimeout(ctx, askTimeout)
+	defer cancel()
+	a := tokenAsk{Connection: connection, Refused: refused, answer: make(chan tokenAnswer, 1)}
+	select {
+	case g.asks <- a:
+	case <-ctx.Done():
+		return tokenAnswer{}
+	}
+	select {
+	case t := <-a.answer:
+		return t
+	case <-ctx.Done():
+		return tokenAnswer{}
+	}
+}
+
+// accessToken is the key of a request's access token in its context.
+type accessToken struct{}
+
+// signedIn serves a sign-in connection through route with the access token
+// the daemon gives for each request. The gateway keeps none, so a renewal, a
+// new sign-in or a delete counts at once. A 401 goes back as it is, and the
+// daemon hears at once which token was refused: no request is sent twice.
+// shortcut: a keychain read in the daemon per request; keep the token here
+// until shortly before its end if agents come to make many.
+func (g *gateway) signedIn(name string, route *httputil.ReverseProxy) http.Handler {
+	var refused atomic.Value // the last refused token, sent with each ask, as the next one may overtake the one below
+	refused.Store("")
+	route.ModifyResponse = func(resp *http.Response) error {
+		if t, _ := resp.Request.Context().Value(accessToken{}).(string); resp.StatusCode == http.StatusUnauthorized {
+			refused.Store(t)
+			go g.token(context.Background(), name, t)
+		}
+		return nil
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t := g.token(r.Context(), name, refused.Load().(string))
+		switch {
+		case t.SignedOut:
+			g.refuse(name, signedOut)
+			// Not 401: a client would start a sign-in of its own.
+			http.Error(w, "this connection is signed out: an admin has to sign in again", http.StatusForbidden)
+		case t.Token == "":
+			http.Error(w, "this connection's access token could not be had; try again later", http.StatusBadGateway)
+		default:
+			route.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), accessToken{}, t.Token)))
+		}
+	})
 }
 
 // refuse logs one refusal: the connection's name and the reason, never a
@@ -698,7 +885,7 @@ func (g *gateway) refuse(name, reason string) {
 // forward is conn's reverse proxy: to target, at address, and nothing else, with the
 // credential's header set and the client's own dropped, streaming both ways
 // and following no redirect (a Transport never does; only a Client would).
-func (g *gateway) forward(conn connection, target *url.URL, address string, trusted bool) http.Handler {
+func (g *gateway) forward(conn connection, target *url.URL, address string, trusted bool) *httputil.ReverseProxy {
 	header, value := conn.Header, conn.Credential
 	if header == "" {
 		header, value = "Authorization", "Bearer "+conn.Credential
@@ -725,6 +912,9 @@ func (g *gateway) forward(conn connection, target *url.URL, address string, trus
 			pr.Out.Header.Del(header)
 			if conn.Credential != "" {
 				pr.Out.Header.Set(header, value)
+			}
+			if t, ok := pr.In.Context().Value(accessToken{}).(string); ok {
+				pr.Out.Header.Set("Authorization", "Bearer "+t)
 			}
 		},
 		FlushInterval: -1, // MCP's server-sent events arrive as they are sent
