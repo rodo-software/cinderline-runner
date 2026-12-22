@@ -136,6 +136,7 @@ func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan s
 	var endSignIns context.CancelFunc
 	l.signInCtx, endSignIns = context.WithCancel(ctx)
 	defer endSignIns()
+	defer p.renewing.Wait() // a renewal cut off before its answer is stored may end the sign-in
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	detected := p.detected

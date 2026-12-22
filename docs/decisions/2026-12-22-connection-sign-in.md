@@ -18,7 +18,7 @@
 - **The split.** Up to 2,560 bytes, everything is in the main entry. Over it, the two tokens each go to an entry of the slot, `a` or `b`, that is not in use; the main entry, written last, names the slot and holds a SHA-256 of both tokens; then the older entries are deleted. Two slots, so a runner that stops halfway still holds the older sign-in whole. The sum, so a lost or stale entry makes the sign-in "not found" and never half of one. A token, or the rest together, over 2,560 bytes by itself is `secrets.ErrTooLarge`, found before anything is written.
 - **One name by hand.** `key list`, `key delete` and the page name a sign-in `connection:NAME`, as they name a credential: a connection has only one of the two. `key delete` removes both, whatever the app lists.
 - **At a changed address** a sign-in is deleted, where a credential is only not served (decision 2026-12-20-connection-credentials): the contract asks for it, and nobody can type an old one again.
-- **The report** has no `sign_in` on its `mcp_servers` entries, as the contract has none there: `credential` true is what says it is held. A connection whose sign-in is not held is left out, as one without its credential is.
+- **The report** has no `sign_in` on its `mcp_servers` entries, as the contract has none there: `credential` true is what says it is held. A connection whose sign-in is not held was left out at first; since CLR-547 it is listed with `credential` false, as the contract says of a lapsed one. The app reads both the same.
 
 ## How a sign-in starts (CLR-545)
 
@@ -52,6 +52,16 @@ On 2026-12-22 the code found the sign-in servers of Linear, Notion and Sentry an
 - **A connection that leaves the block during the swap**: the swap is ended and nothing it gives is stored. The item is `address_refused`, as at a start.
 - **Tokens that no store took**, for another reason than their size, are `code_refused`: the contract has no better word, and starting again is what helps. Tokens the keychain took are `done`, also when an older copy in the fallback file could not be removed.
 - **While the loop drains** a finish item is still taken, as only this loop has its half. A loop that ends during the swap, or before the report says `done`, loses that: the next one answers `code_refused` and the admin starts again. A sign-in stored just before is then held and served although Cinderline shows the failed try.
+
+## How a sign-in is renewed (CLR-547)
+
+- **One function**, `accessToken`, gives a connection's access token. It reads the store at each call, so a new sign-in or a delete counts at once.
+- **The margin** is one minute before the token's end. A token that lives no longer than that is renewed at every call. One without an end is used until the server refuses it, and one without a renewal token until its end.
+- **What ends a sign-in.** `invalid_grant`, with any `4xx` or a `200`; an access token that ended with no renewal token held; and one the MCP server refused with no renewal token held, as nothing is left to try. The report says `credential` false for an ended one without a renewal token even before anyone asks for its token.
+- **What ends nothing.** Everything else: no answer, a `5xx`, a `429`, a redirect, an unusable answer, tokens too large for the store, and any other refusal. So a sign-in server that forgot the client (`invalid_client`) leaves the sign-in reported as held while each renewal fails, with a log line; an admin then signs in again unasked. The ticket names `invalid_grant` alone, and a server that reads client documents may answer `invalid_client` only because it could not fetch the document just then.
+- **A refused token** is renewed once. Where the server gives the same token again, a second refusal of it renews nothing.
+- **A sign-in made or deleted during a renewal** stands: the renewal's outcome is stored, or the sign-in deleted, only while the one it was for is still held (`secrets.ReplaceSignIn`).
+- **The order of writes.** The new tokens are stored whole before the old ones go and before any caller gets the access token. What no order can help: the server ends the old renewal token as it answers, so a runner that is killed, or an answer that is lost, between that and the store needs a new sign-in. A plain stop waits for the renewal, at most ten seconds.
 
 ## Reason
 

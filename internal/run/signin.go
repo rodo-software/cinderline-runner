@@ -2,6 +2,7 @@ package run
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -205,17 +206,26 @@ func (l *loop) foundSignIn(f signInFound) {
 // which stays when v is not stored.
 func (l *loop) storeSignIn(it cinderline.McpServerSignInItem, v secrets.SignIn) error {
 	p, c := l.p, config.Connection{Name: it.Name, URL: it.URL, SignIn: true}
-	err := p.Secrets.SetSignIn(p.Config, c, v)
+	err := p.storedSignIn(c, v, p.Secrets.SetSignIn(p.Config, c, v))
 	if errors.Is(err, secrets.ErrTooLarge) {
 		return fmt.Errorf("%w: %w", tooLarge, err)
 	}
 	if err != nil {
-		if held, _, herr := p.Secrets.SignIn(p.Config, c); herr != nil || held.AccessToken != v.AccessToken {
-			return fmt.Errorf("%w: %w", codeRefused, err) // the contract's nearest: start again
-		}
-		// Stored all the same: only an older copy could not be removed.
-		p.Log.Warn("connection's sign-in stored, with an error", "project", p.Config.Key, "connection", it.Name, "err", err)
+		return fmt.Errorf("%w: %w", codeRefused, err) // the contract's nearest: start again
 	}
+	return nil
+}
+
+// storedSignIn is err, what storing v for c gave, or nil when v is held all
+// the same: then only an older copy could not be removed.
+func (p *Project) storedSignIn(c config.Connection, v secrets.SignIn, err error) error {
+	if err == nil {
+		return nil
+	}
+	if held, _, herr := p.Secrets.SignIn(p.Config, c); herr != nil || held.AccessToken != v.AccessToken || held.RenewalToken != v.RenewalToken {
+		return err
+	}
+	p.Log.Warn("connection's sign-in stored, with an error", "project", p.Config.Key, "connection", c.Name, "err", err)
 	return nil
 }
 
@@ -384,14 +394,34 @@ func swapCode(ctx context.Context, c *http.Client, half signInHalf, start, finis
 	if finish.Iss == nil && half.namesIssuer || finish.Iss != nil && *finish.Iss != v.Issuer {
 		return fail("the browser's return", issuerMismatch)
 	}
-	resource, err := canonical(start.URL)
+	v, err := askForTokens(ctx, c, v, start.URL, url.Values{
+		"grant_type": {"authorization_code"}, "code": {finish.Code}, "code_verifier": {half.verifier}, "redirect_uri": {start.RedirectURI},
+	})
+	if errors.Is(err, errNotThere) {
+		err = codeRefused
+	}
 	if err != nil {
-		return fail("the connection's address", err)
+		return fail("the swap of the one-time code", err)
 	}
-	form := url.Values{
-		"grant_type": {"authorization_code"}, "code": {finish.Code}, "code_verifier": {half.verifier},
-		"redirect_uri": {start.RedirectURI}, "client_id": {v.ClientID}, "resource": {resource.String()},
+	return v, nil
+}
+
+// errGrantOver is a sign-in server's invalid_grant: what the token request
+// was made with, a one-time code or a renewal token, is no longer valid.
+var errGrantOver = fmt.Errorf("no longer valid: %w", errNotThere)
+
+// askForTokens sends form, with v's client and the connection's address as
+// resource, to v's token address, and returns v with the tokens of the
+// answer; v's renewal token stays where the answer has none. Its error is as
+// findSignIn's, and errNotThere also for an answer without an access token.
+func askForTokens(ctx context.Context, c *http.Client, v secrets.SignIn, address string, form url.Values) (secrets.SignIn, error) {
+	fail := func(err error) (secrets.SignIn, error) { return secrets.SignIn{}, err }
+	resource, err := canonical(address)
+	if err != nil {
+		return fail(err)
 	}
+	form.Set("client_id", v.ClientID)
+	form.Set("resource", resource.String())
 	if v.ClientSecret != "" {
 		// shortcut: in the body, which every OAuth 2.1 server must take
 		// (2.4.1); keep the registration's method if one takes only Basic.
@@ -399,7 +429,7 @@ func swapCode(ctx context.Context, c *http.Client, half signInHalf, start, finis
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, v.TokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
-		return fail("the token address", refusedAddress)
+		return fail(refusedAddress)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	var got struct {
@@ -407,20 +437,23 @@ func swapCode(ctx context.Context, c *http.Client, half signInHalf, start, finis
 		Type         string      `json:"token_type"`
 		ExpiresIn    json.Number `json:"expires_in"` // takes a number in quotes too
 		RenewalToken string      `json:"refresh_token"`
+		Error        string      `json:"error"`
 	}
 	begun := now()
 	err = send(c, req, &got)
 	redact.Add("connection sign-in", got.AccessToken)
 	redact.Add("connection sign-in", got.RenewalToken)
 	switch {
-	case err == errNotThere || err == nil && got.AccessToken == "":
-		return fail("the swap of the one-time code", codeRefused)
+	case (err == nil && got.AccessToken == "" || err == errNotThere) && got.Error == "invalid_grant":
+		return fail(errGrantOver)
+	case err == nil && got.AccessToken == "":
+		return fail(errNotThere)
 	case err != nil:
-		return fail("the swap of the one-time code", err)
+		return fail(err)
 	case !strings.EqualFold(got.Type, "Bearer"):
-		return fail("the tokens are of a type the gateway does not know", unreachable)
+		return fail(fmt.Errorf("tokens of a type the gateway does not know: %w", unreachable))
 	}
-	v.AccessToken, v.RenewalToken = got.AccessToken, got.RenewalToken
+	v.AccessToken, v.RenewalToken, v.Ends = got.AccessToken, cmp.Or(got.RenewalToken, v.RenewalToken), time.Time{}
 	if s, _ := got.ExpiresIn.Float64(); s > 0 { // else the server named no end
 		v.Ends = begun.Add(time.Duration(min(s, maxTokenLife.Seconds()) * float64(time.Second))).UTC().Truncate(time.Second)
 	}
@@ -535,8 +568,9 @@ func ask(ctx context.Context, c *http.Client, method, address string, body []byt
 	return send(c, req, v)
 }
 
-// send sends req and decodes the JSON of its 200 or 201 into v. Its error is
-// errNotThere, refusedAddress or unreachable.
+// send sends req and decodes the JSON of its 200 or 201 into v, and what
+// there is of it in a 4xx, for a reason. Its error is errNotThere,
+// refusedAddress or unreachable.
 func send(c *http.Client, req *http.Request, v any) error {
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.Do(req)
@@ -547,6 +581,7 @@ func send(c *http.Client, req *http.Request, v any) error {
 	switch {
 	case resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusCreated:
 	case resp.StatusCode/100 == 4 && resp.StatusCode != http.StatusTooManyRequests:
+		_ = json.NewDecoder(resp.Body).Decode(v) // a token address says why, if it says anything
 		return errNotThere
 	default:
 		return unreachable

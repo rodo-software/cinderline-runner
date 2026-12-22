@@ -124,7 +124,8 @@ func TestSignInTooLarge(t *testing.T) {
 }
 
 // A half-written set is never served: stopped at any write, the store gives
-// the older sign-in whole, or the new one, or none.
+// the older sign-in whole, or the new one, or none. So a renewal never
+// leaves less than the older one before the new one is there whole.
 func TestSignInStoppedHalfway(t *testing.T) {
 	copyOf := func(s *Secrets) map[string]string {
 		m, err := s.readFile()
@@ -135,7 +136,13 @@ func TestSignInStoppedHalfway(t *testing.T) {
 	}
 	// The fallback file, so that a stop can be set up as a mix of two files.
 	keyring.MockInitWithError(dbus.Error{Name: "org.freedesktop.DBus.Error.ServiceUnknown"})
-	for _, old := range []SignIn{{}, signIn("old", 0), signIn("old", 2000)} {
+	set := func(s *Secrets, _, next SignIn) error { return s.SetSignIn(projectA, crm, next) }
+	renew := func(s *Secrets, old, next SignIn) error { return s.ReplaceSignIn(projectA, crm, old, next) }
+	for _, c := range []struct {
+		old   SignIn
+		store func(s *Secrets, old, next SignIn) error
+	}{{SignIn{}, set}, {signIn("old", 0), set}, {signIn("old", 2000), set}, {signIn("old", 0), renew}, {signIn("old", 2000), renew}} {
+		old := c.old
 		s := New(t.TempDir())
 		if old != (SignIn{}) {
 			if err := s.SetSignIn(projectA, crm, old); err != nil {
@@ -144,7 +151,7 @@ func TestSignInStoppedHalfway(t *testing.T) {
 		}
 		before := copyOf(s)
 		next := signIn("new", 2200)
-		if err := s.SetSignIn(projectA, crm, next); err != nil {
+		if err := c.store(s, old, next); err != nil {
 			t.Fatal(err)
 		}
 		after := copyOf(s)
@@ -268,4 +275,44 @@ func TestSignInIsRedacted(t *testing.T) {
 		}
 	}
 	check(v)
+}
+
+// ReplaceSignIn stores or deletes only while the older sign-in, by its
+// tokens, is still held for the address: one made meanwhile, and a delete
+// done meanwhile, stand.
+func TestReplaceSignIn(t *testing.T) {
+	old, next, other := signIn("old", 0), signIn("next", 2000), signIn("other", 0)
+	moved := crm
+	moved.URL = "https://moved.example/mcp"
+	for what, c := range map[string]struct {
+		held   SignIn // zero: none
+		at     config.Connection
+		next   SignIn
+		want   SignIn // zero: none
+		stands bool   // nothing changes: ErrNotFound
+	}{
+		"replaced":               {old, crm, next, next, false},
+		"deleted":                {old, crm, SignIn{}, SignIn{}, false},
+		"another one is held":    {other, crm, next, other, true},
+		"another one, no delete": {other, crm, SignIn{}, other, true},
+		"deleted meanwhile":      {SignIn{}, crm, next, SignIn{}, true},
+		"held for a new address": {old, moved, next, old, true},
+	} {
+		keyring.MockInit()
+		s := New(t.TempDir())
+		if c.held != (SignIn{}) {
+			if err := s.SetSignIn(projectA, c.at, c.held); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := s.ReplaceSignIn(projectA, crm, old, c.next); errors.Is(err, ErrNotFound) != c.stands || !c.stands && err != nil {
+			t.Errorf("%s: %v", what, err)
+		}
+		if got, _, err := s.SignIn(projectA, c.at); got != c.want || (err != nil) != (c.want == SignIn{}) {
+			t.Errorf("%s: held %+v, %v, want %+v", what, got, err, c.want)
+		}
+		if ks := entries(t, s, projectA); c.want == (SignIn{}) && len(ks) != 0 {
+			t.Errorf("%s: left %q", what, ks)
+		}
+	}
 }

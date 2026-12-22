@@ -180,9 +180,9 @@ func TestConnectionKeptUntilItsCredentialIsDeleted(t *testing.T) {
 }
 
 // Decision 2026-12-22-connection-sign-in: every report says the runner
-// speaks sign-in; a connection the block lists with one is reported, with
-// credential true, only while its sign-in is held for the listed address,
-// and never for a fixed credential stored there; the sign-in is deleted
+// speaks sign-in; a connection the block lists with one is reported with
+// credential true only while its sign-in is held for the listed address, else
+// with false (CLR-547), and never for a fixed credential stored there; the sign-in is deleted
 // once the block lists another address, lists it without one or drops it.
 // No token is in a report, a log line or the saved list.
 func TestConnectionSignIns(t *testing.T) {
@@ -191,6 +191,8 @@ func TestConnectionSignIns(t *testing.T) {
 	moved, off, both := crm, crm, crm
 	moved.URL = "https://evil.example/mcp"
 	off.SignIn = false
+	needed, movedNeeded := off, moved // reported: "Sign-in needed" in the app
+	movedNeeded.SignIn = false
 	both.Credential = true // against the contract: the sign-in counts
 	v := secrets.SignIn{AccessToken: "crm-access-" + strings.Repeat("a", 2000), RenewalToken: "crm-renewal-" + strings.Repeat("r", 2000)}
 	for what, c := range map[string]struct {
@@ -201,10 +203,10 @@ func TestConnectionSignIns(t *testing.T) {
 	}{
 		"listed still":       {[]cinderline.McpServer{crm}, []cinderline.McpServer{held}, true, true},
 		"with a credential":  {[]cinderline.McpServer{both}, []cinderline.McpServer{held}, true, true},
-		"another address":    {[]cinderline.McpServer{moved}, nil, false, true},
+		"another address":    {[]cinderline.McpServer{moved}, []cinderline.McpServer{movedNeeded}, false, true},
 		"without a sign-in":  {[]cinderline.McpServer{off}, []cinderline.McpServer{off}, false, true},
 		"dropped":            {nil, nil, false, true},
-		"no sign-in is held": {[]cinderline.McpServer{crm}, nil, false, false},
+		"no sign-in is held": {[]cinderline.McpServer{crm}, []cinderline.McpServer{needed}, false, false},
 	} {
 		t.Run(what, func(t *testing.T) {
 			f := newFixture(t)
@@ -233,7 +235,7 @@ func TestConnectionSignIns(t *testing.T) {
 			})
 			first := []cinderline.McpServer{held}
 			if !c.stored {
-				first = nil
+				first = []cinderline.McpServer{needed}
 			}
 			for i, want := range [][]cinderline.McpServer{nil, first, c.want} {
 				if got := polls[i].Report.McpServers; !slices.Equal(got, want) {

@@ -42,15 +42,17 @@ func named(name string) func(config.Connection) bool {
 	return func(c config.Connection) bool { return c.Name == name }
 }
 
-// signedIn says a sign-in is held for exactly c's address.
+// signedIn says a sign-in that can still be used or renewed is held for
+// exactly c's address.
 func (l *loop) signedIn(c config.Connection) bool {
-	_, _, err := l.p.Secrets.SignIn(l.p.Config, c)
-	return err == nil
+	v, _, err := l.p.Secrets.SignIn(l.p.Config, c)
+	return err == nil && !lapsed(v)
 }
 
 // served are the connections of the last list the runner can serve now:
-// those that expect no credential, and those whose credential or sign-in is
-// stored for the address listed. One kept because its secret could not be
+// those that expect no credential, and those whose credential is stored for
+// the address listed. One with a sign-in is always among them, as the
+// contract reports a lapsed one: Credential says whether it is held. One kept because its secret could not be
 // deleted (takeConnections) comes after the app's own, so it never takes
 // the place of one of those. Never nil.
 // shortcut: one keychain read per credential connection per poll, up to three
@@ -63,10 +65,7 @@ func (l *loop) served() []cinderline.McpServer {
 			continue
 		}
 		if c.SignIn {
-			if !l.signedIn(c) {
-				continue
-			}
-			c.SignIn, c.Credential = false, true // as the contract's report says it
+			c.SignIn, c.Credential = false, l.signedIn(c) // as the contract's report says it
 		} else if c.Credential {
 			if _, err := l.p.Secrets.ConnectionCredential(l.p.Config, c); err != nil {
 				continue // none, or one for another address

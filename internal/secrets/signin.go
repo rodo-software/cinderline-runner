@@ -82,12 +82,38 @@ func (v SignIn) sum() string {
 // written last, names it: until then the older sign-in is served whole.
 func (s *Secrets) SetSignIn(p config.Project, c config.Connection, v SignIn) error {
 	v.redact()
+	signInMu.Lock()
+	defer signInMu.Unlock()
+	return s.setSignIn(p, c, v)
+}
+
+// ReplaceSignIn stores next as SetSignIn does, or with the zero next deletes
+// the sign-in, only while old, by its tokens, is still the one held for c:
+// what a renewal comes to must not undo a sign-in made, or a delete done,
+// while its request was out. That is ErrNotFound, and nothing changes.
+func (s *Secrets) ReplaceSignIn(p config.Project, c config.Connection, old, next SignIn) error {
+	next.redact()
+	signInMu.Lock()
+	defer signInMu.Unlock()
+	held, _, err := s.signIn(p, c)
+	if err != nil {
+		return err
+	}
+	if held.sum() != old.sum() {
+		return fmt.Errorf("%s of project %s at %s is another one now: %w", signInKind(c.Name), p.Key, p.URL, ErrNotFound)
+	}
+	if next == (SignIn{}) {
+		return s.deleteAll(p, signInKinds(c.Name))
+	}
+	return s.setSignIn(p, c, next)
+}
+
+// setSignIn is SetSignIn for callers that hold signInMu.
+func (s *Secrets) setSignIn(p config.Project, c config.Connection, v SignIn) error {
 	main := signInKind(c.Name)
 	if v.AccessToken == "" {
 		return fmt.Errorf("%s of project %s at %s: no access token", main, p.Key, p.URL)
 	}
-	signInMu.Lock()
-	defer signInMu.Unlock()
 	e := signInEntry{URL: c.URL, SignIn: v}
 	b, err := json.Marshal(e)
 	if err != nil {
@@ -139,6 +165,11 @@ func (s *Secrets) SetSignIn(p config.Project, c config.Connection, v SignIn) err
 func (s *Secrets) SignIn(p config.Project, c config.Connection) (SignIn, Store, error) {
 	signInMu.Lock()
 	defer signInMu.Unlock()
+	return s.signIn(p, c)
+}
+
+// signIn is SignIn for callers that hold signInMu.
+func (s *Secrets) signIn(p config.Project, c config.Connection) (SignIn, Store, error) {
 	e, st, err := s.signInEntry(p, c.Name)
 	if err != nil {
 		return SignIn{}, "", err

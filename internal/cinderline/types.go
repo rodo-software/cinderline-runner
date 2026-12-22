@@ -134,7 +134,8 @@ type Report struct {
 	Repository *bool `json:"repository,omitempty"`
 	// McpServers are the connections the runner can serve now: those of
 	// the last project block it knows at that address, with their
-	// credential stored where one is expected. Never nil: sent, even
+	// credential stored where one is expected, and each with a sign-in,
+	// whose Credential says whether it is held. Never nil: sent, even
 	// empty, it says the runner speaks connections (CL-874).
 	McpServers []McpServer `json:"mcp_servers"`
 	// McpServerSignIns are how the sign-ins the app asked for stand. Never

@@ -99,8 +99,9 @@ func (f *fakeSignIn) serve(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		f.swaps = append(f.swaps, r.PostForm)
 	}
+	page := f.pages[key]
 	f.mu.Unlock()
-	f.answer(w, r, f.pages[key])
+	f.answer(w, r, page)
 }
 
 func (f *fakeSignIn) answer(w http.ResponseWriter, r *http.Request, page any) {

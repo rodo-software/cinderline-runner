@@ -387,6 +387,12 @@ type shared struct {
 	// guarded by mu.
 	forgeTaken string
 
+	// The renewals of the connections' sign-ins (accessToken).
+	renewMu    sync.Mutex                     // held to look at a sign-in and start a renewal, never during its request
+	renewals   map[config.Connection]*renewal // in flight, by name and url
+	renewedFor map[config.Connection]string   // by name and url: the token last renewed because its server refused it
+	renewing   sync.WaitGroup                 // the renewals in flight, which the loop waits for at its end
+
 	openRouter bool // the last detection found OpenCode's OpenRouter key usable; guarded by mu
 	// models are by client its last good list (decision 2026-11-24-model-lists); guarded by mu.
 	models map[string]modelList
