@@ -44,7 +44,9 @@ var keys = secrets.ClientKeys
 //
 // place says which of those four it is, as the runner API names them for the
 // signed_out outcome (cinderline.Credential*); "": no credential. The order
-// lives here, so the label follows the branch that chose (CLR-424).
+// lives here, so the label follows the branch that chose (CLR-424). A Claude
+// `setup-token` token sits in the key's slot and order, but is a sign-in
+// (decision 2026-12-14-key-and-sign-in-at-once).
 func modelCredential(ctx context.Context, exec workspace.Exec, sec *secrets.Secrets, p config.Project, name string) (key string, runnerLogin bool, place string, err error) {
 	kind, keyed := keys[name]
 	if !keyed {
@@ -59,6 +61,9 @@ func modelCredential(ctx context.Context, exec workspace.Exec, sec *secrets.Secr
 	}
 	v, _, err := sec.Get(p, kind)
 	if !errors.Is(err, secrets.ErrNotFound) {
+		if setupToken(name, v) {
+			return v, false, cinderline.CredentialProjectSignin, err
+		}
 		return v, false, cinderline.CredentialProjectKey, err
 	}
 	v, _, err = sec.Get(secrets.Runner, kind)
@@ -75,6 +80,9 @@ func modelCredential(ctx context.Context, exec workspace.Exec, sec *secrets.Secr
 		return "", false, cinderline.CredentialProjectSignin, err
 	}
 	if runnerKey {
+		if setupToken(name, v) {
+			return v, false, cinderline.CredentialRunnerSignin, nil
+		}
 		return v, false, cinderline.CredentialRunnerKey, nil
 	}
 	runnerLogin, err = client.LoginExists(ctx, exec, "", name)
@@ -83,6 +91,10 @@ func modelCredential(ctx context.Context, exec workspace.Exec, sec *secrets.Secr
 	}
 	return "", runnerLogin, place, err
 }
+
+// setupToken says client name's stored credential v is a Claude
+// `setup-token` token: a sign-in, not a key.
+func setupToken(name, v string) bool { return name == "claude" && client.ClaudeOAuth(v) }
 
 // bothKinds says client name can have a key and a sign-in at once: Claude
 // Code and Codex (decision 2026-12-14-key-and-sign-in-at-once). The others
@@ -108,7 +120,7 @@ func accessCredential(ctx context.Context, exec workspace.Exec, sec *secrets.Sec
 	for i, owner := range []config.Project{p, secrets.Runner} {
 		v, _, err := sec.Get(owner, keys[name])
 		switch {
-		case err == nil && (name == "claude" && client.ClaudeOAuth(v)) == signin:
+		case err == nil && setupToken(name, v) == signin:
 			return v, false, places[i], nil
 		case err != nil && !errors.Is(err, secrets.ErrNotFound):
 			return "", false, "", err

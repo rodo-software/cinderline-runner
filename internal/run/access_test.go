@@ -13,6 +13,7 @@ import (
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/client"
+	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/localapi"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
@@ -77,6 +78,38 @@ func TestASetupTokenIsASignIn(t *testing.T) {
 		if err != nil || key != want[0] || place != want[1] || runnerLogin {
 			t.Errorf("%s: %q, %q, runner's sign-in %v, err %v; want %q", access, key, place, runnerLogin, err, want)
 		}
+	}
+}
+
+// A step that names no access reports a setup-token token as a sign-in too,
+// and runs on the same client as one that names the sign-in (CLR-530).
+func TestASetupTokenIsASignInWithoutAnAccess(t *testing.T) {
+	for _, c := range []struct {
+		owner          config.Project
+		place, account string
+	}{
+		{testCfg, cinderline.CredentialProjectSignin, "project " + testCfg.ID()},
+		{secrets.Runner, cinderline.CredentialRunnerSignin, "runner"},
+	} {
+		t.Run(c.place, func(t *testing.T) {
+			sec, x, state := credSetup(t, credCase{})
+			if _, err := sec.Set(c.owner, secrets.AnthropicCredential, "sk-ant-oat01-token"); err != nil {
+				t.Fatal(err)
+			}
+			p, err := NewProject(testCfg, nil, sec, state, &environment.Docker{Project: testCfg.ID(), Exec: x.exec, Log: discard()}, discard())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := p.credKinds["claude"]; got != c.place {
+				t.Errorf("without an access: place %q, want %q", got, c.place)
+			}
+			if cl := p.Clients["claude"].(*client.CLI); cl.Credential != "sk-ant-oat01-token" || cl.RunnerLogin {
+				t.Errorf("credential %q, runner's sign-in %v; want the token", cl.Credential, cl.RunnerLogin)
+			}
+			if got, want := p.accesses["claude"][cinderline.AccessSignin], (onAccess{p.Clients["claude"], c.place, c.account}); got != want {
+				t.Errorf("sign-in access %+v, want the default client's %+v", got, want)
+			}
+		})
 	}
 }
 
