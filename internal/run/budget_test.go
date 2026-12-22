@@ -176,10 +176,11 @@ func TestTwoProjectsThatDoNotBothFitRunOneAtATime(t *testing.T) {
 		until(t, "polls of both during CSR's run", func() bool {
 			mu.Lock()
 			defer mu.Unlock()
-			return len(csrWhile) >= 3 && len(webWhile) >= 3
+			return len(csrWhile) >= 3 && len(webWhile) >= 4
 		})
 		mu.Lock()
-		for _, req := range webWhile {
+		// The first may have been out already when CSR's run took the memory; the others were not.
+		for _, req := range webWhile[1:] {
 			if req.Idle || req.ManagerIdle {
 				t.Errorf("manager %v: WEB offered a slot during CSR's run: idle %v, manager_idle %v", manager, req.Idle, req.ManagerIdle)
 			}
@@ -197,9 +198,9 @@ func TestTwoProjectsThatDoNotBothFitRunOneAtATime(t *testing.T) {
 		}
 		close(ga.release[dir])
 		until(t, "WEB's run", func() bool { return gw.isStarted("/runs/CSR-1") })
-		until(t, "polls of CSR during WEB's run", func() bool { mu.Lock(); defer mu.Unlock(); return len(csrWhile) >= 3 })
+		until(t, "polls of CSR during WEB's run", func() bool { mu.Lock(); defer mu.Unlock(); return len(csrWhile) >= 4 })
 		mu.Lock()
-		for _, req := range csrWhile {
+		for _, req := range csrWhile[1:] { // as for WEB's
 			if req.Idle || req.ManagerIdle {
 				t.Errorf("manager %v: CSR offered a slot during WEB's run", manager)
 			}

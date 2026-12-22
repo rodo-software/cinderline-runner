@@ -22,7 +22,9 @@ import (
 func TestUpdateFromThePageRestarts(t *testing.T) {
 	keyring.MockInit()
 	defer func(x func(context.Context, []string, ...string) (string, error)) { webExec = x }(webExec)
+	answered := make(chan struct{}) // the update takes longer than its answer, or the restart closes the page before it
 	webExec = func(_ context.Context, _ []string, argv ...string) (string, error) {
+		<-answered
 		if argv[len(argv)-1] == "version" {
 			return name.Name + " 9.9.9\n", nil
 		}
@@ -52,6 +54,7 @@ func TestUpdateFromThePageRestarts(t *testing.T) {
 		resp, err = http.DefaultClient.Do(req)
 		return err == nil
 	})
+	close(answered)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusAccepted {
 		t.Fatalf("POST /api/daemon/update = %d, want 202", resp.StatusCode)
@@ -76,12 +79,15 @@ func TestDrainAfterTheUpdateDrainWins(t *testing.T) {
 	f, p, pr, release := rolling(t, "A")
 	saveConfig(t, p, nil, pr...)
 	c, done := start(t, p)
+	waitFor(t, "A to start", func() bool { return len(f.of("A")) == 1 })
 	waitFor(t, "the install", func() bool { return u.installs.Load() == 1 })
 	close(u.gate) // the install ends: the restart drain begins
 	waitFor(t, "the restart's drain", func() bool { return logged(p, `"msg":"draining","update":true`) })
 	if err := c.Drain(ctxT(t)); err != nil {
 		t.Fatal(err)
 	}
+	// The drain is answered before it begins: wait for it, or the run's end may come first.
+	waitFor(t, "the drain to win", func() bool { return !f.current("A").Update().Restarting })
 	close(release) // the run in flight ends
 	select {
 	case err := <-done:

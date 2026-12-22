@@ -482,8 +482,8 @@ type aheadFixture struct {
 	v      *vendors
 	lists  map[string][]string
 	listed map[string]int // NewModels calls by Claude Code version
-	failed []string       // by Check, for a candidate whose Claude Code is failOn
-	failOn string
+	failed []string       // by Check, for a candidate whose Claude Code is in failOn
+	failOn []string
 	log    bytes.Buffer
 }
 
@@ -498,7 +498,7 @@ func newAheadFixture(t *testing.T) *aheadFixture {
 	}
 	f.u = &Updater{State: state, Exec: noVolumes, HTTP: serveVendors(t, f.v), Log: slog.New(slog.NewTextHandler(&f.log, nil)),
 		Check: func(_ context.Context, v Versions) ([]string, error) {
-			if v.Claude == f.failOn {
+			if slices.Contains(f.failOn, v.Claude) {
 				return f.failed, nil
 			}
 			return nil, nil
@@ -603,22 +603,27 @@ func TestUpdatePinnedNeverJumps(t *testing.T) {
 }
 
 // A latest that fails to resolve, to list or its check changes nothing for
-// Claude Code but a warning, and stable and the other CLIs still update.
+// Claude Code but a warning, and stable and the other CLIs still update; a
+// stable that fails its own check then does not go live either.
 func TestUpdateLatestFails(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		latest string
+		want   string // the live Claude Code
 		change func(f *aheadFixture)
 	}{
-		{"not resolved", "", func(*aheadFixture) {}},
-		{"not a version", "2.1.410/../x", func(*aheadFixture) {}},
-		{"not listed", "2.1.410", func(f *aheadFixture) {
+		{"not resolved", "", "2.1.400", func(*aheadFixture) {}},
+		{"not a version", "2.1.410/../x", "2.1.400", func(*aheadFixture) {}},
+		{"not listed", "2.1.410", "2.1.400", func(f *aheadFixture) {
 			f.u.NewModels = func(context.Context, Versions) ([]string, error) {
 				f.listed["2.1.410"]++
 				return nil, errors.New("no image")
 			}
 		}},
-		{"fails its check", "2.1.410", func(f *aheadFixture) { f.failOn, f.failed = "2.1.410", []string{"claude"} }},
+		{"fails its check", "2.1.410", "2.1.400", func(f *aheadFixture) { f.failOn, f.failed = []string{"2.1.410"}, []string{"claude"} }},
+		{"fails its check, as does stable", "2.1.410", ClaudeVersion, func(f *aheadFixture) {
+			f.failOn, f.failed = []string{"2.1.410", "2.1.400"}, []string{"claude"}
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newAheadFixture(t)
@@ -627,8 +632,8 @@ func TestUpdateLatestFails(t *testing.T) {
 			tc.change(f)
 			f.u.update(context.Background())
 			l := loadLive(f.u.State)
-			if l.Current.Claude != "2.1.400" || l.Ahead != nil || l.Current.Codex != "0.172.0" || l.Current.Gemini != "0.71.1" {
-				t.Fatalf("live %s, ahead %+v; want stable's for all", l.Current, l.Ahead)
+			if l.Current.Claude != tc.want || l.Ahead != nil || l.Current.Codex != "0.172.0" || l.Current.Gemini != "0.71.1" {
+				t.Fatalf("live %s, ahead %+v; want claude %s and the others' latest", l.Current, l.Ahead, tc.want)
 			}
 			if !strings.Contains(f.log.String(), "level=WARN") {
 				t.Fatalf("no warning:\n%s", f.log.String())
@@ -640,6 +645,20 @@ func TestUpdateLatestFails(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A latest that fails its check while stable is live switches nothing.
+func TestUpdateLatestFailsOnLiveStable(t *testing.T) {
+	f := newAheadFixture(t)
+	f.update(t) // stable's 2.1.400 goes live
+	before := loadLive(f.u.State)
+	f.v.claudeLatest, f.lists["2.1.410"] = "2.1.410", []string{"a", "b"}
+	f.failOn, f.failed = []string{"2.1.410"}, []string{"claude"}
+	f.u.Switched = func(context.Context) { t.Error("switched to what is live") }
+	f.update(t)
+	if l := loadLive(f.u.State); !same(*l.Current, *before.Current) || !same(*l.Previous, *before.Previous) {
+		t.Fatalf("live %s, previous %s; want %s and %s kept", l.Current, l.Previous, before.Current, before.Previous)
 	}
 }
 

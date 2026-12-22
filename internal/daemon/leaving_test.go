@@ -43,7 +43,9 @@ func waitStopped(t *testing.T, done <-chan error) {
 	}
 }
 
-// two starts the daemon with projects A and B on a and waits for both to poll.
+// two starts the daemon with projects A and B on a and waits for both to
+// poll, and for the start's polls to be over: one still out at a stop may
+// reach a after the leaving poll.
 func two(t *testing.T, a *app, verbose io.Writer) (config.Paths, localapi.Client, <-chan error) {
 	t.Helper()
 	keyring.MockInit()
@@ -54,6 +56,13 @@ func two(t *testing.T, a *app, verbose io.Writer) (config.Paths, localapi.Client
 	setToken(t, p, pb)
 	c, done := startVerbose(t, p, verbose)
 	waitFor(t, "both projects to poll", func() bool { return a.countOf("A") > 0 && a.countOf("B") > 0 })
+	n, last := 0, time.Now()
+	waitFor(t, "the start's polls to be over", func() bool {
+		if now := a.countOf("A") + a.countOf("B"); now != n {
+			n, last = now, time.Now()
+		}
+		return time.Since(last) > 250*time.Millisecond // the next is poll_after, 30 seconds, away
+	})
 	return p, c, done
 }
 

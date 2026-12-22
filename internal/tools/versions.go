@@ -528,10 +528,11 @@ func (u *Updater) update(ctx context.Context) {
 		// A client the update leaves as it is did not fail by it.
 		failed = slices.DeleteFunc(failed, func(c string) bool { return cand.Version(c) == cur.Version(c) })
 		if jump && slices.Contains(failed, "claude") {
-			// A latest that fails must not stop stable's Claude Code.
-			u.Log.Warn("Claude Code latest failed its check, keeping stable", "version", cand.Claude)
+			// A latest that fails must not stop stable's Claude Code, which
+			// has its own check to pass.
+			u.Log.Warn("Claude Code latest failed its check, trying without it", "version", cand.Claude)
 			cand, ahead, jump = cand.with(base, []string{"claude"}), l.Ahead, false
-			failed = slices.DeleteFunc(failed, func(c string) bool { return c == "claude" })
+			continue
 		}
 		if len(failed) == 0 {
 			if err := saveLive(u.State, live{Current: &cand, Previous: &cur, Ahead: ahead}); err != nil {

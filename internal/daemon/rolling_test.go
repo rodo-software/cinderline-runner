@@ -363,14 +363,15 @@ func TestRenamedProjectDoesNotLeave(t *testing.T) {
 	f, p, pr, release := rolling(t, "A")
 	close(release)
 	saveConfig(t, p, nil, pr...)
-	c, done := start(t, p)
-	waitFor(t, "A to start", func() bool { return len(f.of("A")) == 1 })
+	// Before the daemon runs, which reads the mock keychain: that has no lock.
 	renamed := project(pr[0].URL, "A2")
 	for _, k := range []secrets.Kind{secrets.RunnerToken, secrets.GitToken} {
 		if _, err := secrets.New(p.State).Set(renamed, k, "tok-A"); err != nil {
 			t.Fatal(err)
 		}
 	}
+	c, done := start(t, p)
+	waitFor(t, "A to start", func() bool { return len(f.of("A")) == 1 })
 	saveConfig(t, p, nil, renamed)
 	if err := c.Reload(ctxT(t)); err != nil {
 		t.Fatal(err)

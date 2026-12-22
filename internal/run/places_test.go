@@ -351,6 +351,12 @@ func TestAReloadKeepsTheCount(t *testing.T) {
 	doneA := make(chan struct{})
 	go func() { a.p.Loop(ctx, c, drain); close(doneA) }()
 	until(t, "CSR's run", func() bool { return g.isStarted("/runs/CSR-1") })
+	// The poll that brought the run holds its place until it is handled, next to the run in play.
+	until(t, "CSR's poll to give its place back", func() bool {
+		turns.mu.Lock()
+		defer turns.mu.Unlock()
+		return turns.reserved[a.p.Config.ID()]["lan"] == 0
+	})
 	close(drain) // the reload: CSR's loop finishes its run on the older config
 
 	// WEB starts again at once on the new config, which raised lan's limit.
