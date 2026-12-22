@@ -44,8 +44,16 @@ func startService(exe string) (installed bool, err error) {
 	if err != nil {
 		return true, err
 	}
+	return true, ensureStarted(s)
+}
+
+// ensureStarted starts s unless it runs.
+func ensureStarted(s service.Service) error {
 	if st, _ := s.Status(); st == service.StatusRunning {
-		return true, nil // launchctl load fails on a job that runs
+		return nil
 	}
-	return true, s.Start()
+	// launchctl load fails on a job that is still loaded, as it is after the
+	// daemon exits, so unload it first; that fails when it is not, no harm.
+	_ = s.Stop()
+	return s.Start()
 }
