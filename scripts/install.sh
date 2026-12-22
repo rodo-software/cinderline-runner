@@ -23,8 +23,8 @@ esac
 
 FILE="cinderline_${OS}_${ARCH}.tar.gz"
 
-# Not named TMPDIR: that is exported on macOS, and the binary finds the daemon's
-# socket under it.
+# Not named TMPDIR: that is exported on macOS, and the binary finds the socket of
+# a daemon from before CLR-523 under it.
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 

@@ -72,7 +72,7 @@ func (c *CLI) waitProject(p config.Project) bool {
 			err, p.Key, workspace.ProjectLabel(p.ID()), name.Name, c.Paths.State, p.ID(), p.URL)
 		return false
 	}
-	if _, err := (localapi.Client{Socket: c.Paths.Socket}).Status(ctx); errors.Is(err, localapi.ErrNotRunning) {
+	if _, err := c.daemon().Status(ctx); errors.Is(err, localapi.ErrNotRunning) {
 		c.startAgain() // s and y stopped it
 	}
 	return true

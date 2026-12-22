@@ -189,7 +189,15 @@ func Run(ctx context.Context, o Options) (err error) {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 
+	// An older runner still finishing its runs works on this same config.
+	if err := localapi.Held(o.Paths.OldSocket); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(o.Paths.Socket), 0o700); err != nil {
+		return err
+	}
+	// MkdirAll leaves the mode of an existing folder; this also refuses one another user made.
+	if err := os.Chmod(filepath.Dir(o.Paths.Socket), 0o700); err != nil {
 		return err
 	}
 	ln, err := localapi.Listen(o.Paths.Socket)

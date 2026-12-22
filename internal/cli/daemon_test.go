@@ -101,6 +101,35 @@ func TestRunRefusesHeldSocket(t *testing.T) {
 	}
 }
 
+// During the update to the release that moved the socket, the old daemon still
+// finishes its runs on the old path (decision 2026-12-22-socket-in-config-folder).
+func TestOldDaemonIsFound(t *testing.T) {
+	c, out, errb := daemonCLI(t, "")
+	saveConfig(t, c)
+	socket := c.Paths.Socket
+	c.Paths.OldSocket = filepath.Join(filepath.Dir(filepath.Dir(socket)), "old", "sock")
+	reloads := 0
+	c.Paths.Socket = c.Paths.OldSocket
+	serve(t, c, localapi.Handlers{Version: "old", Status: func() []localapi.ProjectStatus { return nil }, Reload: func() error { reloads++; return nil }})
+	c.Paths.Socket = socket
+
+	if code := c.Run([]string{"status"}); code != 0 || !strings.Contains(out.String(), "old is running") {
+		t.Errorf("status: code %d, stdout %q, stderr %q", code, out.String(), errb.String())
+	}
+	if err := c.reload(); err != nil || reloads != 1 {
+		t.Errorf("reload = %v, the old daemon got %d", err, reloads)
+	}
+	if code := c.Run([]string{"run"}); code != 1 || !strings.Contains(errb.String(), "holds the socket") {
+		t.Errorf("run beside the old daemon: code %d, stderr %q", code, errb.String())
+	}
+
+	out.Reset()
+	serve(t, c, localapi.Handlers{Version: "new", Status: func() []localapi.ProjectStatus { return nil }})
+	if code := c.Run([]string{"status"}); code != 0 || !strings.Contains(out.String(), "new is running") {
+		t.Errorf("status with both: code %d, stdout %q", code, out.String())
+	}
+}
+
 func TestStatusPrintsEachProject(t *testing.T) {
 	c, out, errb := daemonCLI(t, "")
 	at := time.Date(2026, 11, 6, 14, 30, 0, 0, time.Local)

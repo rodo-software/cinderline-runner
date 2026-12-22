@@ -77,7 +77,7 @@ func (c *CLI) setupCode(args []string) int {
 	fmt.Fprintf(c.Stdout, "\nSetup code, shown only this once:\n\n  %s\n\n", sc.Code)
 	fmt.Fprintf(c.Stdout, "It ends at %s. Until then Cinderline at %s may add a project to this runner.\n", when(sc.ExpiresAt), sc.URL)
 	fmt.Fprintf(c.Stdout, "Enter it in Cinderline → Runners → \"Enter a setup code\". Close it sooner with `%s setup-code close`.\n", name.Name)
-	if _, err := (localapi.Client{Socket: c.Paths.Socket}).Status(context.Background()); errors.Is(err, localapi.ErrNotRunning) {
+	if _, err := c.daemon().Status(context.Background()); errors.Is(err, localapi.ErrNotRunning) {
 		fmt.Fprintf(c.Stdout, "The runner is not running, so nothing asks Cinderline with this code until it runs: start it with `%s run` or `%s service install`.\n", name.Name, name.Name)
 	}
 	return 0

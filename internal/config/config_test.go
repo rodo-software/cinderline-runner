@@ -247,36 +247,18 @@ func TestSaveFailureKeepsOldFile(t *testing.T) {
 	}
 }
 
-// runtimeVar is the variable the socket's runtime folder is read from.
-func runtimeVar() string {
+// configVar is the variable os.UserConfigDir reads.
+func configVar() string {
 	switch runtime.GOOS {
 	case "darwin":
-		return "TMPDIR"
+		return "HOME"
 	case "windows":
-		return "LocalAppData"
+		return "AppData"
 	}
-	return "XDG_RUNTIME_DIR"
-}
-
-func runtimeDir(t *testing.T) string {
-	t.Helper()
-	switch runtime.GOOS {
-	case "darwin":
-		return os.TempDir()
-	case "windows":
-		dir, err := os.UserCacheDir()
-		if err != nil {
-			t.Fatal(err)
-		}
-		return dir
-	}
-	return os.Getenv("XDG_RUNTIME_DIR")
+	return "XDG_CONFIG_HOME"
 }
 
 func TestDefaultPaths(t *testing.T) {
-	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
-		t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
-	}
 	p, err := DefaultPaths()
 	if err != nil {
 		t.Fatal(err)
@@ -286,7 +268,7 @@ func TestDefaultPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tt := range []struct{ path, root string }{
-		{p.Dir, cfgDir}, {p.File, cfgDir}, {p.Log, cfgDir}, {p.State, cfgDir}, {p.Socket, runtimeDir(t)},
+		{p.Dir, cfgDir}, {p.File, cfgDir}, {p.Log, cfgDir}, {p.State, cfgDir}, {p.Socket, cfgDir},
 	} {
 		rel, err := filepath.Rel(tt.root, tt.path)
 		if err != nil || strings.HasPrefix(rel, "..") || !slices.Contains(strings.Split(rel, string(filepath.Separator)), name.Name) {
@@ -314,28 +296,55 @@ func TestDefaultSocketPath(t *testing.T) {
 
 func TestSocketTooLong(t *testing.T) {
 	long := filepath.Join(t.TempDir(), strings.Repeat("x", maxSocketPath))
-	t.Setenv(runtimeVar(), long)
+	t.Setenv(configVar(), long)
 	_, err := DefaultPaths()
 	if err == nil || !strings.Contains(err.Error(), long) || !strings.Contains(err.Error(), "103") {
 		t.Errorf("err %v, want one naming the path and the limit", err)
 	}
 }
 
-func TestSocketWithoutRuntimeDir(t *testing.T) {
-	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
-		t.Skip("XDG_RUNTIME_DIR is read on Linux only")
-	}
-	t.Setenv("XDG_RUNTIME_DIR", "")
-	p, err := DefaultPaths()
+// CLR-523: the service and every shell find the same socket.
+func TestSocketIgnoresTheShell(t *testing.T) {
+	want, err := DefaultPaths()
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, dir := range []string{t.TempDir(), ""} {
+		t.Setenv("TMPDIR", dir)
+		t.Setenv("XDG_RUNTIME_DIR", dir)
+		p, err := DefaultPaths()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Socket != want.Socket {
+			t.Errorf("with %q: socket %s, want %s", dir, p.Socket, want.Socket)
+		}
+	}
+}
+
+// OldSocket is the path the runners before CLR-523 computed.
+func TestOldSocket(t *testing.T) {
 	cache, err := os.UserCacheDir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Socket != filepath.Join(cache, name.Name, "sock") {
-		t.Errorf("socket %s, want under %s", p.Socket, cache)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	t.Setenv("XDG_RUNTIME_DIR", tmp)
+	set, unset := tmp, cache // Linux
+	switch runtime.GOOS {
+	case "darwin":
+		unset = "/tmp"
+	case "windows":
+		set = cache
+	}
+	if got, want := oldSocket(), filepath.Join(set, name.Name, "sock"); got != want {
+		t.Errorf("old socket %s, want %s", got, want)
+	}
+	t.Setenv("TMPDIR", "")
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	if got, want := oldSocket(), filepath.Join(unset, name.Name, "sock"); got != want {
+		t.Errorf("without the variables: old socket %s, want %s", got, want)
 	}
 }
 

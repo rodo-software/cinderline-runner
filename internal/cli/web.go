@@ -85,7 +85,7 @@ func (c *CLI) openWeb(on bool, addr string, open bool) int {
 	if !on {
 		return c.fail(fmt.Errorf("the web page is off; turn it on with `%s web on`", name.Name))
 	}
-	if _, err := (localapi.Client{Socket: c.Paths.Socket}).Status(context.Background()); errors.Is(err, localapi.ErrNotRunning) {
+	if _, err := c.daemon().Status(context.Background()); errors.Is(err, localapi.ErrNotRunning) {
 		return c.fail(fmt.Errorf("%s is not running, so there is no web page; start it with `%s run` or `%s service install`", name.Name, name.Name, name.Name))
 	} else if err != nil {
 		return c.fail(err)

@@ -641,6 +641,10 @@ type Paths struct {
 	Log    string // the daemon's rotating log file
 	State  string // host state folder
 	Socket string // local API socket
+	// OldSocket is where a runner from before CLR-523 listens, in this shell's
+	// view: it finishes its runs under the new binary during an update (decision
+	// 2026-12-22-socket-in-config-folder). Delete it with its uses in a later release.
+	OldSocket string
 }
 
 // DefaultPaths computes the paths for this user. It fails when the socket
@@ -650,35 +654,36 @@ func DefaultPaths() (Paths, error) {
 	if err != nil {
 		return Paths{}, err
 	}
-	var run string
-	switch runtime.GOOS {
-	case "darwin":
-		// $TMPDIR is a per-user 0700 folder under /var/folders.
-		run = os.TempDir()
-	case "windows":
-		// os.Chmod on Windows only sets the read-only bit, so a 0700 folder protects
-		// nothing; the local API relies on %LocalAppData%'s per-user default ACL instead.
-		run, err = os.UserCacheDir()
-	default:
-		if run = os.Getenv("XDG_RUNTIME_DIR"); run == "" {
-			run, err = os.UserCacheDir()
-		}
-	}
-	if err != nil {
-		return Paths{}, err
-	}
 	dir := filepath.Join(cfgDir, name.Name)
 	p := Paths{
-		Dir:    dir,
-		File:   filepath.Join(dir, "config.json"),
-		Log:    filepath.Join(dir, "state", name.Name+".log"), // in the state folder (decision 2026-11-05-runner-state-location)
-		State:  filepath.Join(dir, "state"),
-		Socket: filepath.Join(run, name.Name, "sock"),
+		Dir:   dir,
+		File:  filepath.Join(dir, "config.json"),
+		Log:   filepath.Join(dir, "state", name.Name+".log"), // in the state folder (decision 2026-11-05-runner-state-location)
+		State: filepath.Join(dir, "state"),
+		// With the config, not in $TMPDIR or $XDG_RUNTIME_DIR, which differ between
+		// shells (decision 2026-12-22-socket-in-config-folder). os.Chmod on Windows only
+		// sets the read-only bit, so there %AppData%'s per-user default ACL protects it.
+		Socket:    filepath.Join(dir, "sock"),
+		OldSocket: oldSocket(),
 	}
 	if len(p.Socket) > maxSocketPath {
 		return Paths{}, fmt.Errorf("socket path %s is %d bytes, over the %d a Unix socket allows", p.Socket, len(p.Socket), maxSocketPath)
 	}
 	return p, nil
+}
+
+// oldSocket is Paths.OldSocket; "" when this user has no such folder.
+func oldSocket() string {
+	run := os.Getenv("XDG_RUNTIME_DIR")
+	if runtime.GOOS == "darwin" {
+		run = os.TempDir()
+	} else if runtime.GOOS == "windows" || run == "" {
+		var err error
+		if run, err = os.UserCacheDir(); err != nil {
+			return ""
+		}
+	}
+	return filepath.Join(run, name.Name, "sock")
 }
 
 // Load reads and validates the config file at path. A missing file gives an

@@ -495,7 +495,7 @@ func TestInstallShLeavesTheServiceAloneOnLinuxAndUnderUpdate(t *testing.T) {
 	}
 }
 
-// CLR-519: on macOS the binary looks for the daemon's socket under TMPDIR, so
+// CLR-519: on macOS the binary looks for an older daemon's socket under TMPDIR, so
 // the script must hand it the caller's, not a folder of its own.
 func TestInstallShOnMacKeepsTheCallersTmpdir(t *testing.T) {
 	env, file := system(t, "Darwin")

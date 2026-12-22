@@ -25,7 +25,7 @@ func (c *CLI) rename(args []string) int {
 	}
 	q := cfg.Projects[i]
 	status := func() (localapi.Status, error) {
-		st, err := (localapi.Client{Socket: c.Paths.Socket}).Status(context.Background())
+		st, err := c.daemon().Status(context.Background())
 		if errors.Is(err, localapi.ErrNotRunning) {
 			return localapi.Status{}, nil
 		}

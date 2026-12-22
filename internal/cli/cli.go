@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/rodo-software/cinderline-runner/internal/config"
+	"github.com/rodo-software/cinderline-runner/internal/localapi"
 	"github.com/rodo-software/cinderline-runner/internal/name"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
@@ -159,6 +160,11 @@ func (c *CLI) parsed(f *flag.FlagSet, args []string, nargs int) bool {
 func (c *CLI) fail(err error) int {
 	fmt.Fprintln(c.Stderr, "error:", err)
 	return 1
+}
+
+// daemon is the client of this machine's running daemon.
+func (c *CLI) daemon() localapi.Client {
+	return localapi.Client{Socket: c.Paths.Socket, OldSocket: c.Paths.OldSocket}
 }
 
 // loadConfig returns the config, or an empty one when the file does not exist yet.

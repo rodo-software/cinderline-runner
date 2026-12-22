@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -648,6 +649,31 @@ func TestHeld(t *testing.T) {
 	}
 	if _, err := c.Status(ctxT(t)); err != nil {
 		t.Fatalf("first daemon stopped serving: %v", err)
+	}
+}
+
+// The folder is the local API's only protection, also one that was there before (CLR-523).
+func TestSocketFolderIsPrivate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no such mode bits")
+	}
+	keyring.MockInit()
+	p := paths(t)
+	writeConfig(t, p)
+	dir := filepath.Dir(p.Socket)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil { // whatever the umask
+		t.Fatal(err)
+	}
+	start(t, p)
+	fi, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o700 {
+		t.Errorf("socket folder is %o, want 700", fi.Mode().Perm())
 	}
 }
 

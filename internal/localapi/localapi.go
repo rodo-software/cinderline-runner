@@ -30,15 +30,24 @@ var (
 // and gives ErrHeld; any other file there is stale and is removed.
 func Listen(path string) (net.Listener, error) {
 	if _, err := os.Lstat(path); err == nil {
-		if c, err := net.Dial("unix", path); err == nil {
-			c.Close()
-			return nil, fmt.Errorf("%s: %w", path, ErrHeld)
+		if err := Held(path); err != nil {
+			return nil, err
 		}
 		if err := os.Remove(path); err != nil {
 			return nil, err
 		}
 	}
 	return net.Listen("unix", path)
+}
+
+// Held gives ErrHeld when a daemon answers a dial on the socket at path.
+func Held(path string) error {
+	c, err := net.Dial("unix", path)
+	if err != nil {
+		return nil
+	}
+	c.Close()
+	return fmt.Errorf("%s: %w", path, ErrHeld)
 }
 
 // ProjectStatus is what the daemon tells of one project.
@@ -298,9 +307,11 @@ func Handler(h Handlers) http.Handler {
 	return mux
 }
 
-// Client talks to the daemon on Socket.
+// Client talks to the daemon on Socket, or on OldSocket when none answers
+// there (config.Paths.OldSocket).
 type Client struct {
-	Socket string
+	Socket    string
+	OldSocket string
 }
 
 // Status returns the daemon's status.
@@ -354,6 +365,11 @@ func (c Client) do(ctx context.Context, method, path string) (*http.Response, er
 	hc := &http.Client{Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			conn, err := (&net.Dialer{}).DialContext(ctx, "unix", c.Socket)
+			if err != nil {
+				if old, oldErr := (&net.Dialer{}).DialContext(ctx, "unix", c.OldSocket); oldErr == nil {
+					return old, nil
+				}
+			}
 			if err != nil && ctx.Err() == nil {
 				return nil, fmt.Errorf("%w (%w)", ErrNotRunning, err)
 			}

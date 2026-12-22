@@ -57,7 +57,7 @@ func (c *CLI) status(args []string) int {
 	if c.pathsErr != nil {
 		return c.fail(c.pathsErr)
 	}
-	s, err := localapi.Client{Socket: c.Paths.Socket}.Status(context.Background())
+	s, err := c.daemon().Status(context.Background())
 	if err != nil {
 		return c.fail(err)
 	}
@@ -152,7 +152,7 @@ func (c *CLI) logs(args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := (localapi.Client{Socket: c.Paths.Socket}).Logs(ctx, *n, c.Stdout); err != nil {
+	if err := c.daemon().Logs(ctx, *n, c.Stdout); err != nil {
 		return c.fail(err)
 	}
 	return 0
@@ -177,7 +177,7 @@ func (c *CLI) stopDaemon(args []string) int {
 		fmt.Fprintln(c.Stdout, "Stopped "+name.Name)
 		return 0
 	}
-	if err := (localapi.Client{Socket: c.Paths.Socket}).Stop(context.Background()); err != nil {
+	if err := c.daemon().Stop(context.Background()); err != nil {
 		return c.fail(err)
 	}
 	fmt.Fprintln(c.Stdout, "Stopped "+name.Name)
@@ -202,7 +202,7 @@ func (c *CLI) drainAndWait(ctx context.Context, update bool) error {
 func (c *CLI) waitRuns(ctx context.Context, keyed bool, project string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel() // ends the key reader
-	cl := localapi.Client{Socket: c.Paths.Socket}
+	cl := c.daemon()
 	st, err := cl.Status(ctx)
 	if err != nil {
 		return err

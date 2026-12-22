@@ -147,7 +147,7 @@ func (c *CLI) removeRepo(args []string) int {
 // drains takes the change once its runs have finished, so the command says
 // which still run on the old config (decision 2026-12-09-reload-in-place).
 func (c *CLI) reload() error {
-	cl := localapi.Client{Socket: c.Paths.Socket}
+	cl := c.daemon()
 	if err := cl.Reload(context.Background()); err != nil {
 		if !errors.Is(err, localapi.ErrNotRunning) {
 			fmt.Fprintf(c.Stdout, "Warning: daemon reload failed: %v.\n", err)
