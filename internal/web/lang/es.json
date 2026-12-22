@@ -25,6 +25,7 @@
     "%s is running %s; rename it when the run has ended": "%s está ejecutando %s; renómbralo cuando la ejecución haya terminado",
     "%s is running the Project Manager on %s; rename it when the run has ended": "%s está ejecutando el Project Manager en %s; renómbralo cuando la ejecución haya terminado",
     "%s is the project's own repository": "%s es el propio repositorio del proyecto",
+    "%s must be a whole number": "%s debe ser un número entero",
     "%s needs runner ≥ %s; run `%s update` and then `%s run`": "%s necesita el runner ≥ %s; ejecuta `%s update` y luego `%s run`",
     "%s of project %s at %s is %d bytes; the limit is %d, the Windows Credential Manager cap, on every OS": "%s del proyecto %s en %s ocupa %d bytes; el límite es %d, el tope de Windows Credential Manager, en todos los sistemas operativos",
     "%s of project %s at %s: empty value": "%s del proyecto %s en %s: valor vacío",

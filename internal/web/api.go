@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"slices"
 	"strconv"
 	"time"
@@ -546,8 +547,9 @@ func (h *Handlers) dropWhenEnded(p config.Project) {
 }
 
 // readBody decodes the request's one JSON value, of at most maxBody bytes
-// and with no field v lacks, into v; anything else is refused. An empty
-// body leaves v zero, for a DELETE without one.
+// and with no field v lacks, into v; anything else is refused, at its field
+// where that takes a whole number. An empty body leaves v zero, for a DELETE
+// without one.
 func readBody(w http.ResponseWriter, r *http.Request, v any) error {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
 	dec.DisallowUnknownFields()
@@ -564,6 +566,9 @@ func readBody(w http.ResponseWriter, r *http.Request, v any) error {
 	}
 	if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
 		err = errors.New("the body is larger than 64 KiB")
+	}
+	if wrong := (*json.UnmarshalTypeError)(nil); errors.As(err, &wrong) && wrong.Type.Kind() == reflect.Int {
+		return manage.Field{Name: wrong.Field, Err: manage.Refused{Err: fmt.Errorf("%s must be a whole number", wrong.Field)}}
 	}
 	if err != nil {
 		return manage.Refused{Err: err}

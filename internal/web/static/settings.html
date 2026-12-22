@@ -93,7 +93,7 @@
   <p id="parallel-now"></p>
   <!-- novalidate: the daemon checks the values, the browser only sends them. -->
   <form class="row" id="parallel" novalidate>
-    <label>Parallel runs <input type="number" name="value" min="1" max="10" aria-describedby="parallel-hint"></label>
+    <label>Parallel runs <input type="text" inputmode="numeric" size="6" name="value" autocomplete="off" aria-describedby="parallel-hint"></label>
     <button type="submit" class="primary">Save</button>
     <button type="button" data-clear>Use the default</button>
   </form>
@@ -103,8 +103,8 @@
   <p class="muted">No new run with a Claude agent starts once a Claude subscription's window is used this far. Runs already going carry on. An API key is never held back.</p>
   <div id="claude-seen"></div>
   <form class="row" id="claude" novalidate>
-    <label>Stop at % of the 5-hour limit <input type="number" name="five_hour" min="1" max="100" aria-describedby="claude-hint"></label>
-    <label>% of the weekly limit <input type="number" name="week" min="1" max="100" aria-describedby="claude-hint"></label>
+    <label>Stop at % of the 5-hour limit <input type="text" inputmode="numeric" size="6" name="five_hour" autocomplete="off" aria-describedby="claude-hint"></label>
+    <label>% of the weekly limit <input type="text" inputmode="numeric" size="6" name="week" autocomplete="off" aria-describedby="claude-hint"></label>
     <button type="submit" class="primary">Save</button>
   </form>
   <p class="hint" id="claude-hint">1 to 100 each. Empty: no limit.</p>
@@ -113,8 +113,8 @@
   <p class="muted">No new run with a Codex agent starts once a ChatGPT subscription's window is used this far. The runner reads the windows from Codex every 10 minutes. Runs already going carry on. An API key is never held back.</p>
   <div id="codex-seen"></div>
   <form class="row" id="codex" novalidate>
-    <label>Stop at % of the 5-hour limit <input type="number" name="five_hour" min="1" max="100" aria-describedby="codex-hint"></label>
-    <label>% of the weekly limit <input type="number" name="week" min="1" max="100" aria-describedby="codex-hint"></label>
+    <label>Stop at % of the 5-hour limit <input type="text" inputmode="numeric" size="6" name="five_hour" autocomplete="off" aria-describedby="codex-hint"></label>
+    <label>% of the weekly limit <input type="text" inputmode="numeric" size="6" name="week" autocomplete="off" aria-describedby="codex-hint"></label>
     <button type="submit" class="primary">Save</button>
   </form>
   <p class="hint" id="codex-hint">1 to 100 each. Empty: no limit.</p>
@@ -123,7 +123,7 @@
   <p class="muted">What the runner keeps of each run for the Runs page: its steps, prompts and the agent's output.</p>
   <p id="days-now"></p>
   <form class="row" id="days" novalidate>
-    <label>Days kept <input type="number" name="value" min="0" max="365" aria-describedby="days-hint"></label>
+    <label>Days kept <input type="text" inputmode="numeric" size="6" name="value" autocomplete="off" aria-describedby="days-hint"></label>
     <button type="submit" class="primary">Save</button>
     <button type="button" data-clear>Use the default</button>
   </form>
@@ -192,7 +192,7 @@
   </form>
   <p class="hint" id="language-hint">Automatic takes the app language of the person who paired the first project's runner token, else English.</p>
   <form class="row" id="port" novalidate>
-    <label>Port <input type="number" name="value" min="1024" max="65535" aria-describedby="port-hint"></label>
+    <label>Port <input type="text" inputmode="numeric" size="6" name="value" autocomplete="off" aria-describedby="port-hint"></label>
     <button type="submit" class="primary">Save</button>
   </form>
   <p class="hint" id="port-hint">1024 to 65535. After a change this page answers only at the new address.</p>

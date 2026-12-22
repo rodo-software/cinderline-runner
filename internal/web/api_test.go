@@ -587,6 +587,60 @@ func TestAPIWriteRefusesABadBody(t *testing.T) {
 	}
 }
 
+// CLR-528: anything but a whole number where one is expected is a 400 at its
+// field, in the page's language, and changes nothing: a limit that was set
+// stays. A wrong type of anything else keeps the decoder's words.
+func TestAPIWriteRefusesWhatIsNoWholeNumber(t *testing.T) {
+	_, tok, paths, _ := configHandler(t, nil)
+	five := 80
+	if err := manage.SetLimits(paths, "claude", &five, nil); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(paths.File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lang := "en"
+	h := Handler(paths.State, port, Handlers{Paths: paths, Reload: func() error { t.Error("reloaded"); return nil },
+		Config: func() *config.Config { return &config.Config{WebLanguage: lang} }})
+	for _, c := range []struct{ lang, method, path, body, field, want string }{
+		{"en", "PUT", "/api/settings/claude-limits", `{"five_hour": "80%", "week": null}`, "five_hour", "five_hour must be a whole number"},
+		{"nl", "PUT", "/api/settings/codex-limits", `{"five_hour": null, "week": "8e"}`, "week", "week moet een heel getal zijn"},
+		{"de", "PUT", "/api/settings/parallel", `{"value": ""}`, "value", "value muss eine ganze Zahl sein"},
+		{"es", "PUT", "/api/settings/transcript-days", `{"value": 1.5}`, "value", "value debe ser un número entero"},
+		{"fr", "PUT", "/api/settings/web", `{"port": "x"}`, "port", "port doit être un nombre entier"},
+		{"en", "POST", "/api/providers", `{"name": "x", "max_agents": "x"}`, "max_agents", "max_agents must be a whole number"}, // in an embedded struct
+	} {
+		lang = c.lang
+		w := send(t, h, c.method, tok, c.path, c.body)
+		var e struct{ Error, Field string }
+		if json.Unmarshal(w.Body.Bytes(), &e); w.Code != http.StatusBadRequest || e.Error != c.want || e.Field != c.field {
+			t.Errorf("%s %s = %d %s, want 400 %q at %s", c.path, c.body, w.Code, w.Body, c.want, c.field)
+		}
+	}
+	lang = "en"
+	if w := put(t, h, tok, "/api/settings/auto-update", `{"on": "yes"}`); w.Code != http.StatusBadRequest || strings.Contains(w.Body.String(), "whole number") {
+		t.Errorf("a string for a bool = %d %s", w.Code, w.Body)
+	}
+	if after, err := os.ReadFile(paths.File); err != nil || string(after) != string(before) {
+		t.Errorf("config changed, %v:\n%s", err, after)
+	}
+}
+
+// CLR-528: no field is a number input: for a typo a browser gives such a
+// field's value as "", which a limit field sends as "no limit".
+func TestNoPageHasANumberInput(t *testing.T) {
+	files, err := fs.Glob(static, "*.html")
+	if err != nil || len(files) == 0 {
+		t.Fatal(files, err)
+	}
+	for _, f := range files {
+		if b, err := fs.ReadFile(static, f); err != nil || strings.Contains(string(b), `type="number"`) {
+			t.Errorf("%s has a number input; use type=\"text\" inputmode=\"numeric\" (%v)", f, err)
+		}
+	}
+}
+
 // A failed reload is answered as an error, after the write.
 func TestAPIWriteReloadFails(t *testing.T) {
 	h, tok, paths, _ := configHandler(t, errors.New("the daemon is stopping"))

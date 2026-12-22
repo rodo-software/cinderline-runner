@@ -116,12 +116,12 @@
   </form>
   <p class="hint" id="memory-hint">Such as 8g or 512m.</p>
   <form class="row" id="parallel" novalidate>
-    <label>Parallel runs <input type="number" name="value" min="1" max="10"></label>
+    <label>Parallel runs <input type="text" inputmode="numeric" size="6" name="value" autocomplete="off"></label>
     <button type="submit" class="primary">Save</button>
     <button type="button" data-clear>Use the runner's value</button>
   </form>
   <form class="row" id="days" novalidate>
-    <label>Transcript days <input type="number" name="value" min="0" max="365" aria-describedby="days-hint"></label>
+    <label>Transcript days <input type="text" inputmode="numeric" size="6" name="value" autocomplete="off" aria-describedby="days-hint"></label>
     <button type="submit" class="primary">Save</button>
     <button type="button" data-clear>Use the runner's value</button>
   </form>

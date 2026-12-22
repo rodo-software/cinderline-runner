@@ -565,7 +565,6 @@ input, select {
   min-width: 0;
 }
 input::placeholder { color: var(--muted); }
-input[type="number"] { width: 6.5rem; }
 input:user-invalid { border-color: var(--err); }
 /* A form of one field under the other, each with its hint (project-add.html). */
 form.stack { display: grid; gap: var(--s4); max-width: 36rem; }
