@@ -226,6 +226,7 @@ func (c *Client) Poll(ctx context.Context, r PollRequest) (PollAnswer, error) {
 		}
 		r.MergeChecks = checked
 	}
+	r.CancelMerges = refs(r.CancelMerges, maxListed)
 	r.Diverged = diverged(r.Diverged)
 	var out PollAnswer
 	err := c.call(ctx, "poll", "POST", "/poll", r, &out)

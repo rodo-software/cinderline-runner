@@ -76,6 +76,7 @@ type loop struct {
 	lastUpkeep time.Time
 	review     time.Duration               // the app's review_after
 	checked    []cinderline.MergeCheckFact // the merge checks of the last answer, for the next poll
+	unmerged   []string                    // the refs of the last answer with no merge scheduled any more, for the next poll
 
 	lastTidy time.Time // zero: due, as at start and after a run
 	cleaned  bool      // what an earlier process left is removed
@@ -281,6 +282,10 @@ func (l *loop) poll() (wait time.Duration) {
 		if req.MergeChecks == nil {
 			req.MergeChecks = []cinderline.MergeCheckFact{}
 		}
+		req.CancelMerges = l.unmerged
+		if req.CancelMerges == nil {
+			req.CancelMerges = []string{}
+		}
 	}
 
 	ans, err := l.c.Poll(l.ctx, req)
@@ -383,6 +388,15 @@ func (l *loop) poll() (wait time.Duration) {
 			// on the forge for each ref; the app lists few, and only for about
 			// a minute after a person asks. Move it off the loop if that bites.
 			l.checked = p.mergeChecks(l.ctx, proj, ans.MergeChecks)
+		}
+	}
+	if req.CancelMerges != nil {
+		l.unmerged = nil // delivered
+		// Not next to an upkeep pass, this poll's included: one started from
+		// an earlier answer may still ask for the merge after the cancel. The
+		// app lists the refs again, and the pass's end polls at once.
+		if !l.draining && !l.upkeep {
+			l.unmerged = p.cancelMerges(l.ctx, proj, ans.CancelMerges)
 		}
 	}
 

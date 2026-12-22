@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"runtime/debug"
 	"slices"
+	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/forge"
@@ -341,4 +342,63 @@ func mergeReason(pull forge.PullState) (*string, string, text.Values) {
 // removes its URLs and clips it.
 func unreadCheck(ref, sentence, code string, err error) cinderline.MergeCheckFact {
 	return cinderline.MergeCheckFact{Ref: ref, PullRequest: "unknown", Reason: ptr(sentence + err.Error()), ReasonCode: code, ReasonValues: text.Values{"error": err.Error()}}
+}
+
+// cancelMergesFor bounds one poll's cancelMerges, which the loop waits on:
+// a runner silent for two minutes counts as offline.
+const cancelMergesFor = 30 * time.Second
+
+// cancelMerges cancels the merge scheduled on the open pull request of each
+// ref the app listed, and nothing else: no pull request closed, no push, no
+// base merged (app decision 2026-12-22-cancel-scheduled-merges). It returns
+// the refs with none scheduled any more: cancelled, none found, or no open
+// pull request. One that failed, or that cancelMergesFor left no time for,
+// is left out, and the app lists it again. As it does so at every poll, a
+// failure that stays the same is warned about once, then logged at Debug.
+func (p *Project) cancelMerges(ctx context.Context, proj cinderline.Project, refs []string) []string {
+	done := []string{}
+	// Only the listed refs keep their error.
+	known := p.uncancelled
+	p.uncancelled = map[string]string{}
+	if len(refs) == 0 {
+		return done
+	}
+	limited, cancel := context.WithTimeout(ctx, cancelMergesFor)
+	defer cancel()
+	fg, forgeErr := p.Forge(proj.Forge)
+	for _, ref := range refs {
+		// The ref becomes a branch name.
+		if !workspace.IssueRef.MatchString(ref) {
+			continue
+		}
+		if e, ok := known[ref]; ok {
+			p.uncancelled[ref] = e
+		}
+		if limited.Err() != nil {
+			continue // stopping, or out of time
+		}
+		log := p.Log.With("project", p.Config.Key, "issue", ref)
+		var pr forge.PullRequest
+		found, err := false, forgeErr
+		if err == nil {
+			pr, found, err = fg.FindPullRequest(limited, name.Name+"/"+ref)
+		}
+		if err == nil && found {
+			err = fg.CancelMerge(limited, pr)
+		}
+		switch {
+		case err == nil:
+			delete(p.uncancelled, ref)
+			log.Info("no merge scheduled on the forge any more", "pull_request", pr.URL)
+			done = append(done, ref)
+		case ctx.Err() == nil:
+			level := slog.LevelWarn
+			if p.uncancelled[ref] == err.Error() {
+				level = slog.LevelDebug
+			}
+			p.uncancelled[ref] = err.Error()
+			log.Log(ctx, level, "scheduled merge not cancelled", "err", err)
+		}
+	}
+	return done
 }

@@ -747,6 +747,21 @@ components:
             runner that predates it.
           items:
             $ref: '#/components/schemas/MergeCheckFact'
+        cancel_merges:
+          type: array
+          maxItems: 200
+          description: >-
+            The refs of an earlier answer's `cancel_merges` whose pull
+            request has no merge scheduled on the forge any more (decision
+            2026-12-22-cancel-scheduled-merges): the runner cancelled it, or
+            found none, or the pull request is merged, closed or missing.
+            Sending the key, also with an empty list, asks for the list; the
+            answer then has `cancel_merges`. A ref the runner could not do is
+            left out, and the app lists it again. A ref the app does not know
+            is ignored.
+          items:
+            type: string
+            maxLength: 50
         diverged:
           type: array
           maxItems: 200
@@ -1059,7 +1074,14 @@ components:
                 description: The credential's header name; null means Authorization with Bearer.
               credential:
                 type: boolean
-                description: Whether the runner holds the credential for this name and address.
+                description: >-
+                  Whether the runner holds the credential for this name and
+                  address. For a connection the project block lists with
+                  `sign_in` true (CL-1075): whether it holds a sign-in for this
+                  name and address that it can still use or renew. A fixed
+                  credential it still has never counts as one, and a lapsed
+                  sign-in is `false`: the app shows "Sign-in needed" and offers
+                  no ticket that carries the connection.
         mcp_server_credentials_stored:
           type: array
           maxItems: 20
@@ -1070,6 +1092,57 @@ components:
           items:
             type: string
             maxLength: 64
+        mcp_server_sign_ins:
+          type: array
+          maxItems: 20
+          description: >-
+            How each item of earlier answers' `mcp_server_sign_ins` stands
+            (CL-1075, decision 2026-12-22-connection-sign-in). Sent by every
+            runner that speaks sign-in, even empty: that is how the app knows
+            it does. Left out: the runner does not speak sign-in, and the app
+            refuses to save a connection as "sign in" or to start one.
+            `ready` answers a `start` item, `done` a `finish` item, `failed`
+            either. An unknown `state` or `reason` is `422`. A code, a token or
+            a PKCE value never goes in here.
+          items:
+            type: object
+            required: [id, state]
+            properties:
+              id:
+                type: string
+                maxLength: 64
+                description: The id of the item it answers.
+              state:
+                type: string
+                enum: [ready, done, failed]
+                description: >-
+                  `ready`: the admin can go to `authorization_url`. `done`: the
+                  runner holds the sign-in. `failed`: it ended, for `reason`.
+              authorization_url:
+                type: string
+                maxLength: 4000
+                description: >-
+                  With `ready`, required: the address at the sign-in server the
+                  app sends the admin's browser to, `https` without user info.
+                  Its `state` parameter is the item's id and its `resource` the
+                  connection's address. Any other address, a longer one
+                  included, is no `422`: the app fails that sign-in with
+                  `address_refused` (CL-1076). The first `ready` counts; a
+                  later one for the same id changes nothing.
+              reason:
+                type: string
+                enum: [no_sign_in_server, registration_by_hand, no_pkce, address_refused, unreachable, issuer_mismatch, code_refused, too_large]
+                description: >-
+                  With `failed`, required; a code, which the app words.
+                  `no_sign_in_server`: the MCP server names none.
+                  `registration_by_hand`: the sign-in server takes neither the
+                  client document nor registration on the spot. `no_pkce`: it
+                  offers no PKCE with S256. `address_refused`: an address is
+                  not `https` or not public. `unreachable`: a server gave no
+                  usable answer. `issuer_mismatch`: the browser came back from
+                  another issuer. `code_refused`: the one-time code was not
+                  swapped for tokens, or the runner's half of it is gone.
+                  `too_large`: the tokens do not fit the keychain.
 
     MergeCheckFact:
       type: object
@@ -1323,7 +1396,7 @@ components:
         poll_after:
           type: integer
           description: >-
-            Seconds until the next poll. Shorter while either holds (decision 2026-12-09-poll-intervals-and-fast-poll): a run works on one of the project's Project Manager conversations, or a person is at them, the "New" form, the Ask or an audit dialog open, or a conversation that is not Done, Cancelled or archived open in the issue panel.
+            Seconds until the next poll. Shorter while either holds (decision 2026-12-09-poll-intervals-and-fast-poll): a run works on one of the project's Project Manager conversations, or a person is at them, the "New" form, the Ask or an audit dialog open, or a conversation that is not Done, Cancelled or archived open in the issue panel. Also shorter while the project has a pending sign-in (decision 2026-12-22-connection-sign-in; sent from CL-1076 on).
         review_after:
           type: integer
           description: Seconds between the times the runner brings the Review branches up to date and sends `review`.
@@ -1382,6 +1455,71 @@ components:
                 type: string
                 maxLength: 4000
                 description: The credential value. The app never stores it and never returns it to the web UI.
+        mcp_server_sign_ins:
+          type: array
+          maxItems: 20
+          description: >-
+            The project's pending sign-ins that wait for the runner (decision
+            2026-12-22-connection-sign-in), at most one per connection, sent
+            only to the token's active runner instance and only when its report
+            had `mcp_server_sign_ins`. An item is repeated until a report
+            answers its id and step, or it expires; starting again replaces the
+            earlier one under a new id. Left out or empty: none. The app sends
+            `start` from CL-1076 on and `finish` from CL-1077 on.
+          items:
+            oneOf:
+              - type: object
+                required: [id, name, url, step, redirect_uri, client_id]
+                description: >-
+                  Find the connection's sign-in server, register, make the PKCE
+                  pair and report `ready` with the sign-in address, or `failed`.
+                properties:
+                  id:
+                    type: string
+                    maxLength: 64
+                    description: The pending sign-in's random id, also the `state` of the sign-in address. Both steps have the same.
+                  name:
+                    type: string
+                    maxLength: 40
+                  url:
+                    type: string
+                    maxLength: 2000
+                    description: The connection's address, which the sign-in is bound to.
+                  step:
+                    type: string
+                    const: start
+                  redirect_uri:
+                    type: string
+                    maxLength: 2000
+                    description: The app's return address, where the sign-in server sends the browser back.
+                  client_id:
+                    type: string
+                    maxLength: 2000
+                    description: The address of the app's client document, the client id where the sign-in server reads such documents.
+              - type: object
+                required: [id, name, url, step, code, iss]
+                description: Check the issuer, swap the code for tokens, store them and report `done`, or `failed`.
+                properties:
+                  id:
+                    type: string
+                    maxLength: 64
+                  name:
+                    type: string
+                    maxLength: 40
+                  url:
+                    type: string
+                    maxLength: 2000
+                  step:
+                    type: string
+                    const: finish
+                  code:
+                    type: string
+                    maxLength: 4000
+                    description: The one-time code the browser brought back, worth nothing without the runner's PKCE half. Register it with the redactor.
+                  iss:
+                    type: [string, 'null']
+                    maxLength: 2000
+                    description: The issuer the browser brought back; null when it brought none.
         job:
           oneOf:
             - $ref: '#/components/schemas/Job'
@@ -1458,7 +1596,7 @@ components:
         review:
           type: array
           maxItems: 200
-          description: Only when the request had `review`, after its facts were applied; the active top-level Review issues with a team whose pull request is not merged, in board order, never an entry of a comparison (decision 2026-12-13-agent-comparisons). The runner keeps their branches current.
+          description: Only when the request had `review`, after its facts were applied; the active top-level Review issues with a team whose pull request is not merged, a merged issue's published follow-up included until it merges too (decision 2026-12-22-merged-follow-ups-stay-watched), in board order, never an entry of a comparison (decision 2026-12-13-agent-comparisons). The runner keeps their branches current.
           items:
             type: object
             required: [ref, title, merge]
@@ -1494,6 +1632,26 @@ components:
             2026-12-20-merge-check-notes). It never pushes, opens a pull
             request, merges the base, asks for a merge or reads logs for
             them; that upkeep is for `review` only.
+          items:
+            type: string
+        cancel_merges:
+          type: array
+          maxItems: 50
+          description: >-
+            Only when the request had `cancel_merges`, after its refs were
+            applied (decision 2026-12-22-cancel-scheduled-merges): the refs of
+            the issues whose pull request must not be merged by the forge any
+            more, because the issue was cancelled or archived or its
+            auto-merge was switched off after the app let the runner ask for
+            the merge. The runner cancels the merge scheduled on the pull
+            request of the issue's branch, and nothing else: it does not
+            close the pull request, push or merge the base. It names the ref
+            in the next poll's `cancel_merges` once no merge is scheduled;
+            until then the app lists it at every poll, and after that never
+            again unless it lets the runner ask anew, so a merge a person
+            schedules later stays. Never one of the request's `running`. A
+            Review pass that started from an earlier answer may still ask for
+            a merge: the runner cancels only when no such pass is under way.
           items:
             type: string
 
@@ -1551,7 +1709,9 @@ components:
             The project's active connections (CL-874). `credential` says whether
             the runner is expected to hold one. The runner drops what it holds
             for a name no longer listed or listed without a credential, and
-            serves a credential only for the address it arrived with.
+            serves a credential only for the address it arrived with. A
+            connection has one way to authenticate: neither, `credential`, or
+            `sign_in`.
           items:
             type: object
             required: [name, url, header, credential]
@@ -1567,6 +1727,16 @@ components:
                 maxLength: 100
               credential:
                 type: boolean
+              sign_in:
+                type: boolean
+                description: >-
+                  True: the app expects the runner to hold a sign-in for this
+                  name at this address (CL-1075, decision
+                  2026-12-22-connection-sign-in); `credential` is then false
+                  and `header` null. Left out: false. The runner deletes the
+                  sign-in it holds for a name the block no longer lists, lists
+                  at another address or lists without `sign_in`. An older runner
+                  ignores it and reports the connection with `credential` false.
 
     Job:
       type: object
@@ -1710,14 +1880,14 @@ components:
             base's tip as usual and reports that commit, which becomes the
             start commit of every other entry. The app offers the other
             entries only after that. A commit the repository does not have is
-            reported as a `not_started` error with code `start_commit_missing`,
-            and the run does not start. With a start commit the runner never
-            merges the base into the branch: not when it continues the work,
-            nor when it publishes (the publish step says `push_only`), nor as
-            upkeep (an entry is never in the poll's `review`). On a judge it
-            is the commit every entry's work is compared with: the runner
-            builds the judge's checkout from it and the job's `entries`. Left
-            out: not an entry or a judge.
+            reported as a failed `prepare` step with the error code
+            `start_commit_missing`, and the app moves the issue to Blocked.
+            With a start commit the runner never merges the base into the
+            branch: not when it continues the work, nor when it publishes (the
+            publish step says `push_only`), nor as upkeep (an entry is never
+            in the poll's `review`). On a judge it is the commit every entry's
+            work is compared with: the runner builds the judge's checkout from
+            it and the job's `entries`. Left out: not an entry or a judge.
         isolate_branches:
           type: boolean
           description: |
@@ -2120,8 +2290,8 @@ components:
         | `resolve` | as `run` except `usage_limit`, `out_of_memory` and `signed_out`, and `not_verified` (the runner undid a merge it could not verify) | `report`, `tail`, `error`, `usage` |
         | `check` | `passed`, `failed`, `out_of_memory` (killed at the container's memory limit), `not_started`, `stopped` (the poll's `stop` cancelled the check) | `tail`, `error`, `report` (the checked turn's), `memory_limit` |
         | `merge` | `conflict` | `conflicts`, `commits`, `merged` |
-        | `publish` | `published`, `unchanged` (nothing to push), `failed`, `ci_files` (nothing pushed) | `pull_request`, `conflicts`, `merge`, `commit`, `error`, `checks`, `reason`, `ci_files`; with `push_only`, `compare_url` and `diff` |
-        | `stop` | `pushed`, `not_pushed`, `ci_files` (nothing pushed) | `commit`, `error`, `ci_files` |
+        | `publish` | `published`, `unchanged` (nothing to push), `failed`, `secret` (nothing pushed), `ci_files` (nothing pushed) | `pull_request`, `conflicts`, `merge`, `commit`, `error`, `checks`, `reason`, `ci_files`; with `push_only`, `compare_url` and `diff` |
+        | `stop` | `pushed`, `not_pushed`, `secret` (nothing pushed), `ci_files` (nothing pushed) | `commit`, `error`, `ci_files` |
         | `prepare` | `prepared`, `failed` (an error), `no_memory` (the run does not fit the memory left, given back), `diverged` (the branch diverged from the forge's with no choice for it, given back) | `error` |
 
         Every step may also carry `time`, how long it took (`StepTime`).
@@ -2186,6 +2356,17 @@ components:
         instead of to Review, a few times per issue (decision
         2026-11-17-failed-ci-goes-back-to-todo).
 
+        A `publish` or `stop` with `secret` pushed nothing, because the
+        branch's commits hold a secret the runner knows; no pull request was
+        opened or merged, and the clone is left as it is. `error`, with code
+        `secret_in_branch`, names the kind and place of each secret, never its
+        value (on a `stop` the app did not ask for it is the runner's own
+        failure instead), and `commit` the head it did not push. The app blocks the
+        issue with a note that holds the error (after a `stop`, an issue a
+        person moved or archived stays where it is) and answers `done` with
+        session `paused`. Deploy app support before releasing a runner that
+        sends this outcome (CL-989).
+
         A `publish` or `stop` with `ci_files` pushed nothing, because the
         branch changes CI files no person allowed (the job's
         `ci_files_allowed`); no pull request was opened or merged, and the
@@ -2216,7 +2397,7 @@ components:
           maxLength: 100
         outcome:
           type: string
-          enum: [finished, failed, turn_limit, time_limit, usage_limit, out_of_memory, signed_out, stopped, idle, not_started, not_verified, passed, conflict, published, unchanged, pushed, not_pushed, ci_files, prepared, no_memory, diverged]
+          enum: [finished, failed, turn_limit, time_limit, usage_limit, out_of_memory, signed_out, stopped, idle, not_started, not_verified, passed, conflict, published, unchanged, pushed, not_pushed, secret, ci_files, prepared, no_memory, diverged]
         resets_at:
           type: [string, 'null']
           format: date-time
@@ -2771,8 +2952,7 @@ components:
         codes), one it does not know (a newer runner), or a value the code
         needs is missing. An unknown code is never an error. The app decides
         nothing on a code or a text: it reads `outcome`, `merge`, `state` and
-        whether a `reason` is present (`start_commit_missing` is the one
-        exception, below). A later release raises the minimum
+        whether a `reason` is present. A later release raises the minimum
         runner version and drops the text fields.
 
         A value is put into the sentence as it is: a tool's output (git,
@@ -2801,6 +2981,9 @@ components:
         | `push_failed` | `branch`, `error` | Pushing :branch failed: :error |
         | `secret_in_branch` | `branch`, `found` | Branch :branch holds a secret the runner knows, so it is not pushed: :found |
         | `ci_files_in_branch` | `branch`, `files` | Branch :branch changes CI files no person allowed, so it is not pushed: :files |
+        | `start_commit_missing` | `commit` | The repository has no commit :commit, the start commit of the comparison. |
+
+        `start_commit_missing` goes with a failed `prepare` of an entry or a judge: `commit` is the job's `start_commit` as the job gave it.
 
         `last.reason` and `review[].reason`:
 
@@ -2872,9 +3055,6 @@ components:
         | `docker_low_disk` | `free` | Only :free GB free for Docker's data, the runner needs at least 5 GB: free space with "docker system prune" or give Docker more disk |
         | `docker_unchecked` | `error` | Docker's free disk could not be measured: :error |
         | `docker_start_failed` | `error` | The runner tried to start Docker, and it is still not running: :error |
-        | `start_commit_missing` | `commit` | The repository has no commit :commit, the start commit of the comparison. |
-
-        `start_commit_missing` goes with kind `not_started` and the job's `issue`: the repository has no commit the job's `start_commit` names, and `commit` is that value as the job gave it. It is the one code the app acts on: it moves the entry to Blocked with a note that names the commit, unless a person changed the start commit since (decision 2026-12-13-agent-comparisons).
 
         `free` is the free disk in GB with one decimal, as text (`"3.2"`). `docker_start_failed` is the runner's start of Docker that did not help; `error` is what the start or the check after it said.
 

@@ -123,6 +123,9 @@ func (b *Bitbucket) RequestMerge(context.Context, PullRequest, bool) error {
 	return errors.New("Bitbucket cannot merge a pull request when its checks pass; merge it yourself")
 }
 
+// CancelMerge does nothing: RequestMerge never schedules a merge.
+func (b *Bitbucket) CancelMerge(context.Context, PullRequest) error { return nil }
+
 func (b *Bitbucket) MergeState(ctx context.Context, branch string, _ bool) (PullState, error) {
 	pr, err := b.find(ctx, "?q="+sourceBranch(branch)+"&state=OPEN&state=MERGED&state=DECLINED&state=SUPERSEDED&sort=-created_on", branch)
 	head := pr.Source.Commit.Hash // short: Bitbucket names the first 12 characters

@@ -74,6 +74,7 @@ type Fake struct {
 	PullRequests    []PullRequestReply
 	Finds           []FindReply
 	Merges          []error // replies to RequestMerge
+	Cancels         []error // replies to CancelMerge
 	MergeStates     []MergeStateReply
 	CheckLogs       []CheckLogReply
 
@@ -137,6 +138,18 @@ func (f *Fake) RequestMerge(_ context.Context, pr PullRequest, now bool) error {
 	}
 	err := f.Merges[0]
 	f.Merges = f.Merges[1:]
+	return err
+}
+
+func (f *Fake) CancelMerge(_ context.Context, pr PullRequest) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("CancelMerge", pr)
+	if len(f.Cancels) == 0 {
+		return fmt.Errorf("%w for CancelMerge", ErrNotScripted)
+	}
+	err := f.Cancels[0]
+	f.Cancels = f.Cancels[1:]
 	return err
 }
 

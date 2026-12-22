@@ -566,3 +566,26 @@ func TestForgejoMergeStateMergeable(t *testing.T) {
 		})
 	}
 }
+
+// CancelMerge deletes the scheduled merge: Forgejo answers 204, 404 when
+// none is scheduled, and 403 when the token's user may not.
+func TestForgejoCancelMerge(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		reply reply
+		want  string // "": no error
+	}{
+		{"scheduled", reply{204, ``}, ""},
+		{"nothing scheduled", reply{404, `{"message":"The target couldn't be found."}`}, ""},
+		{"refused", reply{403, `{"message":"user has no permission to cancel the scheduled auto merge"}`}, "403: user has no permission"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f, reqs, _ := recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git", tt.reply)
+			err := f.CancelMerge(context.Background(), PullRequest{Number: 7})
+			if (err == nil) != (tt.want == "") || err != nil && !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("CancelMerge = %v, want %q", err, tt.want)
+			}
+			wantURLs(t, *reqs, "DELETE "+pulls+"/7/merge")
+		})
+	}
+}

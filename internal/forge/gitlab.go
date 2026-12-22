@@ -123,6 +123,34 @@ func (g *GitLab) RequestMerge(ctx context.Context, pr PullRequest, _ bool) error
 	}, &r)
 }
 
+// CancelMerge cancels the auto-merge. GitLab answers 201 also when it
+// cancelled nothing, with an error in the body whose http_status 406 means
+// both "none set" and "could not cancel it" (its source, read 2026-12-22), so
+// the merge request says first whether one is set. GitLab 19.5 deprecated
+// this endpoint for cancel_auto_merge, which older ones do not have.
+func (g *GitLab) CancelMerge(ctx context.Context, pr PullRequest) error {
+	mr := g.project + "/merge_requests/" + strconv.Itoa(pr.Number)
+	var one struct {
+		MergeWhenPipelineSucceeds bool `json:"merge_when_pipeline_succeeds"`
+	}
+	if err := g.do(ctx, http.MethodGet, mr, nil, &one); err != nil || !one.MergeWhenPipelineSucceeds {
+		return err
+	}
+	var r struct {
+		Status     string `json:"status"`
+		Message    string `json:"message"`
+		HTTPStatus int    `json:"http_status"`
+	}
+	u := mr + "/cancel_merge_when_pipeline_succeeds"
+	if err := g.do(ctx, http.MethodPost, u, nil, &r); err != nil {
+		return err
+	}
+	if r.Status != "success" {
+		return &apiError{forge: "GitLab", method: http.MethodPost, url: u, status: r.HTTPStatus, message: r.Message}
+	}
+	return nil
+}
+
 func (g *GitLab) MergeState(ctx context.Context, branch string, _ bool) (PullState, error) {
 	var mrs []gitlabMR
 	if err := g.do(ctx, http.MethodGet, g.project+"/merge_requests?source_branch="+url.QueryEscape(branch)+"&state=all", nil, &mrs); err != nil {

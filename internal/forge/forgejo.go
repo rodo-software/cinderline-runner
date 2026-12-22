@@ -129,6 +129,17 @@ func alreadyScheduled(err error) bool {
 	return errors.As(err, &e) && e.status == http.StatusConflict && strings.Contains(e.message, "already scheduled to auto merge")
 }
 
+// CancelMerge removes the scheduled auto merge. The caller found pr just
+// now, so a 404 says none is scheduled, as Forgejo's and Gitea's source has
+// it (read 2026-12-22).
+func (f *Forgejo) CancelMerge(ctx context.Context, pr PullRequest) error {
+	err := f.do(ctx, http.MethodDelete, f.repo+"/pulls/"+strconv.Itoa(pr.Number)+"/merge", nil, nil)
+	if status(err) == http.StatusNotFound {
+		return nil
+	}
+	return err
+}
+
 // MergeState reads the open pull request of branch first: the list is by
 // last update, so a closed older one someone commented on would otherwise
 // hide the newer open one (CLR-239). Only when none is open does it read

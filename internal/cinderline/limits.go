@@ -14,7 +14,7 @@ import (
 // runner cuts texts and lists to them before sending.
 const (
 	maxRunning        = 20    // poll running
-	maxListed         = 200   // poll held, review and merge_checks
+	maxListed         = 200   // poll held, review, merge_checks and cancel_merges
 	maxErrors         = 50    // poll report.errors
 	MaxErrorMessage   = 2000  // poll report.errors[].message
 	maxConflicts      = 1000  // conflicts of a review fact or a step

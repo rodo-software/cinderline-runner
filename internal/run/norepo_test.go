@@ -77,7 +77,7 @@ func TestAProjectWithoutARepository(t *testing.T) {
 		case dropAt >= 0:
 			stop()
 		case n == 0:
-			return answer(t, proj, `"review":[{"ref":"CSR-7","title":"T","merge":false}],"merge_checks":["CSR-6"],`+jobJSON)
+			return answer(t, proj, `"review":[{"ref":"CSR-7","title":"T","merge":false}],"merge_checks":["CSR-6"],"cancel_merges":["CSR-5"],`+jobJSON)
 		case len(req.Running) == 0 && slices.Contains(req.Held, "CSR-1"):
 			dropAt = n
 			return answer(t, proj, `"held":[{"ref":"CSR-1","session":"drop"}]`)
@@ -85,8 +85,8 @@ func TestAProjectWithoutARepository(t *testing.T) {
 		return answer(t, proj, "")
 	})
 	for i, req := range polls {
-		if r := req.Report.Repository; r == nil || *r || req.Report.Forge != "" || req.Review != nil || req.MergeChecks != nil || len(req.Report.Errors) > 0 {
-			t.Errorf("poll %d: repository %v, forge %q, review %v, merge checks %v, errors %+v", i, r, req.Report.Forge, req.Review, req.MergeChecks, req.Report.Errors)
+		if r := req.Report.Repository; r == nil || *r || req.Report.Forge != "" || req.Review != nil || req.MergeChecks != nil || req.CancelMerges != nil || len(req.Report.Errors) > 0 {
+			t.Errorf("poll %d: repository %v, forge %q, review %v, merge checks %v, cancel merges %v, errors %+v", i, r, req.Report.Forge, req.Review, req.MergeChecks, req.CancelMerges, req.Report.Errors)
 		}
 	}
 	if dropAt < 0 {

@@ -38,6 +38,9 @@ type Forge interface {
 	// of pr's head pass: only then may GitHub merge at once (decision
 	// 2026-12-04-github-merge-right-after-push); other forges ignore it.
 	RequestMerge(ctx context.Context, pr PullRequest, now bool) error
+	// CancelMerge cancels the merge scheduled on the open pull request pr
+	// and nothing else: pr stays open. Nothing scheduled is success.
+	CancelMerge(ctx context.Context, pr PullRequest) error
 	// MergeState is where the newest pull request of branch stands, in any
 	// state; State "" when the branch has none. By branch: the runner keeps
 	// no pull request numbers (0091). merge is true only for a merge

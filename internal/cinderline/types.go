@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "9abab8722d3e3f19f34b02db1ab8f8cd8f2a67b79c4188e2774acd2d4d07cae1"
+const contractSHA256 = "4e2d87eac8b01b8896eece2866658539d19382187e8b44004bd03a890b2c1770"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -34,6 +34,10 @@ type PollRequest struct {
 	// MergeChecks, when not nil, asks for the refs to check; an empty list
 	// asks too (app decision 2026-12-10-check-merge-status).
 	MergeChecks []MergeCheckFact `json:"merge_checks,omitzero"`
+	// CancelMerges, when not nil, are the refs of an earlier answer's
+	// CancelMerges with no merge scheduled any more, and asks for the list;
+	// an empty list asks too (app decision 2026-12-22-cancel-scheduled-merges).
+	CancelMerges []string `json:"cancel_merges,omitzero"`
 	// ProviderPlaces are the runs the app may start now on each of the
 	// runner's providers with a limit; left out when none has one (decision
 	// 2026-11-25-provider-places in the app repository).
@@ -337,12 +341,15 @@ type PollAnswer struct {
 	// in the app repository).
 	Jobs []Job    `json:"jobs"`
 	Stop []string `json:"stop"`
-	// Held, Review and MergeChecks are nil when the poll did not ask for them.
+	// Held, Review, MergeChecks and CancelMerges are nil when the poll did not ask for them.
 	Held   []HeldItem   `json:"held"`
 	Review []ReviewItem `json:"review"`
 	// MergeChecks are the refs whose pull request a person asked the
 	// runner to read; only read, never kept current.
 	MergeChecks []string `json:"merge_checks"`
+	// CancelMerges are the refs whose merge scheduled on the forge must go,
+	// each at every poll until a request's CancelMerges names it.
+	CancelMerges []string `json:"cancel_merges"`
 	// McpServerCredentials are the credentials to store, until a report's
 	// McpServerCredentialsStored names them (CL-874).
 	McpServerCredentials []McpServerCredential `json:"mcp_server_credentials"`

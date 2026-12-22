@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -137,35 +138,57 @@ func (g *GitHub) RequestMerge(ctx context.Context, pr PullRequest, now bool) err
 	if err != nil {
 		return err
 	}
+	err = g.mutate(ctx, "mutation($id: ID!, $method: PullRequestMergeMethod!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: $method }) { clientMutationId } }",
+		map[string]string{"id": p.NodeID, "method": strings.ToUpper(method)})
+	var e *apiError
+	if !errors.As(err, &e) || e.status != http.StatusOK {
+		return err
+	}
+	clean := strings.Contains(e.message, "clean status")
+	if clean && now {
+		return g.do(ctx, http.MethodPut, g.repo+"/pulls/"+strconv.Itoa(pr.Number)+"/merge",
+			map[string]string{"merge_method": method, "sha": p.Head.SHA}, nil)
+	}
+	if clean || strings.Contains(e.message, "Protected branch rules not configured") {
+		return ErrNoAutoMerge
+	}
+	return err
+}
+
+// CancelMerge disables auto-merge over GraphQL; REST has no call for it.
+// shortcut: a pull request already in a merge queue is not taken out of it
+// (dequeuePullRequest); add that once a repository with a queue needs it.
+func (g *GitHub) CancelMerge(ctx context.Context, pr PullRequest) error {
+	var p githubPull
+	if err := g.do(ctx, http.MethodGet, g.repo+"/pulls/"+strconv.Itoa(pr.Number), nil, &p); err != nil {
+		return err
+	}
+	if p.AutoMerge == nil {
+		return nil
+	}
+	return g.mutate(ctx, "mutation($id: ID!) { disablePullRequestAutoMerge(input: { pullRequestId: $id }) { clientMutationId } }",
+		map[string]string{"id": p.NodeID})
+}
+
+// mutate sends one GraphQL mutation. GitHub answers a refused one with 200
+// and errors: an *apiError with status 200 and their messages.
+func (g *GitHub) mutate(ctx context.Context, query string, variables map[string]string) error {
 	var r struct {
 		Errors []struct {
 			Message string `json:"message"`
 		} `json:"errors"`
 	}
-	err = g.do(ctx, http.MethodPost, g.graphql, map[string]any{
-		"query":     "mutation($id: ID!, $method: PullRequestMergeMethod!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: $method }) { clientMutationId } }",
-		"variables": map[string]string{"id": p.NodeID, "method": strings.ToUpper(method)},
-	}, &r)
-	if err != nil {
+	if err := g.do(ctx, http.MethodPost, g.graphql, map[string]any{"query": query, "variables": variables}, &r); err != nil {
 		return err
 	}
-	if len(r.Errors) > 0 {
-		msgs := make([]string, len(r.Errors))
-		for i, e := range r.Errors {
-			msgs[i] = e.Message
-		}
-		msg := strings.Join(msgs, "; ")
-		clean := strings.Contains(msg, "clean status")
-		if clean && now {
-			return g.do(ctx, http.MethodPut, g.repo+"/pulls/"+strconv.Itoa(pr.Number)+"/merge",
-				map[string]string{"merge_method": method, "sha": p.Head.SHA}, nil)
-		}
-		if clean || strings.Contains(msg, "Protected branch rules not configured") {
-			return ErrNoAutoMerge
-		}
-		return &apiError{forge: "GitHub", method: http.MethodPost, url: g.graphql, status: http.StatusOK, message: msg}
+	if len(r.Errors) == 0 {
+		return nil
 	}
-	return nil
+	msgs := make([]string, len(r.Errors))
+	for i, e := range r.Errors {
+		msgs[i] = e.Message
+	}
+	return &apiError{forge: "GitHub", method: http.MethodPost, url: g.graphql, status: http.StatusOK, message: strings.Join(msgs, "; ")}
 }
 
 // mergeMethod is the first merge method the repository allows, in the

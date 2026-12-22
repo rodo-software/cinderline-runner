@@ -430,3 +430,28 @@ func TestGitLabMergeStateDetailedMergeStatus(t *testing.T) {
 		})
 	}
 }
+
+// CancelMerge cancels an auto-merge the merge request says is set. GitLab
+// answers 201 also when it cancelled nothing: only status success counts.
+func TestGitLabCancelMerge(t *testing.T) {
+	set := reply{200, `{"iid":5,"merge_when_pipeline_succeeds":true}`}
+	for _, tt := range []struct {
+		name    string
+		replies []reply
+		want    string // "": no error
+	}{
+		{"scheduled", []reply{set, {201, `{"status":"success"}`}}, ""},
+		{"nothing scheduled", []reply{{200, `{"iid":5,"merge_when_pipeline_succeeds":false}`}}, ""},
+		{"not cancelled", []reply{set, {201, `{"message":"Can't cancel the automatic merge","status":"error","http_status":406}`}}, "406: Can't cancel the automatic merge"},
+		{"refused", []reply{set, {401, `{"message":"401 Unauthorized"}`}}, "401: 401 Unauthorized"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			g, reqs := recordedGitLab(t, "https://gitlab.com/group/sub/repo.git", tt.replies...)
+			err := g.CancelMerge(context.Background(), PullRequest{Number: 5})
+			if (err == nil) != (tt.want == "") || err != nil && !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("CancelMerge = %v, want %q", err, tt.want)
+			}
+			wantURLs(t, *reqs, []string{"GET " + mrs + "/5", "POST " + mrs + "/5/cancel_merge_when_pipeline_succeeds"}[:len(tt.replies)]...)
+		})
+	}
+}

@@ -766,3 +766,45 @@ func TestGitHubMergeStateMergeAnswer(t *testing.T) {
 	}
 	wantURLs(t, *reqs, list, checks, combined)
 }
+
+// CancelMerge disables auto-merge over GraphQL, on github.com and on an
+// Enterprise host, and asks nothing when auto_merge is null; GitHub's
+// refusal, a 200 with errors, is an error.
+func TestGitHubCancelMerge(t *testing.T) {
+	const enabled = `{"number":7,"node_id":"PR_1","auto_merge":{"merge_method":"squash"}}`
+	disabled := reply{200, `{"data":{"disablePullRequestAutoMerge":{"clientMutationId":null}}}`}
+	for _, tt := range []struct {
+		name, repository, api, graphql string
+		replies                        []reply
+		want                           string // "": no error
+	}{
+		{"scheduled", "https://github.com/willem/cinderline.git", "https://api.github.com", "https://api.github.com/graphql", []reply{{200, enabled}, disabled}, ""},
+		{"scheduled, Enterprise", "https://git.example.com/willem/cinderline.git", "https://git.example.com/api/v3", "https://git.example.com/api/graphql", []reply{{200, enabled}, disabled}, ""},
+		{"nothing scheduled", "https://github.com/willem/cinderline.git", "https://api.github.com", "", []reply{{200, `{"number":7,"node_id":"PR_1","auto_merge":null}`}}, ""},
+		{"refused", "https://github.com/willem/cinderline.git", "https://api.github.com", "https://api.github.com/graphql", []reply{{200, enabled}, {200, `{"errors":[{"message":"Resource not accessible by personal access token"}]}`}}, "Resource not accessible"},
+		{"not read", "https://github.com/willem/cinderline.git", "https://api.github.com", "", []reply{{403, `{"message":"Forbidden"}`}}, "403: Forbidden"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			g, reqs := recorded(t, tt.repository, tt.replies...)
+			err := g.CancelMerge(context.Background(), PullRequest{Number: 7})
+			if (err == nil) != (tt.want == "") || err != nil && !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("CancelMerge = %v, want %q", err, tt.want)
+			}
+			want := []string{"GET " + tt.api + "/repos/willem/cinderline/pulls/7"}
+			if tt.graphql != "" {
+				want = append(want, "POST "+tt.graphql)
+			}
+			wantURLs(t, *reqs, want...)
+			if tt.graphql == "" {
+				return
+			}
+			body := (*reqs)[1].body
+			if q, _ := body["query"].(string); !strings.Contains(q, "disablePullRequestAutoMerge(input: { pullRequestId: $id })") {
+				t.Errorf("query = %q", q)
+			}
+			if want := map[string]any{"id": "PR_1"}; !reflect.DeepEqual(body["variables"], want) {
+				t.Errorf("variables = %v, want %v", body["variables"], want)
+			}
+		})
+	}
+}

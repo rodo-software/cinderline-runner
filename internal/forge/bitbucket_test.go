@@ -354,3 +354,11 @@ func TestBitbucketMergeStateHasNoMergeAnswer(t *testing.T) {
 		t.Errorf("%d requests, want the pull request and its statuses", len(*reqs))
 	}
 }
+
+// Bitbucket never schedules a merge, so there is nothing to cancel or ask.
+func TestBitbucketCancelMerge(t *testing.T) {
+	b, reqs := recordedBitbucket(t)
+	if err := b.CancelMerge(context.Background(), PullRequest{Number: 8}); err != nil || len(*reqs) != 0 {
+		t.Errorf("CancelMerge = %v after %d requests, want nil and none", err, len(*reqs))
+	}
+}

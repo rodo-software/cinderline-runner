@@ -91,7 +91,7 @@ A setup code lets an admin of your Cinderline workspace add a project to this ru
 |---|---|---|
 | Metadata: read (always granted) | finding the default branch when the project names no base branch, and the merge methods the repository allows | no run starts |
 | Contents: read and write | clone, fetch, push, and the direct merge (`PUT …/pulls/{number}/merge`), which GitHub lists under Contents | no run starts, its branch is not pushed, or it is not merged directly |
-| Pull requests: read and write | opening and finding the pull request, and auto-merge (GraphQL `enablePullRequestAutoMerge`, with the first merge method the repository allows) for trusted workflows *(not checked: GitHub's docs name no permission for the mutation)* | the branch is pushed but no pull request is opened or auto-merged |
+| Pull requests: read and write | opening and finding the pull request, and auto-merge (GraphQL `enablePullRequestAutoMerge`, with the first merge method the repository allows) for trusted workflows, and cancelling it (`disablePullRequestAutoMerge`) *(not checked: GitHub's docs name no permission for these mutations)* | the branch is pushed but no pull request is opened or auto-merged |
 | Actions: read | merge status: the GitHub Actions jobs of the pull request's head, which ones run or failed, with their names and links for Cinderline, and the end of a failed job's log. A fine-grained token cannot have "Checks: read", so GitHub refuses it the check runs and the runner reads the jobs instead; check runs of other apps (Vercel, CodeQL, …) are then not seen | the issue's merge status is not updated, and failed CI is not sent back to the agent |
 | Commit statuses: read | merge status: the commit statuses external CI sets on the pull request's head | the issue's merge status is not updated |
 | Workflows: read and write (optional) | pushing commits that change `.github/workflows/` | GitHub refuses that push |
@@ -107,7 +107,7 @@ A classic token needs `repo`, plus `workflow` if agents may change workflows; wi
 
 | Scope | Used for | Without it |
 |---|---|---|
-| `write:repository` | clone, fetch, push, opening and finding pull requests, merge when checks succeed (squash, delete the branch), merge status and failed checks from the commit status, and the end of a failed Forgejo Actions job's log *(not checked: whether this scope reads the Actions API)*. The log needs the Actions jobs API, which Forgejo 17 has and Forgejo 15 does not; without it the failed check is sent without its log | no run starts, or its pull request is not opened or merged |
+| `write:repository` | clone, fetch, push, opening and finding pull requests, merge when checks succeed (squash, delete the branch) and cancelling that, merge status and failed checks from the commit status, and the end of a failed Forgejo Actions job's log *(not checked: whether this scope reads the Actions API)*. The log needs the Actions jobs API, which Forgejo 17 has and Forgejo 15 does not; without it the failed check is sent without its log | no run starts, or its pull request is not opened or merged |
 
 Where Forgejo offers tokens limited to chosen repositories, they allow repository and issue scopes, which is enough to run issues.
 

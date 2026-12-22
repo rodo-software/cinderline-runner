@@ -355,6 +355,9 @@ type shared struct {
 	// unreadable is, by Review issue ref, the permanent error its last
 	// merge status read got, so it is warned about once; as reviewChecks.
 	unreadable map[string]string
+	// uncancelled is, by ref of the last answer's cancel_merges, the error
+	// its last try got, so it is warned about once; only the loop touches it.
+	uncancelled map[string]string
 
 	detectMu sync.Mutex    // one detection at a time
 	detected chan struct{} // closed by the first detection, so the loop polls at once; nil in tests
