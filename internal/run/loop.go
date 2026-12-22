@@ -107,6 +107,11 @@ type loop struct {
 	connections []config.Connection // the last project block's (listed), config.json's before the first answer
 	stored      []string            // the hand-over ids the last answer stored, for the next report
 	handedOver  map[string]bool     // every hand-over id this process stored
+
+	signIns       map[string]*pendingSignIn    // the pending sign-ins, by connection
+	signInAnswers []cinderline.McpServerSignIn // how they stand, for the next report
+	signInDone    chan signInFound
+	signInCtx     context.Context // done once the loop ends
 }
 
 // startHold is a slot's wait after a run that did not start.
@@ -124,7 +129,10 @@ type startHold struct {
 func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan struct{}) {
 	n := p.Config.Parallel(p.MaxParallelRuns)
 	// Room for the most slots a reload can give it, plus the manager's.
-	l := &loop{p: p, c: c, ctx: ctx, drain: drain, running: make([]string, n), slots: n, runDone: make(chan ended, config.MaxParallel+1), forge: p.Config.Forge, upkeepDone: make(chan []cinderline.ReviewFact, 1), review: defaultReviewAfter, pollAfter: defaultPollAfter, connections: p.Config.Connections}
+	l := &loop{p: p, c: c, ctx: ctx, drain: drain, running: make([]string, n), slots: n, runDone: make(chan ended, config.MaxParallel+1), forge: p.Config.Forge, upkeepDone: make(chan []cinderline.ReviewFact, 1), review: defaultReviewAfter, pollAfter: defaultPollAfter, connections: p.Config.Connections, signInDone: make(chan signInFound)}
+	var endSignIns context.CancelFunc
+	l.signInCtx, endSignIns = context.WithCancel(ctx)
+	defer endSignIns()
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	detected := p.detected
@@ -161,6 +169,9 @@ func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan s
 			l.upkeep, l.upkeepRefs, l.facts, l.lastUpkeep = false, nil, facts, time.Now()
 			p.setUpkeep(false)
 			timer.Reset(0) // its facts, and a job the pass held back, need not wait for poll_after
+		case f := <-l.signInDone:
+			l.foundSignIn(f)
+			timer.Reset(0) // an admin waits for it
 		case <-restarted:
 			restarted = nil
 		case <-p.renewed:
@@ -327,6 +338,7 @@ func (l *loop) poll() (wait time.Duration) {
 	proj := ans.Project
 	l.stored = nil // delivered
 	l.takeConnections(proj.McpServers, ans.McpServerCredentials)
+	l.takeSignIns(proj.McpServers, ans.McpServerSignIns)
 	if l.forge == "" && repo && slices.Contains(config.ForgeKinds, proj.Forge) {
 		l.takeForge(proj.Forge)
 	}
@@ -538,7 +550,7 @@ func (l *loop) report() cinderline.Report {
 		r.Repository = new(bool) // false, and no forge (decision 2026-12-20-no-repository)
 	}
 	r.McpServers, r.McpServerCredentialsStored = l.served(), l.stored
-	r.McpServerSignIns = []cinderline.McpServerSignIn{} // never nil; nothing starts one yet (CLR-545)
+	r.McpServerSignIns = append([]cinderline.McpServerSignIn{}, l.signInAnswers[:min(len(l.signInAnswers), cinderline.MaxMcpServers)]...) // never nil
 	if p.Update != nil {
 		u := p.Update()
 		r.Update = &u

@@ -168,6 +168,19 @@ type McpServerSignIn struct {
 	Reason           string `json:"reason,omitempty"`
 }
 
+// McpServerSignInItem asks for a step of a sign-in to the connection Name at
+// URL: Step start, to find its sign-in server and report the address the
+// admin's browser goes to. ID is also that address's state, RedirectURI the
+// app's return address and ClientID the address of its client document.
+type McpServerSignInItem struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	URL         string `json:"url"`
+	Step        string `json:"step"`
+	RedirectURI string `json:"redirect_uri"`
+	ClientID    string `json:"client_id"`
+}
+
 // McpServerCredential is a connection's credential the app hands over to
 // store (CL-874). Value is a secret: the loop registers it with redact as
 // it arrives and never logs, reports or keeps it outside the keychain.
@@ -368,6 +381,9 @@ type PollAnswer struct {
 	// McpServerCredentials are the credentials to store, until a report's
 	// McpServerCredentialsStored names them (CL-874).
 	McpServerCredentials []McpServerCredential `json:"mcp_server_credentials"`
+	// McpServerSignIns are the pending sign-ins that wait for the runner,
+	// each until a report's McpServerSignIns answers it (CL-1075).
+	McpServerSignIns []McpServerSignInItem `json:"mcp_server_sign_ins"`
 }
 
 // Project is the project's settings, whole in every poll answer. Empty

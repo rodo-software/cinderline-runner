@@ -20,6 +20,28 @@
 - **At a changed address** a sign-in is deleted, where a credential is only not served (decision 2026-12-20-connection-credentials): the contract asks for it, and nobody can type an old one again.
 - **The report** has no `sign_in` on its `mcp_servers` entries, as the contract has none there: `credential` true is what says it is held. A connection whose sign-in is not held is left out, as one without its credential is.
 
+## How a sign-in starts (CLR-545)
+
+What the specification leaves open, or the contract has no word for, is settled so:
+
+- **The first request** to the MCP server is a `POST` of `server/discover`, which every server of 2026-07-28 has: that version answers a `GET` with `405`. Only a `401`'s header is read, and never a body. A `5xx` or `429` ends the sign-in as `unreachable`; any other answer sends the runner to the well-known addresses.
+- **An address the `401` names** is the only one tried. The well-known addresses are for a server that names none.
+- **From one address to the next.** Any failure sends the runner on to the next well-known address. When none is usable, the gravest failure is reported: `address_refused`, else `unreachable`, else (every one a `4xx`) `no_sign_in_server` for the protected resource description and `unreachable` for the sign-in server's.
+- **A description of something else**, its `resource` or `issuer` not identical, is not used and counts as `unreachable`: `issuer_mismatch` is the contract's word for the browser's return only.
+- **Several sign-in servers**: the first is taken.
+- **PKCE before registration**, so a server without S256 gets no registration it cannot use.
+- **A registration refused** with a `4xx` (not `429`) is `registration_by_hand`: the server registers, but not us.
+- **`resource`** is the connection's address with the host in lower case and without a fragment, its path, trailing slash and query as they stand, also where the description was found at the host alone.
+- **`offline_access`** is added to a scope, never sent alone: that would ask for less than the server's default.
+- **A query the sign-in address already has** is kept; a parameter of ours replaces one of the same name.
+- **An item the block does not list that way** is `address_refused`: the contract has no better word, and the app no longer shows such a sign-in.
+- **Kept besides what the ticket lists**: whether the sign-in server promises `iss` on the return, as the table under "The issuer check on the browser's return" needs it.
+- **While the loop drains** no sign-in starts: its half would be lost with the loop. The app repeats the item to the next one.
+- **The host policy** does not count: it is about what agents reach. Under `strict` a sign-in can be made for a connection that no run loads until its host is allowed.
+- **No HTTP proxy**: behind one the address check would see only the proxy. On a machine whose only way out is a proxy, a sign-in is `unreachable`.
+
+On 2026-12-22 the code found the sign-in servers of Linear, Notion and Sentry and made a sign-in address for each, through a run container's proxy; nobody opened one.
+
 ## Reason
 
 Many MCP servers offer no fixed token: they send a person through a sign-in and give tokens that expire. Those could not be a connection. With the runner doing the sign-in, a leak of the app exposes no token.

@@ -66,7 +66,7 @@ How a bundle gets there (CLR-420):
 
 ## Connections and the gateway
 
-A connection is a remote MCP server an issue's run may use, with a fixed credential or none (decision 2026-12-19-connection-gateway). Its credential never enters an agent's container: an agent reads what outside systems return, and that text can talk it into sending a key it holds anywhere it can reach.
+A connection is a remote MCP server an issue's run may use, with a fixed credential, a sign-in (below) or none (decision 2026-12-19-connection-gateway). Its credential never enters an agent's container: an agent reads what outside systems return, and that text can talk it into sending a key it holds anywhere it can reach.
 
 - **How it reaches the runner.** A person types it in Cinderline, which hands it to the project's active runner in one poll's answer and forgets it once the runner confirms, or after two minutes; Cinderline keeps no copy (decision 2026-12-20-connection-credentials). Or it is typed on this machine with `cinderline key set connection:NAME --project KEY` or on the project's page. Besides the git token and runner token of a project added through a setup window (below), it is the one secret that ever passes through Cinderline: model keys never do.
 - **Where it is stored.** In the keychain (or the 0600 fallback file), as the project's secret `connection:NAME`, in one entry with the `url` and `header` it arrived with. Never in `config.json` (which holds only the connections' names and addresses as Cinderline listed them last), a log line, a transcript or anything sent to Cinderline; it is redacted from the moment it arrives. `remove` deletes it, `rename` moves it with its address, and the runner deletes it when Cinderline no longer lists the connection, or lists it without a credential.
@@ -79,6 +79,17 @@ A connection is a remote MCP server an issue's run may use, with a fixed credent
 - **What an agent's container holds during a turn with connections.** For each connection, an MCP server entry in its client's configuration: the connection's name and `http://proxy:3129/<name>`, an address inside the run's own network, with no header and no secret. Not the credential, not the connection's own address, and not `PROXY_GATEWAY`: not in its environment, its arguments, its mounts or any file. The `check` step's container has no gateway and no connection, and a turn of a run without connections has neither. A connection is also given to a worker without a Cinderline token, so a turn without Cinderline access can still use it.
 - **What it logs.** One JSON line per refusal with the connection's name, the reason and the time, never a header or a body.
 - **What it does not stop.** Whatever the agent sends to a connection reaches that server with the credential: the server, and what it does on the agent's behalf, is trusted as far as the person who added the connection trusts it. What the server answers is data the agent reads, as any web page.
+
+### Starting a sign-in
+
+A connection may authenticate with a sign-in instead of a fixed credential (decision 2026-12-22-connection-sign-in). To start one, the daemon itself sends requests from your machine, outside any container, to addresses that a third party's server names.
+
+- **When, and to which hosts.** Only when an admin started a sign-in in Cinderline for a connection the project lists with one: the connection's own host, the host of its protected resource description, and the first sign-in server that description names, with its registration address. No token and no secret of the runner goes along.
+- **The address rule.** `https` only, without user info. Public addresses only: a private, loopback or link-local address and the runner's own machine are refused, by name and again at each connect on the address the name resolved to, so a DNS answer cannot get around it. A host the project's agents may reach by your own configuration (the instance, the package registries, `allow_hosts`) is trusted with a private address, as in the gateway. The addresses the browser and the later token request go to must pass the same rule, except what their names resolve to: that is checked when the runner connects.
+- **No redirect is followed, and no HTTP proxy is used.** A redirect fails the sign-in.
+- **Limits.** 10 seconds per request, 256 KiB of an answer's body and 64 KiB of its headers.
+- **What is never logged.** A header, a body, or an address a server named. A line has the connection's name and address, the step that failed and the reason.
+- **What is kept.** The runner's half of the sign-in (the PKCE half) and a client secret, if registration gave one, stay in the daemon's memory for ten minutes, until the first poll answered after that. They are redacted, and never sent to Cinderline, which gets only the address for the admin's browser.
 
 ## The local web page
 

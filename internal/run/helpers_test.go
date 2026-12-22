@@ -37,6 +37,10 @@ func TestMain(m *testing.M) {
 	now = defaultClock.now
 	sleep = func(ctx context.Context, d time.Duration) error { defaultClock.add(d); return ctx.Err() }
 	waitFor = func(time.Duration) time.Duration { return time.Millisecond }
+	guardedTimeout = 3 * time.Second
+	srv := httptest.NewTLSServer(nil) // every httptest server has its certificate
+	guardedTLS = srv.Client().Transport.(*http.Transport).TLSClientConfig
+	srv.Close()
 	os.Exit(loopback.Run(m))
 }
 
