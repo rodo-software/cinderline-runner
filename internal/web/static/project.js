@@ -9,12 +9,6 @@
   const wanted = (p) => p.key === want.key && (want.url == null || p.url === want.url)
     && (want.workspace == null || p.workspace === want.workspace);
 
-  const kv = (rows) => el("table", "kv", ...rows.map(([k, v]) => {
-    const th = el("th", "", k);
-    th.scope = "row";
-    return el("tr", "", th, el("td", "", ...[v].flat()));
-  }));
-  const none = (text) => el("p", "muted", text);
   const forges = { github: "GitHub", gitlab: "GitLab", forgejo: "Forgejo", bitbucket: "Bitbucket Cloud" };
   const fallback = (v, why) => [String(v), " ", el("span", "muted small", "(" + why + ")")];
   // A runner-wide value: set there, else the default.
@@ -105,13 +99,6 @@
       [t("Last error"), s?.last_error ? [s.last_error, " ", when(s.last_error_at)] : t("None")],
       ...s?.standing_by ? [[t("Standing by"), s.standing_by]] : [],
     ]));
-  };
-
-  // A field shows the project's own value, set again only when that changed,
-  // so a value being typed stays; was keeps the value it last showed.
-  const fill = (input, v) => {
-    if (input.dataset.was === v) return;
-    input.value = input.dataset.was = v;
   };
 
   // The parts that change with the config, drawn again only after a change,
@@ -236,11 +223,6 @@
   // act sends as send does and, on success, loads the page's data again.
   const act = (b, method, url, body) => send(b, method, url, body).then((ok) => ok && load(true).then(() => true));
 
-  // A form's submit: send with the button that submitted it.
-  const onSubmit = (id, then) => $(id).addEventListener("submit", (e) => {
-    e.preventDefault();
-    then(e.submitter, e.currentTarget.elements);
-  });
   onSubmit("add-host", (b, f) => act(b, "POST", "/api/hosts", { project: cur.id, host: f.host.value })
     .then((ok) => ok && b.form.reset()));
   onSubmit("add-repo", (b, f) => secret(f.token, (token) => act(b, "POST", api(cur) + "/repos",
@@ -260,9 +242,6 @@
     onSubmit(id, (b) => put(b, value(input.value)));
     form.querySelector("[data-clear]").addEventListener("click", (e) => put(e.currentTarget, clear));
   };
-  // A whole number goes as a number; anything else as typed, for the daemon
-  // to refuse.
-  const number = (v) => /^-?\d+$/.test(v.trim()) ? Number(v) : v;
   onHostPolicy($("policy").elements.value, () => ({ project: cur.key, url: cur.url, workspace: cur.workspace }), act);
   setting("forge", "/api/settings/forge", (v) => v, "");
   setting("memory", "/api/settings/memory", (v) => v, "");

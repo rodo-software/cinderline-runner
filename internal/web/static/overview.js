@@ -4,12 +4,6 @@
 (() => {
   const $ = (id) => document.getElementById(id);
 
-  const kv = (rows) => el("table", "kv", ...rows.map(([k, v]) => {
-    const th = el("th", "", k);
-    th.scope = "row";
-    return el("tr", "", th, el("td", "", ...[v].flat()));
-  }));
-
   const runsText = (p) => {
     const team = (p.issues || []).length;
     if (!p.manager) return team === 1 ? t("1 run") : t("{n} runs", { n: team });

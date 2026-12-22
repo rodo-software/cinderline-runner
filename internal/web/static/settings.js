@@ -4,12 +4,6 @@
 // Every route here gets no project, or an empty one: the runner-wide value.
 (() => {
   const $ = (id) => document.getElementById(id);
-  const none = (text) => el("p", "muted", text);
-  const kv = (rows) => el("table", "kv", ...rows.map(([k, v]) => {
-    const th = el("th", "", k);
-    th.scope = "row";
-    return el("tr", "", th, el("td", "", ...[v].flat()));
-  }));
   const fallback = (v, def) => v != null && v !== "" ? String(v) : [String(def), " ", el("span", "muted small", t("(default)"))];
   const now = (v, def) => v != null && v !== "" ? t("Set to {value}.", { value: v }) : t("Not set: the default, {value}, applies.", { value: def });
   // A list of items, each with a Remove button that calls remove.
@@ -22,12 +16,6 @@
       return el("li", "", show(x), b);
     }))
     : none(t("None."));
-  // A field shows what is set, set again only when that changed, so a value
-  // being typed stays; was keeps the value it last showed.
-  const fill = (input, v) => {
-    if (input.dataset.was === v) return;
-    input.value = input.dataset.was = v;
-  };
   // The page's port, from web_addr, 127.0.0.1:port.
   const portOf = (addr) => addr.slice(addr.lastIndexOf(":") + 1);
 
@@ -184,11 +172,6 @@
   // act sends as send does and, on success, loads the config again.
   const act = (b, method, url, body) => send(b, method, url, body).then((ok) => ok && load().then(() => true));
 
-  const onSubmit = (id, then) => $(id).addEventListener("submit", (e) => {
-    e.preventDefault();
-    then(e.submitter, e.currentTarget.elements);
-  });
-
   onHostPolicy($("policy").elements.value, () => ({}), act);
   // The page's language: once stored, the page loads again in it; a refusal
   // puts back the stored one (decision 2026-12-10-page-language).
@@ -233,6 +216,8 @@
       if (!w) return;
       const p = portOf(w.web_addr);
       if (p === portOf(cfg.web_addr)) return load();
+      leave();
+      unlisten();
       const a = el("a", "", location.protocol + "//" + location.hostname + ":" + p + location.pathname);
       a.href = a.textContent;
       $("moved").replaceChildren(...around(t("The web page moved to {address}. This address answers no more."), a));
@@ -250,6 +235,8 @@
       s.checked = false;
       return;
     }
+    leave();
+    unlisten();
     s.disabled = true;
     $("is-off").replaceChildren(el("p", "", t("The web page is off. To turn it on again, type this in a terminal:")), copyable(cmd));
     $("is-off").hidden = false;
@@ -412,7 +399,7 @@
 
   const visible = () => document.visibilityState === "visible";
   load();
-  listen("/api/status/stream", (s) => { st = s; runnerNow(); setupNow(); });
+  const unlisten = listen("/api/status/stream", (s) => { st = s; runnerNow(); setupNow(); });
   setInterval(() => broken() && visible() && load(), 5000);
   document.addEventListener("visibilitychange", () => visible() && load());
 })();

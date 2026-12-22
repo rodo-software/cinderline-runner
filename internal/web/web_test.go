@@ -782,6 +782,38 @@ func TestOverviewFindsRunsByKey(t *testing.T) {
 	}
 }
 
+// CLR-535: once the page's port moved or the page went off, Settings stops
+// watching its address, so it does not say that the runner is not running.
+func TestSettingsLeavesItsAddress(t *testing.T) {
+	js, err := fs.ReadFile(static, "settings.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for what, re := range map[string]string{
+		"moved": `leave\(\);\s+unlisten\(\);[^}]+\$\("moved"\)`,
+		"off":   `leave\(\);\s+unlisten\(\);[^}]+\$\("is-off"\)`,
+	} {
+		if !regexp.MustCompile(re).Match(js) {
+			t.Errorf("settings.js does not leave its address when the page is %s", what)
+		}
+	}
+}
+
+// CLR-535: the daemon filters the runs by project, so a project whose runs
+// are older than the newest 500 of all still shows them, and the select has
+// every project of the config.
+func TestRunsPageAsksForTheChosenProject(t *testing.T) {
+	js, err := fs.ReadFile(static, "runs.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{`{ limit: 500, project: asked }`, `getJSON("/api/config")`} {
+		if !strings.Contains(string(js), s) {
+			t.Errorf("runs.js has no %s", s)
+		}
+	}
+}
+
 // CLR-332: the welcome is on the Overview, and overview.js shows it only
 // while there is no project.
 func TestOverviewHasTheWelcome(t *testing.T) {

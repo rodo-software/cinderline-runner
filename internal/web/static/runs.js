@@ -1,6 +1,7 @@
 // The Runs: the list of /api/runs (newest first), the runs in flight above the
 // finished ones, each with what it does now, read again every 5 s while the
-// page is visible.
+// page is visible. With a project chosen the daemon filters, so the limit
+// counts that project's runs only.
 (() => {
   const $ = (id) => document.getElementById(id);
   const select = $("project");
@@ -56,26 +57,29 @@
 
   let runs = [];
   let chosen = new URLSearchParams(location.search).get("project") || "";
-  let options = "";
+
+  // offer adds keys to the projects of the select: the config's, and those of
+  // the runs seen, as a removed project's runs are kept.
+  const offered = new Set();
+  const offer = (keys) => {
+    const before = offered.size;
+    keys.forEach((k) => offered.add(k));
+    if (offered.size === before) return;
+    select.replaceChildren(select.options[0], ...[...offered].sort().map((k) => el("option", "", k)));
+    select.value = chosen;
+  };
+  if (chosen) offer([chosen]);
 
   const render = () => {
-    const keys = [...new Set([...runs.map((r) => r.project), chosen].filter(Boolean))].sort();
-    if (keys.join("\n") !== options) {
-      options = keys.join("\n");
-      select.replaceChildren(select.options[0], ...keys.map((k) => el("option", "", k)));
-    }
-    select.value = chosen;
-
-    const shown = runs.filter((r) => !chosen || r.project === chosen);
-    const live = shown.filter((r) => r.live);
-    const done = shown.filter((r) => !r.live);
+    const live = runs.filter((r) => r.live);
+    const done = runs.filter((r) => !r.live);
     place($("live"), live.map(row));
     place($("done"), done.map(row));
     const keep = new Set(runs.map(key));
     for (const k of rows.keys()) if (!keep.has(k)) rows.delete(k);
     $("live-runs").hidden = !live.length;
     $("done-runs").hidden = !done.length;
-    $("no-runs").hidden = !!shown.length;
+    $("no-runs").hidden = !!runs.length;
   };
 
   select.addEventListener("change", () => {
@@ -84,14 +88,31 @@
     if (chosen) q.set("project", chosen);
     else q.delete("project");
     history.replaceState(null, "", q.size ? "?" + q : location.pathname);
-    render();
+    load();
   });
 
-  const load = () => getJSON("/api/runs?limit=500")
-    .then((list) => { loaded(); runs = list; render(); }, failed);
+  const load = () => {
+    const asked = chosen;
+    return getJSON("/api/runs?" + new URLSearchParams({ limit: 500, project: asked })).then((list) => {
+      if (asked !== chosen) return; // another project was chosen since: its own answer comes
+      loaded();
+      runs = list;
+      offer(runs.map((r) => r.project));
+      render();
+    }, failed);
+  };
+  // The config is read on opening and on coming back to the page, as reading
+  // it reads the keychain. Without it the select has the projects of the runs.
+  const loadProjects = () => getJSON("/api/config")
+    .then((c) => offer((c.config.projects || []).map((p) => p.key)), () => {});
 
   const visible = () => document.visibilityState === "visible";
   load();
+  loadProjects();
   setInterval(() => visible() && load(), 5000);
-  document.addEventListener("visibilitychange", () => visible() && load());
+  document.addEventListener("visibilitychange", () => {
+    if (!visible()) return;
+    load();
+    loadProjects();
+  });
 })();

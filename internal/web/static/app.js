@@ -46,6 +46,17 @@ const el = (tag, cls, ...kids) => {
   return n;
 };
 
+// kv is the table of rows, each a name and its value: a node, a string or an
+// array of them.
+const kv = (rows) => el("table", "kv", ...rows.map(([k, v]) => {
+  const th = el("th", "", k);
+  th.scope = "row";
+  return el("tr", "", th, el("td", "", ...[v].flat()));
+}));
+
+// none is the muted line that stands for an empty list.
+const none = (text) => el("p", "muted", text);
+
 // startCommand is the command that starts the runner, from /api/name: its
 // service's when one is installed, else "<name> run". Asked once the page is
 // parsed, for the stopped panel: once the runner is gone nothing can ask.
@@ -58,11 +69,12 @@ let startCommand;
 // Both go in liveBar, a polite live region put on the page on DOMContentLoaded,
 // in place before it says anything: one inserted with its text is not
 // announced everywhere.
-let downTimer, stoppedPanel;
+let downTimer, stoppedPanel, left = false;
 const liveBar = el("div");
 liveBar.setAttribute("aria-live", "polite");
 const lostBar = el("p", "attention warn", t("Connection lost, retrying…"));
 const reachable = (ok) => {
+  if (left) return;
   if (stoppedPanel) {
     if (ok) location.reload();
     return;
@@ -78,6 +90,15 @@ const reachable = (ok) => {
   } else if (!downTimer) {
     downTimer = setTimeout(stopped, 5000);
   }
+};
+
+// leave is for a page whose address stops answering while the runner runs on,
+// as its port moved or the page went off: reachable does nothing from then on.
+// The old address can stop before the answer that says so is handled, so what
+// reachable showed of that goes first.
+const leave = () => {
+  reachable(true);
+  left = true;
 };
 
 // stopped puts the stopped panel in place of the lost bar.
@@ -362,6 +383,20 @@ const addProject = (button) => {
 // number is v, a field's value, as a number when it is a whole number;
 // anything else goes as typed, for the daemon to refuse.
 const number = (v) => /^-?\d+$/.test(v.trim()) ? Number(v) : v;
+
+// fill shows v, what is set, in the field input, set again only when that
+// changed, so a value being typed stays; was keeps the value it last showed.
+const fill = (input, v) => {
+  if (input.dataset.was === v) return;
+  input.value = input.dataset.was = v;
+};
+
+// onSubmit calls then with the button that submitted form id, for send, and
+// the form's fields.
+const onSubmit = (id, then) => document.getElementById(id).addEventListener("submit", (e) => {
+  e.preventDefault();
+  then(e.submitter, e.currentTarget.elements);
+});
 
 // secret calls request with the value of the secret field input and empties
 // the field once it is answered, refused or not, so the value stays nowhere
