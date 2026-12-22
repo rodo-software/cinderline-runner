@@ -253,7 +253,8 @@ func newApp(t *testing.T) *app {
 		a.polls++
 		a.report = string(req.Report)
 		a.mu.Unlock()
-		io.WriteString(w, `{"poll_after":30,"review_after":300,"project":{"key":"WEB","name":"Web shop","repository_url":"`+repoURL+`","forge":"gitlab","base_branch":"main","environment":"default","idle_minutes":20,"linked_projects":[]},"job":null,"stop":[]}`)
+		// 1, so a test that needs a second poll gets it within waitFor's 3 seconds.
+		io.WriteString(w, `{"poll_after":1,"review_after":300,"project":{"key":"WEB","name":"Web shop","repository_url":"`+repoURL+`","forge":"gitlab","base_branch":"main","environment":"default","idle_minutes":20,"linked_projects":[]},"job":null,"stop":[]}`)
 	}))
 	t.Cleanup(srv.Close)
 	a.url = srv.URL
@@ -296,10 +297,15 @@ func TestM2AddRunStatus(t *testing.T) {
 		return strings.Contains(a.report, `"forge":"gitlab"`)
 	})
 
-	out.Reset()
-	if code := c.Run([]string{"status"}); code != 0 {
-		t.Fatalf("status: code %d, stderr %q", code, errb.String())
-	}
+	// Waited for: once Docker is fine the daemon restarts a project whose
+	// sign-ins it could not check, and the new loop has not polled yet.
+	waitFor(t, "status to show WEB connected", func() bool {
+		out.Reset()
+		if code := c.Run([]string{"status"}); code != 0 {
+			t.Fatalf("status: code %d, stderr %q", code, errb.String())
+		}
+		return strings.Contains(out.String(), "WEB: connected, last poll")
+	})
 	if s := out.String(); !strings.Contains(s, "WEB: connected, last poll") || strings.Contains(s, "working on") || strings.Contains(s, "error") {
 		t.Errorf("status shows %q, want WEB connected with a poll, no issue and no error", s)
 	}

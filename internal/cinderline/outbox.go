@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"slices"
 
@@ -15,13 +16,14 @@ import (
 type Queued struct {
 	Ref     string      `json:"ref"`
 	Request NextRequest `json:"request"`
-	// ServerErrors counts the replays the app answered with a 5xx.
+	// ServerErrors counts the replays the app answered with a 500.
 	ServerErrors int `json:"server_errors,omitempty"`
 }
 
-// maxServerErrors is how many 5xx answers drop a queued request: one the
+// maxServerErrors is how many 500 answers drop a queued request: one the
 // app fails on every time must not block the outbox for good. No answer at
-// all never drops one, so a long outage loses no report.
+// all, or a proxy's or maintenance page's 502, 503 or 504, never drops one,
+// so a long outage loses no report.
 const maxServerErrors = 10
 
 // Queue keeps r for ref in the outbox, also across a restart. The file is a
@@ -49,9 +51,9 @@ func (c *Client) Queued() []string {
 }
 
 // Replay sends the outbox's requests in order. The first that the app does
-// not answer, or answers with a 426 or a 423, stops the replay: it and the later ones
-// wait for the next. One the app refuses for good, or has answered with a
-// 5xx maxServerErrors times, is dropped and logged.
+// not answer (Unavailable), or answers with a 426 or a 423, stops the replay:
+// it and the later ones wait for the next. One the app refuses for good, or
+// has answered with a 500 maxServerErrors times, is dropped and logged.
 func (c *Client) Replay(ctx context.Context) {
 	c.outMu.Lock()
 	defer c.outMu.Unlock() // one replay at a time; Queue waits for it
@@ -70,7 +72,7 @@ func (c *Client) Replay(ctx context.Context) {
 		switch {
 		case err == nil:
 			c.Log.Info("queued report delivered", "issue", q.Ref)
-		case errors.As(err, &api) && api.StatusCode >= 500 && ctx.Err() == nil:
+		case errors.As(err, &api) && api.StatusCode == http.StatusInternalServerError && ctx.Err() == nil:
 			q.ServerErrors++
 			changed = true
 			if q.ServerErrors < maxServerErrors {

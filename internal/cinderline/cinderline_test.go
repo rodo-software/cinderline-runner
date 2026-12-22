@@ -654,7 +654,7 @@ func TestOutbox(t *testing.T) {
 	}
 }
 
-// A request the app answers with a 5xx every time is dropped after
+// A request the app answers with a 500 every time is dropped after
 // maxServerErrors replays, its count kept across a restart; the ones after
 // it are then sent.
 func TestAQueuedRequestTheAppFailsOnIsDroppedInTheEnd(t *testing.T) {
@@ -703,6 +703,21 @@ func TestAQueuedRequestWaitsOutAnOutage(t *testing.T) {
 	}
 	if len(c.queued) != 1 || c.queued[0].ServerErrors != 0 {
 		t.Errorf("outbox = %+v", c.queued)
+	}
+}
+
+// Nor does a proxy or a maintenance page answering for the app, however often.
+func TestAQueuedRequestWaitsWhileAProxyAnswersForTheApp(t *testing.T) {
+	for _, status := range []int{502, 503, 504} {
+		s := &server{status: []int{status}, body: `{}`}
+		c := s.client(t)
+		c.Queue("CSR-a", NextRequest{ID: "a"})
+		for range maxServerErrors + 2 {
+			c.Replay(context.Background())
+		}
+		if len(c.queued) != 1 || c.queued[0].ServerErrors != 0 || len(s.bodies) != maxServerErrors+2 {
+			t.Errorf("after %d answers %d: outbox = %+v", len(s.bodies), status, c.queued)
+		}
 	}
 }
 
