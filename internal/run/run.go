@@ -687,7 +687,10 @@ func (p *Project) runStep(ctx context.Context, c *cinderline.Client, j *job, h *
 		return last, err
 	}
 	if _, err := p.Workspace.Commit(ctx, j.dir, gitAuthor(j.team, step.Agent), issue+": "+step.Issue.Title); err != nil {
-		return last, err
+		// As the failed push below: an error here would drop the turn's usage and
+		// facts (CLR-531). The next commit takes the work along or reports the problem.
+		p.Log.Warn("commit failed", "project", p.Config.Key, "issue", issue, "err", err)
+		return last, nil
 	}
 	// A failed push only logs; the final push reports a lasting problem.
 	if _, err := p.push(ctx, j.dir, j.branch, j.base, j.ciAllowed); err != nil {

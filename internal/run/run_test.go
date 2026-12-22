@@ -497,6 +497,30 @@ func TestASubIssueTurnIsCommittedAndPushed(t *testing.T) {
 	}
 }
 
+// A failed commit after a sub-issue's turn only logs: the turn's facts still
+// reach the app, and the next step's commit takes the work along (CLR-531).
+func TestAFailedSubIssueCommitKeepsTheTurnsFacts(t *testing.T) {
+	f := newFixture(t)
+	// The prepare's, the sub-issue's, which fails, and the stop's.
+	f.ws.Commits = []workspace.CommitReply{{Committed: true}, {Err: errors.New("index.lock exists")}, {Committed: true}}
+	f.ws.Changes = []workspace.BoolReply{{Yes: true}}
+	f.cl.Runs = []client.RunReply{ok("w1", "Sub done.")}
+	app := &fakeApp{onNext: stepsOf(`{"kind":"run","issue":{"ref":"CSR-1.2","title":"Part"},"agent":"Coder","session":"new","token":null,"prompt":"Part."}`, `{"kind":"stop"}`)}
+	if _, err := f.run(t, app); err != nil {
+		t.Fatal(err)
+	}
+	lasts := app.lasts()
+	if len(lasts) != 2 || lasts[1].Step != "stop" || lasts[1].Outcome != "pushed" {
+		t.Fatalf("lasts = %+v; want the turn's, then the app's stop pushed", lasts)
+	}
+	if l := lasts[0]; l.Step != "run" || l.Issue != "CSR-1.2" || l.Outcome != "finished" || l.Usage == nil || deref(l.Report) != "Sub done." || l.Changed == nil || !*l.Changed {
+		t.Errorf("last = %+v; want the finished turn with its usage, report and changed", l)
+	}
+	if n := len(calls(f.ws, "Push")); n != 1 {
+		t.Errorf("%d pushes; want the stop's only", n)
+	}
+}
+
 // CLR-475: a run step's turn reports changed, from the head before it and
 // the clone after it, decided before a sub-issue's commit so that commit
 // never counts. A git error leaves it out (the app counts that as changed),
