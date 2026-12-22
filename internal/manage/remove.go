@@ -8,10 +8,12 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/rodo-software/cinderline-runner/internal/config"
+	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/localapi"
 	"github.com/rodo-software/cinderline-runner/internal/name"
 	"github.com/rodo-software/cinderline-runner/internal/run"
@@ -260,4 +262,22 @@ func DockerRemove(ctx context.Context, x workspace.Exec, list, rm []string, keep
 	}
 	_, err = x(ctx, nil, append(append([]string{"docker"}, rm...), ids...)...)
 	return err
+}
+
+// ownImage matches the images the runner builds, by its own tags, and the
+// published default image pulled by digest. One with a version tag is a
+// project's: the README has compose files name it.
+var ownImage = regexp.MustCompile("^(" + name.Name + "-(proxy|default):[0-9a-f]{12}|" + regexp.QuoteMeta(environment.PublishedImage) + "@sha256:[0-9a-f]{64})$")
+
+// RemoveOldImages removes the proxy and default images of other versions of
+// the runner, all but this binary's (decision 2026-12-22-old-images-removed).
+// One in use stays, as there is no --force, and is an error after the others
+// are removed.
+func RemoveOldImages(ctx context.Context, x workspace.Exec) error {
+	// --digests: without it the digest of an image with no tag is empty, also in a format that names it.
+	return DockerRemove(ctx, x, []string{"image", "ls", "--digests", "--format", `{{.Repository}}{{if eq .Tag "<none>"}}@{{.Digest}}{{else}}:{{.Tag}}{{end}}`,
+		"--filter", "reference=" + name.Name + "-proxy", "--filter", "reference=" + name.Name + "-default", "--filter", "reference=" + environment.PublishedImage,
+	}, []string{"image", "rm"}, func(ref string) bool {
+		return ownImage.MatchString(ref) && ref != environment.ProxyTag() && ref != environment.DefaultRef()
+	})
 }

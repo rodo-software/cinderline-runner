@@ -46,7 +46,7 @@ type Options struct {
 	Paths   config.Paths
 	Version string         // the build version, sent in the client's version header
 	Verbose io.Writer      // non-nil (run -v): the log also goes here as text, and both outputs log at Debug
-	Exec    workspace.Exec // runs the Docker check's commands; nil: workspace.RunCommand
+	Exec    workspace.Exec // runs the Docker check's commands and removes old images; nil: workspace.RunCommand
 }
 
 // errStopping answers a reload that arrives while the daemon stops.
@@ -343,6 +343,7 @@ func Run(ctx context.Context, o Options) (err error) {
 	defer stopSetup() // before the wait, also after a drain, which cancels no ctx
 
 	done, drained := ctx.Done(), (<-chan struct{})(drain)
+	imagesTidied := false
 	var idle <-chan time.Time // during an update's drain: when to look whether every loop is idle
 	for {
 		if (done == nil || drained == nil) && len(d.slots) == 0 {
@@ -377,6 +378,10 @@ func Run(ctx context.Context, o Options) (err error) {
 			if done != nil && drained != nil {
 				d.startTools()
 				if ok {
+					if !imagesTidied {
+						imagesTidied = true
+						go d.removeOldImages(ctx, x)
+					}
 					d.rebuild()
 					// What the clients' detection found while Docker was not fine is stale.
 					go d.toolsSwitched(ctx)
@@ -429,6 +434,15 @@ func (d *daemon) sweep() {
 	}
 	if _, err := d.transcript.Sweep(time.Now(), days, cfg.TranscriptMax()); err != nil {
 		d.log.Warn("transcripts not all removed", "err", err)
+	}
+}
+
+// removeOldImages removes the images an update left behind, once per start:
+// `update --refresh` is too early, as the old daemon still runs its turns on
+// them then (decision 2026-12-22-old-images-removed). A failure only logs.
+func (d *daemon) removeOldImages(ctx context.Context, x workspace.Exec) {
+	if err := manage.RemoveOldImages(ctx, x); err != nil && ctx.Err() == nil {
+		d.log.Warn("old images not all removed", "err", err)
 	}
 }
 

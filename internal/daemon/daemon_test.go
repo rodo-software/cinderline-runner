@@ -996,6 +996,47 @@ func starts(x workspace.Exec, rootless bool, started ...bool) (workspace.Exec, *
 	}, n
 }
 
+// CLR-541: the images an update left behind are removed once per start, as
+// soon as Docker is fine and not again after an outage; a failure is a warning.
+func TestOldImagesRemovedOnceAtStart(t *testing.T) {
+	quickDocker(t)
+	keyring.MockInit()
+	var state atomic.Value
+	state.Store(environment.DockerNotRunning)
+	docker := dockerAs(&state)
+	var lists, removals atomic.Int32
+	p := paths(t)
+	c, _ := startWith(t, Options{Paths: p, Version: "1.2.3", Exec: func(ctx context.Context, env []string, argv ...string) (string, error) {
+		switch cmd := strings.Join(argv, " "); {
+		case strings.HasPrefix(cmd, "docker image ls "):
+			lists.Add(1)
+			return "cinderline-proxy:000000000001\n", nil
+		case cmd == "docker image rm cinderline-proxy:000000000001":
+			removals.Add(1)
+			return "", errors.New("image is in use")
+		}
+		return docker(ctx, env, argv...)
+	}})
+	waitFor(t, "Docker down", func() bool { return dockerOf(t, c).State == environment.DockerNotRunning })
+	if n := lists.Load(); n != 0 {
+		t.Errorf("%d image lists while Docker is down, want none", n)
+	}
+	for range 2 {
+		state.Store(environment.DockerFine)
+		waitFor(t, "Docker fine", func() bool { return dockerOf(t, c).State == environment.DockerFine })
+		waitFor(t, "the warning", func() bool {
+			b, _ := os.ReadFile(p.Log)
+			return strings.Contains(string(b), `"level":"WARN","msg":"old images not all removed"`)
+		})
+		state.Store(environment.DockerNotRunning)
+		waitFor(t, "Docker down again", func() bool { return dockerOf(t, c).State == environment.DockerNotRunning })
+	}
+	time.Sleep(50 * time.Millisecond) // a second removal would have started
+	if l, r := lists.Load(), removals.Load(); l != 1 || r != 1 {
+		t.Errorf("%d lists and %d removals, want one of each per start", l, r)
+	}
+}
+
 // Decision 2026-12-04-docker-watched: a Docker that does not run is started
 // once per outage, and only one the runner can start without sudo; after
 // dockerStartWait the sentence says the start did not help, with what it

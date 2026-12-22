@@ -517,20 +517,28 @@ func DockerMemory(ctx context.Context, exec workspace.Exec) (int64, error) {
 	return n, nil
 }
 
-// Image returns the default image: the published one by its pinned digest
-// when a pin is set for this Dockerfile, else the locally built one, whose
-// tag is the Dockerfile's hash, so a runner with a changed Dockerfile
-// builds its own. A failed pull of the pinned image is an error, not a
-// local build from unpinned inputs; the next poll tries again (decision
-// 2026-11-24-default-image-amd64).
-func (d *Docker) Image(ctx context.Context) (string, error) {
+// DefaultRef is this binary's default image: the published one by its
+// pinned digest when a pin is set for this Dockerfile, else the locally
+// built one, whose tag is the Dockerfile's hash, so a runner with a changed
+// Dockerfile builds its own.
+func DefaultRef() string {
 	sum := sha256.Sum256(defaultimage.Dockerfile)
 	sumHex := hex.EncodeToString(sum[:6])
 	if publishedDigest == "" || publishedSum != sumHex {
-		tag := name.Name + "-default:" + sumHex
-		return d.localImage(ctx, tag, map[string][]byte{"Dockerfile": defaultimage.Dockerfile}, d.OnFetch)
+		return name.Name + "-default:" + sumHex
 	}
-	ref := PublishedImage + "@" + publishedDigest
+	return PublishedImage + "@" + publishedDigest
+}
+
+// Image returns DefaultRef's image, pulled or built when it is missing. A
+// failed pull of the pinned image is an error, not a local build from
+// unpinned inputs; the next poll tries again (decision
+// 2026-11-24-default-image-amd64).
+func (d *Docker) Image(ctx context.Context) (string, error) {
+	ref := DefaultRef()
+	if !strings.HasPrefix(ref, PublishedImage) {
+		return d.localImage(ctx, ref, map[string][]byte{"Dockerfile": defaultimage.Dockerfile}, d.OnFetch)
+	}
 	if _, err := d.exec(ctx, "docker", "image", "inspect", "--format", "{{.Id}}", ref); err == nil {
 		return ref, nil
 	}
@@ -543,12 +551,16 @@ func (d *Docker) Image(ctx context.Context) (string, error) {
 	return ref, nil
 }
 
-// ProxyImage returns the egress proxy's image, built locally from the
-// embedded Dockerfile and source and tagged with their hash.
-func (d *Docker) ProxyImage(ctx context.Context) (string, error) {
+// ProxyTag is the egress proxy's image of this binary: tagged with the hash
+// of the embedded Dockerfile and source.
+func ProxyTag() string {
 	sum := sha256.Sum256(append(append(slices.Clip(proxyimage.Dockerfile), 0), proxyimage.Main...))
-	tag := name.Name + "-proxy:" + hex.EncodeToString(sum[:6])
-	return d.localImage(ctx, tag, map[string][]byte{"Dockerfile": proxyimage.Dockerfile, "main.go": proxyimage.Main}, nil)
+	return name.Name + "-proxy:" + hex.EncodeToString(sum[:6])
+}
+
+// ProxyImage returns ProxyTag's image, built locally when it is missing.
+func (d *Docker) ProxyImage(ctx context.Context) (string, error) {
+	return d.localImage(ctx, ProxyTag(), map[string][]byte{"Dockerfile": proxyimage.Dockerfile, "main.go": proxyimage.Main}, nil)
 }
 
 // localImage returns tag, built from files when Docker does not have it;

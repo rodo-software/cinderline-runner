@@ -65,8 +65,8 @@ func TestImagePinnedPresent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ref != pinnedRef() {
-		t.Errorf("image = %q, want %q", ref, pinnedRef())
+	if ref != pinnedRef() || DefaultRef() != ref { // the removal of old images keeps DefaultRef
+		t.Errorf("image = %q, DefaultRef = %q, want %q", ref, DefaultRef(), pinnedRef())
 	}
 	if want := []execCall{{nil, inspect(pinnedRef())}}; !reflect.DeepEqual(*calls, want) {
 		t.Errorf("calls =\n%q\nwant\n%q", *calls, want)
