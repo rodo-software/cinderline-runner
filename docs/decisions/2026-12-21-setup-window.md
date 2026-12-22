@@ -29,7 +29,7 @@ What the runner does:
    - a person closes the window with `cinderline setup-code close`, which forgets the code and then sends one last request with `closing: true`, best effort;
    - the app answers `closed`.
 
-   No answer extends the end. No request is sent past it, not even one held back by a `Retry-After`.
+   No answer extends the end. No request is sent past it, not even one held back by a `Retry-After`; nor is one held back so sent once its code was closed or replaced (CLR-496).
 6. **The answers.**
    - `waiting`: the code has not been entered yet.
    - `open`: an admin entered the code. The workspace's name is kept for `status` and the page, and the runner handles the answer's items (point 8).
@@ -53,7 +53,7 @@ What the runner does:
 
      After a refusal nothing of the project is left in `config.json` or the secrets. A result is sent until a request carrying it succeeded, at most 50 per request.
    - **Once only.** The process keeps the id of each item it handled, with its result, as for a connection's hand-over. An item that arrives again is not handled again; its result is sent again.
-   - **Only inside the window.** An item is handled only while the code has not ended by the runner's clock: an answer that arrives after the end, and the items left when the end passes during the handling, are dropped. The token check of an item is cut off at the end too.
+   - **Only inside the window.** An item is handled only while the code has not ended by the runner's clock: an answer that arrives after the end, and the items left when the end passes during the handling, are dropped. The token check of an item is cut off at the end too. The same holds once the code was closed or replaced: the runner reads the stored code again before each item, and after an item's token check before it stores anything, so nothing is added after a close, and what was added before it stays (CLR-496).
    - **What came through.** Each handled item is one line in the runner's log (kind, the item's project key, outcome and code, never a token) and an entry of the status's `setup.handled` for the life of the window, for the page (CLR-487).
 
 9. **The page (CLR-487).** Settings, "Set up from Cinderline", does what `setup-code` does, through the same functions in `internal/manage` (decision 2026-11-26-local-web-page, one write path), behind the page's cookie, Host and origin checks.

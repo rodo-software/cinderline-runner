@@ -2,6 +2,7 @@ package manage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zalando/go-keyring"
 
@@ -31,6 +33,18 @@ func addSetup(t *testing.T, ps ...config.Project) (config.Paths, *secrets.Secret
 		}
 	}
 	return p, secrets.New(p.State)
+}
+
+// setupCode stores a setup code for the app at url, without the https check
+// MakeSetupCode does.
+func setupCode(t *testing.T, sec *secrets.Secrets, url string) SetupCode {
+	t.Helper()
+	sc := SetupCode{Code: "cls_test", URL: url, ExpiresAt: time.Now().Add(time.Hour)}
+	v, _ := json.Marshal(sc)
+	if _, err := sec.Set(secrets.Runner, secrets.SetupCode, string(v)); err != nil {
+		t.Fatal(err)
+	}
+	return sc
 }
 
 // loadProjects is config.json's projects, none without the file.

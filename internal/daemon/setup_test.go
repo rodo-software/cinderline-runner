@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -39,7 +40,10 @@ type setupApp struct {
 	polls  []string // each poll's bearer token
 	bodies []string
 	onAsk  func() // called as a setup request arrives
-	url    string
+	onPoll func() // called as a token check arrives, after it is in polls
+	// retryAfter is the Retry-After of an answer that is not 200.
+	retryAfter string
+	url        string
 }
 
 type setupAsked struct {
@@ -57,6 +61,9 @@ func newSetupApp(t *testing.T, status string) *setupApp {
 		a.bodies = append(a.bodies, string(raw))
 		if r.Method+" "+r.URL.Path == "POST /api/runner/v2/poll" {
 			a.polls = append(a.polls, bearer)
+			if a.onPoll != nil {
+				a.onPoll()
+			}
 			key, _, _ := strings.Cut(strings.TrimPrefix(bearer, "tok-"), "-")
 			switch {
 			case !strings.HasPrefix(bearer, "tok-"):
@@ -80,6 +87,9 @@ func newSetupApp(t *testing.T, status string) *setupApp {
 		}
 		a.asked = append(a.asked, setupAsked{bearer, body})
 		if a.code != http.StatusOK {
+			if a.retryAfter != "" {
+				w.Header().Set("Retry-After", a.retryAfter)
+			}
 			w.WriteHeader(a.code)
 			io.WriteString(w, `{"message":"Not Found"}`)
 			return
@@ -481,6 +491,95 @@ func TestSetupItemsAfterTheEnd(t *testing.T) {
 	}
 	if w := s.status(); w != nil && len(w.Handled) != 0 {
 		t.Errorf("handled %+v", w.Handled)
+	}
+}
+
+// CLR-496: once a person closed the window or made a new code, nothing more
+// comes through the old one: not the answer of the request under way, not
+// the item whose token is being checked, not the items after it. What was
+// added before stays, and is served.
+func TestSetupItemsAfterTheClose(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		check int // the token check the close comes during; 0: the setup request
+		added int
+	}{
+		{"during the request", 0, 0},
+		{"during the first item's check", 1, 0},
+		{"during the second item's check", 2, 1},
+	} {
+		for _, replaced := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, replaced %v", tt.name, replaced), func(t *testing.T) {
+				s, clk, _ := newAsker(t)
+				reloads := 0
+				s.reload = func() error { reloads++; return nil }
+				a := newSetupApp(t, cinderline.SetupOpen)
+				a.setItems(`[{"id":"i1","kind":"add_project","project_key":"WEB","runner_token":"` + webToken + `","no_repository":true},
+					{"id":"i2","kind":"add_project","project_key":"API","runner_token":"tok-API-runner-token-of-the-window","no_repository":true},
+					{"id":"i3","kind":"add_project","project_key":"DOCS","runner_token":"tok-DOCS-runner-token-of-the-window","no_repository":true}]`)
+				ctx := context.Background()
+				sc, err := manage.MakeSetupCode(ctx, s.sec, "1.2.3", a.url, 1, clk.t)
+				if err != nil {
+					t.Fatal(err)
+				}
+				// Not CloseSetupCode: its closing request would wait for this one's answer.
+				end := func() {
+					if len(a.polls) != tt.check {
+						return
+					}
+					if err := manage.ForgetSetupCode(s.sec, sc.Code); err != nil {
+						t.Error(err)
+					}
+					if replaced {
+						if _, err := manage.MakeSetupCode(ctx, s.sec, "1.2.3", a.url, 1, clk.t); err != nil {
+							t.Error(err)
+						}
+					}
+				}
+				a.onAsk, a.onPoll = end, end
+				s.ask(ctx)
+				cfg, err := manage.Load(s.paths)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(cfg.Projects) != tt.added || a.pollCount() != tt.check || reloads != tt.added {
+					t.Errorf("projects %+v, %d token checks, %d reloads; want %d, %d, %d", cfg.Projects, a.pollCount(), reloads, tt.added, tt.check, tt.added)
+				}
+				if _, ok, _ := manage.StoredSetupCode(s.sec, clk.t); ok != replaced {
+					t.Errorf("a code is stored: %v, want %v", ok, replaced)
+				}
+			})
+		}
+	}
+}
+
+// CLR-496: a request a Retry-After holds back is not sent once its code was
+// closed during the wait.
+func TestSetupHeldRequestAfterTheClose(t *testing.T) {
+	s, clk, _ := newAsker(t)
+	// The fallback file: the mock keychain is not safe for the close beside the ask.
+	keyring.MockInitWithError(errors.New("no keychain"))
+	a := newSetupApp(t, cinderline.SetupWaiting)
+	a.answer("", http.StatusTooManyRequests)
+	a.retryAfter = "1"
+	ctx := context.Background()
+	sc, err := manage.MakeSetupCode(ctx, s.sec, "1.2.3", a.url, 1, clk.t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.ask(ctx)
+	a.answer(cinderline.SetupWaiting, http.StatusOK)
+	var closing sync.WaitGroup
+	closing.Go(func() {
+		time.Sleep(200 * time.Millisecond) // the ask below is waiting
+		if err := manage.ForgetSetupCode(s.sec, sc.Code); err != nil {
+			t.Error(err)
+		}
+	})
+	s.ask(ctx)
+	closing.Wait()
+	if n := len(a.requests()); n != 1 {
+		t.Errorf("%d requests, want only the one before the close", n)
 	}
 }
 

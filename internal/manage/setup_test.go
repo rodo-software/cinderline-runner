@@ -201,7 +201,7 @@ func TestAddSetupItem(t *testing.T) {
 	} {
 		p, sec := addSetup(t, tt.ps...)
 		before := loadProjects(t, p)
-		got, err := AddSetupItem(context.Background(), p, sec, "test", cmp.Or(tt.url, u), tt.it)
+		got, err := AddSetupItem(context.Background(), p, sec, "test", setupCode(t, sec, cmp.Or(tt.url, u)), tt.it)
 		if tt.code == "" {
 			if err != nil || got != (cinderline.SetupResult{ID: "item-1", Outcome: "added"}) {
 				t.Errorf("%s: %+v, %v", tt.what, got, err)

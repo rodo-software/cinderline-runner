@@ -116,6 +116,14 @@ func (s *setupAsker) ask(ctx context.Context) {
 	// request with a code that was closed meanwhile.
 	askCtx, cancel := context.WithTimeout(ctx, min(sc.ExpiresAt.Sub(s.now()), setupEvery))
 	defer cancel()
+	// Waited out before Setup would, to read the code again right before it
+	// is sent; a wait cut off fails in Setup below.
+	if s.c.Pause(askCtx) == nil {
+		if err := manage.CheckSetupCode(s.sec, sc.Code, s.now()); err != nil {
+			s.log.Info("setup request not sent", "url", sc.URL, "reason", err)
+			return
+		}
+	}
 	sent := s.results[:min(len(s.results), cinderline.MaxSetupResults)]
 	ans, err := s.c.Setup(askCtx, cinderline.SetupRequest{ExpiresAt: sc.ExpiresAt, Results: sent})
 	if err == nil {
@@ -161,11 +169,12 @@ func (s *setupAsker) set(w *localapi.SetupWindow) {
 	s.window = w
 }
 
-// take handles items, the open answer's, while sc has not ended by the
-// runner's clock: an answer that arrives after the end changes nothing. An
-// item handled before is not handled again; its result is sent again. Each
-// one handled is a log line and an entry of w for the page, and a project
-// added is served at once, as after any add.
+// take handles items, the open answer's, while sc is still the runner's
+// code and has not ended by its clock: an answer that arrives after the end,
+// the close or a new code changes nothing. An item handled before is not
+// handled again; its result is sent again. Each one handled is a log line
+// and an entry of w for the page, and a project added is served at once, as
+// after any add.
 func (s *setupAsker) take(ctx context.Context, sc manage.SetupCode, w *localapi.SetupWindow, items []cinderline.SetupItem) {
 	for _, it := range items {
 		redact.Add("runner token", it.RunnerToken) // as they arrive, also when dropped
@@ -176,8 +185,9 @@ func (s *setupAsker) take(ctx context.Context, sc manage.SetupCode, w *localapi.
 	}
 	added := false
 	for _, it := range items {
-		if !s.now().Before(sc.ExpiresAt) {
-			s.log.Info("setup window items dropped: the window ended", "url", sc.URL)
+		// Read again for each: a person may close the window during the token check before it.
+		if err := manage.CheckSetupCode(s.sec, sc.Code, s.now()); err != nil {
+			s.log.Info("setup window items dropped", "url", sc.URL, "reason", err)
 			break
 		}
 		if it.ID == "" || len(it.ID) > cinderline.MaxSetupItemID {
@@ -189,7 +199,7 @@ func (s *setupAsker) take(ctx context.Context, sc manage.SetupCode, w *localapi.
 			// Its own end too: the token check and other writes are waited for before anything is stored.
 			addCtx, cancel := context.WithDeadline(ctx, sc.ExpiresAt)
 			var err error
-			r, err = manage.AddSetupItem(addCtx, s.paths, s.sec, s.version, sc.URL, it)
+			r, err = manage.AddSetupItem(addCtx, s.paths, s.sec, s.version, sc, it)
 			cancel()
 			s.handled[it.ID] = r
 			w.Handled = append(w.Handled, localapi.SetupHandled{Kind: it.Kind, ProjectKey: it.ProjectKey, Outcome: r.Outcome, Code: r.Code, At: s.now()})

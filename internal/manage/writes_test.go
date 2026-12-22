@@ -56,7 +56,7 @@ func TestAddSetupItemKeepsAWriteMeanwhile(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	it := cinderline.SetupItem{ID: "item-1", Kind: cinderline.SetupAddProject, RunnerToken: goodToken, NoRepository: true}
-	if _, err := AddSetupItem(context.Background(), p, sec, "test", srv.URL, it); err != nil {
+	if _, err := AddSetupItem(context.Background(), p, sec, "test", setupCode(t, sec, srv.URL), it); err != nil {
 		t.Fatal(err)
 	}
 	if cfg := load(t, p); cfg.AutoUpdate != "off" || len(cfg.Projects) != 1 {
@@ -72,10 +72,11 @@ func TestAddSetupItemEndsWhileItWaits(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	it := cinderline.SetupItem{ID: "item-1", Kind: cinderline.SetupAddProject, RunnerToken: goodToken, NoRepository: true}
+	sc := setupCode(t, sec, u)
 	Writes.Lock()
 	done := make(chan error, 1)
 	go func() {
-		_, err := AddSetupItem(ctx, p, sec, "test", u, it)
+		_, err := AddSetupItem(ctx, p, sec, "test", sc, it)
 		done <- err
 	}()
 	<-ctx.Done()

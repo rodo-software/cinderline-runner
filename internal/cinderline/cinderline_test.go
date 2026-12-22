@@ -553,8 +553,8 @@ func TestRetryAfterHoldsTheNextRequest(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	if err := c.pause(ctx); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("pause = %v; want it to wait out the Retry-After", err)
+	if err := c.Pause(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Pause = %v; want it to wait out the Retry-After", err)
 	}
 	if d, ok := retryAfter("99999999999"); !ok || d != maxRetryAfter {
 		t.Errorf("retryAfter(huge) = %v, %v", d, ok)

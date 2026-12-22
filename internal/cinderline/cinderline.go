@@ -383,7 +383,7 @@ const downloadTimeout = 5 * time.Minute
 // removed. The URL is built from ref and id, so the runner token only ever
 // goes to the instance's own API.
 func (c *Client) DownloadAttachment(ctx context.Context, ref string, id int, path string) error {
-	if err := c.pause(ctx); err != nil {
+	if err := c.Pause(ctx); err != nil {
 		return fmt.Errorf("downloadAttachment: %w", err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
@@ -415,7 +415,7 @@ const MaxSkillBundleBytes = 8 << 20
 // the runner token only ever goes to the instance's own API. The caller
 // checks the hash.
 func (c *Client) DownloadSkillBundle(ctx context.Context, sha256, path string, size int64) error {
-	if err := c.pause(ctx); err != nil {
+	if err := c.Pause(ctx); err != nil {
 		return fmt.Errorf("downloadSkillBundle: %w", err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
@@ -465,7 +465,7 @@ const (
 // check of the app's limits (MaxUploadFiles, MaxUploadBytes): the caller
 // decides on both.
 func (c *Client) AddAttachments(ctx context.Context, ref string, files []Upload) error {
-	if err := c.pause(ctx); err != nil {
+	if err := c.Pause(ctx); err != nil {
 		return fmt.Errorf("addAttachments: %w", err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
@@ -525,7 +525,7 @@ func (c *capped) Write(p []byte) (int, error) {
 
 // call does one JSON request with the default timeout, after any Retry-After.
 func (c *Client) call(ctx context.Context, op, method, path string, in, out any) error {
-	if err := c.pause(ctx); err != nil {
+	if err := c.Pause(ctx); err != nil {
 		return fmt.Errorf("%s: %w", op, err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.Timeout)
@@ -537,10 +537,10 @@ func (c *Client) call(ctx context.Context, op, method, path string, in, out any)
 	return c.send(req, op, out)
 }
 
-// pause waits until the latest Retry-After has passed, or ctx is done. It
+// Pause waits until the latest Retry-After has passed, or ctx is done. It
 // holds every request, not only the one refused: the app limits per token,
 // and a 503 during a deploy means the whole app.
-func (c *Client) pause(ctx context.Context) error {
+func (c *Client) Pause(ctx context.Context) error {
 	c.mu.Lock()
 	d := time.Until(c.retryAt)
 	c.mu.Unlock()

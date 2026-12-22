@@ -92,6 +92,20 @@ func StoredSetupCode(sec *secrets.Secrets, now time.Time) (SetupCode, bool, erro
 	return sc, true, nil
 }
 
+// CheckSetupCode returns nil while code is still the runner's setup code and
+// has not ended at now, else why nothing may go through its window any more,
+// also when that cannot be read.
+func CheckSetupCode(sec *secrets.Secrets, code string, now time.Time) error {
+	sc, ok, err := StoredSetupCode(sec, now)
+	if err != nil {
+		return err
+	}
+	if !ok || sc.Code != code {
+		return errors.New("the setup code has ended, was closed or was replaced")
+	}
+	return nil
+}
+
 // ForgetSetupCode deletes the stored setup code when it is still code, so a
 // code made meanwhile stays.
 func ForgetSetupCode(sec *secrets.Secrets, code string) error {
@@ -138,24 +152,28 @@ const (
 	codeUnknownKind        = "unknown_kind"
 )
 
-// AddSetupItem does what item, from the setup window of the app at url,
-// asks, and returns the result for the app and, with a refusal, why, for
-// the runner's own log. An add_project item is added as AddProject, and so
-// `add`, adds it, at url: no field of the item names an address. Nothing is
-// added once ctx, the window, has ended. The caller registers its tokens
-// with redact as they arrive, also a refused item's.
-func AddSetupItem(ctx context.Context, paths config.Paths, sec *secrets.Secrets, version, url string, item cinderline.SetupItem) (cinderline.SetupResult, error) {
+// AddSetupItem does what item, from the setup window of sc, asks, and
+// returns the result for the app and, with a refusal, why, for the runner's
+// own log. An add_project item is added as AddProject, and so `add`, adds
+// it, at sc's address: no field of the item names one. Nothing is added once
+// ctx, the window, has ended, or sc was closed or replaced. The caller
+// registers its tokens with redact as they arrive, also a refused item's.
+func AddSetupItem(ctx context.Context, paths config.Paths, sec *secrets.Secrets, version string, sc SetupCode, item cinderline.SetupItem) (cinderline.SetupResult, error) {
 	r := cinderline.SetupResult{ID: item.ID, Outcome: cinderline.SetupAdded}
 	if item.Kind != cinderline.SetupAddProject {
 		r.Outcome, r.Code = cinderline.SetupRefused, codeUnknownKind
 		return r, fmt.Errorf("kind %q is not one this runner knows", item.Kind)
 	}
-	in := NewProject{URL: url, RunnerToken: item.RunnerToken, NoRepository: item.NoRepository, Repository: item.Repository, Forge: item.Forge, GitToken: item.GitToken}
+	in := NewProject{URL: sc.URL, RunnerToken: item.RunnerToken, NoRepository: item.NoRepository, Repository: item.Repository, Forge: item.Forge, GitToken: item.GitToken}
 	proj, err := Instance(ctx, in.URL, in.RunnerToken, version) // before the lock: it may take 30 seconds
 	if err == nil {
 		Writes.Lock()
 		defer Writes.Unlock()
-		if err = ctx.Err(); err == nil { // the window may have ended during the wait for the lock
+		// The window may have ended or been closed during the token check or the wait for the lock.
+		if err = ctx.Err(); err == nil {
+			err = CheckSetupCode(sec, sc.Code, time.Now())
+		}
+		if err == nil {
 			_, _, err = addChecked(paths, sec, proj, in)
 		}
 	}
