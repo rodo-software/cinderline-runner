@@ -276,6 +276,10 @@ type Project struct {
 	// fine the project takes no work and does no Docker work (decision
 	// 2026-12-04-docker-watched). Nil: fine.
 	Docker func() (fine bool, why error)
+	// Failures are the agent CLIs' failed updates in a row, which the report
+	// names for a CLI that is ready here (decision
+	// 2026-12-22-cli-updates-per-vendor); nil: none.
+	Failures *tools.Failures
 	// UpgradeRequired is called on a 426: the runner checks its latest
 	// release at once (decision 2026-12-05-auto-update). Nil: nothing.
 	UpgradeRequired func()

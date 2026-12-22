@@ -407,7 +407,7 @@ func TestUpdate(t *testing.T) {
 			state := t.TempDir()
 			hc := serveVendors(t, tc.latest)
 			checks, switched := 0, 0
-			u := &Updater{State: state, Exec: noVolumes, HTTP: hc, Log: discardLog(), Switched: func(context.Context) { switched++ },
+			u := &Updater{State: state, Exec: noVolumes, HTTP: hc, Failures: &Failures{}, Log: discardLog(), Switched: func(context.Context) { switched++ },
 				Check: func(_ context.Context, v Versions) ([]string, error) {
 					checks++
 					return tc.failed, tc.checkErr
@@ -648,10 +648,10 @@ func newAheadFixture(t *testing.T) *aheadFixture {
 	if err := saveLive(state, live{Current: &p}); err != nil {
 		t.Fatal(err)
 	}
-	f.u = &Updater{State: state, Exec: noVolumes, HTTP: serveVendors(t, f.v), Log: slog.New(slog.NewTextHandler(&f.log, nil)),
+	f.u = &Updater{State: state, Exec: noVolumes, HTTP: serveVendors(t, f.v), Failures: &Failures{}, Log: slog.New(slog.NewTextHandler(&f.log, nil)),
 		Check: func(_ context.Context, v Versions) ([]string, error) {
 			if slices.Contains(f.failOn, v.Claude) {
-				return f.failed, nil
+				return slices.Clone(f.failed), nil // the updater takes the slice
 			}
 			return nil, nil
 		},
@@ -752,7 +752,7 @@ func TestUpdateLatestNotAskedIsAskedAgain(t *testing.T) {
 	f.v.claudeLatest = "2.1.410"
 	f.lists["2.1.400"], f.lists["2.1.410"] = []string{"a"}, []string{"a", "b"}
 	list := f.u.NewModels
-	f.u.NewModels = func(context.Context, Versions) ([]string, error) { return nil, errors.New("not asked") }
+	f.u.NewModels = func(context.Context, Versions) ([]string, error) { return nil, ErrNotAsked }
 	if c, a := f.update(t); c != "2.1.400" || a != nil {
 		t.Fatalf("not asked: live claude %s, ahead %+v; want stable's", c, a)
 	}

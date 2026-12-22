@@ -90,11 +90,11 @@ func TestProjectNewModels(t *testing.T) {
 		t.Fatal("no list taken as no new model")
 	}
 	p.clients[0].State, asked = "missing_credential", nil
-	if m, err := p.NewModels(context.Background(), tools.Pinned()); m != nil || !errors.Is(err, ErrNotAsked) || asked != nil {
+	if m, err := p.NewModels(context.Background(), tools.Pinned()); m != nil || !errors.Is(err, tools.ErrNotAsked) || asked != nil {
 		t.Fatalf("claude not ready: new %v, %v, asked %v; want ErrNotAsked", m, err, asked)
 	}
 	p.clients[0].State, p.models = "ready", nil
-	if m, err := p.NewModels(context.Background(), tools.Pinned()); m != nil || !errors.Is(err, ErrNotAsked) || asked != nil {
+	if m, err := p.NewModels(context.Background(), tools.Pinned()); m != nil || !errors.Is(err, tools.ErrNotAsked) || asked != nil {
 		t.Fatalf("claude listed none: new %v, %v, asked %v; want ErrNotAsked", m, err, asked)
 	}
 }

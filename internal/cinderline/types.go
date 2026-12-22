@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "4e2d87eac8b01b8896eece2866658539d19382187e8b44004bd03a890b2c1770"
+const contractSHA256 = "d93f2fb18d2451dca9a4362a51f2f8b4721540a2eca585077eb44a16cdabaef3"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -293,6 +293,7 @@ type NoteCode struct {
 const (
 	KindNotStarted = "not_started" // with the issue
 	KindDocker     = "docker"      // no issue: the runner's Docker is not fine, so it takes no work
+	KindCLIUpdate  = "cli_update"  // no issue: an agent CLI's updates keep failing; an app before CL-1080 answers 422 to it
 )
 
 // ReviewFact is what the last upkeep pass found of one Review issue.

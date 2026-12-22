@@ -1124,8 +1124,35 @@ func TestNewModelsNotAsked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &daemon{live: []*run.Project{proj}}
-	if m, err := d.newModels(t.Context(), tools.Pinned()); m != nil || !errors.Is(err, run.ErrNotAsked) {
-		t.Fatalf("new %v, %v; want ErrNotAsked", m, err)
+	for _, d := range []*daemon{{live: []*run.Project{proj}}, {}} { // none runs in the second
+		if m, err := d.newModels(t.Context(), tools.Pinned()); m != nil || !errors.Is(err, tools.ErrNotAsked) {
+			t.Fatalf("new %v, %v; want ErrNotAsked", m, err)
+		}
+	}
+}
+
+// A reload makes a new updater and a new version of each project: all of them
+// share the process's one count of failed updates, so none is lost.
+func TestFailedUpdatesOutliveAReload(t *testing.T) {
+	keyring.MockInit()
+	old := projectExec
+	t.Cleanup(func() { projectExec = old })
+	projectExec = func(context.Context, []string, ...string) (string, error) { return "", errors.New("no docker") }
+	d := &daemon{o: Options{Paths: paths(t)}, log: slog.New(slog.DiscardHandler), cfg: &config.Config{}, failures: &tools.Failures{},
+		releases: newReleases("1.2.3", slog.New(slog.DiscardHandler))}
+	p := config.Project{URL: "http://cinderline.invalid", Key: "A", NoRepository: true}
+	proj, _, err := d.build(p, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := map[string]tools.Failure{"codex": {Version: "0.172.0"}}
+	d.updater().Failures.Record(tools.Pinned(), failed)
+	d.cfg = &config.Config{}
+	if _, _, err := d.build(p, proj); err != nil {
+		t.Fatal(err)
+	}
+	d.updater().Failures.Record(tools.Pinned(), failed)
+	if fl, ok := proj.Current().Failures.Repeated("codex"); !ok || fl.Live != tools.CodexVersion {
+		t.Errorf("repeated %+v, %v after a reload between two failures; want codex", fl, ok)
 	}
 }

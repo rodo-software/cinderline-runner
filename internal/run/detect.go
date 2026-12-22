@@ -256,25 +256,21 @@ func (p *Project) CheckTools(ctx context.Context, v tools.Versions) ([]string, e
 	return p.checkTools(ctx, v, listed)
 }
 
-// ErrNotAsked is NewModels' error for a project whose live Claude Code is not
-// ready or has no model list yet: v's was not asked, so it may have new ones.
-var ErrNotAsked = errors.New("the live Claude Code is not ready or has listed no models")
-
 // NewModels is the models Claude Code of v lists with this project's
 // credential that its live one does not (decision
-// 2026-12-21-claude-ahead-of-stable). ErrNotAsked means v's was not asked;
+// 2026-12-21-claude-ahead-of-stable). tools.ErrNotAsked means v's was not asked;
 // any other error that it could not list them.
 func (p *Project) NewModels(ctx context.Context, v tools.Versions) ([]string, error) {
 	p = p.Current()
 	if p.listTools == nil {
-		return nil, ErrNotAsked
+		return nil, tools.ErrNotAsked
 	}
 	p.mu.Lock()
 	live := p.models["claude"].ids
 	ready := slices.ContainsFunc(p.clients, func(c cinderline.ReportClient) bool { return c.Name == "claude" && c.State == "ready" })
 	p.mu.Unlock()
 	if !ready || live == nil {
-		return nil, ErrNotAsked
+		return nil, tools.ErrNotAsked
 	}
 	got, err := p.listTools(ctx, v, []string{"claude"})
 	if err != nil {

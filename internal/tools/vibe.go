@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -92,7 +93,8 @@ func resolveVibe(ctx context.Context, hc *http.Client, pin string) (string, map[
 		rels, names = append(rels, dep), append(names, name)
 	}
 	wheels := map[string][]Wheel{}
-	for arch, target := range vibeTargets {
+	for _, arch := range slices.Sorted(maps.Keys(vibeTargets)) { // so the same refusal has the same words each time
+		target := vibeTargets[arch]
 		for i, r := range rels {
 			best, rank := -1, 0
 			for j, u := range r.URLs {

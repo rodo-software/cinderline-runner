@@ -796,3 +796,77 @@ func TestThePollsLocaleIsInTheStatus(t *testing.T) {
 		t.Errorf("locale %q, want nl", st.Locale)
 	}
 }
+
+// Decision 2026-12-22-cli-updates-per-vendor: from the second failed update
+// in a row every poll names the CLI once, where it is ready or usage_held,
+// with the contract's code and values, until an update works.
+func TestFailedCLIUpdatesAreReported(t *testing.T) {
+	f := newFixture(t)
+	f.p.Failures = &tools.Failures{}
+	f.p.clients = []cinderline.ReportClient{{Name: "agy", State: "missing_binary"}, {Name: "claude", State: "usage_held"},
+		{Name: "codex", State: "ready"}, {Name: "gemini", State: "invalid_credential"}, {Name: "opencode", State: "ready"}, {Name: "vibe", State: "ready"}}
+	live := tools.Versions{Agy: "1.5.26", Claude: "2.1.400", Codex: "0.171.0", Gemini: "0.71.0", OpenCode: "1.19.5"}
+	failed := func(port string) map[string]tools.Failure {
+		reset := errors.New(`Get "https://api.github.com/x": read tcp 192.168.1.5:` + port + `->140.82.121.6:443: read: connection reset by peer`)
+		return map[string]tools.Failure{"agy": {Err: reset}, "claude": {Version: "2.1.410"}, "codex": {Err: reset}, "gemini": {Err: reset},
+			"opencode": {Version: "1.19.6", Err: errors.New("no image")}, "vibe": {Version: "3.2.1"}}
+	}
+	const words = `Get "https://api.github.com/x": read tcp: read: connection reset by peer`
+	want := []cinderline.ReportError{
+		{Kind: "cli_update", Message: "claude 2.1.410 failed the runner's check, so the runner stays at 2.1.400",
+			MessageCode: "cli_release_failed_check", MessageValues: map[string]any{"client": "claude", "version": "2.1.410", "live": "2.1.400"}},
+		{Kind: "cli_update", Message: "The runner could not read codex's latest release, so it stays at 0.171.0: " + words,
+			MessageCode: "cli_release_unread", MessageValues: map[string]any{"client": "codex", "live": "0.171.0", "error": words}},
+		{Kind: "cli_update", Message: "The runner could not check opencode 1.19.6, so it stays at 1.19.5: no image",
+			MessageCode: "cli_release_unchecked", MessageValues: map[string]any{"client": "opencode", "version": "1.19.6", "live": "1.19.5", "error": "no image"}},
+		{Kind: "cli_update", Message: "vibe 3.2.1 failed the runner's check, so the runner has no version of it yet",
+			MessageCode: "cli_release_failed_check", MessageValues: map[string]any{"client": "vibe", "version": "3.2.1"}},
+	}
+	f.p.Failures.Record(live, failed("50001"))
+	polls := runLoop(t, f, &fakeApp{}, nil, nil, func(n int, _ cinderline.PollRequest, stop func()) reply {
+		switch n {
+		case 0, 2: // the second failure, and a third with another local port
+			f.p.Failures.Record(live, failed(fmt.Sprint(50002+n)))
+		case 3:
+			f.p.Failures.Record(live, nil)
+		case 4:
+			stop()
+		}
+		return answer(t, proj, "")
+	})
+	for n, want := range [][]cinderline.ReportError{{}, want, want, want, {}} {
+		if got := polls[n].Report.Errors; len(got) != len(want) || len(want) > 0 && !reflect.DeepEqual(got, want) {
+			t.Errorf("poll %d: errors %+v, want %+v", n, got, want)
+		}
+	}
+}
+
+// The words of a failed update lose what changes by itself, and leave room
+// for the sentence, so the code and values go with a long docker error too.
+func TestUpdateErrorWords(t *testing.T) {
+	for in, want := range map[string]string{
+		"dial tcp 104.16.0.35:443: i/o timeout":                                                 "dial tcp: i/o timeout",
+		"dial tcp [2606:4700::6810:23]:443: connect: no route to host":                          "dial tcp: connect: no route to host",
+		"lookup pypi.org on 127.0.0.53:53: read udp 127.0.0.1:4321->127.0.0.53:53: i/o timeout": "lookup pypi.org: read udp: i/o timeout",
+		"read tcp [fe80::1%en0]:5000->[2606:4700::1]:443: EOF":                                  "read tcp: EOF",
+		"https://registry.npmjs.org/opencode-linux-x64/latest: 503 Service Unavailable":         "https://registry.npmjs.org/opencode-linux-x64/latest: 503 Service Unavailable",
+		"manifest of linux-x64: unexpected release \"1.6.2\" at 12:34":                          "manifest of linux-x64: unexpected release \"1.6.2\" at 12:34",
+	} {
+		if got := updateError("codex", tools.Failure{Live: "1.0.0", Err: errors.New(in)}).MessageValues["error"]; got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+	long := &workspace.CommandError{Argv: []string{"docker", "run", "--rm", strings.Repeat("a", 3000)}, Err: errors.New("exit status 125"), Output: strings.Repeat("é", 3000) + "\nlast line"}
+	app := &fakeApp{}
+	f := newFixture(t)
+	f.p.Failures = &tools.Failures{}
+	f.p.clients = []cinderline.ReportClient{{Name: "codex", State: "ready"}}
+	for range 2 {
+		f.p.Failures.Record(tools.Versions{Codex: "0.171.0"}, map[string]tools.Failure{"codex": {Version: "0.172.0", Err: long}})
+	}
+	e := runLoop(t, f, app, nil, nil, stopAt(0, answer(t, proj, "")))[0].Report.Errors
+	if len(e) != 1 || e[0].MessageCode != "cli_release_unchecked" || !strings.HasSuffix(e[0].Message, "\nlast line") ||
+		!strings.HasPrefix(fmt.Sprint(e[0].MessageValues["error"]), "docker run: exit status 125\n") || utf8.RuneCountInString(e[0].Message) > cinderline.MaxErrorMessage {
+		t.Errorf("errors %+v, want the code, docker's first and last line", e)
+	}
+}

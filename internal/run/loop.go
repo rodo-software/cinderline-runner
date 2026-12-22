@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"path"
+	"regexp"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -19,6 +21,7 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/name"
 	"github.com/rodo-software/cinderline-runner/internal/redact"
 	"github.com/rodo-software/cinderline-runner/internal/text"
+	"github.com/rodo-software/cinderline-runner/internal/tools"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
@@ -540,6 +543,17 @@ func (l *loop) report() cinderline.Report {
 			errs = append(errs, *h.notStarted)
 		}
 	}
+	if p.Failures != nil {
+		for _, c := range clients {
+			// A CLI nobody uses here has nobody to tell (Willem, CL-1079 question 4).
+			if c.State != "ready" && c.State != "usage_held" {
+				continue
+			}
+			if f, ok := p.Failures.Repeated(c.Name); ok {
+				errs = append(errs, updateError(c.Name, f))
+			}
+		}
+	}
 	// Per project: a provider's own policy reaches the app per step, as a refusal's reason strict (CLR-446).
 	hosts := p.hostPolicy()
 	r := cinderline.Report{RunnerVersion: l.c.Version(), Clients: clients, Environments: Environments, Errors: errs, RefusedConnections: refused, ModelProviders: providers, FreeProviders: free, ProviderModels: p.Models.Get(openRouter), StrictHosts: hosts.Policy == config.HostsStrict, HostPolicy: hosts.Policy}
@@ -848,7 +862,10 @@ func (l *loop) takeForge(kind string) {
 // ran, and the end of the lines after it, where git's or docker's own reason
 // is (CLR-219). It is redacted before it is cut, so a cut can't leave part of
 // a secret, and fits the contract's limit; the log keeps the whole error.
-func notStartedMessage(err error) string {
+func notStartedMessage(err error) string { return errorText(err, cinderline.MaxErrorMessage) }
+
+// errorText is notStartedMessage's text of err, of at most limit characters.
+func errorText(err error, limit int) string {
 	msg := err.Error()
 	var ce *workspace.CommandError
 	if errors.As(err, &ce) {
@@ -857,14 +874,50 @@ func notStartedMessage(err error) string {
 	head, rest, _ := strings.Cut(strings.TrimSpace(redact.String(msg)), "\n")
 	h := []rune(head)
 	if rest == "" {
-		return string(h[:min(len(h), cinderline.MaxErrorMessage)])
+		return string(h[:min(len(h), limit)])
 	}
-	h = h[:min(len(h), cinderline.MaxErrorMessage/2)]
+	h = h[:min(len(h), limit/2)]
 	r := []rune(rest)
-	if room := cinderline.MaxErrorMessage - len(h) - 1; len(r) > room {
+	if room := limit - len(h) - 1; len(r) > room {
 		r = append([]rune("…"), r[len(r)-room+1:]...)
 	}
 	return string(h) + "\n" + string(r)
+}
+
+// addresses are an IP address with its port, or two as "a->b", as Go and
+// docker name them in a network error.
+var addresses = func() *regexp.Regexp {
+	const one = `(?:[0-9]{1,3}(?:\.[0-9]{1,3}){3}|\[[0-9A-Za-z:.%]+\]):[0-9]+`
+	return regexp.MustCompile(`(?: on)? ` + one + `(?:->` + one + `)?`)
+}()
+
+// updateError is the report's error for client, whose updates keep failing
+// as f says (decision 2026-12-22-cli-updates-per-vendor). f's error loses its
+// addresses: a local port or a vendor's next address would make it another
+// text at each update, and the app reload its pages.
+func updateError(client string, f tools.Failure) cinderline.ReportError {
+	why := ""
+	if f.Err != nil {
+		// Room for the sentence around it: over the limit the code would not go.
+		why = addresses.ReplaceAllString(errorText(f.Err, cinderline.MaxErrorMessage-300), "")
+	}
+	stays := "stays at " + f.Live
+	if f.Live == "" {
+		stays = "has no version of it yet"
+	}
+	var code, msg string
+	switch {
+	case f.Version == "":
+		code, msg = "cli_release_unread", fmt.Sprintf("The runner could not read %s's latest release, so it %s: %s", client, stays, why)
+	case f.Err == nil:
+		code, msg = "cli_release_failed_check", fmt.Sprintf("%s %s failed the runner's check, so the runner %s", client, f.Version, stays)
+	default:
+		code, msg = "cli_release_unchecked", fmt.Sprintf("The runner could not check %s %s, so it %s: %s", client, f.Version, stays, why)
+	}
+	values := text.Values{"client": client, "version": f.Version, "live": f.Live, "error": why}
+	// The app answers 422 to a poll with an empty value.
+	maps.DeleteFunc(values, func(_ string, v any) bool { return v == "" })
+	return cinderline.ReportError{Kind: cinderline.KindCLIUpdate, Message: msg, MessageCode: code, MessageValues: values}
 }
 
 func firstLine(s string) string {

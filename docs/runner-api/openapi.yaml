@@ -928,8 +928,8 @@ components:
             properties:
               kind:
                 type: string
-                enum: [not_started, docker]
-                description: '`not_started`: a run could not start, with its `issue`. `docker`: the runner''s Docker is not fine, so it offers no slot and takes no work; without `issue`, on every project''s poll of the machine. The app pushes to the workspace''s admins when a report starts holding it. A runner sends it only to an app that knows it (CL-590): an older app answers 422.'
+                enum: [not_started, docker, cli_update]
+                description: '`not_started`: a run could not start, with its `issue`. `docker`: the runner''s Docker is not fine, so it offers no slot and takes no work; without `issue`, on every project''s poll of the machine. The app pushes to the workspace''s admins when a report starts holding it. A runner sends it only to an app that knows it (CL-590): an older app answers 422. `cli_update`: the update of an agent CLI failed two times in a row or more, so the runner keeps working with the version it has (decision 2026-12-22-cli-update-errors); without `issue`, one per CLI, on the poll of each project where that CLI is ready (`usage_held` counts as ready), from the second failed update in a row until one works. No push, and no line on Needs you. A runner sends it only to an app that knows it (CL-1080): an older app answers 422.'
               issue:
                 type: string
                 maxLength: 50
@@ -1543,7 +1543,12 @@ components:
             holds only its own issue, which is Blocked; the other issues run
             on (decision 2026-11-30-question-holds-its-issue). Null: no
             work. A poll without `manager_idle` gets a Project Manager issue
-            here first, the same way.
+            here first, the same way. Also null when the poll had
+            `manager_idle`, but it was false or `manager_job` is given, while
+            another Project Manager issue that could start now waits in a
+            project of the workspace on the same runner instance: it goes
+            first when memory is short (decision
+            2026-12-22-manager-issues-first).
         manager_job:
           oneOf:
             - $ref: '#/components/schemas/Job'
@@ -1574,7 +1579,8 @@ components:
             its own issue, never the other slots. Run
             each in its own slot as a `job`. A poll without
             `manager_idle` gets a Project Manager issue here first, in a slot
-            of its own.
+            of its own. Empty while a waiting Project Manager issue goes
+            first, as `job` is null then.
         stop:
           type: array
           description: The `running` issues whose turn must end now, with the outcome `stopped`. The issue is unknown, archived, Cancelled, in Backlog or Paused, or Blocked; only a Blocked issue whose latest comment is an agent's is left alone for one poll interval, because an agent that asked a person a question is ending its turn itself.
@@ -3055,8 +3061,13 @@ components:
         | `docker_low_disk` | `free` | Only :free GB free for Docker's data, the runner needs at least 5 GB: free space with "docker system prune" or give Docker more disk |
         | `docker_unchecked` | `error` | Docker's free disk could not be measured: :error |
         | `docker_start_failed` | `error` | The runner tried to start Docker, and it is still not running: :error |
+        | `cli_release_unread` | `client`, `live`, `error` | The runner could not read :client's latest release, so it stays at :live: :error |
+        | `cli_release_failed_check` | `client`, `version`, `live` | :client :version failed the runner's check, so the runner stays at :live |
+        | `cli_release_unchecked` | `client`, `version`, `live`, `error` | The runner could not check :client :version, so it stays at :live: :error |
 
         `free` is the free disk in GB with one decimal, as text (`"3.2"`). `docker_start_failed` is the runner's start of Docker that did not help; `error` is what the start or the check after it said.
+
+        The `cli_release_` codes go with the kind `cli_update`: `client` is the agent CLI as `clients[].name` names it, `version` the release that did not go live, `live` the version the runner stays at, and `error` the vendor's, the network's or a tool's words. A CLI with no live version yet leaves `live` out, so the app shows `message`. Never send a value empty: the app answers the whole poll with 422.
 
         `results[].code` of the setup request (`SetupResult`, decision 2026-12-21-setup-windows): why the runner refused a setup window's item. No text goes beside it, and none takes a value, so no word of the runner's (which could hold the repository) is kept; a code the app does not know reads as a plain refusal:
 

@@ -135,6 +135,7 @@ type daemon struct {
 	stopTools  context.CancelFunc           // ends the agent CLI updates for the config before
 	ended      chan *slot                   // a slot's loop has ended
 	budget     *run.Budget                  // the memory every project's runs share, one for the process
+	failures   *tools.Failures              // the agent CLIs' failed updates in a row, one for the process, so a reload keeps them
 	turns      *run.ProviderTurns           // the turns in flight on each provider, over every project and config, one for the process
 	subs       map[string]*run.Subscription // by client, the subscription windows seen and their limits, one each for the process
 	web        *http.Server                 // serves the local web page; nil while it does not
@@ -208,7 +209,7 @@ func Run(ctx context.Context, o Options) (err error) {
 	defer lf.Close()
 	f, isFile := o.Verbose.(*os.File)
 	log := logger(lf, o.Verbose, isFile && term.IsTerminal(int(f.Fd())))
-	d := &daemon{ctx: ctx, log: log, o: o, slots: map[string]*slot{}, ended: make(chan *slot), stopModels: func() {}, stopTools: func() {}, budget: run.NewBudget(dockerMemory), turns: &run.ProviderTurns{Out: &run.ServerOut{}},
+	d := &daemon{ctx: ctx, log: log, o: o, slots: map[string]*slot{}, ended: make(chan *slot), stopModels: func() {}, stopTools: func() {}, budget: run.NewBudget(dockerMemory), failures: &tools.Failures{}, turns: &run.ProviderTurns{Out: &run.ServerOut{}},
 		docker: localapi.Docker{State: "checking"}, instance: rand.Text(), restarted: make(chan struct{})}
 	d.transcript = &transcript.Store{Dir: filepath.Join(o.Paths.State, "transcripts"), Log: log}
 	d.subs = map[string]*run.Subscription{}
@@ -511,9 +512,13 @@ func (d *daemon) startTools() {
 	}
 	var ctx context.Context
 	ctx, d.stopTools = context.WithCancel(d.ctx)
-	u := &tools.Updater{State: d.o.Paths.State, Exec: workspace.RunCommand, HTTP: &http.Client{Timeout: time.Minute},
-		Pins: d.cfg.Pinned, Check: d.checkTools, NewModels: d.newModels, Switched: d.toolsSwitched, Log: d.log}
-	go u.Run(ctx)
+	go d.updater().Run(ctx)
+}
+
+// updater is the agent CLIs' updater under the current config.
+func (d *daemon) updater() *tools.Updater {
+	return &tools.Updater{State: d.o.Paths.State, Exec: workspace.RunCommand, HTTP: &http.Client{Timeout: time.Minute},
+		Pins: d.cfg.Pinned, Check: d.checkTools, NewModels: d.newModels, Switched: d.toolsSwitched, Failures: d.failures, Log: d.log}
 }
 
 // watchDocker checks Docker with x now and every interval for as long as
@@ -780,7 +785,7 @@ func (d *daemon) build(p config.Project, first *run.Project) (*run.Project, *env
 	proj.KeepFor, proj.MinFree, proj.Others, proj.Models, proj.HostPolicy, proj.Budget, proj.Turns = cfg.KeepSessions(), cfg.MinFree(), cfg.Projects, d.models, cfg.HostPolicy, d.budget, d.turns
 	proj.MaxParallelRuns = cfg.MaxParallelRuns
 	proj.Subscriptions = d.subs
-	proj.Docker = d.dockerState
+	proj.Docker, proj.Failures = d.dockerState, d.failures
 	proj.UpgradeRequired = d.releases.UpgradeRequired
 	proj.Update, proj.Restarted = d.reportUpdate, d.restarted
 	proj.TakeForge = func(kind string) error {
@@ -970,18 +975,14 @@ func (d *daemon) checkTools(ctx context.Context, v tools.Versions) ([]string, er
 
 // newModels is the models Claude Code of v lists that a running project's
 // live one lacks, for any of them, each with its own credential. A project
-// that cannot ask is skipped; when none could, that is an error, so the
-// updater asks the same version again.
+// that cannot ask is skipped; when none could, also as none runs, that is
+// tools.ErrNotAsked, so the updater asks the same version again.
 func (d *daemon) newModels(ctx context.Context, v tools.Versions) ([]string, error) {
-	projs := d.running()
-	if len(projs) == 0 {
-		return nil, errors.New("no project runs to list them with")
-	}
 	var models []string
 	asked := false
-	for _, p := range projs {
+	for _, p := range d.running() {
 		m, err := p.NewModels(ctx, v)
-		if errors.Is(err, run.ErrNotAsked) {
+		if errors.Is(err, tools.ErrNotAsked) {
 			continue
 		}
 		if err != nil {
@@ -995,7 +996,7 @@ func (d *daemon) newModels(ctx context.Context, v tools.Versions) ([]string, err
 		asked = true
 	}
 	if !asked {
-		return nil, fmt.Errorf("no running project could list them: %w", run.ErrNotAsked)
+		return nil, fmt.Errorf("no running project could list them: %w", tools.ErrNotAsked)
 	}
 	return models, nil
 }
