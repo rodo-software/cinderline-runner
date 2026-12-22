@@ -270,7 +270,7 @@ func TestAutoUpdateAndTheButtonNeverTogether(t *testing.T) {
 	for _, autoFirst := range []bool{true, false} {
 		t.Run("auto first="+strconv.FormatBool(autoFirst), func(t *testing.T) {
 			u, _, _ := updatesTo(t, "v9.9.9", "9.9.9", time.Hour)
-			u.gate = make(chan struct{})
+			u.gate, u.answer = make(chan struct{}), make(chan struct{})
 			busy := busyAs(t)
 			busy.Store(!autoFirst)
 			f, p, pr, release := rolling(t, "A")
@@ -281,6 +281,7 @@ func TestAutoUpdateAndTheButtonNeverTogether(t *testing.T) {
 			}
 			c, done := start(t, p)
 			waitFor(t, "A to start", func() bool { return len(f.of("A")) == 1 })
+			close(u.answer) // before A started, nothing would run and the update would not wait
 			if autoFirst {
 				waitFor(t, "the automatic install", func() bool { return u.installs.Load() == 1 })
 			} else {

@@ -365,32 +365,64 @@ func TestTidyWithoutABase(t *testing.T) {
 // says, so a merged branch is never pushed again; one whose state cannot be
 // read stays for the next tidy. A branch with an open pull request or none
 // is pushed.
+//
+// CLR-491: the same pass then drops the closed issue's clone, which pushes
+// what is still stranded in it, except work the base has when the forge has
+// deleted the branch. When either cannot be told, the clone stays.
 func TestTidyLeavesAMergedPullRequestsBranchAlone(t *testing.T) {
 	own := workspace.Clone{Dir: workspace.RunsPath + "/CSR-7", Branch: name.Name + "/CSR-7"}
 	for _, tc := range []struct {
 		name   string
-		states []forge.MergeStateReply
-		want   []string
+		state  forge.MergeStateReply
+		inBase workspace.BoolReply
+		head   workspace.HeadReply // the branch on the forge
+		push   bool                // before the drop
+		drop   bool                // the drop pushes
+		kept   bool                // the drop leaves the clone
 	}{
-		{name: "merged", states: []forge.MergeStateReply{{State: forge.MergeMerged}}},
-		{name: "closed", states: []forge.MergeStateReply{{State: forge.MergeClosed}}},
-		{name: "unreadable", states: []forge.MergeStateReply{{Err: errors.New("offline")}}},
-		{name: "open", states: []forge.MergeStateReply{{State: forge.MergePending}}, want: []string{own.Dir}},
-		{name: "without a pull request", states: []forge.MergeStateReply{{}}, want: []string{own.Dir}},
+		{name: "merged", state: forge.MergeStateReply{State: forge.MergeMerged}, inBase: workspace.BoolReply{Yes: true}},
+		{name: "merged, with new work", state: forge.MergeStateReply{State: forge.MergeMerged}, drop: true},
+		{name: "merged, the base not compared", state: forge.MergeStateReply{State: forge.MergeMerged}, inBase: workspace.BoolReply{Err: errors.New("offline")}, kept: true},
+		{name: "merged, the branch not read", state: forge.MergeStateReply{State: forge.MergeMerged}, inBase: workspace.BoolReply{Yes: true}, head: workspace.HeadReply{Err: errors.New("offline")}, kept: true},
+		{name: "closed", state: forge.MergeStateReply{State: forge.MergeClosed}, inBase: workspace.BoolReply{Yes: true}},
+		{name: "unreadable", state: forge.MergeStateReply{Err: errors.New("offline")}, inBase: workspace.BoolReply{Yes: true}},
+		{name: "unreadable, the branch takes back what the forge's has", state: forge.MergeStateReply{Err: errors.New("offline")}, inBase: workspace.BoolReply{Yes: true}, head: workspace.HeadReply{Commit: "abc123"}, drop: true},
+		{name: "open", state: forge.MergeStateReply{State: forge.MergePending}, push: true},
+		{name: "without a pull request", push: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
-			f.ws.Pushes = []error{nil}
-			f.fg.MergeStates = tc.states
-			f.p.tidy(context.Background(), proj, nil, nil, []workspace.Clone{own})
-			var pushes []string
-			for _, c := range f.ws.Calls() {
-				if c.Method == "Push" {
-					pushes = append(pushes, c.Args[0].(string))
+			f.fg.MergeStates = []forge.MergeStateReply{tc.state}
+			f.ws.Clones = []string{own.Dir}
+			f.ws.InBases = []workspace.BoolReply{tc.inBase}
+			f.ws.ForgeHeads = []workspace.HeadReply{tc.head}
+			f.ws.Removes = []error{nil}
+			check := func(when string, want bool) {
+				t.Helper()
+				var got, wanted []string
+				for _, c := range f.ws.Calls() {
+					if c.Method == "Push" {
+						got = append(got, c.Args[0].(string))
+					}
+				}
+				if want {
+					wanted = []string{own.Dir}
+				}
+				if !slices.Equal(got, wanted) {
+					t.Errorf("pushes %v %s the drop; want %v", got, when, wanted)
 				}
 			}
-			if !slices.Equal(pushes, tc.want) {
-				t.Errorf("pushes %v; want %v", pushes, tc.want)
+			f.p.tidy(context.Background(), proj, nil, nil, []workspace.Clone{own})
+			check("before", tc.push)
+			if tc.push { // no longer stranded
+				return
+			}
+			f.fg.MergeStates = []forge.MergeStateReply{tc.state}
+			f.ws.Strandeds = []workspace.StrandedReply{{Clones: []workspace.Clone{own}}}
+			f.p.tidy(context.Background(), proj, []string{"CSR-7"}, []cinderline.HeldItem{{Ref: "CSR-7", Session: "drop"}}, []workspace.Clone{own})
+			check("after", tc.drop)
+			if got := !slices.Contains(methods(f.ws), "Remove"); got != tc.kept {
+				t.Errorf("the drop kept the clone %v; want %v", got, tc.kept)
 			}
 		})
 	}

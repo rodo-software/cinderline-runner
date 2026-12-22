@@ -455,8 +455,11 @@ func (p *Project) resume(ctx context.Context, j *job, cl string, chosen bool) (N
 // keepWork commits what the issue's clone at RunsPath/<ref> holds and
 // pushes its branch when it has commits no remote branch has, before the
 // clone is replaced or deleted: uncommitted or unpushed work is never lost.
-// The push is guarded against base with allowed, as Workspace.Push. A clone
-// that is not there is no error; an error keeps the clone.
+// The push is guarded against base with allowed, as Workspace.Push. Work that
+// is all in base is not pushed when the forge has no such branch: that would
+// make a merged pull request's deleted branch again (decision
+// 2026-12-17-unchanged-publish-unstrands). A clone that is not there is no
+// error; an error keeps the clone.
 func (p *Project) keepWork(ctx context.Context, ref, author, message, base, allowed string) error {
 	dir, branch := workspace.RunsPath+"/"+ref, name.Name+"/"+ref
 	if ok, err := p.Workspace.Exists(ctx, dir); !ok || err != nil {
@@ -478,6 +481,22 @@ func (p *Project) keepWork(ctx context.Context, ref, author, message, base, allo
 			on := cmp.Or(c.Branch, "a detached HEAD")
 			return fmt.Errorf("the issue's clone has unpushed commits on %s, not %s, so it is kept", on, branch)
 		default:
+			in, err := p.Workspace.InBase(ctx, dir, base)
+			if err != nil {
+				return fmt.Errorf("the issue's clone could not be compared with %s, so it is kept: %w", base, err)
+			}
+			if in {
+				// A branch still on the forge may hold work that these commits
+				// take back, so only a deleted one is left alone.
+				head, err := p.Workspace.ForgeHead(ctx, branch)
+				if err != nil {
+					return fmt.Errorf("the forge's branch could not be read, so the issue's clone is kept: %w", err)
+				}
+				if head == "" {
+					p.Log.Info("unpushed work not pushed: the base has it all", "project", p.Config.Key, "issue", ref, "branch", branch)
+					continue
+				}
+			}
 			if _, err := p.push(ctx, dir, branch, base, allowed); err != nil {
 				return fmt.Errorf("the issue's clone has unpushed commits, kept: %w", err)
 			}

@@ -1028,8 +1028,8 @@ func TestAFreshCloneKeepsTheWorkOfTheOldOne(t *testing.T) {
 		app := &fakeApp{onNext: stepsOf(`{"kind":"done","session":"paused"}`)}
 		started, err := f.run(t, app)
 		calls := f.ws.Calls()
-		if len(calls) < 5 || calls[2].Method != "Commit" || calls[2].Args[0] != "/runs/CSR-1" || calls[2].Args[2] != "CSR-1: Fix it" || calls[4].Method != "Push" {
-			t.Fatalf("push error %v: workspace calls %v; want InitBase, Exists, Commit, Stranded, Push first", pushErr, methods(f.ws))
+		if len(calls) < 6 || calls[2].Method != "Commit" || calls[2].Args[0] != "/runs/CSR-1" || calls[2].Args[2] != "CSR-1: Fix it" || calls[4].Method != "InBase" || calls[5].Method != "Push" {
+			t.Fatalf("push error %v: workspace calls %v; want InitBase, Exists, Commit, Stranded, InBase, Push first", pushErr, methods(f.ws))
 		}
 		prepared := slices.Contains(methods(f.ws), "Prepare")
 		if pushErr == nil && (!started || err != nil || !prepared) {

@@ -415,6 +415,7 @@ func TestAnIdlePollShutsOutNoOtherProject(t *testing.T) {
 		return true, nil
 	}
 	var webPolls []cinderline.PollRequest // under appW.mu
+	var handed atomic.Bool                // WEB got its job, which takes a few polls to start
 	appW := &fakeApp{onNext: perRef(map[string][]string{"CSR-1": {runNew}})}
 	appW.onPoll = func(_ int, req cinderline.PollRequest) reply {
 		defer func() {
@@ -425,12 +426,15 @@ func TestAnIdlePollShutsOutNoOtherProject(t *testing.T) {
 		}()
 		webPolls = append(webPolls, req)
 		if req.Idle && !gw.isStarted("/runs/CSR-1") && len(appW.nexts) == 0 {
+			handed.Store(true)
 			return answer(t, proj, jobJSON)
 		}
 		return answer(t, proj, "")
 	}
 	doneA, doneW := loopIn(ctx, t, a, appA), loopIn(ctx, t, w, appW)
-	until(t, "WEB's run or five polls", func() bool { return gw.isStarted("/runs/CSR-1") || len(appW.pollsSoFar()) >= 5 })
+	until(t, "WEB's run or five polls without a job", func() bool {
+		return gw.isStarted("/runs/CSR-1") || !handed.Load() && len(appW.pollsSoFar()) >= 5
+	})
 	cancel()
 	<-doneA
 	<-doneW

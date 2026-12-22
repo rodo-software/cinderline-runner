@@ -180,6 +180,13 @@ func TestAnUnchangedRunAfterASquashMergeLeavesTheCloneStranded(t *testing.T) {
 	if s, err := w.d.Stranded(ctx); err != nil || !slices.Equal(s, []Clone{{Dir: w.clone, Branch: w.branch}}) {
 		t.Errorf("Stranded = %+v, %v; want the clone on %s, so tidying pushes it", s, err, w.branch)
 	}
+	// CLR-491: what tells keepWork not to push it when the clone goes.
+	if in, err := w.d.InBase(ctx, w.dir, "main"); err != nil || !in {
+		t.Errorf("InBase = %v, %v; want true", in, err)
+	}
+	if got, err := w.d.ForgeHead(ctx, w.branch); err != nil || got != "" {
+		t.Errorf("ForgeHead = %q, %v; want no branch", got, err)
+	}
 }
 
 // CLR-472, the fix for the finding above, in the variant where the forge
