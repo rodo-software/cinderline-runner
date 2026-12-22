@@ -39,9 +39,9 @@ func TestDeleteSession(t *testing.T) {
 		"--entrypoint", "sh", workspace.GitImage, "-c"}
 	want := [][]string{
 		ls,
-		slices.Concat(prefix, []string{`find /s -mindepth 2 \( -name "-runs-$1" -o -name "*$2*" \) -prune -exec rm -rf -- {} +`, "sh", "CSR-7", "abcd1234-uuid"}),
+		slices.Concat(prefix, []string{`rm -rf -- /s/*/own/"$1" && find /s -mindepth 2 \( -name "-runs-$1" -o -name "*$2*" \) -prune -exec rm -rf -- {} +`, "sh", "CSR-7", "abcd1234-uuid"}),
 		ls,
-		slices.Concat(prefix, []string{`find /s -mindepth 2 -name "-runs-$1" -prune -exec rm -rf -- {} +`, "sh", "CSR-7", ""}),
+		slices.Concat(prefix, []string{`rm -rf -- /s/*/own/"$1" && find /s -mindepth 2 -name "-runs-$1" -prune -exec rm -rf -- {} +`, "sh", "CSR-7", ""}),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("argv =\n%q\nwant\n%q", got, want)

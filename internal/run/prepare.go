@@ -260,7 +260,7 @@ func (p *Project) prepareRun(ctx context.Context, c *cinderline.Client, proj cin
 	j := &job{
 		ref: ref, title: jb.Issue.Title, body: jb.Issue.Body, slot: p.slot(slot), branch: p.issueBranch(ref), base: base,
 		// Without a repository there is no repo volume to mount: the folder is isolated.
-		ciAllowed: jb.CIFilesAllowed, start: jb.StartCommit, isolate: jb.IsolateBranches || !repo, team: team, check: proj.CheckCommand, idle: time.Duration(max(proj.IdleMinutes, 0)) * time.Minute, mergeWait: mergeWait(proj), fg: fg, manager: manager, tools: mount,
+		ciAllowed: jb.CIFilesAllowed, start: jb.StartCommit, isolate: jb.IsolateBranches || !repo, ownState: jb.IsolateBranches || len(jb.Entries) > 0, team: team, check: proj.CheckCommand, idle: time.Duration(max(proj.IdleMinutes, 0)) * time.Minute, mergeWait: mergeWait(proj), fg: fg, manager: manager, tools: mount,
 	}
 	if len(p.Config.ExtraRepositories) > 0 {
 		say("fetching the extra repositories")
@@ -292,6 +292,7 @@ func (p *Project) prepareRun(ctx context.Context, c *cinderline.Client, proj cin
 			ok = ok && kept
 		}
 		if ok {
+			j.ownState = n.OwnState
 			h.lead.id, h.lead.origin, h.lead.total = n.Session, n.Origin, n.Total
 			h.lead.cl, h.lead.model = n.Client, cmp.Or(n.Model, deref(lead.Model))
 			h.servers = n.Servers // the ticket's own servers go on in its note (CLR-443)
@@ -347,6 +348,7 @@ func (p *Project) prepareRun(ctx context.Context, c *cinderline.Client, proj cin
 	switch {
 	case resumed:
 		say("continuing the earlier session's clone")
+		j.ownState = n.OwnState // an adopted entry's sessions stay in its own folder
 		j.dir, h.lead.id, h.lead.origin, h.lead.total = n.Dir, n.Session, n.Origin, n.Total
 		h.lead.cl, h.lead.model = n.Client, cmp.Or(n.Model, deref(lead.Model))
 		for _, o := range n.Others {
@@ -394,7 +396,7 @@ func (p *Project) prepareRun(ctx context.Context, c *cinderline.Client, proj cin
 // there and is never continued: the run reads its clone refreshed to the base.
 func (p *Project) managerResume(j *job, cl string) (Note, bool) {
 	n, ok := p.readNote(j.ref)
-	if !ok || n.Pruned != "" || n.Session == "" || n.Client != cl || !n.Manager {
+	if !ok || n.Pruned != "" || n.Session == "" || n.Client != cl || !n.Manager || j.ownState && !n.OwnState {
 		return Note{}, false
 	}
 	return n, true
@@ -423,6 +425,12 @@ func (p *Project) resume(ctx context.Context, j *job, chosen bool) (Note, bool, 
 			"The agent's earlier session on "+ref+" was deleted because "+n.Pruned+", so this run starts a fresh session")}
 	}
 	if n = n.on(j.team); len(n.sessions()) == 0 {
+		return Note{}, false, nil
+	}
+	if j.ownState && !n.OwnState {
+		// Sessions from before CLR-516, on the volume the entry no longer sees.
+		p.dropNote(ref)
+		p.forget(ctx, ref, n.sessions()...)
 		return Note{}, false, nil
 	}
 	exists := p.Workspace.Exists

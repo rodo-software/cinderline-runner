@@ -44,6 +44,7 @@ type job struct {
 	ciAllowed        string // the job's ci_files_allowed, for every push of the run
 	start            string // the commit a push_only publish compares with: the job's start_commit, else the one this run created the branch from (app decision 2026-12-13-agent-comparisons)
 	isolate          bool   // the job's isolate_branches: the clone holds no other branch and its containers get no repo volume (decision 2026-12-15-comparison-entries point 7)
+	ownState         bool   // its turns' client state is in the issue's own folder: an entry's or a judge's, or of a session that is there (decision 2026-12-22-own-client-state)
 	dir              string
 	team             cinderline.Team // the lead first
 	check            string          // the project's check command at the run's start; a check step's own wins
@@ -547,7 +548,7 @@ func (p *Project) next(ctx context.Context, c *cinderline.Client, ref string, re
 
 // note is the note of the sessions the run holds on its issue.
 func (p *Project) note(j *job, h *held, origin string) Note {
-	n := Note{Dir: j.dir, Session: h.lead.id, Total: h.lead.total, Client: cmp.Or(h.lead.cl, j.team.Agents[0].Client), Model: h.lead.model, Origin: origin, Manager: j.manager, Servers: h.servers}
+	n := Note{Dir: j.dir, Session: h.lead.id, Total: h.lead.total, Client: cmp.Or(h.lead.cl, j.team.Agents[0].Client), Model: h.lead.model, Origin: origin, Manager: j.manager, OwnState: j.ownState, Servers: h.servers}
 	for _, s := range h.others {
 		n.Others = append(n.Others, NoteSession{Agent: s.agent, Session: s.id, Client: s.cl, Model: s.model, Total: s.total})
 	}
@@ -735,7 +736,7 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 		setError(last, err)
 		return last, nil
 	}
-	turn := client.Turn{Dir: j.dir, Isolated: j.isolate, Attachments: attachmentsDir(p.State, p.Config, j.ref), Prompt: step.Prompt, MaxTurns: j.team.MaxTurns, MaxMinutes: j.team.MaxMinutes, Skills: j.skills, Library: j.library, LibrarySkills: j.librarySkills, Idle: j.idle, Allow: p.allowHosts(issue, step.AllowHosts, j.hosts), OpenHosts: j.hosts.Policy == config.HostsLog, Tools: j.tools}
+	turn := client.Turn{Dir: j.dir, Isolated: j.isolate, OwnState: j.ownState, Attachments: attachmentsDir(p.State, p.Config, j.ref), Prompt: step.Prompt, MaxTurns: j.team.MaxTurns, MaxMinutes: j.team.MaxMinutes, Skills: j.skills, Library: j.library, LibrarySkills: j.librarySkills, Idle: j.idle, Allow: p.allowHosts(issue, step.AllowHosts, j.hosts), OpenHosts: j.hosts.Policy == config.HostsLog, Tools: j.tools}
 	var prev *client.Usage // the resumed session's usage total before the turn
 	var s session          // the session resumed
 	switch step.Session {

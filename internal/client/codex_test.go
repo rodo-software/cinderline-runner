@@ -297,10 +297,10 @@ func TestCodexRunStateVolumeFails(t *testing.T) {
 // Decision 2026-11-30-runner-wide-credentials: a turn on the runner's
 // sign-in gets the runner's sign-in volume at /signin, no key, the sign-in
 // hosts and a shell that links the project's auth.json to the runner's,
-// unless the project's is a file of its own; its model list too. A turn on
+// unless the project has a sign-in of its own; its model list too. A turn on
 // anything else gets neither the volume nor the link.
 func TestCodexRunnerLogin(t *testing.T) {
-	const link = `mkdir -p "$CODEX_HOME" && { [ -s "$CODEX_HOME/auth.json" ] && [ ! -L "$CODEX_HOME/auth.json" ] || ln -sfn /signin/codex/auth.json "$CODEX_HOME/auth.json"; } && export PATH="/opt/cinderline/rg:$PATH" && exec "$0" "$@"`
+	const link = `mkdir -p "$CODEX_HOME" && { [ -s "$CODEX_HOME/auth.json" ] || ln -sfn /signin/codex/auth.json "$CODEX_HOME/auth.json"; } && export PATH="/opt/cinderline/rg:$PATH" && exec "$0" "$@"`
 	const plain = `mkdir -p "$CODEX_HOME" && export PATH="/opt/cinderline/rg:$PATH" && exec "$0" "$@"`
 	for _, runner := range []bool{true, false} {
 		env := &environment.Fake{Runs: make([]environment.RunReply, 1)}

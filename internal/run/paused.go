@@ -27,6 +27,9 @@ type Note struct {
 	// Manager is a run in the Project Manager slot: its clone is read-only,
 	// so it is replaced fresh on every run and never pushed (CLR-194).
 	Manager bool `json:"manager,omitempty"`
+	// OwnState says the sessions are in the issue's own folder of the state
+	// volume; a note from before CLR-516 says not.
+	OwnState bool `json:"own_state,omitempty"`
 	// Pruned says why tidying deleted the session, for the next run's
 	// workspace notes; such a note names no session.
 	Pruned string `json:"pruned,omitempty"`
@@ -124,11 +127,14 @@ func (p *Project) dropNote(ref string) {
 	}
 }
 
-// forget deletes ref's client session files of each session; a failure
-// only logs, and reports false.
+// forget deletes ref's client session files: its own state folder and those
+// of each session, if any. A failure only logs, and reports false.
 func (p *Project) forget(ctx context.Context, ref string, sessions ...string) bool {
 	if p.deleteSession == nil {
 		return true
+	}
+	if len(sessions) == 0 {
+		sessions = []string{""}
 	}
 	for _, s := range sessions {
 		if err := p.deleteSession(ctx, ref, s); err != nil {

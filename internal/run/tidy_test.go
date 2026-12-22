@@ -74,7 +74,8 @@ func TestTidy(t *testing.T) {
 	if !slices.Equal(removed, []string{"/runs/CSR-9", "/runs/CSR-11", "/runs/CSR-14", "/runs/CSR-15", "/runs/CSR-10"}) {
 		t.Errorf("removed %v", removed)
 	}
-	if !slices.Equal(forgotten, []string{"CSR-9", "CSR-11", "CSR-10"}) {
+	// Also the clones without a note: their issue may have client state of its own (CLR-516).
+	if !slices.Equal(forgotten, []string{"CSR-9", "CSR-11", "CSR-14", "CSR-15", "CSR-10"}) {
 		t.Errorf("sessions deleted %v", forgotten)
 	}
 	var pushed []string

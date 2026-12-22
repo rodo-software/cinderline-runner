@@ -126,7 +126,7 @@ func (c *CLI) Run(ctx context.Context, t Turn) (Result, error) {
 	if t.Tools != nil {
 		mount = *t.Tools
 	}
-	mounts, err := agentMounts(c.Project, c.Name, t.Dir, t.Isolated, c.RunnerLogin, mount)
+	mounts, err := c.agentMounts(t, mount)
 	if err != nil {
 		return Result{}, err
 	}
@@ -134,7 +134,13 @@ func (c *CLI) Run(ctx context.Context, t Turn) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if hide {
+	switch {
+	case t.OwnState:
+		// Holds no sign-in to hide.
+		if err := c.prepareOwnState(ctx, path.Base(t.Dir)); err != nil {
+			return Result{}, err
+		}
+	case hide:
 		mounts = append(mounts, hideLoginMount(c.Name, mount)...)
 	}
 	session := t.SessionID
@@ -269,13 +275,17 @@ func jsonLines(out string) []string {
 
 // agentMounts mounts the issue's clone dir, the repo volume that holds the
 // objects the clone's alternates point at unless the clone is isolated, the
-// client's state volume and the tools.
-func agentMounts(project, client, dir string, isolated, runnerLogin bool, t tools.Mount) ([]string, error) {
-	clone, err := workspace.CloneMounts(project, dir, isolated)
+// client's state volume, or the issue's own folder of it, and the tools.
+func (c *CLI) agentMounts(t Turn, tm tools.Mount) ([]string, error) {
+	clone, err := workspace.CloneMounts(c.Project, t.Dir, t.Isolated)
 	if err != nil {
 		return nil, err
 	}
-	return slices.Concat(clone, stateMounts(project, client, runnerLogin), t.Args), nil
+	state := stateMounts(c.Project, c.Name, c.RunnerLogin)
+	if t.OwnState {
+		state = c.ownStateMounts(path.Base(t.Dir))
+	}
+	return slices.Concat(clone, state, tm.Args), nil
 }
 
 // stateMounts mounts the client's state volume of the project and, when
@@ -284,9 +294,33 @@ func agentMounts(project, client, dir string, isolated, runnerLogin bool, t tool
 func stateMounts(project, client string, runnerLogin bool) []string {
 	m := []string{"-v", StateVolume(project, client) + ":" + StatePath}
 	if runnerLogin {
-		m = append(m, runnerLoginMount(client)...)
+		m = append(m, signInMount("", client)...)
 	}
 	return m
+}
+
+// ownStateDir is the folder of a state volume with a folder per issue that
+// keeps its client state apart: a comparison's entries and judges (decision
+// 2026-12-22-own-client-state).
+const ownStateDir = "own"
+
+// ownStateMounts mounts issue ref's own folder of the state volume where
+// other turns have the whole volume, and the sign-in the turn runs on, if it
+// does. volume-nocopy as for a clone (workspace.CloneMounts).
+func (c *CLI) ownStateMounts(ref string) []string {
+	m := []string{"--mount", "type=volume,src=" + StateVolume(c.Project, c.Name) + ",dst=" + StatePath + ",volume-subpath=" + ownStateDir + "/" + ref + ",volume-nocopy"}
+	switch {
+	case c.RunnerLogin:
+		m = append(m, signInMount("", c.Name)...)
+	case c.projectLogin():
+		m = append(m, signInMount(c.Project, c.Name)...)
+	}
+	return m
+}
+
+// projectLogin reports whether the CLI runs on the project's own sign-in.
+func (c *CLI) projectLogin() bool {
+	return c.Credential == "" && !c.RunnerLogin && loginFiles[c.Name] != ""
 }
 
 // StateVolume is the name of the volume with one client's sessions, config
@@ -321,6 +355,37 @@ func (c *CLI) prepareState(ctx context.Context) (hide bool, err error) {
 	return hide, nil
 }
 
+// ownStateMu is held while an own folder is prepared: an entry's and a
+// judge's run at once, and codexSignInMove must not run twice at a time.
+var ownStateMu sync.Mutex
+
+// prepareOwnState makes issue ref's own folder of the state volume, which
+// prepareState made, as PrepareState does the volume's root. Before every
+// turn, not once: tidying may have deleted it since the last.
+func (c *CLI) prepareOwnState(ctx context.Context, ref string) error {
+	root := `"/s/` + ownStateDir + `/$1"`
+	script := "mkdir -p " + root + " && " + stateScript(c.Name, root)
+	if c.Name == "codex" && c.projectLogin() {
+		script += " && " + codexSignInMove
+	}
+	ownStateMu.Lock()
+	defer ownStateMu.Unlock()
+	if _, err := c.Exec(ctx, nil, "docker", "run", "--rm", "--network", "none", "-v", StateVolume(c.Project, c.Name)+":/s", "--entrypoint", "sh", workspace.GitImage, "-c", script, "sh", ref); err != nil {
+		return fmt.Errorf("the issue's own client state: %w", err)
+	}
+	return nil
+}
+
+// stateScript hands root, a state folder as the shell reads it, and the
+// client's stateDirs in it to the agent user.
+func stateScript(client, root string) string {
+	script := "chown " + workspace.AgentUser + " " + root
+	if dirs := strings.Join(kinds[client].stateDirs, " "); dirs != "" {
+		script += " && cd " + root + " && mkdir -p " + dirs + " && chown " + workspace.AgentUser + " " + dirs
+	}
+	return script
+}
+
 // forgetState makes the next turn prepare the state volume again. After
 // any failed turn: a volume removed meanwhile, which docker makes anew for
 // root, or one the agent user cannot write, shows only as each CLI's own
@@ -345,11 +410,7 @@ func PrepareState(ctx context.Context, x workspace.Exec, project, client string)
 	if _, err := x(ctx, nil, slices.Concat([]string{"docker", "volume", "create"}, labels, []string{vol})...); err != nil {
 		return fmt.Errorf("state volume: %w", err)
 	}
-	script := "chown " + workspace.AgentUser + " /s"
-	if dirs := strings.Join(kinds[client].stateDirs, " "); dirs != "" {
-		script += " && cd /s && mkdir -p " + dirs + " && chown " + workspace.AgentUser + " " + dirs
-	}
-	if _, err := x(ctx, nil, "docker", "run", "--rm", "--network", "none", "-v", vol+":/s", "--entrypoint", "sh", workspace.GitImage, "-c", script); err != nil {
+	if _, err := x(ctx, nil, "docker", "run", "--rm", "--network", "none", "-v", vol+":/s", "--entrypoint", "sh", workspace.GitImage, "-c", stateScript(client, "/s")); err != nil {
 		return fmt.Errorf("state volume: %w", err)
 	}
 	return nil
@@ -360,11 +421,11 @@ func PrepareState(ctx context.Context, x workspace.Exec, project, client string)
 var sessionName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 
 // DeleteSession removes a finished issue's client files from the project's
-// state volumes: every file or folder whose name holds session, and Claude
-// Code's folder for the issue's clone /runs/<ref>, which also holds its
-// workers' sessions. Every client's volume is searched, as an issue's agents
-// run on several clients, but only those that exist: mounting a missing
-// volume would create it.
+// state volumes: the issue's own folder (ownStateDir), every file or folder
+// whose name holds session, and Claude Code's folder for the issue's clone
+// /runs/<ref>, which also holds its workers' sessions. Every client's volume
+// is searched, as an issue's agents run on several clients, but only those
+// that exist: mounting a missing volume would create it.
 //
 // shortcut: by name, so Gemini CLI's chat files (named by an ID prefix) and
 // OpenCode's message parts or database rows stay; delete per client when
@@ -392,7 +453,7 @@ func DeleteSession(ctx context.Context, x workspace.Exec, project, ref, session 
 		match = `\( ` + match + ` -o -name "*$2*" \)`
 	}
 	// -mindepth 2: never a volume's mount point itself.
-	_, err = x(ctx, nil, append(argv, "--entrypoint", "sh", workspace.GitImage, "-c", `find /s -mindepth 2 `+match+` -prune -exec rm -rf -- {} +`, "sh", ref, session)...)
+	_, err = x(ctx, nil, append(argv, "--entrypoint", "sh", workspace.GitImage, "-c", `rm -rf -- /s/*/`+ownStateDir+`/"$1" && find /s -mindepth 2 `+match+` -prune -exec rm -rf -- {} +`, "sh", ref, session)...)
 	return err
 }
 

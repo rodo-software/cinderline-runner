@@ -25,23 +25,30 @@ func LoginVolume(project, client string) string {
 	return StateVolume(project, client)
 }
 
-// runnerLoginMount mounts the runner's sign-in of client into a container
-// whose credential it is; the rest of the state volume (sessions, config,
-// history) stays the project's own. For Claude Code its sign-in file, as a
+// signInMount mounts the sign-in of client on LoginVolume(project, client)
+// into a container whose credential it is and whose state folder is another:
+// the runner's sign-in (project ""), or the project's for a turn with
+// Turn.OwnState. The rest of the state (sessions, config, history) stays
+// the container's own. For Claude Code its sign-in file, as a
 // volume-subpath file mount over the place it reads it on its state volume:
 // it writes a refreshed token to a temporary file and renames it over the
 // old, which would replace a link with a private copy, while a rename onto a
 // mount point fails and it then writes the file in place (read in Claude
-// Code 2.1.326's bundle), so the refresh reaches every project. Antigravity
-// CLI gets the same file mount: it writes a refreshed token into the file in
-// place, never by a rename (1.5.26: a refresh behind a fake token endpoint
-// kept the file's inode). For Codex the whole volume at runnerSignIn, which
-// codexShell links to.
-func runnerLoginMount(client string) []string {
-	if client == "codex" {
-		return []string{"-v", LoginVolume("", client) + ":" + runnerSignIn}
+// Code 2.1.326's bundle), so the refresh reaches every turn on that sign-in.
+// Antigravity CLI gets the same file mount: it writes a refreshed token into
+// the file in place, never by a rename (1.5.26: a refresh behind a fake token
+// endpoint kept the file's inode). For Codex a folder at signInPath, which
+// codexShell links to: the runner's whole volume, or the folder of the
+// project's volume that codexSignInMove keeps the sign-in in.
+func signInMount(project, client string) []string {
+	vol := LoginVolume(project, client)
+	switch {
+	case client == "codex" && project == "":
+		return []string{"-v", vol + ":" + signInPath}
+	case client == "codex":
+		return []string{"--mount", "type=volume,src=" + vol + ",dst=" + signInPath + ",volume-subpath=" + codexSignInDir}
 	}
-	return []string{"--mount", "type=volume,src=" + LoginVolume("", client) + ",dst=" + loginFiles[client] +
+	return []string{"--mount", "type=volume,src=" + vol + ",dst=" + loginFiles[client] +
 		",volume-subpath=" + strings.TrimPrefix(loginFiles[client], StatePath+"/")}
 }
 
@@ -53,9 +60,9 @@ func hideLoginMount(client string, t tools.Mount) []string {
 	return []string{"--mount", t.Empty + ",dst=" + loginFiles[client]}
 }
 
-// runnerSignIn is where a container whose credential is the runner's
-// sign-in has the runner's sign-in volume of Codex (runnerLoginMount).
-const runnerSignIn = "/signin"
+// signInPath is where a container has the Codex sign-in it runs on when that
+// is not on its own state folder (signInMount).
+const signInPath = "/signin"
 
 // LoginArgv returns the docker argv that runs the CLI's own sign-in in an
 // interactive container with LoginVolume mounted: the project's, or for
@@ -123,10 +130,10 @@ var loginFiles = map[string]string{
 // LoginExists reports whether the client's sign-in file is on LoginVolume,
 // the project's or for project "" the runner's; false for a client without a
 // sign-in. An empty file is none: Docker leaves one on the project's volume
-// as the mount point of Claude Code's runner's sign-in
-// (runnerLoginMount).
+// as the mount point of Claude Code's runner's sign-in (signInMount).
 // Codex's link to the runner's sign-in (codexShell) is none either: its
-// target is not mounted here.
+// target is not mounted here. A link to the project's own moved sign-in
+// (codexSignInMove) is one.
 func LoginExists(ctx context.Context, x workspace.Exec, project, client string) (bool, error) {
 	file := loginFiles[client]
 	if file == "" {

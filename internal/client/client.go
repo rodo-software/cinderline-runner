@@ -27,7 +27,11 @@ type Turn struct {
 	Dir string
 	// Isolated says Dir is a clone without alternates, whose container gets
 	// no repo volume (decision 2026-12-15-comparison-entries point 7).
-	Isolated  bool
+	Isolated bool
+	// OwnState gives the container only the issue's own folder of the
+	// client's state volume, so it cannot read another run's session
+	// (decision 2026-12-22-own-client-state).
+	OwnState  bool
 	Prompt    string
 	SessionID string
 	MaxTurns  int

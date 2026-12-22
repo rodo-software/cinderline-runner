@@ -59,8 +59,8 @@ func TestLoginArgvCodex(t *testing.T) {
 
 // codexLoginWant removes a link to the runner's sign-in before codex login,
 // which would follow it out of the volume (decision
-// 2026-11-30-runner-wide-credentials).
-const codexLoginWant = `mkdir -p "$CODEX_HOME" && { [ ! -L "$CODEX_HOME/auth.json" ] || rm "$CODEX_HOME/auth.json"; } && export PATH="/opt/cinderline/rg:$PATH" && exec "$0" "$@"`
+// 2026-11-30-runner-wide-credentials), and keeps one to the project's own.
+const codexLoginWant = `mkdir -p "$CODEX_HOME" && { [ -e "$CODEX_HOME/auth.json" ] || rm -f "$CODEX_HOME/auth.json"; } && export PATH="/opt/cinderline/rg:$PATH" && exec "$0" "$@"`
 
 // Decision 2026-11-30-runner-wide-credentials: codex login without a project
 // signs in on the runner's sign-in volume and mounts nothing else, so a

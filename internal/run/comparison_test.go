@@ -156,8 +156,8 @@ func TestAnIsolatedEntry(t *testing.T) {
 	if got := calls(f.ws, "Prepare"); len(got) != 1 || !slices.Equal(got[0].Args, []any{"cinderline/CSR-1", "main", startHash[:7], "isolate"}) {
 		t.Errorf("Prepare calls = %+v, want one isolated", got)
 	}
-	if runs := f.cl.Calls(); len(runs) != 1 || !runs[0].Args[0].(client.Turn).Isolated {
-		t.Errorf("turns = %+v, want one isolated", runs)
+	if runs := f.cl.Calls(); len(runs) != 1 || !runs[0].Args[0].(client.Turn).Isolated || !runs[0].Args[0].(client.Turn).OwnState {
+		t.Errorf("turns = %+v, want one isolated, on its own state", runs)
 	}
 	want := []string{"--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-1,volume-subpath=CSR-1,volume-nocopy"}
 	if c := f.env.Calls(); len(c) != 1 || !slices.Equal(c[0].Args[0].(environment.Spec).Mounts, want) {
@@ -170,7 +170,7 @@ func TestAnIsolatedEntry(t *testing.T) {
 func TestAnIsolatedEntryResumes(t *testing.T) {
 	f := newFixture(t)
 	dir := t.TempDir()
-	f.p.saveNote("CSR-1", Note{Dir: dir, Session: "old", Client: "claude", Origin: "kept"})
+	f.p.saveNote("CSR-1", Note{Dir: dir, Session: "old", Client: "claude", Origin: "kept", OwnState: true})
 	f.ws.FastForwards = []error{nil}
 	f.cl.Runs = []client.RunReply{ok("old", "Again.")}
 	jb := entryJob()
@@ -182,8 +182,8 @@ func TestAnIsolatedEntryResumes(t *testing.T) {
 	if got := calls(f.ws, "FastForward"); len(got) != 1 || !slices.Equal(got[0].Args, []any{dir, "cinderline/CSR-1", "isolate"}) {
 		t.Errorf("FastForward calls = %+v, want one isolated", got)
 	}
-	if turn := turns(f.cl)[0]; turn.Dir != dir || !turn.Isolated {
-		t.Errorf("turn = %+v, want the kept clone, isolated", turn)
+	if turn := turns(f.cl)[0]; turn.Dir != dir || !turn.Isolated || !turn.OwnState {
+		t.Errorf("turn = %+v, want the kept clone, isolated, on its own state", turn)
 	}
 }
 
@@ -229,13 +229,82 @@ func TestAJudgeReadsItsCheckout(t *testing.T) {
 	if got := calls(f.ws, "Judge"); len(got) != 1 || !slices.Equal(got[0].Args, []any{"cinderline/CSR-2", startHash, "[{entry-a cinderline/CSR-5} {entry-b cinderline/CSR-6}]"}) {
 		t.Errorf("Judge calls = %+v", got)
 	}
-	if tr := turns(f.cl); len(tr) != 1 || tr[0].Dir != "/runs/CSR-2" || !tr[0].Isolated {
-		t.Errorf("turns = %+v, want one isolated in the judge's checkout", tr)
+	if tr := turns(f.cl); len(tr) != 1 || tr[0].Dir != "/runs/CSR-2" || !tr[0].Isolated || !tr[0].OwnState {
+		t.Errorf("turns = %+v, want one isolated in the judge's checkout, on its own state", tr)
 	}
 	if l := app.lasts(); len(l) != 2 || l[1].Outcome != "not_pushed" {
 		t.Errorf("lasts = %+v, want the stop not pushed", l)
 	}
 	if c := f.fg.Calls(); len(c) != 0 {
 		t.Errorf("forge calls = %+v, want none", c)
+	}
+}
+
+// CLR-516: an entry whose kept session is on the shared state volume, from
+// before it had its own folder, starts a new one: its container does not see
+// the old. The old session's files go.
+func TestAnEntryDropsASharedSession(t *testing.T) {
+	f := newFixture(t)
+	var forgotten []string
+	f.p.deleteSession = func(_ context.Context, ref, s string) error { forgotten = append(forgotten, ref+"/"+s); return nil }
+	f.p.saveNote("CSR-1", Note{Dir: t.TempDir(), Session: "old", Client: "claude", Origin: "kept"})
+	f.cl.Runs = []client.RunReply{ok("new", "Done.")}
+	jb := entryJob()
+	jb.IsolateBranches = true
+	app := &fakeApp{onNext: stepsOf(runNew, `{"kind":"done","session":"kept"}`)}
+	if _, err := f.p.run(context.Background(), app.client(t), proj, jb, 0); err != nil {
+		t.Fatal(err)
+	}
+	if s := app.requests()[0].Sessions; len(s) != 0 {
+		t.Errorf("reported sessions %+v, want none", s)
+	}
+	if !slices.Equal(forgotten, []string{"CSR-1/old"}) {
+		t.Errorf("sessions deleted %v", forgotten)
+	}
+	if n, _ := f.p.readNote("CSR-1"); n.Session != "new" || !n.OwnState {
+		t.Errorf("note = %+v, want the new session, in its own state", n)
+	}
+}
+
+// CLR-516: an adopted entry's job is an ordinary one, without
+// isolate_branches, but its session is in its own folder, so its turns stay
+// there, and its note keeps saying so.
+func TestAnAdoptedEntryKeepsItsState(t *testing.T) {
+	f := newFixture(t)
+	f.p.saveNote("CSR-1", Note{Dir: t.TempDir(), Session: "old", Client: "claude", Origin: "kept", OwnState: true})
+	f.ws.FastForwards = []error{nil}
+	f.cl.Runs = []client.RunReply{ok("old", "Again.")}
+	app := &fakeApp{onNext: stepsOf(strings.Replace(runNew, `"new"`, `"resume"`, 1), `{"kind":"done","session":"kept"}`)}
+	if _, err := f.run(t, app); err != nil {
+		t.Fatal(err)
+	}
+	if turn := turns(f.cl)[0]; turn.Isolated || !turn.OwnState || turn.SessionID != "old" {
+		t.Errorf("turn = %+v, want a shared clone and the entry's own state", turn)
+	}
+	if n, _ := f.p.readNote("CSR-1"); !n.OwnState {
+		t.Errorf("note = %+v, want its own state", n)
+	}
+}
+
+// CLR-516: a judge whose run leaves no session leaves no note or clone, so
+// its own state folder goes at the run's end; one with a session keeps it.
+func TestAJudgeWithoutASessionLeavesNoState(t *testing.T) {
+	for session, want := range map[string][]string{"": {"CSR-2/"}, "s-2": nil} {
+		f := newFixture(t)
+		var forgotten []string
+		f.p.deleteSession = func(_ context.Context, ref, s string) error { forgotten = append(forgotten, ref+"/"+s); return nil }
+		f.ws.Prepares = []workspace.PrepareReply{{Dir: "/runs/CSR-2"}}
+		f.ws.Removes = []error{nil}
+		f.cl.Runs = []client.RunReply{ok(session, "Judged.")}
+		jb := managerJob()
+		jb.StartCommit = startHash
+		jb.Entries = []cinderline.JudgeEntry{{Name: "entry-a", Branch: "cinderline/CSR-5"}}
+		app := &fakeApp{onNext: stepsOf(managerRun, `{"kind":"done","session":"kept"}`)}
+		if _, err := f.p.run(context.Background(), app.client(t), proj, jb, managerSlot); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(forgotten, want) {
+			t.Errorf("session %q: state deleted %q, want %q", session, forgotten, want)
+		}
 	}
 }

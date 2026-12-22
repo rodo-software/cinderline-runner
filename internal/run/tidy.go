@@ -182,6 +182,9 @@ func (p *Project) removeClone(ctx context.Context, j *job) {
 		if err := p.Workspace.Remove(ctx, j.dir); err != nil {
 			p.Log.Warn("manager clone not removed", "project", p.Config.Key, "issue", j.ref, "err", err)
 		}
+		if j.ownState {
+			p.forget(ctx, j.ref) // no note or clone is left for tidy to find the folder by
+		}
 	}
 	if err := p.dropAttachments(j.ref); err != nil {
 		p.Log.Warn("manager attachments not removed", "project", p.Config.Key, "issue", j.ref, "err", err)
