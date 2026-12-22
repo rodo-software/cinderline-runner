@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/rodo-software/cinderline-runner/internal/config"
 )
@@ -39,6 +40,13 @@ type NotFound struct{ Err error }
 
 func (n NotFound) Error() string { return n.Err.Error() }
 func (n NotFound) Unwrap() error { return n.Err }
+
+// Writes is held from Load to save by everything in the daemon that changes
+// config.json, so no save erases another (CLR-494). The page holds it around
+// each write route, reload included, so the functions here do not take it;
+// only those the loops and the setup window call do: SetConnections,
+// TakeForge and AddSetupItem. It does not hold back the CLI, another process.
+var Writes sync.Mutex
 
 // Load returns config.json, or an empty config when it does not exist yet.
 func Load(paths config.Paths) (*config.Config, error) {

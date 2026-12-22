@@ -131,6 +131,8 @@ func SetForge(paths config.Paths, project Project, kind string) error {
 // unless it has one by now: the one-time takeover (decision
 // 2026-12-08-runner-owns-repository), which never replaces one set meanwhile.
 func TakeForge(paths config.Paths, project Project, kind string) error {
+	Writes.Lock() // not in setForge: the page calls SetForge with it held
+	defer Writes.Unlock()
 	return setForge(paths, project, kind, true)
 }
 
@@ -138,6 +140,8 @@ func TakeForge(paths config.Paths, project Project, kind string) error {
 // now, as the project's, for secrets.Kinds and `key set` (decision
 // 2026-12-20-connection-credentials). The loop calls it when they change.
 func SetConnections(paths config.Paths, project Project, cs []config.Connection) error {
+	Writes.Lock()
+	defer Writes.Unlock()
 	cfg, err := Load(paths)
 	if err != nil {
 		return err
@@ -182,12 +186,18 @@ func setForge(paths config.Paths, project Project, kind string, keep bool) error
 // sec and returns the project and where the runner and the git token went.
 // No error holds a token.
 func AddProject(ctx context.Context, paths config.Paths, sec *secrets.Secrets, version string, in NewProject) (config.Project, [2]secrets.Store, error) {
+	proj, err := Instance(ctx, in.URL, in.RunnerToken, version)
+	if err != nil {
+		return config.Project{}, [2]secrets.Store{}, err
+	}
+	return addChecked(paths, sec, proj, in)
+}
+
+// addChecked is AddProject once the instance has said the token is proj's:
+// no network call sits between its load and its save (CLR-494).
+func addChecked(paths config.Paths, sec *secrets.Secrets, proj cinderline.Project, in NewProject) (config.Project, [2]secrets.Store, error) {
 	var stores [2]secrets.Store
 	cfg, err := Load(paths)
-	if err != nil {
-		return config.Project{}, stores, err
-	}
-	proj, err := Instance(ctx, in.URL, in.RunnerToken, version)
 	if err != nil {
 		return config.Project{}, stores, err
 	}

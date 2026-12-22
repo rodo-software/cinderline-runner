@@ -15,7 +15,7 @@ import (
 const setupTimeout = 10 * time.Second
 
 // setupWrites is held around making and closing a code, so two at once
-// never both answer a code as the one stored. Not writes: the closing
+// never both answer a code as the one stored. Not manage.Writes: the closing
 // request may take setupTimeout, and config.json is not touched.
 var setupWrites sync.Mutex
 

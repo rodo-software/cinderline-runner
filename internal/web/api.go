@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/client"
@@ -24,10 +23,6 @@ import (
 
 // maxBody is the largest JSON body a write route reads.
 const maxBody = 64 << 10
-
-// writes is held around every write route, so two requests never edit
-// config.json at once; package-wide, as a moved page gets a new Handler.
-var writes sync.Mutex
 
 // configRoutes adds the config's read route and its write routes to mux.
 func configRoutes(mux *http.ServeMux, h *Handlers) {
@@ -141,8 +136,8 @@ func configRoutes(mux *http.ServeMux, h *Handlers) {
 			h.writeError(w, err)
 			return
 		}
-		writes.Lock()
-		defer writes.Unlock()
+		manage.Writes.Lock()
+		defer manage.Writes.Unlock()
 		if err := manage.SetWeb(h.Paths, b.On, b.Port); err != nil {
 			h.writeError(w, err)
 			return
@@ -490,7 +485,7 @@ func withTokens(cfg *config.Config, sec *secrets.Secrets) (configJSON, error) {
 }
 
 // writeRoute adds a write route to mux: it reads a body of type B, calls
-// change with the request and it under the write lock, then reloads the daemon, and
+// change with the request and it under manage.Writes, then reloads the daemon, and
 // answers 204, or the first error.
 func writeRoute[B any](mux *http.ServeMux, pattern string, h *Handlers, change func(*http.Request, B) error) {
 	writeRouteThen(mux, pattern, h, func(r *http.Request, b B) (func(), error) { return nil, change(r, b) })
@@ -505,8 +500,8 @@ func writeRouteThen[B any](mux *http.ServeMux, pattern string, h *Handlers, chan
 			h.writeError(w, err)
 			return
 		}
-		writes.Lock()
-		defer writes.Unlock()
+		manage.Writes.Lock()
+		defer manage.Writes.Unlock()
 		then, err := change(r, b)
 		if errors.Is(err, errUnchanged) {
 			err = nil
@@ -541,8 +536,8 @@ func (h *Handlers) dropWhenEnded(p config.Project) {
 		for slices.ContainsFunc(h.Status().Projects, func(s localapi.ProjectStatus) bool { return s.Project == p.Label() && s.Draining }) {
 			time.Sleep(h.Tick)
 		}
-		writes.Lock() // so no write adds a project with p's ID meanwhile
-		defer writes.Unlock()
+		manage.Writes.Lock() // so no write adds a project with p's ID meanwhile
+		defer manage.Writes.Unlock()
 		manage.DropLocal(context.Background(), h.Paths, h.Exec, p, h.warn(p.Key))
 		h.Log.Info("removed the project's Docker volumes, session notes and outbox", "project", p.Key)
 	}()

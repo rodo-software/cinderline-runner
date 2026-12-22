@@ -1745,7 +1745,18 @@ func TestAPIRemoveProject(t *testing.T) {
 	if _, err := os.Stat(run.PausedDir(paths.State, web)); err != nil || early != 0 {
 		t.Fatalf("removed while the loop still drains: notes %v, %d docker calls", err, early)
 	}
+	// CLR-494: nor during another write in the daemon, which may add WEB again.
+	manage.Writes.Lock()
 	draining.Store(false)
+	time.Sleep(20 * time.Millisecond)
+	d.mu.Lock()
+	early = len(d.calls)
+	d.mu.Unlock()
+	_, err := os.Stat(run.PausedDir(paths.State, web))
+	manage.Writes.Unlock()
+	if err != nil || early != 0 {
+		t.Fatalf("removed during another write: notes %v, %d docker calls", err, early)
+	}
 	if calls := dropped(t, paths, web.URL, d); !slices.Contains(calls, "docker volume rm --force cinderline-WEB-repo") {
 		t.Errorf("docker calls %q, want the volume removed", calls)
 	}

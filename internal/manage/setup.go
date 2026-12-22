@@ -140,16 +140,25 @@ const (
 
 // AddSetupItem does what item, from the setup window of the app at url,
 // asks, and returns the result for the app and, with a refusal, why, for
-// the runner's own log. An add_project item is added with AddProject, as
-// `add` adds it, at url: no field of the item names an address. The caller
-// registers its tokens with redact as they arrive, also a refused item's.
+// the runner's own log. An add_project item is added as AddProject, and so
+// `add`, adds it, at url: no field of the item names an address. Nothing is
+// added once ctx, the window, has ended. The caller registers its tokens
+// with redact as they arrive, also a refused item's.
 func AddSetupItem(ctx context.Context, paths config.Paths, sec *secrets.Secrets, version, url string, item cinderline.SetupItem) (cinderline.SetupResult, error) {
 	r := cinderline.SetupResult{ID: item.ID, Outcome: cinderline.SetupAdded}
 	if item.Kind != cinderline.SetupAddProject {
 		r.Outcome, r.Code = cinderline.SetupRefused, codeUnknownKind
 		return r, fmt.Errorf("kind %q is not one this runner knows", item.Kind)
 	}
-	_, _, err := AddProject(ctx, paths, sec, version, NewProject{URL: url, RunnerToken: item.RunnerToken, NoRepository: item.NoRepository, Repository: item.Repository, Forge: item.Forge, GitToken: item.GitToken})
+	in := NewProject{URL: url, RunnerToken: item.RunnerToken, NoRepository: item.NoRepository, Repository: item.Repository, Forge: item.Forge, GitToken: item.GitToken}
+	proj, err := Instance(ctx, in.URL, in.RunnerToken, version) // before the lock: it may take 30 seconds
+	if err == nil {
+		Writes.Lock()
+		defer Writes.Unlock()
+		if err = ctx.Err(); err == nil { // the window may have ended during the wait for the lock
+			_, _, err = addChecked(paths, sec, proj, in)
+		}
+	}
 	if err != nil {
 		r.Outcome, r.Code = cinderline.SetupRefused, refusalCode(err)
 	}

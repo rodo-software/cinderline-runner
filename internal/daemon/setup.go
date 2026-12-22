@@ -186,7 +186,7 @@ func (s *setupAsker) take(ctx context.Context, sc manage.SetupCode, w *localapi.
 		}
 		r, ok := s.handled[it.ID]
 		if !ok {
-			// Its own end too: the token check is the one wait, and comes before anything is stored.
+			// Its own end too: the token check and other writes are waited for before anything is stored.
 			addCtx, cancel := context.WithDeadline(ctx, sc.ExpiresAt)
 			var err error
 			r, err = manage.AddSetupItem(addCtx, s.paths, s.sec, s.version, sc.URL, it)
