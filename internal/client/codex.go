@@ -144,7 +144,8 @@ func codexArgs(t Turn, mcpURL, baseURL string) []string {
 			"-c", "mcp_servers."+name.Name+".url="+strconv.Quote(mcpURL),
 			"-c", "mcp_servers."+name.Name+".bearer_token_env_var="+strconv.Quote(tokenVar),
 		)
-	} else {
+	}
+	if !t.readsRepository() {
 		a = append(a, "-c", "project_doc_max_bytes=0")
 	}
 	for _, c := range t.connections() {

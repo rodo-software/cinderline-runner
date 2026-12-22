@@ -100,9 +100,8 @@ func claudeArgs(t Turn, session, mcpURL string) []string {
 
 // claudeEnv is the agent container's environment for a Claude Code turn:
 // the config dir on the state volume, the project's Anthropic credential
-// and, for agents with Cinderline access, the scoped token. Agents without
-// it skip the project's CLAUDE.md files: workers get what they need in the
-// sub-issue (app repository decision 2026-11-05-workers-skip-project-files).
+// and, for agents with Cinderline access, the scoped token. A turn that does
+// not read the repository skips the project's CLAUDE.md files.
 func claudeEnv(credential string, t Turn) []string {
 	// No telemetry or update checks: the proxy would refuse and count them.
 	// In 2.1.316 that is feature flags, bootstrap and event logging, all on

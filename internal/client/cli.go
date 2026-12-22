@@ -252,14 +252,16 @@ func (c *CLI) Run(ctx context.Context, t Turn) (Result, error) {
 }
 
 // withToken ends a CLI's environment: the scoped token for agents with
-// Cinderline access, or else without, which is what makes the CLI skip the
-// project's own instruction files (app repository decision
-// 2026-11-05-workers-skip-project-files).
+// Cinderline access, and for a turn that does not read the repository's own
+// instruction files without, which is what makes the CLI skip them.
 func withToken(env []string, t Turn, without ...string) []string {
 	if t.Token != "" {
-		return append(env, tokenVar+"="+t.Token)
+		env = append(env, tokenVar+"="+t.Token)
 	}
-	return append(env, without...)
+	if !t.readsRepository() {
+		env = append(env, without...)
+	}
+	return env
 }
 
 // jsonLines are the lines of out that are a JSON object: stdout and stderr

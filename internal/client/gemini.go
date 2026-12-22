@@ -109,10 +109,12 @@ func geminiSettingsWithAuth(t Turn, mcpURL string, authType string) string {
 	// Else 0.67.0 posts usage logs to play.googleapis.com (CLR-252).
 	cfg["privacy"] = map[string]bool{"usageStatisticsEnabled": false}
 	servers := map[string]any{}
-	if t.Token != "" {
+	if t.readsRepository() {
 		// shortcut: workers read the repository's GEMINI.md, which Gemini CLI
 		// 0.67.0 always loads; upgrade when it offers a switch.
 		cfg["context"] = map[string][]string{"fileName": []string{"AGENTS.md", "GEMINI.md"}}
+	}
+	if t.Token != "" {
 		servers[name.Name] = map[string]any{
 			"httpUrl": mcpURL,
 			"headers": map[string]string{"Authorization": "Bearer $" + tokenVar},

@@ -53,12 +53,11 @@ print(json.dumps({"type":"vibe_export","outcome":e.get("outcome"),"error":e.get(
 
 // vibeArgs is Vibe's headless argv for one turn; the prompt goes in on
 // stdin through "-p". --trust loads the repository's AGENTS.md and .vibe
-// config only for agents with Cinderline access: workers skip the project's
-// files (app repository decision 2026-11-05-workers-skip-project-files). A
-// resumed session keeps its model: Vibe refuses --model there.
+// config, only for a turn that reads the repository. A resumed session keeps
+// its model: Vibe refuses --model there.
 func vibeArgs(t Turn) []string {
 	a := []string{"-p", "--output", "streaming", "--auto-approve"}
-	if t.Token != "" {
+	if t.readsRepository() {
 		a = append(a, "--trust")
 	}
 	if t.MaxTurns > 0 {

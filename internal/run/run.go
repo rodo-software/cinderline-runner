@@ -787,6 +787,7 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 		redact.Add("agent token", *step.Token)
 		turn.Token = *step.Token
 	}
+	turn.RepositoryInstructions = step.RepositoryInstructions
 	if step.Attachments != nil {
 		downloaded := lap(&j.clock.setup)
 		err := p.stepAttachments(ctx, c, j.ref, step.Attachments)

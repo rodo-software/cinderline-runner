@@ -44,6 +44,8 @@ The runner's domain terms, as code, issues and decisions use them.
 
 **Entry** (of a comparison): one team's ticket in a comparison, which gives one prompt to several teams; its job carries a `start_commit` and its publish is `push_only`, so its branch holds only that team's work and nothing is merged (app decision 2026-12-13-agent-comparisons, decision 2026-12-15-comparison-entries).
 
+**Bare entry**: an entry whose agent gets the ticket as its whole prompt and nothing else of Cinderline: no token, no Cinderline MCP server, no skill packages, no connections. Its `run` steps carry `repository_instructions`, so it still reads the repository's own instruction files (app decision 2026-12-22-bare-entries, decision 2026-12-22-bare-entries).
+
 **Start commit**: the commit an entry's branch starts from and is compared with, the same for every entry of a comparison; the first entry's run reports it as `workspace.start` when the comparison has none (decision 2026-12-15-comparison-entries).
 
 **Judge** (of a comparison): a blind review run of a comparison's entries, in the Project Manager's slot. Its job carries the `start_commit` and the `entries`, each a neutral name (`entry-a`, …) and its real branch; its checkout holds each entry as one neutral commit on the start commit under its neutral name, and nothing else that tells whose work it is (decision 2026-12-15-comparison-entries point 8).

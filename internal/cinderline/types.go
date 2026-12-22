@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "d93f2fb18d2451dca9a4362a51f2f8b4721540a2eca585077eb44a16cdabaef3"
+const contractSHA256 = "0844832d19ce31a887b0ab80f3493ccf6590c325ab16c5d8a267015f0046bdc7"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -861,6 +861,9 @@ type Step struct {
 	// (run, resolve and check): checked as allow_hosts entries, and ignored
 	// on a strict runner, before they join the step's allowlist.
 	AllowHosts []string `json:"allow_hosts"`
+	// RepositoryInstructions (run) makes a turn without a token load the
+	// repository's own instruction files as one with a token does (CL-1088).
+	RepositoryInstructions bool `json:"repository_instructions"`
 	// CheckCommand is the project's check command when the app sent the
 	// step; an app from before it leaves it out (check).
 	CheckCommand string `json:"check_command"`

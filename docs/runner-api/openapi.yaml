@@ -2784,6 +2784,14 @@ components:
         token:
           type: [string, 'null']
           description: The scoped MCP token for this turn, of kind `orchestrator`, `reader` (a sub-issue of the orchestrator's own) or `manager` (a Project Manager run); null, the agent works without Cinderline. The app deletes the run's earlier tokens when it answers, and all of them at `done`.
+        repository_instructions:
+          type: boolean
+          description: >-
+            True: load the repository's own instruction files (AGENTS.md, CLAUDE.md) and project configuration as a turn with
+            a token does, although this step has none (`token` is null) and gets no Cinderline MCP server (CL-1088, decision
+            2026-12-22-bare-entries). Sent, as true, on every `run` step of a comparison's bare entry and on no other step.
+            Left out or false, as before: a turn without a token does not load them. A step with a token loads them whatever
+            this says.
         prompt:
           type: string
         allow_hosts:

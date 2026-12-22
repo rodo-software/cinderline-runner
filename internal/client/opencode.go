@@ -190,9 +190,8 @@ func opencodeConfig(t Turn, mcpURL string, p *namedProvider) string {
 // version, and the config declares the turn's model), the
 // project's OpenRouter key or, for a turn on its own provider p, only that
 // provider's key if it has one, the config and, for agents with Cinderline
-// access, the scoped token. Agents without it skip the project's AGENTS.md
-// and opencode.json (app repository decision
-// 2026-11-05-workers-skip-project-files); the config above still applies.
+// access, the scoped token. A turn that does not read the repository skips
+// the project's AGENTS.md and opencode.json; the config above still applies.
 func opencodeEnv(key string, t Turn, mcpURL string, p *namedProvider) []string {
 	env := []string{"XDG_DATA_HOME=" + StatePath + "/opencode/data", "XDG_CONFIG_HOME=" + StatePath + "/opencode/config",
 		"XDG_STATE_HOME=" + StatePath + "/opencode/state", "XDG_CACHE_HOME=" + StatePath + "/opencode/cache", "OPENCODE_DISABLE_MODELS_FETCH=1"}

@@ -49,6 +49,10 @@ type Turn struct {
 	// Token is the run's scoped Cinderline token for the MCP server; empty
 	// gives the agent none, as workers and the Merge Resolver (0122). Never log it.
 	Token string
+	// RepositoryInstructions loads the repository's own instruction files
+	// and project configuration although the turn has no Token; with one
+	// they load anyway (decision 2026-12-22-bare-entries).
+	RepositoryInstructions bool
 	// Skills are the skill packages the run loaded, for every turn of it
 	// (app decision 2026-11-26-skill-packages).
 	Skills []SkillMount
@@ -93,6 +97,11 @@ type Turn struct {
 	// environment.Spec's; nil: none.
 	OnStart func()
 }
+
+// readsRepository says the CLI loads the repository's own instruction files
+// and project configuration. Workers do not: they get what they need in the
+// sub-issue (app repository decision 2026-11-05-workers-skip-project-files).
+func (t Turn) readsRepository() bool { return t.Token != "" || t.RepositoryInstructions }
 
 // connections are the names of the turn's connections, in the run's order.
 func (t Turn) connections() []string {

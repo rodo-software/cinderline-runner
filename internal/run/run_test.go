@@ -497,6 +497,22 @@ func TestASubIssueTurnIsCommittedAndPushed(t *testing.T) {
 	}
 }
 
+// A run step's repository_instructions reaches the turn, also without a token;
+// left out or false, the turn has none (decision 2026-12-22-bare-entries).
+func TestRepositoryInstructionsReachTheTurn(t *testing.T) {
+	for field, want := range map[string]bool{"": false, `,"repository_instructions":false`: false, `,"repository_instructions":true`: true} {
+		f := newFixture(t)
+		f.cl.Runs = []client.RunReply{ok("s1", "Done.")}
+		app := &fakeApp{onNext: stepsOf(`{"kind":"run","issue":{"ref":"CSR-1","title":"Bare"},"agent":"Coder","session":"new","token":null,"prompt":"Bare."` + field + `}`)}
+		if _, err := f.run(t, app); err != nil {
+			t.Fatal(err)
+		}
+		if turn := turns(f.cl)[0]; turn.RepositoryInstructions != want || turn.Token != "" || turn.Prompt != "Bare." {
+			t.Errorf("step with %q: turn = %+v, want RepositoryInstructions %v, no token and the prompt unchanged", field, turn, want)
+		}
+	}
+}
+
 // A failed commit after a sub-issue's turn only logs: the turn's facts still
 // reach the app, and the next step's commit takes the work along (CLR-531).
 func TestAFailedSubIssueCommitKeepsTheTurnsFacts(t *testing.T) {
