@@ -4,6 +4,7 @@ package cli
 
 import (
 	"os"
+	"runtime"
 
 	"github.com/kardianos/service"
 	"github.com/rodo-software/cinderline-runner/internal/manage"
@@ -16,7 +17,7 @@ func (nopService) Start(service.Service) error { return nil }
 func (nopService) Stop(service.Service) error  { return nil }
 
 func installService(exe string) error {
-	s, err := service.New(nopService{}, serviceConfig(exe, os.Getenv("PATH")))
+	s, err := service.New(nopService{}, serviceConfig(runtime.GOOS, exe, os.Getenv("PATH")))
 	if err != nil {
 		return err
 	}
@@ -27,7 +28,7 @@ func installService(exe string) error {
 }
 
 func uninstallService(exe string) error {
-	s, err := service.New(nopService{}, serviceConfig(exe, os.Getenv("PATH")))
+	s, err := service.New(nopService{}, serviceConfig(runtime.GOOS, exe, os.Getenv("PATH")))
 	if err != nil {
 		return err
 	}
@@ -40,7 +41,7 @@ func startService(exe string) (installed bool, err error) {
 	if installed, err := manage.ServiceInstalled(); !installed || err != nil {
 		return installed, err
 	}
-	s, err := service.New(nopService{}, serviceConfig(exe, os.Getenv("PATH")))
+	s, err := service.New(nopService{}, serviceConfig(runtime.GOOS, exe, os.Getenv("PATH")))
 	if err != nil {
 		return true, err
 	}

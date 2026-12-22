@@ -3,6 +3,8 @@ package manage
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -232,6 +234,33 @@ func TestRenameProjectWithoutRepository(t *testing.T) {
 	_, after, err := RenameProject(context.Background(), p, sec, (&docker{}).exec, "test", "", idle, Project{Key: "OLD"}, "", noWarning(t))
 	if err != nil || after.Key != "WEB" || !after.NoRepository || !reflect.DeepEqual(loadProjects(t, p), []config.Project{after}) || stored(t, sec, after, secrets.RunnerToken) != goodToken {
 		t.Errorf("renamed to %+v, %v; config %+v", after, err, loadProjects(t, p))
+	}
+}
+
+// CLR-539: a rename takes no key Docker names cannot hold either, and an
+// entry that has one already is left as it is.
+func TestRenameProjectChecksTheKey(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"poll_after":30,"project":{"key":"A:b","name":"Web","workspace":"default"}}`))
+	}))
+	t.Cleanup(srv.Close)
+	idle := func() (localapi.Status, error) { return localapi.Status{}, nil }
+	for key, want := range map[string]string{"OLD": "a key must be letters, digits, - and _", "A:b": ""} {
+		old := config.Project{LocalID: key, Workspace: "default", URL: srv.URL, Key: key, NoRepository: true}
+		p, sec := addSetup(t, old)
+		if _, err := sec.Set(old, secrets.RunnerToken, goodToken); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := RenameProject(context.Background(), p, sec, (&docker{}).exec, "test", "", idle, Project{Key: key}, "", noWarning(t))
+		if want != "" {
+			refused(t, key, err, want)
+		} else if err != nil {
+			t.Errorf("%s: %v", key, err)
+		}
+		if ps := loadProjects(t, p); !reflect.DeepEqual(ps, []config.Project{old}) || stored(t, sec, old, secrets.RunnerToken) != goodToken {
+			t.Errorf("%s: the config or the secrets changed: %+v", key, ps)
+		}
 	}
 }
 

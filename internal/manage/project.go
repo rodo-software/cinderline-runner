@@ -83,6 +83,9 @@ func Instance(ctx context.Context, url, token, version string) (cinderline.Proje
 func Entry(cfg *config.Config, url string, proj cinderline.Project) (config.Project, error) {
 	p := config.Project{URL: url, Key: proj.Key, Workspace: proj.WorkspaceSlug()}
 	p.LocalID = p.Label() // stays until `rename`, whatever the key becomes in the app
+	if err := checkKey(p.Key); err != nil {
+		return p, Field{"url", err} // the instance's answer is wrong, as in Instance
+	}
 	for _, q := range cfg.Projects {
 		if q.URL == p.URL && q.Key == p.Key && q.Workspace == p.Workspace {
 			return p, Refused{text.Wrap(fmt.Errorf("%s at %s is already added, in workspace %s; run `%s remove -url %s -workspace %s %s` first", p.Key, p.URL, q.Workspace, name.Name, q.URL, q.Workspace, q.Key), codeAlreadyAdded, nil)}
@@ -93,6 +96,15 @@ func Entry(cfg *config.Config, url string, proj cinderline.Project) (config.Proj
 		}
 	}
 	return p, nil
+}
+
+// checkKey refuses a key from the instance that Docker names cannot hold.
+// Not in config's Validate, so a config.json that has one still loads (CLR-539).
+func checkKey(key string) error {
+	if !config.DockerName.MatchString(key) {
+		return Refused{fmt.Errorf("the instance gives the project the key %q, but a key must be letters, digits, - and _, as it names Docker volumes", key)}
+	}
+	return nil
 }
 
 // CheckRepository refuses a repository the git token may not be sent to.

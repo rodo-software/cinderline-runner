@@ -31,7 +31,7 @@ func TestServiceUsage(t *testing.T) {
 // TestServiceConfig: the kardianos/service config is a user-level unit that runs
 // "<binary> run" at login, restarts it only on failure and carries the installer's PATH.
 func TestServiceConfig(t *testing.T) {
-	cfg := serviceConfig("/home/ann/.local/bin/cinderline", "/opt/homebrew/bin:/usr/bin")
+	cfg := serviceConfig("darwin", "/home/ann/.local/bin/cinderline", "/opt/homebrew/bin:/usr/bin")
 	if cfg.Name != name.Name {
 		t.Errorf("Name %q, want %q", cfg.Name, name.Name)
 	}

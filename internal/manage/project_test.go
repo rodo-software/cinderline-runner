@@ -14,6 +14,7 @@ import (
 
 	"github.com/zalando/go-keyring"
 
+	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
 )
@@ -176,6 +177,22 @@ func TestAddProjectRefuses(t *testing.T) {
 	}
 	if polls != 0 {
 		t.Errorf("%d requests to an instance before its URL and token were checked", polls)
+	}
+}
+
+// CLR-539: a key Docker names cannot hold is refused, at the address, whose
+// answer it is; what the app gives keys today is not.
+func TestEntryChecksTheKey(t *testing.T) {
+	for _, key := range []string{"A,x", "A:b", "A/b", "-A", "A.b", "A\n", ""} {
+		_, err := Entry(&config.Config{}, "https://a.example.com", cinderline.Project{Key: key})
+		var f Field
+		refused(t, key, err, "a key must be letters, digits, - and _")
+		if !errors.As(err, &f) || f.Name != "url" || refusalCode(err) != codeRunnerTokenRefused {
+			t.Errorf("%q: %v, want it at url", key, err)
+		}
+	}
+	if p, err := Entry(&config.Config{}, "https://a.example.com", cinderline.Project{Key: "WEB"}); err != nil || p.ID() != "WEB" {
+		t.Errorf("WEB: %+v, %v", p, err)
 	}
 }
 

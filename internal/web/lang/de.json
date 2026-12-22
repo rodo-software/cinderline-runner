@@ -100,6 +100,7 @@
     "the body holds more than one JSON value": "der Body enthält mehr als einen JSON-Wert",
     "the body is larger than 64 KiB": "der Body ist größer als 64 KiB",
     "the instance gives %s the key %s, not %s": "die Instanz gibt %s das Kürzel %s, nicht %s",
+    "the instance gives the project the key %q, but a key must be letters, digits, - and _, as it names Docker volumes": "die Instanz gibt dem Projekt das Kürzel %q, aber ein Kürzel darf nur Buchstaben, Ziffern, - und _ enthalten, da es Docker-Volumes benennt",
     "the instance rejected this runner token": "die Instanz hat dieses Runner-Token abgelehnt",
     "the key %s needs a project": "der Schlüssel %s braucht ein Projekt",
     "the key of a provider belongs to no project, not %s": "der Schlüssel eines Modellanbieters gehört zu keinem Projekt, nicht zu %s",

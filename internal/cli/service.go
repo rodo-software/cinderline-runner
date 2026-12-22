@@ -4,6 +4,8 @@ import (
 	"encoding/xml"
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
 
 	"github.com/kardianos/service"
 	"github.com/rodo-software/cinderline-runner/internal/name"
@@ -48,7 +50,15 @@ func (c *CLI) service(args []string) int {
 // serviceConfig builds the kardianos/service config for the user-level runner.
 // It carries the installing shell's PATH because launchd and systemd user units
 // inherit a minimal PATH that lacks /usr/local/bin and /opt/homebrew/bin.
-func serviceConfig(exe, path string) *service.Config {
+func serviceConfig(goos, exe, path string) *service.Config {
+	env := map[string]string{"PATH": path}
+	if goos == "linux" {
+		// The library writes Environment=<key>=<value> as is, and systemd ends an
+		// unquoted value at a space and expands %. systemd wants the quotes around
+		// the whole assignment, so the opening one is in the key; it reads the
+		// escapes strconv.Quote writes (CLR-539).
+		env = map[string]string{`"PATH`: strings.ReplaceAll(strconv.Quote(path)[1:], "%", "%%")}
+	}
 	return &service.Config{
 		Name:        name.Name,
 		DisplayName: "Cinderline runner",
@@ -63,7 +73,7 @@ func serviceConfig(exe, path string) *service.Config {
 			"KeepAlive":   false,
 			"Restart":     "on-failure",
 		},
-		EnvVars: map[string]string{"PATH": path},
+		EnvVars: env,
 	}
 }
 

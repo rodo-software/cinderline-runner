@@ -551,9 +551,10 @@ func (p Project) Label() string {
 	return p.Workspace + "-" + p.Key
 }
 
-// workspaceSlug is what a workspace slug may be: it ends up in Docker
-// names and compose project names, which allow no more.
-var workspaceSlug = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
+// DockerName is what a workspace slug, and the key of a project that is
+// added or renamed, may be: they end up in Docker names and compose project
+// names, which allow no more.
+var DockerName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 
 // ExtraRepository is one read-only repository of a project. Its git token is
 // stored under its URL, so it only ever goes to that URL.
@@ -833,7 +834,7 @@ func (c *Config) Validate() error {
 			problem = "repository " + err.Error()
 		} else if p.Forge != "" && !slices.Contains(ForgeKinds, p.Forge) {
 			problem = fmt.Sprintf("forge %q must be %s, or empty to tell it from the repository's host", p.Forge, strings.Join(ForgeKinds, ", "))
-		} else if !workspaceSlug.MatchString(p.Workspace) {
+		} else if !DockerName.MatchString(p.Workspace) {
 			problem = "workspace must be letters, digits, - and _"
 		} else if seen[id{p.URL, p.Workspace, p.Key}] {
 			problem = "another project has the same url, workspace and key"

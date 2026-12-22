@@ -84,6 +84,9 @@ func RenameProject(ctx context.Context, paths config.Paths, sec *secrets.Secrets
 	if p.ID() == old.ID() {
 		return old, p, nil
 	}
+	if err := checkKey(p.Key); err != nil {
+		return old, p, err
+	}
 	for j, q := range cfg.Projects {
 		if j != i && q.ID() == p.ID() {
 			return old, p, Refused{fmt.Errorf("%s at %s already names its Docker volumes and secrets %s; two projects with one name would share them", q.Key, q.URL, p.ID())}

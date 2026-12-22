@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/localapi"
 	"github.com/rodo-software/cinderline-runner/internal/manage"
@@ -294,6 +295,8 @@ func TestRealSentencesAreTranslated(t *testing.T) {
 	}
 	_, err := manage.CheckInstanceURL("http://cinderline.example.com")
 	errs = append(errs, err, manage.CheckSetupHours(2), errUpdateRuns, errNoPolicy)
+	_, err = manage.Entry(&config.Config{}, "https://cinderline.example.com", cinderline.Project{Key: "A:b"})
+	errs = append(errs, err)
 	for _, words := range stepWords {
 		errs = append(errs, errors.New(words))
 	}

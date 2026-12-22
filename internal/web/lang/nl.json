@@ -100,6 +100,7 @@
     "the body holds more than one JSON value": "de body bevat meer dan één JSON-waarde",
     "the body is larger than 64 KiB": "de body is groter dan 64 KiB",
     "the instance gives %s the key %s, not %s": "de instance geeft %s de code %s, niet %s",
+    "the instance gives the project the key %q, but a key must be letters, digits, - and _, as it names Docker volumes": "de instance geeft het project de code %q, maar een code mag alleen letters, cijfers, - en _ bevatten, omdat Docker-volumes ernaar worden genoemd",
     "the instance rejected this runner token": "de instance weigerde deze runnertoken",
     "the key %s needs a project": "de sleutel %s heeft een project nodig",
     "the key of a provider belongs to no project, not %s": "de sleutel van een provider hoort bij geen enkel project, ook niet bij %s",
