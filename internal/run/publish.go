@@ -1,6 +1,7 @@
 package run
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -91,7 +92,7 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 	var found []workspace.Secret
 	for attempt, wait := 1, publishBackoff; ; attempt, wait = attempt+1, wait*2 {
 		var err error
-		if conflicts, unchanged, pr, found, err = p.attempt(ctx, j, title, step.PushOnly); err == nil {
+		if conflicts, unchanged, pr, found, err = p.attempt(ctx, j, title, step); err == nil {
 			break
 		}
 		if ctx.Err() != nil {
@@ -324,12 +325,12 @@ func (p *Project) sinceStart(ctx context.Context, j *job) (bool, *workspace.Diff
 
 // attempt is one try of the publish: the base merge, the check whether the
 // branch's files differ from the base's, the push and the pull request;
-// with pushOnly the push only. An unchanged branch goes back to the head
+// with push_only the push only. An unchanged branch goes back to the head
 // from before the base merge: the merge commit it just made is in no remote
 // branch, and the next tidy would push the branch back to the forge
 // (decision 2026-12-17-unchanged-publish-unstrands).
-func (p *Project) attempt(ctx context.Context, j *job, title string, pushOnly bool) (conflicts []string, unchanged bool, pr forge.PullRequest, found []workspace.Secret, err error) {
-	if pushOnly {
+func (p *Project) attempt(ctx context.Context, j *job, title string, step cinderline.Step) (conflicts []string, unchanged bool, pr forge.PullRequest, found []workspace.Secret, err error) {
+	if step.PushOnly {
 		found, err = p.push(ctx, j.dir, j.branch, j.base, j.ciAllowed)
 		return nil, false, pr, found, err
 	}
@@ -356,7 +357,7 @@ func (p *Project) attempt(ctx context.Context, j *job, title string, pushOnly bo
 	if found, err = p.push(ctx, j.dir, j.branch, j.base, j.ciAllowed); err != nil {
 		return nil, false, pr, found, err
 	}
-	pr, err = j.fg.OpenPullRequest(ctx, forge.PullRequestInput{Branch: j.branch, Base: j.base, Title: title, Body: pullRequestBody(j.ref, j.body)})
+	pr, err = j.fg.OpenPullRequest(ctx, forge.PullRequestInput{Branch: j.branch, Base: j.base, Title: title, Body: pullRequestBody(j.ref, cmp.Or(step.Description, j.body))})
 	return conflicts, false, pr, found, err
 }
 
@@ -488,7 +489,9 @@ func (p *Project) head(ctx context.Context, j *job) *string {
 // pullRequestTitle is the title of the issue's pull request.
 func pullRequestTitle(ref, title string) string { return redact.String(ref + ": " + title) }
 
-// pullRequestBody is the body of the issue's pull request; body is the issue's text, untrusted.
+// pullRequestBody is the body of the issue's pull request; body is the pull
+// request description or else the issue's text, both untrusted (decision
+// 2026-12-22-pull-request-descriptions).
 func pullRequestBody(ref, body string) string {
 	return redact.String(strings.TrimSpace("Resolves " + ref + " in Cinderline.\n\n" + body))
 }

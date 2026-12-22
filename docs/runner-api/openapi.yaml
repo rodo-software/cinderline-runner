@@ -1796,7 +1796,7 @@ components:
               type: string
             body:
               type: [string, 'null']
-              description: Untrusted text, for the pull request.
+              description: Untrusted text, the pull request's body when the `publish` step carries no `description` (decision 2026-12-22-pull-request-descriptions).
         provider:
           type: [string, 'null']
           description: >-
@@ -2939,6 +2939,18 @@ components:
             `merge` are false. It reports `published` with `compare_url` and
             `diff` against the job's start commit, and no `pull_request` or
             `merge`. Left out: false.
+        description:
+          type: string
+          description: |
+            The pull request description an agent wrote for the reviewer
+            (CL-1108, decision 2026-12-22-pull-request-descriptions):
+            markdown, at most 16,000 bytes, untrusted text. The runner uses
+            it as the pull request's body, under the "Resolves" line,
+            instead of the job's `issue.body`, and sets it on a pull request
+            that is already open. Left out: a new pull request gets
+            `issue.body`, and an open one keeps its body. Never sent with
+            `push_only`, nor to a runner older than the first release that
+            reads it.
         reason:
           $ref: '#/components/schemas/Reason'
 

@@ -329,7 +329,7 @@ func Run(ctx context.Context, o Options) (err error) {
 	if x == nil {
 		x = workspace.RunCommand
 	}
-	go d.watchDocker(ctx, x, dockerEvery, dockerFine)
+	go d.watchDocker(ctx, x, dockerEvery, dockerStartWait, dockerOS, dockerFine)
 	d.apply(cfg)
 	d.sweep()
 	sweep := time.NewTicker(sweepInterval)
@@ -526,8 +526,9 @@ func (d *daemon) updater() *tools.Updater {
 // sends on fine each time Docker turns fine or stops being so. While Docker
 // is fine it only asks whether it answers; else it checks all of it, and
 // tries once per outage to start a Docker that does not run (decision
-// 2026-12-04-docker-watched).
-func (d *daemon) watchDocker(ctx context.Context, x workspace.Exec, every time.Duration, fine chan<- bool) {
+// 2026-12-04-docker-watched). It may outlive Run for a moment, so it reads no
+// package variable, which a test may be setting by then.
+func (d *daemon) watchDocker(ctx context.Context, x workspace.Exec, every, startWait time.Duration, goos string, fine chan<- bool) {
 	ok, logged := false, ""
 	var tried time.Time // when the start of this outage was tried; zero: not yet
 	var startErr error
@@ -545,11 +546,11 @@ func (d *daemon) watchDocker(ctx context.Context, x workspace.Exec, every time.D
 		case state != environment.DockerNotRunning:
 		case tried.IsZero():
 			var started bool
-			if started, startErr = environment.StartDocker(cctx, x, dockerOS); started {
+			if started, startErr = environment.StartDocker(cctx, x, goos); started {
 				tried = time.Now()
 				d.log.Info("tried to start Docker", "err", startErr)
 			}
-		case time.Since(tried) >= dockerStartWait:
+		case time.Since(tried) >= startWait:
 			err := startErr
 			if err == nil {
 				err = environment.DockerAnswers(cctx, x) // what the check after the start says

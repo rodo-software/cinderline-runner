@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "0deba2282fafdfac32a86a17954239cd66176632f11b0dea570290de602208c2"
+const contractSHA256 = "f9a0c0528b187c7b54e97b6a915a8c37dcac87a17063b1c06615338106f3d97c"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -884,6 +884,10 @@ type Step struct {
 	// PushOnly (publish): commit and push the branch, nothing else; an
 	// entry of a comparison (app decision 2026-12-13-agent-comparisons).
 	PushOnly bool `json:"push_only"`
+	// Description (publish) is the body of a pull request it opens, untrusted
+	// markdown; "": the job's issue.body (app decision
+	// 2026-12-22-pull-request-descriptions).
+	Description string `json:"description"`
 }
 
 // Diff is a pushed branch's size against its start commit: git diff

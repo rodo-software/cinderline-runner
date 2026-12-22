@@ -328,7 +328,7 @@ func TestRunThatGrewPastTheBudgetDropsItsJob(t *testing.T) {
 	}
 	app := &fakeApp{onNext: perRef(map[string][]string{"CSR-1": {runNew}})}
 	var after []cinderline.PollRequest
-	phase := 0
+	phase, dropped := 0, 0
 	runLoop(t, f, app, nil, nil, func(n int, req cinderline.PollRequest, stop func()) reply {
 		switch {
 		case phase == 0 && req.Idle:
@@ -336,8 +336,11 @@ func TestRunThatGrewPastTheBudgetDropsItsJob(t *testing.T) {
 			return answer(t, proj, jobJSON)
 		case phase == 1:
 			after = append(after, req)
-			if len(after) == 3 {
-				stop()
+			// Polls also go out while the run still prepares: count those after it.
+			if len(req.Running) == 0 {
+				if dropped++; dropped == 3 {
+					stop()
+				}
 			}
 		}
 		return answer(t, proj, "")

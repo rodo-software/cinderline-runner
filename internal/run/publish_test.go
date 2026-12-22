@@ -12,6 +12,7 @@ import (
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/forge"
+	"github.com/rodo-software/cinderline-runner/internal/redact"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
@@ -401,5 +402,51 @@ func TestAMergedPullRequestWithNewWorkOnItsHeadIsPublishedAgain(t *testing.T) {
 	}
 	if got := mergeCalls(f.fg); !slices.Contains(got, "RequestMerge") {
 		t.Errorf("forge calls %q; want the new pull request's merge asked for", got)
+	}
+}
+
+// CLR-554: a pull request is opened with the step's description under the
+// "Resolves" line, redacted, and without one (an older app's step) with the
+// ticket's text; a push_only publish opens none. The description is not logged.
+func TestThePullRequestsBodyIsTheStepsDescription(t *testing.T) {
+	redact.Add("test secret", "secret-value-1234567890")
+	for _, tc := range []struct{ name, step, body string }{
+		{"description", `{"kind":"publish","description":"## What and why\n\nIt fixes it.\n"}`,
+			"Resolves CSR-1 in Cinderline.\n\n## What and why\n\nIt fixes it."},
+		{"no description", `{"kind":"publish"}`, "Resolves CSR-1 in Cinderline.\n\nPlease."},
+		{"a secret", `{"kind":"publish","description":"It fixes secret-value-1234567890."}`,
+			"Resolves CSR-1 in Cinderline.\n\nIt fixes [redacted test secret]."},
+		{"push_only", `{"kind":"publish","push_only":true,"description":"It fixes it."}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.fg.MergeStates = []forge.MergeStateReply{noPull}
+			f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{URL: "u"}}}
+			var log bytes.Buffer
+			f.p.Log = slog.New(slog.NewTextHandler(&log, nil))
+			app := &fakeApp{onNext: stepsOf(tc.step)}
+			if _, err := f.run(t, app); err != nil {
+				t.Fatal(err)
+			}
+			if lasts := app.lasts(); len(lasts) != 1 || lasts[0].Outcome != "published" {
+				t.Fatalf("lasts = %+v, want one published", lasts)
+			}
+			var got []forge.PullRequestInput
+			for _, c := range f.fg.Calls() {
+				if c.Method == "OpenPullRequest" {
+					got = append(got, c.Args[0].(forge.PullRequestInput))
+				}
+			}
+			var want []forge.PullRequestInput
+			if tc.body != "" {
+				want = []forge.PullRequestInput{{Branch: "cinderline/CSR-1", Base: "main", Title: "CSR-1: Fix it", Body: tc.body}}
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("pull requests opened = %q, want %q", got, want)
+			}
+			if strings.Contains(log.String(), "fixes") {
+				t.Errorf("the description is in the log:\n%s", log.String())
+			}
+		})
 	}
 }
