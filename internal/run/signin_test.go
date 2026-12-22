@@ -1,6 +1,7 @@
 package run
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -12,6 +13,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -19,7 +22,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zalando/go-keyring"
+
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
+	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/redact"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
@@ -38,8 +44,9 @@ type fakeSignIn struct {
 	pages map[string]any
 
 	mu    sync.Mutex
-	asked []string // "METHOD path" of every request but the MCP server's own
-	regs  []object // the registrations' bodies
+	asked []string     // "METHOD path" of every request but the MCP server's own
+	regs  []object     // the registrations' bodies
+	swaps []url.Values // the token requests' bodies
 }
 
 const signInMetadata, signInOpenID = "GET /.well-known/oauth-authorization-server/tenant1", "GET /tenant1/.well-known/openid-configuration"
@@ -58,6 +65,7 @@ func newFakeSignIn(t *testing.T) *fakeSignIn {
 		"client_id_metadata_document_supported": true, "authorization_response_iss_parameter_supported": true,
 	}
 	f.pages["POST /register"] = object{"client_id": "on-the-spot"}
+	f.pages["POST /token"] = object{"access_token": "new-access-0123456789", "token_type": "bearer", "expires_in": 3600, "refresh_token": "new-renewal-0123456789"}
 	return f
 }
 
@@ -86,6 +94,10 @@ func (f *fakeSignIn) serve(w http.ResponseWriter, r *http.Request) {
 		var reg object
 		_ = json.NewDecoder(r.Body).Decode(&reg)
 		f.regs = append(f.regs, reg)
+	}
+	if key == "POST /token" {
+		_ = r.ParseForm()
+		f.swaps = append(f.swaps, r.PostForm)
 	}
 	f.mu.Unlock()
 	f.answer(w, r, f.pages[key])
@@ -122,6 +134,17 @@ func (f *fakeSignIn) requests() ([]string, []object) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.asked), slices.Clone(f.regs)
+}
+
+func (f *fakeSignIn) swapped() []url.Values {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.swaps)
+}
+
+// finish is the app's item once the browser came back with a code.
+func (f *fakeSignIn) finish(id string, iss *string) cinderline.McpServerSignInItem {
+	return cinderline.McpServerSignInItem{ID: id, Name: "crm", URL: f.mcp.URL + "/mcp", Step: "finish", Code: "one-time-code-0123456789", Iss: iss}
 }
 
 func (f *fakeSignIn) item(id string) cinderline.McpServerSignInItem {
@@ -461,18 +484,18 @@ func TestSignInServerThatDoesNotAnswer(t *testing.T) {
 // address is failed, and no server is asked.
 func TestSignInOfNoListedConnection(t *testing.T) {
 	f := newFakeSignIn(t)
-	moved, wiki, ghost, finish := f.item("moved"), f.item("wiki"), f.item("ghost"), f.item("finish")
+	moved, wiki, ghost, finish := f.item("moved"), f.item("wiki"), f.item("ghost"), f.finish("finish", nil)
 	moved.URL += "/x"
 	wiki.Name, wiki.URL = "wiki", f.mcp.URL+"/wiki"
 	ghost.Name = "ghost"
-	finish.Step = "finish"
+	finish.Name = "ghost"
 	polls := signInLoop(t, f, nil, func(n int, _ []cinderline.McpServerSignIn) ([]cinderline.McpServerSignInItem, bool) {
 		if n > 0 {
 			return nil, n == 2
 		}
 		return []cinderline.McpServerSignInItem{moved, wiki, ghost, finish}, false
 	})
-	want := []cinderline.McpServerSignIn{failedSignIn("moved", refusedAddress), failedSignIn("wiki", refusedAddress), failedSignIn("ghost", refusedAddress)}
+	want := []cinderline.McpServerSignIn{failedSignIn("moved", refusedAddress), failedSignIn("wiki", refusedAddress), failedSignIn("ghost", refusedAddress), failedSignIn("finish", refusedAddress)}
 	if got := polls[1].Report.McpServerSignIns; !slices.Equal(got, want) {
 		t.Errorf("reported %+v, want %+v", got, want)
 	}
@@ -509,6 +532,249 @@ func TestPendingSignInIsDropped(t *testing.T) {
 		l.takeSignIns(block, []cinderline.McpServerSignInItem{it})
 		if len(l.signIns) != 0 || l.signInAnswers != nil {
 			t.Errorf("%s: a draining loop started %v, answered %v", what, l.signIns, l.signInAnswers)
+		}
+	}
+}
+
+// signInWhole runs one sign-in: the start item until the report has its
+// address, then finish until the report has its end, then once more. It
+// returns the address's query, how the finish stood in each report after it
+// and the last report, and fails on a secret in a report or the log.
+func signInWhole(t *testing.T, f *fakeSignIn, finish cinderline.McpServerSignInItem, before func()) (url.Values, []cinderline.McpServerSignIn, cinderline.Report) {
+	t.Helper()
+	var log strings.Builder
+	var q url.Values
+	var ends []cinderline.McpServerSignIn
+	polls := signInLoop(t, f, &log, func(n int, stands []cinderline.McpServerSignIn) ([]cinderline.McpServerSignInItem, bool) {
+		if n == 0 && before != nil {
+			before()
+		}
+		for _, s := range stands {
+			if s.State == "ready" {
+				u, err := url.Parse(s.AuthorizationURL)
+				if err != nil {
+					t.Error(err)
+				}
+				q = u.Query()
+			} else {
+				ends = append(ends, s)
+			}
+		}
+		if q == nil {
+			return []cinderline.McpServerSignInItem{f.item("id-1")}, len(ends) > 0
+		}
+		return []cinderline.McpServerSignInItem{finish}, len(ends) == 2
+	})
+	b, _ := json.Marshal(polls)
+	for _, s := range []string{string(b), log.String()} {
+		if red := redact.String(s); red != s || strings.Contains(s, finish.Code) || strings.Contains(s, "new-access") || strings.Contains(s, "new-renewal") {
+			t.Errorf("a secret in the reports or the log: %s", red)
+		}
+	}
+	return q, ends, polls[len(polls)-1].Report
+}
+
+// heldSignIn is the sign-in the keychain holds for the fake's connection.
+func (f *fakeSignIn) heldSignIn(t *testing.T) (secrets.SignIn, error) {
+	v, _, err := secrets.New(t.TempDir()).SignIn(cfg, config.Connection{Name: "crm", URL: f.mcp.URL + "/mcp"})
+	return v, err
+}
+
+// A whole sign-in: one token request with all the specification asks, the
+// tokens stored for the connection's address, done, and served.
+func TestSignInIsFinished(t *testing.T) {
+	inAnHour := useFakeClock(t).now().Add(time.Hour)
+	for what, c := range map[string]struct {
+		change         func(f *fakeSignIn)
+		noIss          bool
+		client, secret string
+		want           secrets.SignIn // its tokens
+	}{
+		"by client document": {client: "https://app.example/connections/client",
+			want: secrets.SignIn{AccessToken: "new-access-0123456789", RenewalToken: "new-renewal-0123456789", Ends: inAnHour}},
+		"registered on the spot, with a secret": {change: func(f *fakeSignIn) {
+			f.set(signInMetadata, object{"client_id_metadata_document_supported": nil})
+			f.set("POST /register", object{"client_secret": "registered-secret-0123456789"})
+		}, client: "on-the-spot", secret: "registered-secret-0123456789",
+			want: secrets.SignIn{AccessToken: "new-access-0123456789", RenewalToken: "new-renewal-0123456789", Ends: inAnHour}},
+		"no issuer promised or brought, no renewal token, no end": {change: func(f *fakeSignIn) {
+			f.set(signInMetadata, object{"authorization_response_iss_parameter_supported": nil})
+			f.set("POST /token", object{"refresh_token": nil, "expires_in": nil})
+		}, noIss: true, client: "https://app.example/connections/client",
+			want: secrets.SignIn{AccessToken: "new-access-0123456789"}},
+	} {
+		t.Run(what, func(t *testing.T) {
+			f := newFakeSignIn(t)
+			if c.change != nil {
+				c.change(f)
+			}
+			issuer := f.auth.URL + "/tenant1"
+			iss := &issuer
+			if c.noIss {
+				iss = nil
+			}
+			q, ends, last := signInWhole(t, f, f.finish("id-1", iss), nil)
+			done := cinderline.McpServerSignIn{ID: "id-1", State: "done"}
+			if !slices.Equal(ends, []cinderline.McpServerSignIn{done, done}) {
+				t.Errorf("reported %+v, want done, and done again", ends)
+			}
+			swaps := f.swapped()
+			if len(swaps) != 1 {
+				t.Fatalf("%d token requests, want one", len(swaps))
+			}
+			sum := sha256.Sum256([]byte(swaps[0].Get("code_verifier")))
+			if got := base64.RawURLEncoding.EncodeToString(sum[:]); got != q.Get("code_challenge") {
+				t.Errorf("the PKCE half %q does not fit the challenge", swaps[0].Get("code_verifier"))
+			}
+			swaps[0].Del("code_verifier")
+			want := url.Values{"grant_type": {"authorization_code"}, "code": {"one-time-code-0123456789"}, "client_id": {c.client},
+				"redirect_uri": {"https://app.example/connections/return"}, "resource": {f.mcp.URL + "/mcp"}}
+			if c.secret != "" {
+				want.Set("client_secret", c.secret)
+			}
+			if !reflect.DeepEqual(swaps[0], want) {
+				t.Errorf("token request %v, want %v", swaps[0], want)
+			}
+			c.want.Issuer, c.want.TokenURL, c.want.ClientID, c.want.ClientSecret = issuer, f.auth.URL+"/token", c.client, c.secret
+			held, err := f.heldSignIn(t)
+			if err != nil || !reflect.DeepEqual(held, c.want) {
+				t.Errorf("holds %+v, %v, want %+v", held, err, c.want)
+			}
+			if !slices.Contains(last.McpServers, cinderline.McpServer{Name: "crm", URL: f.mcp.URL + "/mcp", Credential: true}) {
+				t.Errorf("serves %+v, want crm too", last.McpServers)
+			}
+		})
+	}
+}
+
+// A sign-in that fails at its finish says why, is tried once, and leaves
+// the one held before as it was, and served.
+func TestSignInNotFinished(t *testing.T) {
+	page := func(key string, v any) func(*fakeSignIn) { return func(f *fakeSignIn) { f.pages[key] = v } }
+	token := func(fields object) func(*fakeSignIn) {
+		return func(f *fakeSignIn) { f.set("POST /token", fields) }
+	}
+	unpromised := func(f *fakeSignIn) {
+		f.set(signInMetadata, object{"authorization_response_iss_parameter_supported": false})
+	}
+	const right = "right"
+	brought := func(iss string) *string { return &iss }
+	for what, c := range map[string]struct {
+		change func(f *fakeSignIn)
+		iss    *string // right: the recorded one
+		id     string  // "": the one started
+		want   signInError
+		swaps  int
+	}{
+		"another issuer":                  {iss: brought("https://evil.example"), want: issuerMismatch},
+		"another issuer, though none due": {change: unpromised, iss: brought("https://evil.example"), want: issuerMismatch},
+		"an empty issuer, though none due": {
+			change: unpromised, iss: brought(""), want: issuerMismatch},
+		"no issuer where one was promised": {want: issuerMismatch},
+		"an id not started here":           {iss: brought(right), id: "id-0", want: codeRefused},
+		"a refused swap": {change: page("POST /token", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(400)
+			_, _ = io.WriteString(w, `{"error":"invalid_grant","error_description":"no one-time-code-0123456789"}`)
+		}), iss: brought(right), want: codeRefused, swaps: 1},
+		"an answer without a token":        {change: token(object{"access_token": nil}), iss: brought(right), want: codeRefused, swaps: 1},
+		"a sign-in server that is down":    {change: page("POST /token", 503), iss: brought(right), want: unreachable, swaps: 1},
+		"a token address that redirects":   {change: page("POST /token", "https://evil.example/"), iss: brought(right), want: refusedAddress, swaps: 1},
+		"a token of a type nobody knows":   {change: token(object{"token_type": "DPoP"}), iss: brought(right), want: unreachable, swaps: 1},
+		"a token too large for an entry":   {change: token(object{"access_token": "new-access-" + strings.Repeat("a", secrets.MaxSecretBytes)}), iss: brought(right), want: tooLarge, swaps: 1},
+		"an answer over the client's size": {change: token(object{"a": strings.Repeat("a", maxGuardedBody)}), iss: brought(right), want: unreachable, swaps: 1},
+	} {
+		t.Run(what, func(t *testing.T) {
+			f := newFakeSignIn(t)
+			if c.change != nil {
+				c.change(f)
+			}
+			if c.iss != nil && *c.iss == right {
+				c.iss = brought(f.auth.URL + "/tenant1")
+			}
+			old := secrets.SignIn{AccessToken: "old-access-0123456789", RenewalToken: "old-renewal-0123456789", ClientID: "old"}
+			finish := f.finish(cmp.Or(c.id, "id-1"), c.iss)
+			_, ends, last := signInWhole(t, f, finish, func() {
+				if err := secrets.New(t.TempDir()).SetSignIn(cfg, config.Connection{Name: "crm", URL: f.mcp.URL + "/mcp"}, old); err != nil {
+					t.Error(err)
+				}
+			})
+			failed := failedSignIn(finish.ID, c.want)
+			if !slices.Equal(ends, []cinderline.McpServerSignIn{failed, failed}) {
+				t.Errorf("reported %+v, want %+v twice", ends, failed)
+			}
+			if n := len(f.swapped()); n != c.swaps {
+				t.Errorf("%d token requests, want %d", n, c.swaps)
+			}
+			if held, err := f.heldSignIn(t); err != nil || held != old {
+				t.Errorf("holds %+v, %v, want the older sign-in", held, err)
+			}
+			if !slices.Contains(last.McpServers, cinderline.McpServer{Name: "crm", URL: f.mcp.URL + "/mcp", Credential: true}) {
+				t.Errorf("serves %+v, want crm too", last.McpServers)
+			}
+		})
+	}
+}
+
+// A connection that left the block while its code was swapped is failed,
+// and its tokens are not stored.
+func TestSignInFinishedForNoListedConnection(t *testing.T) {
+	f := newFixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	it := cinderline.McpServerSignInItem{ID: "id-1", Name: "crm", URL: "https://crm.example/mcp", Step: "start"}
+	s := &pendingSignIn{item: it, at: now(), cancel: cancel}
+	l := &loop{p: f.p, signIns: map[string]*pendingSignIn{"crm": s}}
+	it.Step = "finish"
+	l.takeSignIns([]cinderline.McpServer{{Name: "crm", URL: it.URL}}, []cinderline.McpServerSignInItem{it})
+	if want := []cinderline.McpServerSignIn{failedSignIn("id-1", refusedAddress)}; !slices.Equal(l.signInAnswers, want) || ctx.Err() == nil {
+		t.Errorf("answered %+v, its requests %v, want %+v and canceled", l.signInAnswers, ctx.Err(), want)
+	}
+	l.foundSignIn(signInFound{of: s, signIn: secrets.SignIn{AccessToken: "new-access-0123456789"}}) // it was already out
+	if _, _, err := f.p.Secrets.SignIn(f.p.Config, config.Connection{Name: "crm", URL: it.URL}); !errors.Is(err, secrets.ErrNotFound) || len(l.signInAnswers) != 1 {
+		t.Errorf("stored: %v, answered %+v", err, l.signInAnswers)
+	}
+}
+
+// A sign-in the keychain took is done, also when the fallback file, which
+// may hold an older copy, cannot be read; one no store took is not.
+func TestSignInStoredWithAnError(t *testing.T) {
+	for _, keychain := range []bool{true, false} {
+		f := newFixture(t)
+		if err := os.WriteFile(filepath.Join(f.p.State, "secrets.json"), []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		want := cinderline.McpServerSignIn{ID: "id-1", State: "done"}
+		if !keychain {
+			keyring.MockInitWithError(errors.New("locked"))
+			want = failedSignIn("id-1", codeRefused)
+		}
+		s := &pendingSignIn{item: cinderline.McpServerSignInItem{ID: "id-1", Name: "crm", URL: "https://crm.example/mcp"}}
+		l := &loop{p: f.p, signIns: map[string]*pendingSignIn{"crm": s}}
+		l.foundSignIn(signInFound{of: s, signIn: secrets.SignIn{AccessToken: "new-access-0123456789"}})
+		if !slices.Equal(l.signInAnswers, []cinderline.McpServerSignIn{want}) {
+			t.Errorf("with the keychain %v: %+v, want %+v", keychain, l.signInAnswers, want)
+		}
+	}
+}
+
+func TestTokenEnds(t *testing.T) {
+	clk := useFakeClock(t)
+	f := newFakeSignIn(t)
+	half := signInHalf{signIn: secrets.SignIn{TokenURL: f.auth.URL + "/token"}}
+	for _, c := range []struct {
+		in   any
+		want time.Duration // 0: no end
+	}{{60, time.Minute}, {"60", time.Minute}, {90.5, 90 * time.Second}, {0, 0}, {-1, 0}, {1e300, maxTokenLife}} {
+		f.set("POST /token", object{"expires_in": c.in})
+		v, err := swapCode(t.Context(), guardedClient(f.local()), half, f.item("id-1"), f.finish("id-1", new(string)))
+		if err != nil {
+			t.Fatalf("%v: %v", c.in, err)
+		}
+		want := time.Time{}
+		if c.want > 0 {
+			want = clk.now().Add(c.want)
+		}
+		if !v.Ends.Equal(want) {
+			t.Errorf("expires_in %v: ends %v, want %v", c.in, v.Ends, want)
 		}
 	}
 }

@@ -169,9 +169,12 @@ type McpServerSignIn struct {
 }
 
 // McpServerSignInItem asks for a step of a sign-in to the connection Name at
-// URL: Step start, to find its sign-in server and report the address the
-// admin's browser goes to. ID is also that address's state, RedirectURI the
-// app's return address and ClientID the address of its client document.
+// URL. Step start: to find its sign-in server and report the address the
+// admin's browser goes to; ID is also that address's state, RedirectURI the
+// app's return address and ClientID the address of its client document. Step
+// finish, with the same ID: to swap the one-time Code the browser brought back
+// for tokens and store them. Code is a secret, which the loop registers with
+// redact as it arrives; Iss is the issuer the browser brought, nil for none.
 type McpServerSignInItem struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
@@ -179,6 +182,9 @@ type McpServerSignInItem struct {
 	Step        string `json:"step"`
 	RedirectURI string `json:"redirect_uri"`
 	ClientID    string `json:"client_id"`
+
+	Code string  `json:"code"`
+	Iss  *string `json:"iss"`
 }
 
 // McpServerCredential is a connection's credential the app hands over to

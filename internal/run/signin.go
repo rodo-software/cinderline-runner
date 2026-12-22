@@ -17,15 +17,17 @@ import (
 	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
+	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/redact"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
 )
 
-// The start of a connection's sign-in (decision
-// 2026-12-22-connection-sign-in, which names the rule of MCP's specification
-// behind each step here): the loop takes the app's start items, finds each
-// one's sign-in address beside itself, as the poll is the heartbeat, and
-// reports it.
+// A connection's sign-in (decision 2026-12-22-connection-sign-in, which
+// names the rule of MCP's specification behind each step here): the loop
+// takes the app's items. For a start item it finds the sign-in address, for a
+// finish item it swaps the one-time code for tokens and stores them. The
+// requests run beside the loop, as the poll is the heartbeat, and the next
+// report says what they came to.
 
 // signInLives is how long a pending sign-in is kept, as in the app.
 const signInLives = 10 * time.Minute
@@ -33,11 +35,11 @@ const signInLives = 10 * time.Minute
 // pendingSignIn is a sign-in the app started. It is in memory only: a
 // restart loses it, and the admin starts again.
 type pendingSignIn struct {
-	item   cinderline.McpServerSignInItem
+	item   cinderline.McpServerSignInItem // the start item
 	at     time.Time
 	cancel context.CancelFunc         // ends its requests
 	answer cinderline.McpServerSignIn // State "" while its requests run
-	half   signInHalf                 // once ready
+	half   signInHalf                 // only while ready: a code is good for one swap
 }
 
 // signInHalf is the runner's half of a sign-in that is ready: what the
@@ -53,8 +55,9 @@ type signInHalf struct {
 // signInFound is what the requests of a pending sign-in came to.
 type signInFound struct {
 	of      *pendingSignIn
-	half    signInHalf
-	address string
+	half    signInHalf     // of a start
+	address string         // of a start
+	signIn  secrets.SignIn // of a finish, with its tokens
 	err     error
 }
 
@@ -69,18 +72,25 @@ const (
 	noPKCE             signInError = "no_pkce"
 	refusedAddress     signInError = "address_refused"
 	unreachable        signInError = "unreachable"
+	issuerMismatch     signInError = "issuer_mismatch"
+	codeRefused        signInError = "code_refused"
+	tooLarge           signInError = "too_large"
 )
 
 // errNotThere is a server's 4xx: it has nothing at that address.
 var errNotThere = errors.New("nothing there")
 
-// takeSignIns takes an answer's start items: one the block does not list
-// with a sign-in at that address is failed and no server is asked, one
-// already answered gets the same answer, and any other is started in place
-// of the connection's older one. It first drops the pending sign-ins that
-// are too old or that the block no longer lists that way.
+// takeSignIns takes an answer's items: one the block does not list with a
+// sign-in at that address is failed and no server is asked, and one already
+// answered gets the same answer. Any other start item is started in place of
+// the connection's older one, and a finish item is finished when its sign-in
+// is ready here, else failed. It first drops the pending sign-ins that are
+// too old or that the block no longer lists that way.
 func (l *loop) takeSignIns(servers []cinderline.McpServer, items []cinderline.McpServerSignInItem) {
 	l.signInAnswers = nil // delivered
+	for _, it := range items {
+		redact.Add("connection sign-in", it.Code)
+	}
 	block := listed(servers)
 	expected := func(it cinderline.McpServerSignInItem) bool {
 		i := slices.IndexFunc(block, named(it.Name))
@@ -93,19 +103,22 @@ func (l *loop) takeSignIns(servers []cinderline.McpServer, items []cinderline.Mc
 		}
 	}
 	for _, it := range items[:min(len(items), cinderline.MaxMcpServers)] {
-		if it.Step != "start" {
-			continue // finish: CLR-546
-		}
 		old := l.signIns[it.Name]
+		same := old != nil && old.item.ID == it.ID
 		switch {
 		case !expected(it):
-			l.p.Log.Warn("connection's sign-in not started: the project lists no such connection with a sign-in", "project", l.p.Config.Key, "connection", it.Name)
+			l.p.Log.Warn("connection's sign-in refused: the project lists no such connection with a sign-in", "project", l.p.Config.Key, "connection", it.Name, "step", it.Step)
 			l.signInAnswers = append(l.signInAnswers, failedSignIn(it.ID, refusedAddress))
-		case old != nil && old.item.ID == it.ID:
+		case same && it.Step == "finish" && old.answer.State == "ready":
+			l.finishSignIn(old, it) // also while draining: the next loop has no half of it
+		case same:
 			if old.answer.State != "" {
 				l.signInAnswers = append(l.signInAnswers, old.answer)
 			}
-		case !l.draining: // else the next loop starts it: this one would lose it
+		case it.Step == "finish":
+			l.p.Log.Warn("connection's sign-in not finished: it was not started here, or the runner restarted meanwhile", "project", l.p.Config.Key, "connection", it.Name)
+			l.signInAnswers = append(l.signInAnswers, failedSignIn(it.ID, codeRefused))
+		case it.Step == "start" && !l.draining: // else the next loop starts it: this one would lose it
 			if old != nil {
 				old.cancel()
 			}
@@ -118,47 +131,95 @@ func failedSignIn(id string, why signInError) cinderline.McpServerSignIn {
 	return cinderline.McpServerSignIn{ID: id, State: "failed", Reason: string(why)}
 }
 
-// startSignIn runs the requests of it beside the loop, which gets what they
-// came to on signInDone.
+// startSignIn finds the sign-in address of the start item it.
 func (l *loop) startSignIn(it cinderline.McpServerSignInItem) {
-	ctx, cancel := context.WithCancel(l.signInCtx)
-	s := &pendingSignIn{item: it, at: now(), cancel: cancel}
+	s := &pendingSignIn{item: it, at: now()}
 	if l.signIns == nil {
 		l.signIns = map[string]*pendingSignIn{}
 	}
 	l.signIns[it.Name] = s
 	l.p.Log.Info("connection's sign-in started", "project", l.p.Config.Key, "connection", it.Name, "url", it.URL)
 	local := l.p.ProxyHosts
+	l.askForSignIn(s, func(ctx context.Context) signInFound {
+		half, address, err := findSignIn(ctx, guardedClient(local), local, it)
+		return signInFound{of: s, half: half, address: address, err: err}
+	})
+}
+
+// finishSignIn swaps the code of the finish item it for the tokens of s,
+// which is ready. Its half is gone from here on, so nothing swaps twice.
+func (l *loop) finishSignIn(s *pendingSignIn, it cinderline.McpServerSignInItem) {
+	half := s.half
+	s.half, s.answer = signInHalf{}, cinderline.McpServerSignIn{}
+	c := guardedClient(l.p.ProxyHosts)
+	l.askForSignIn(s, func(ctx context.Context) signInFound {
+		v, err := swapCode(ctx, c, half, s.item, it)
+		return signInFound{of: s, signIn: v, err: err}
+	})
+}
+
+// askForSignIn runs the requests of s beside the loop, which gets what they
+// came to on signInDone.
+func (l *loop) askForSignIn(s *pendingSignIn, requests func(ctx context.Context) signInFound) {
+	ctx, cancel := context.WithCancel(l.signInCtx)
+	s.cancel = cancel
 	go func() {
 		defer cancel()
-		half, address, err := findSignIn(ctx, guardedClient(local), local, it)
+		f := requests(ctx)
 		select {
-		case l.signInDone <- signInFound{s, half, address, err}:
+		case l.signInDone <- f:
 		case <-ctx.Done(): // replaced, dropped, or the loop ended
 		}
 	}()
 }
 
-// foundSignIn keeps what a sign-in's requests came to, for the next report.
+// foundSignIn keeps what a sign-in's requests came to, for the next report:
+// the runner's half and the address, or the tokens, which it stores.
 func (l *loop) foundSignIn(f signInFound) {
 	s := f.of
 	if l.signIns[s.item.Name] != s {
 		return // replaced or dropped meanwhile
 	}
 	log := l.p.Log.With("project", l.p.Config.Key, "connection", s.item.Name)
-	if f.err != nil {
-		why := signInReason(f.err)
-		log.Warn("connection's sign-in failed", "reason", string(why), "err", f.err)
+	err := f.err
+	if err == nil && f.address == "" {
+		err = l.storeSignIn(s.item, f.signIn)
+	}
+	switch {
+	case err != nil:
+		why := signInReason(err)
+		log.Warn("connection's sign-in failed", "reason", string(why), "err", err)
 		s.answer = failedSignIn(s.item.ID, why)
-	} else {
+	case f.address != "":
 		log.Info("connection's sign-in waits for the admin's approval")
 		s.half = f.half
 		s.answer = cinderline.McpServerSignIn{ID: s.item.ID, State: "ready", AuthorizationURL: f.address}
+	default:
+		log.Info("connection signed in", "url", s.item.URL)
+		s.answer = cinderline.McpServerSignIn{ID: s.item.ID, State: "done"}
 	}
 	l.signInAnswers = append(l.signInAnswers, s.answer)
 }
 
-// signInReason is the reason to report for an error of findSignIn.
+// storeSignIn stores v for it's connection, in place of an older sign-in,
+// which stays when v is not stored.
+func (l *loop) storeSignIn(it cinderline.McpServerSignInItem, v secrets.SignIn) error {
+	p, c := l.p, config.Connection{Name: it.Name, URL: it.URL, SignIn: true}
+	err := p.Secrets.SetSignIn(p.Config, c, v)
+	if errors.Is(err, secrets.ErrTooLarge) {
+		return fmt.Errorf("%w: %w", tooLarge, err)
+	}
+	if err != nil {
+		if held, _, herr := p.Secrets.SignIn(p.Config, c); herr != nil || held.AccessToken != v.AccessToken {
+			return fmt.Errorf("%w: %w", codeRefused, err) // the contract's nearest: start again
+		}
+		// Stored all the same: only an older copy could not be removed.
+		p.Log.Warn("connection's sign-in stored, with an error", "project", p.Config.Key, "connection", it.Name, "err", err)
+	}
+	return nil
+}
+
+// signInReason is the reason to report for the error of a sign-in.
 func signInReason(err error) signInError {
 	why := unreachable // errNotThere: a server named an address with nothing there
 	errors.As(err, &why)
@@ -195,11 +256,10 @@ func findSignIn(ctx context.Context, c *http.Client, local []string, it cinderli
 	fail := func(what string, err error) (signInHalf, string, error) {
 		return signInHalf{}, "", fmt.Errorf("%s: %w", what, err)
 	}
-	u, err := url.Parse(it.URL)
+	u, err := canonical(it.URL)
 	if err != nil {
-		return fail("the connection's address", refusedAddress)
+		return fail("the connection's address", err)
 	}
-	u.Host, u.Fragment, u.RawFragment = strings.ToLower(u.Host), "", "" // the canonical form
 	resource := u.String()
 
 	named, scope, err := challenge(ctx, c, resource)
@@ -295,6 +355,76 @@ func findSignIn(ctx context.Context, c *http.Client, local []string, it cinderli
 		return fail("the sign-in address is too long", refusedAddress)
 	}
 	return h, address, nil
+}
+
+// canonical is a connection's address in the form the resource parameter
+// needs, the same in the sign-in address and in every token request.
+func canonical(address string) (*url.URL, error) {
+	u, err := url.Parse(address)
+	if err != nil {
+		return nil, refusedAddress
+	}
+	u.Host, u.Fragment, u.RawFragment = strings.ToLower(u.Host), "", ""
+	return u, nil
+}
+
+// maxTokenLife caps a token's named life, so no number overflows.
+const maxTokenLife = 10 * 365 * 24 * time.Hour
+
+// swapCode checks the browser's return, the item finish, against half and
+// swaps its code for tokens at the recorded token address. start is the
+// sign-in's start item. Its error is as findSignIn's.
+func swapCode(ctx context.Context, c *http.Client, half signInHalf, start, finish cinderline.McpServerSignInItem) (secrets.SignIn, error) {
+	v := half.signIn
+	fail := func(what string, err error) (secrets.SignIn, error) {
+		return secrets.SignIn{}, fmt.Errorf("%s: %w", what, err)
+	}
+	// Before the code goes anywhere, and as plain strings: no form of the
+	// issuer but the recorded one counts.
+	if finish.Iss == nil && half.namesIssuer || finish.Iss != nil && *finish.Iss != v.Issuer {
+		return fail("the browser's return", issuerMismatch)
+	}
+	resource, err := canonical(start.URL)
+	if err != nil {
+		return fail("the connection's address", err)
+	}
+	form := url.Values{
+		"grant_type": {"authorization_code"}, "code": {finish.Code}, "code_verifier": {half.verifier},
+		"redirect_uri": {start.RedirectURI}, "client_id": {v.ClientID}, "resource": {resource.String()},
+	}
+	if v.ClientSecret != "" {
+		// shortcut: in the body, which every OAuth 2.1 server must take
+		// (2.4.1); keep the registration's method if one takes only Basic.
+		form.Set("client_secret", v.ClientSecret)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, v.TokenURL, strings.NewReader(form.Encode()))
+	if err != nil {
+		return fail("the token address", refusedAddress)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	var got struct {
+		AccessToken  string      `json:"access_token"`
+		Type         string      `json:"token_type"`
+		ExpiresIn    json.Number `json:"expires_in"` // takes a number in quotes too
+		RenewalToken string      `json:"refresh_token"`
+	}
+	begun := now()
+	err = send(c, req, &got)
+	redact.Add("connection sign-in", got.AccessToken)
+	redact.Add("connection sign-in", got.RenewalToken)
+	switch {
+	case err == errNotThere || err == nil && got.AccessToken == "":
+		return fail("the swap of the one-time code", codeRefused)
+	case err != nil:
+		return fail("the swap of the one-time code", err)
+	case !strings.EqualFold(got.Type, "Bearer"):
+		return fail("the tokens are of a type the gateway does not know", unreachable)
+	}
+	v.AccessToken, v.RenewalToken = got.AccessToken, got.RenewalToken
+	if s, _ := got.ExpiresIn.Float64(); s > 0 { // else the server named no end
+		v.Ends = begun.Add(time.Duration(min(s, maxTokenLife.Seconds()) * float64(time.Second))).UTC().Truncate(time.Second)
+	}
+	return v, nil
 }
 
 // challenge asks the MCP server at resource without a token, and returns
@@ -393,17 +523,22 @@ func register(ctx context.Context, c *http.Client, address, redirectURI string) 
 	return got.ID, got.Secret, err
 }
 
-// ask sends one request to address and decodes the JSON of its 200 or 201
-// into v. Its error is errNotThere, refusedAddress or unreachable.
+// ask sends one request, with a JSON body or none, to address, as send.
 func ask(ctx context.Context, c *http.Client, method, address string, body []byte, v any) error {
 	req, err := http.NewRequestWithContext(ctx, method, address, bytes.NewReader(body))
 	if err != nil {
 		return refusedAddress
 	}
-	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	return send(c, req, v)
+}
+
+// send sends req and decodes the JSON of its 200 or 201 into v. Its error is
+// errNotThere, refusedAddress or unreachable.
+func send(c *http.Client, req *http.Request, v any) error {
+	req.Header.Set("Accept", "application/json")
 	resp, err := c.Do(req)
 	if err != nil {
 		return asked(err)

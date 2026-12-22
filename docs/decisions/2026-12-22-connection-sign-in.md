@@ -42,6 +42,17 @@ What the specification leaves open, or the contract has no word for, is settled 
 
 On 2026-12-22 the code found the sign-in servers of Linear, Notion and Sentry and made a sign-in address for each, through a run container's proxy; nobody opened one.
 
+## How a sign-in is finished (CLR-546)
+
+- **The issuer check** is the table under "The issuer check on the browser's return", before the code goes anywhere. An `iss` that is there but empty is compared too, so it is refused also where the server promised none.
+- **The token request** has the `client_id` in its body and, where registration gave a secret, the `client_secret` too: a server of OAuth 2.1 must take it there (2.4.1), and HTTP Basic is its choice. So the method a registration answers with is not kept. A server that takes a secret in Basic only refuses the swap.
+- **What the answer comes to.** A `4xx` (not `429`), or an answer without an access token, is `code_refused`. A `5xx`, a `429`, an unreadable or too large answer, or a `token_type` other than `Bearer`, a missing one included, is `unreachable`. A redirect or an address that may not be asked is `address_refused`.
+- **The end of the access token** counts from before the request. An `expires_in` that is missing, zero or negative names no end; a number in quotes is read; at most ten years is kept.
+- **Once.** The runner's half is dropped as the swap starts, or as the issuer check fails. What stays for the rest of the ten minutes is the id and its answer, so the same item again gets it. An item that arrives while its swap runs is not answered.
+- **A connection that leaves the block during the swap**: the swap is ended and nothing it gives is stored. The item is `address_refused`, as at a start.
+- **Tokens that no store took**, for another reason than their size, are `code_refused`: the contract has no better word, and starting again is what helps. Tokens the keychain took are `done`, also when an older copy in the fallback file could not be removed.
+- **While the loop drains** a finish item is still taken, as only this loop has its half. A loop that ends during the swap, or before the report says `done`, loses that: the next one answers `code_refused` and the admin starts again. A sign-in stored just before is then held and served although Cinderline shows the failed try.
+
 ## Reason
 
 Many MCP servers offer no fixed token: they send a person through a sign-in and give tokens that expire. Those could not be a connection. With the runner doing the sign-in, a leak of the app exposes no token.
