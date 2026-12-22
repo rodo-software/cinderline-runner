@@ -26,12 +26,12 @@ type listExec struct {
 	argv, env []string
 }
 
-func (x *listExec) exec(_ context.Context, env []string, argv ...string) (string, error) {
+func (x *listExec) exec(ctx context.Context, env []string, argv ...string) (string, error) {
 	if slices.Contains(argv, "--user") && !slices.Contains(argv, "--network") {
 		x.argv, x.env = argv, env
 		return x.out, x.err
 	}
-	return "", nil // docker volume create, chown
+	return noSignIn(ctx, env, argv...) // docker volume create, chown, the sign-in check
 }
 
 // vendor serves a model list at any path and keeps the headers it saw.

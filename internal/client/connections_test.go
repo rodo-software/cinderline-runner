@@ -38,7 +38,7 @@ func TestConnectionsGolden(t *testing.T) {
 				t.Run(file, func(t *testing.T) {
 					env := &environment.Fake{Runs: make([]environment.RunReply, 1)}
 					c := &CLI{Name: name, Project: "CSR", Env: env, Credential: "model-key", MCPURL: "https://cs.example/mcp",
-						Exec: func(context.Context, []string, ...string) (string, error) { return "", nil }}
+						Exec: noSignIn}
 					// A resumed turn: a fresh Claude turn draws a random session ID.
 					turn := Turn{Dir: "/runs/CSR-7", Prompt: "the prompt", SessionID: "0198c5a0-0000-7000-8000-000000000001", MaxTurns: 30, Model: "the-model", Token: token}
 					turn.Gateway = gw

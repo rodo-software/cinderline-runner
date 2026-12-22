@@ -504,6 +504,7 @@ func TestMountFillsMissingVolume(t *testing.T) {
 		Args:        []string{"-v", vol + ":" + Path + ":ro"},
 		Env:         []string{"DISABLE_AUTOUPDATER=1", "AGY_CLI_DISABLE_AUTO_UPDATE=true"},
 		OpenCodeEnv: []string{"LD_LIBRARY_PATH=" + Path + "/lib"},
+		Empty:       "type=volume,src=" + vol + ",volume-subpath=complete,readonly",
 	}
 	if !reflect.DeepEqual(m, wantMount) {
 		t.Fatalf("mount %+v", m)

@@ -46,7 +46,10 @@ type CLI struct {
 	// turn failed since. Guarded by stateMu, which is held while preparing,
 	// so parallel runs prepare once.
 	prepared bool
-	stateMu  sync.Mutex
+	// hideLogin: that preparation found a sign-in of the project's that is
+	// not this CLI's credential. Guarded by stateMu too.
+	hideLogin bool
+	stateMu   sync.Mutex
 }
 
 var _ Client = (*CLI)(nil)
@@ -127,8 +130,12 @@ func (c *CLI) Run(ctx context.Context, t Turn) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if err = c.prepareState(ctx); err != nil {
+	hide, err := c.prepareState(ctx)
+	if err != nil {
 		return Result{}, err
+	}
+	if hide {
+		mounts = append(mounts, hideLoginMount(c.Name, mount)...)
 	}
 	session := t.SessionID
 	if session == "" && k.ownSession {
@@ -291,15 +298,27 @@ func StateVolume(project, client string) string {
 
 // prepareState runs PrepareState unless it succeeded before on this CLI, as
 // it costs a container, about a second, and a run has many turns (CLR-260).
-func (c *CLI) prepareState(ctx context.Context) error {
+// hide: the CLI runs on a key and the project also has a sign-in, which its
+// containers must not read (decision 2026-12-22-key-turn-hides-sign-in).
+//
+// shortcut: a sign-in made while a run is going stays readable to that run's
+// key turns, until one fails; check before each turn if that matters.
+func (c *CLI) prepareState(ctx context.Context) (hide bool, err error) {
 	c.stateMu.Lock()
 	defer c.stateMu.Unlock()
 	if c.prepared {
-		return nil
+		return c.hideLogin, nil
 	}
-	err := PrepareState(ctx, c.Exec, c.Project, c.Name)
-	c.prepared = err == nil
-	return err
+	if err := PrepareState(ctx, c.Exec, c.Project, c.Name); err != nil {
+		return false, err
+	}
+	if c.Credential != "" {
+		if hide, err = LoginExists(ctx, c.Exec, c.Project, c.Name); err != nil {
+			return false, fmt.Errorf("sign-in to hide from a turn on a key: %w", err)
+		}
+	}
+	c.prepared, c.hideLogin = true, hide
+	return hide, nil
 }
 
 // forgetState makes the next turn prepare the state volume again. After

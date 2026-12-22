@@ -40,7 +40,7 @@ func skillTurnSpec(t *testing.T, client string, turn Turn) environment.Spec {
 	c := &CLI{
 		Name: client, Project: "CSR", Env: env, Credential: "key", MCPURL: "https://cs.example/mcp",
 		Tools: tools.Mount{Args: []string{"-v", "tools:/opt/cinderline:ro"}},
-		Exec:  func(context.Context, []string, ...string) (string, error) { return "", nil },
+		Exec:  noSignIn,
 	}
 	turn.Dir, turn.SessionID, turn.MaxTurns, turn.Model = "/runs/CSR-7", "s1", 5, "openrouter/m"
 	_, _ = c.Run(context.Background(), turn)

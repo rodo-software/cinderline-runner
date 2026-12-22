@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/tools"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
@@ -220,7 +221,89 @@ func TestLoginExists(t *testing.T) {
 	}
 }
 
+// noSignIn is an Exec whose docker commands succeed, in a project without a
+// sign-in: LoginExists finds none.
+func noSignIn(_ context.Context, _ []string, argv ...string) (string, error) {
+	if slices.Contains(argv, "test") {
+		return "", exitCode(1)
+	}
+	return "", nil
+}
+
 type exitCode int
 
 func (e exitCode) Error() string { return "exit status " + strconv.Itoa(int(e)) }
 func (e exitCode) ExitCode() int { return int(e) }
+
+// Decision 2026-12-22-key-turn-hides-sign-in: in a project with a sign-in of
+// its own, a turn and a model list on a key or a setup-token get an empty file
+// over it. A turn on a sign-in does not, nor does a project without one, and a
+// check that fails runs no turn.
+func TestKeyTurnHidesTheSignIn(t *testing.T) {
+	const empty = "type=volume,src=tools,volume-subpath=complete,readonly"
+	mount := tools.Mount{Args: listMount.Args, Empty: empty}
+	broke := errors.New("docker broke")
+	for _, tt := range []struct {
+		name, client, cred string
+		runner             bool
+		login              error // of the check for the project's sign-in; nil: it has one
+		want               string
+	}{
+		{"claude key", "claude", "sk-ant-api03-k", false, nil, "/state/claude/.credentials.json"},
+		{"claude setup-token", "claude", "sk-ant-oat01-t", false, nil, "/state/claude/.credentials.json"},
+		{"codex key", "codex", "sk-oa", false, nil, "/state/codex/auth.json"},
+		{"claude key, no sign-in", "claude", "sk-ant-api03-k", false, exitCode(1), ""},
+		{"codex key, no sign-in", "codex", "sk-oa", false, exitCode(1), ""},
+		{"claude sign-in", "claude", "", false, nil, ""},
+		{"codex sign-in", "codex", "", false, nil, ""},
+		{"claude runner's sign-in", "claude", "", true, nil, ""},
+		{"gemini key", "gemini", "AIza-k", false, nil, ""},
+		{"check fails", "claude", "sk-ant-api03-k", false, broke, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			vendor(t, 200, `{"data":[]}`, &anthropicModels)
+			vendor(t, 200, `{"models":[]}`, &googleModels)
+			env := &environment.Fake{Runs: make([]environment.RunReply, 2)}
+			var list []string
+			checks := 0
+			x := func(_ context.Context, _ []string, argv ...string) (string, error) {
+				switch {
+				case slices.Contains(argv, "test"):
+					checks++
+					return "", tt.login
+				case slices.Contains(argv, "--user"):
+					list = argv
+				}
+				return "", nil
+			}
+			newCLI := func() *CLI {
+				return &CLI{Name: tt.client, Project: "CSR", Env: env, Exec: x, Credential: tt.cred, RunnerLogin: tt.runner, Tools: mount}
+			}
+			c := newCLI()
+			for range 2 {
+				if _, err := c.Run(context.Background(), Turn{Dir: "/runs/CSR-7"}); !errors.Is(err, tt.login) && tt.login == broke || err != nil && tt.login != broke {
+					t.Fatalf("Run: %v", err)
+				}
+			}
+			_, _, _ = newCLI().Models(context.Background(), "img:1") // only its argv matters here
+			if tt.login == broke {
+				if len(env.Calls()) != 0 || list != nil {
+					t.Errorf("ran without knowing what to hide: %d turns, list %q", len(env.Calls()), list)
+				}
+				return
+			}
+			if checks > 2 {
+				t.Errorf("%d checks for 2 turns and a list, want one per CLI", checks)
+			}
+			for what, argv := range map[string][]string{"turn 1": turnSpec(env.Calls()[0]).Mounts, "turn 2": turnSpec(env.Calls()[1]).Mounts, "list": list} {
+				if argv == nil {
+					t.Fatalf("%s: no container", what)
+				}
+				i := slices.IndexFunc(argv, func(a string) bool { return strings.HasPrefix(a, empty) })
+				if tt.want == "" && i >= 0 || tt.want != "" && (i < 1 || argv[i-1] != "--mount" || argv[i] != empty+",dst="+tt.want) {
+					t.Errorf("%s: argv %q, want %q covered", what, argv, tt.want)
+				}
+			}
+		})
+	}
+}

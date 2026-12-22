@@ -42,6 +42,10 @@ const forgejoImage = "codeberg.org/forgejo/forgejo:17.0.1@sha256:fcd19ff4ebc85fb
 
 const itCredential = "sk-ant-api-integration"
 
+// itSignIn is the project's Claude Code sign-in, which a turn on
+// itCredential must not read.
+const itSignIn = client.StatePath + "/claude/.credentials.json"
+
 // scripted is the default Environment with the agent's command swapped for
 // agentScript, so everything around it (image, network, mounts,
 // environment, the Claude Client's argv and parsing) is the real thing.
@@ -59,9 +63,10 @@ func (s *scripted) Run(ctx context.Context, spec environment.Spec) (string, erro
 
 // agentScript checks what a real agent relies on, then does the work: the
 // tools volume's Claude Code runs on the image's libc, the prompt arrives on
-// stdin, the credential arrives by name, the clone is on the issue's branch
-// and is the only folder of the runs volume it sees (CLR-207), and nothing it
-// can read names the forge's host:port, forge (CL decision
+// stdin, the credential arrives by name, the project's own sign-in reads as
+// empty (decision 2026-12-22-key-turn-hides-sign-in), the clone is on the
+// issue's branch and is the only folder of the runs volume it sees (CLR-207),
+// and nothing it can read names the forge's host:port, forge (CL decision
 // 2026-11-25-forge-off-limits-for-agents). It commits hello.txt with the identity
 // the runner set and leaves left.txt for the runner to commit (CSR-169). It
 // ends with Claude Code's JSON result.
@@ -70,6 +75,8 @@ func agentScript(ref, forge string) string {
 ` + tools.Path + `/bin/claude --version
 grep '# Your task: ` + ref + `' >/dev/null
 test "$ANTHROPIC_API_KEY" = ` + itCredential + `
+test -f ` + itSignIn + `
+if test -s ` + itSignIn + `; then exit 1; fi
 test "$(git rev-parse --abbrev-ref HEAD)" = ` + name.Name + `/` + ref + `
 test "$(ls -A ` + workspace.RunsPath + `)" = ` + ref + `
 if { env; git config --list --show-origin; } | grep -F '` + forge + `'; then exit 1; fi
@@ -284,6 +291,11 @@ func newITWorld(t *testing.T, ctx context.Context, project string, autoInit bool
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := client.PrepareState(ctx, workspace.RunCommand, project, "claude"); err != nil {
+		t.Fatal(err)
+	}
+	docker(t, ctx, "run", "--rm", "--network", "none", "--user", workspace.AgentUser, "-v", client.StateVolume(project, "claude")+":"+client.StatePath,
+		"--entrypoint", "sh", workspace.GitImage, "-c", "echo refresh-token > "+itSignIn)
 	p.Clients = map[string]client.Client{"claude": &client.CLI{Name: "claude", Project: project, Env: env, Exec: workspace.RunCommand, Credential: itCredential, MCPURL: "http://host.docker.internal/mcp", Tools: mount}}
 	return &itWorld{p: p, env: env, fg: fg, url: forgejoURL, token: token, project: project, cleanup: cleanup}
 }

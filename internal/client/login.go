@@ -45,6 +45,14 @@ func runnerLoginMount(client string) []string {
 		",volume-subpath=" + strings.TrimPrefix(loginFiles[client], StatePath+"/")}
 }
 
+// hideLoginMount covers the project's sign-in of client with an empty file, in
+// a container that runs on a key. Only for a sign-in that exists: Docker would
+// make a missing file on the project's volume as the mount point, and Codex
+// refused to sign in over an empty auth.json it could not write (0.179.0).
+func hideLoginMount(client string, t tools.Mount) []string {
+	return []string{"--mount", t.Empty + ",dst=" + loginFiles[client]}
+}
+
 // runnerSignIn is where a container whose credential is the runner's
 // sign-in has the runner's sign-in volume of Codex (runnerLoginMount).
 const runnerSignIn = "/signin"

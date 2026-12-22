@@ -150,7 +150,8 @@ var claudeListArgs = []string{"-p", "--input-format", "stream-json", "--output-f
 // Every value of the environment goes by name: it may be the credential.
 func (c *CLI) list(ctx context.Context, image string, argv []string, req string) (string, error) {
 	k := kinds[c.Name]
-	if err := PrepareState(ctx, c.Exec, c.Project, c.Name); err != nil {
+	hide, err := c.prepareState(ctx)
+	if err != nil {
 		return "", err
 	}
 	mount := c.Tools
@@ -160,6 +161,9 @@ func (c *CLI) list(ctx context.Context, image string, argv []string, req string)
 	}
 	docker := slices.Concat([]string{"docker", "run", "--rm", "--user", workspace.AgentUser}, stateMounts(c.Project, c.Name, c.RunnerLogin))
 	docker = append(docker, mount.Args...)
+	if hide {
+		docker = append(docker, hideLoginMount(c.Name, mount)...)
+	}
 	for _, kv := range env {
 		name, _, _ := strings.Cut(kv, "=")
 		docker = append(docker, "-e", name)

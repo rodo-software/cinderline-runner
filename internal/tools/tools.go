@@ -68,6 +68,9 @@ type Mount struct {
 	// they need from the volume. Only for those runs, so the image's own
 	// programs keep their libraries.
 	OpenCodeEnv []string
+	// Empty is a --mount without its dst: an empty read-only file, the
+	// volume's own complete marker, to cover a file an agent may not read.
+	Empty string
 }
 
 // Tools fills and mounts the tools volume.
@@ -115,7 +118,8 @@ func (t *Tools) Mount(ctx context.Context, image string) (Mount, error) {
 	if err := t.fill(ctx, x, s); err != nil {
 		return Mount{}, fmt.Errorf("tools volume %s: %w", s.volume(), err)
 	}
-	m := Mount{Args: []string{"-v", s.volume() + ":" + Path + ":ro"}, Env: []string{"DISABLE_AUTOUPDATER=1", "AGY_CLI_DISABLE_AUTO_UPDATE=true"}}
+	m := Mount{Args: []string{"-v", s.volume() + ":" + Path + ":ro"}, Env: []string{"DISABLE_AUTOUPDATER=1", "AGY_CLI_DISABLE_AUTO_UPDATE=true"},
+		Empty: "type=volume,src=" + s.volume() + ",volume-subpath=complete,readonly"}
 	if musl {
 		m.OpenCodeEnv = []string{"LD_LIBRARY_PATH=" + Path + "/lib"}
 	}
