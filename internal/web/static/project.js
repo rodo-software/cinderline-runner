@@ -230,8 +230,8 @@
     const p = (c.config.projects || []).find(wanted);
     return p ? getJSON(api(p) + "/keys").then((k) => { keys = k; }, () => { keys = null; }) : null;
   });
-  const load = (full) => Promise.all([full || !cfg ? all() : null, getJSON("/api/status")])
-    .then(([, s]) => { reachable(true); st = s; render(); }, () => reachable(false));
+  const load = (full) => Promise.all([full || !cfg || broken() ? all() : null, getJSON("/api/status")])
+    .then(([, s]) => { loaded(); st = s; render(); }, failed);
 
   // act sends as send does and, on success, loads the page's data again.
   const act = (b, method, url, body) => send(b, method, url, body).then((ok) => ok && load(true).then(() => true));

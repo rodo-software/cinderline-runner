@@ -157,9 +157,9 @@
   // The config is read on opening and on coming back to the page, as reading
   // it reads the keychain; the status, cheap, every 5 s, for the top bar.
   const load = () => getJSON("/api/config").then((c) => {
-    reachable(true);
+    loaded();
     render(c.config.providers || []);
-  }, () => reachable(false));
+  }, failed);
 
   // act sends as send does and, on success, loads the config again.
   const act = (b, method, url, body) => send(b, method, url, body).then((ok) => ok && load().then(() => true));
@@ -185,6 +185,6 @@
 
   const visible = () => document.visibilityState === "visible";
   load();
-  setInterval(() => visible() && getJSON("/api/status").then(() => reachable(true), () => reachable(false)), 5000);
+  setInterval(() => visible() && (broken() ? load() : getJSON("/api/status").then(() => reachable(true), failed)), 5000);
   document.addEventListener("visibilitychange", () => visible() && load());
 })();

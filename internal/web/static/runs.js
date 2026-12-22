@@ -87,11 +87,8 @@
     render();
   });
 
-  const load = () => fetch("/api/runs?limit=500").then((r) => {
-    if (r.status === 401) location.reload(); // the token was replaced: the daemon's answer says what to do
-    if (!r.ok) throw new Error(r.statusText);
-    return r.json();
-  }).then((list) => { reachable(true); runs = list; render(); }, () => reachable(false));
+  const load = () => getJSON("/api/runs?limit=500")
+    .then((list) => { loaded(); runs = list; render(); }, failed);
 
   const visible = () => document.visibilityState === "visible";
   load();

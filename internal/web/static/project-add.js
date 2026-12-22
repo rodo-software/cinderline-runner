@@ -5,10 +5,12 @@
 (() => {
   const form = document.getElementById("add");
   let ids = [];
-  getJSON("/api/config").then((c) => {
-    reachable(true);
+  const load = () => getJSON("/api/config").then((c) => {
+    loaded();
     ids = (c.config.projects || []).map((p) => p.id);
-  }, () => reachable(false));
+  }, failed);
+  load();
+  setInterval(() => broken() && load(), 5000);
 
   // Without a repository, its fields and the CI reminder are hidden.
   const noRepo = form.elements.no_repository;

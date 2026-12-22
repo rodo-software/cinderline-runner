@@ -92,35 +92,65 @@ const stopped = () => {
   setInterval(() => fetch("/api/name").then(() => location.reload(), () => {}), 2000);
 };
 
+// say shows text in bar, one of liveBar's, or without a text takes bar away.
+const say = (bar, text) => {
+  if (!text) bar.remove();
+  else if (!bar.parentNode || bar.textContent !== text) { // once, not with each retry
+    bar.textContent = text;
+    liveBar.append(bar);
+  }
+};
+
+// loaded and failed end a page's load of its data. An HTTP error is an answer
+// too: the runner runs, and loadBar says what it answered until a load works.
+// broken is whether loadBar is shown: the page then loads all its data again
+// every 5 s, so the error goes once the cause is fixed, and not before.
+const loadBar = el("p", "attention");
+const loaded = () => { reachable(true); say(loadBar, ""); };
+const failed = (e) => {
+  reachable(!!e.status);
+  if (e.status) say(loadBar, e.message);
+};
+const broken = () => !!loadBar.parentNode;
+
 // listen calls onData with each event of the stream at url, parsed as JSON,
 // and onOpen, if given, each time the stream (re)connects. While the stream is
 // down a bar says so; the browser reconnects by itself, and after a refused
-// answer listen tries again every 5 s. The event named done ends the stream:
-// the browser would otherwise connect again and get it all once more. listen
-// returns the function that closes the stream. Call it once the page is parsed.
+// answer listen shows its error and tries again every 5 s. The event named
+// done ends the stream: the browser would otherwise connect again and get it
+// all once more. listen returns the function that closes the stream. Call it
+// once the page is parsed.
 const listen = (url, onData, onOpen) => {
   let es, timer, closed = false;
+  const bar = el("p", "attention");
   const retry = () => { if (!closed) timer = setTimeout(open, 5000); };
   const open = () => {
     es = new EventSource(url);
-    if (onOpen) es.onopen = onOpen;
+    es.onopen = () => { say(bar, ""); onOpen?.(); };
     es.onmessage = (e) => { reachable(true); onData(JSON.parse(e.data)); };
     es.addEventListener("done", () => es.close());
     es.onerror = () => {
-      reachable(false);
-      if (es.readyState !== EventSource.CLOSED) return;
+      if (es.readyState !== EventSource.CLOSED) {
+        reachable(false);
+        return;
+      }
       // The browser gave up, after an answer other than 200. A 401 means the
       // token was replaced: reloading shows the daemon's own answer, the line
       // that names the command which lets this browser in again.
-      fetch(url).then((r) => {
-        r.body?.cancel();
+      fetch(url).then(async (r) => {
         if (r.status === 401) location.reload();
-        else retry();
-      }, retry);
+        reachable(true);
+        if (r.ok) r.body?.cancel(); // the stream, which never ends
+        else {
+          const text = await refusal(r);
+          if (!closed) say(bar, text);
+        }
+        retry();
+      }, () => { reachable(false); retry(); });
     };
   };
   open();
-  return () => { closed = true; clearTimeout(timer); es.close(); };
+  return () => { closed = true; clearTimeout(timer); es.close(); say(bar, ""); };
 };
 
 // follower keeps the scrolling box at its newest content until the user
@@ -228,11 +258,22 @@ const added = (ids) => getJSON("/api/config").then((c) => (c.config.projects || 
 // runHref is the page of run r, an entry of /api/runs.
 const runHref = (r) => "run.html?" + new URLSearchParams({ project: r.project, issue: r.issue, run: r.run });
 
-// getJSON is the JSON answer of url. A 401 reloads the page: the token was
-// replaced, and the daemon's answer says what to do.
-const getJSON = (url) => fetch(url).then((r) => {
+// refusal is what answer r, an HTTP error, says: its JSON's error, else its
+// plain text, else its status.
+const refusal = async (r) => {
+  const text = await r.text().catch(() => "");
+  let error;
+  try { error = JSON.parse(text).error; } catch { /* plain text */ }
+  return error || text.trim() || r.status + " " + r.statusText;
+};
+
+// getJSON is the JSON answer of url. An HTTP error rejects with the answer's
+// error text and status; without a status the daemon did not answer. A 401
+// reloads the page: the token was replaced, and the daemon's answer says what
+// to do.
+const getJSON = (url) => fetch(url).then(async (r) => {
   if (r.status === 401) location.reload();
-  if (!r.ok) throw new Error(r.status + " " + r.statusText);
+  if (!r.ok) throw Object.assign(new Error(await refusal(r)), { status: r.status });
   return r.json();
 });
 

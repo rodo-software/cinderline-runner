@@ -515,13 +515,11 @@
     $("containers").hidden = !live;
   };
 
-  const load = () => fetch(base).then((r) => {
-    if (r.status === 401) location.reload(); // the token was replaced: the daemon's answer says what to do
-    if (r.status === 404) return null;
-    if (!r.ok) throw new Error(r.statusText);
-    return r.json();
+  const load = () => getJSON(base).catch((e) => {
+    if (e.status === 404) return null;
+    throw e;
   }).then((r) => {
-    reachable(true);
+    loaded();
     live = !!r?.live;
     watch();
     if (!r) {
@@ -529,7 +527,7 @@
       return;
     }
     render(r);
-  }, () => reachable(false));
+  }, failed);
 
   if (!project || !issue || !run) {
     missing(t("This link does not name a run. Open one from Runs."));

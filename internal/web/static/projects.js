@@ -31,8 +31,8 @@
 
   // The config is read on opening and on coming back to the page, as reading
   // it reads the keychain; the status, cheap, every 5 s.
-  const load = (all) => Promise.all([all || !cfg ? getJSON("/api/config") : cfg, getJSON("/api/status")])
-    .then(([c, s]) => { reachable(true); cfg = c; st = s; render(); }, () => reachable(false));
+  const load = (all) => Promise.all([all || !cfg || broken() ? getJSON("/api/config") : cfg, getJSON("/api/status")])
+    .then(([c, s]) => { loaded(); cfg = c; st = s; render(); }, failed);
 
   const visible = () => document.visibilityState === "visible";
   load(true);
