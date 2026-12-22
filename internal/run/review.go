@@ -38,10 +38,11 @@ var pullRequestState = map[forge.MergeState]string{
 // and their reason when that merge conflicts (aborted, nothing pushed);
 // asks the forge to merge again when the item allows it and the branch was
 // updated, as a forge drops a scheduled merge when the head gets new
-// commits; and records where the pull request stands, with the failed
-// checks of a head whose CI failed and finished, read once per head, else
-// as open. An item that fails is logged and left out; a failure of the
-// whole pass only logs.
+// commits, or the forge had not taken the merge as the pull request was not
+// mergeable and now says it is (CLR-552); and records where the pull
+// request stands, with the failed checks of a head whose CI failed and
+// finished, read once per head, else as open. An item that fails is logged
+// and left out; a failure of the whole pass only logs.
 func (p *Project) upkeep(ctx context.Context, proj cinderline.Project, items []cinderline.ReviewItem) (facts []cinderline.ReviewFact) {
 	facts = []cinderline.ReviewFact{}
 	defer func() {
@@ -183,6 +184,7 @@ func (p *Project) keepCurrent(ctx context.Context, fg forge.Forge, base string, 
 			openPullRequest()
 		}
 	}
+	ask := false
 	if open && slices.Contains(behind, branch) {
 		updated, conflicts, err := p.updateReviewBranch(ctx, it, branch, base)
 		pushed = pushed || updated
@@ -193,17 +195,21 @@ func (p *Project) keepCurrent(ctx context.Context, fg forge.Forge, base string, 
 			log.Info("behind the base with conflicts", "base", base, "conflicts", conflicts)
 			fact.Conflicts = conflicts
 			fact.Reason, fact.ReasonCode, fact.ReasonValues = conflictReason(base, conflicts)
-		case updated && it.Merge:
-			if pr, found, err := fg.FindPullRequest(ctx, branch); err != nil {
-				log.Warn("merge not asked for", "err", err)
-			} else if found {
-				// Not now: right after the push CI may not have started (decision 2026-12-04-github-merge-right-after-push).
-				if err := fg.RequestMerge(ctx, pr, false); err != nil {
-					log.Warn("merge not asked for", "pull_request", pr.URL, "err", err)
-					fact.Reason, fact.ReasonCode, fact.ReasonValues = refusedMerge(err)
-				}
-			}
+		default:
+			ask = updated
 		}
+	} else if state == forge.MergePending && it.Merge {
+		// Asking while the forge says it cannot merge gets the same 405 after
+		// a minute of retries, so it waits until the forge says otherwise.
+		if pull.Unmergeable {
+			log.Debug("not mergeable, merge asked for once it is", "pull_request", pull.URL)
+			p.setOwed(it.Ref, true)
+		} else {
+			ask = p.owes(it.Ref)
+		}
+	}
+	if ask && it.Merge && p.requestReviewMerge(ctx, fg, it, branch, base, &fact) {
+		pushed = true
 	}
 	fact.PullRequest = pullRequestState[state]
 	switch {
@@ -221,6 +227,55 @@ func (p *Project) keepCurrent(ctx context.Context, fg forge.Forge, base string, 
 		fact.Checks = c.checks
 	}
 	return fact, true
+}
+
+// requestReviewMerge asks the forge to merge it's current branch. When the
+// pull request is not mergeable (forge.NotMergeable), the base may have
+// moved since: a conflict goes on fact, and a base merged in and pushed
+// (pushed) has the merge asked for once more. Current and still not
+// mergeable, the merge stays owed to a later pass (CLR-552).
+func (p *Project) requestReviewMerge(ctx context.Context, fg forge.Forge, it cinderline.ReviewItem, branch, base string, fact *cinderline.ReviewFact) (pushed bool) {
+	log := p.Log.With("project", p.Config.Key, "issue", it.Ref)
+	pr, found, err := fg.FindPullRequest(ctx, branch)
+	if err != nil {
+		log.Warn("merge not asked for", "err", err)
+	}
+	if err != nil || !found {
+		return false
+	}
+	log = log.With("pull_request", pr.URL)
+	// Not now: right after the push CI may not have started (decision 2026-12-04-github-merge-right-after-push).
+	err = fg.RequestMerge(ctx, pr, false)
+	if forge.NotMergeable(err) {
+		p.setOwed(it.Ref, true)
+		updated, conflicts, uerr := p.updateReviewBranch(ctx, it, branch, base)
+		switch {
+		case uerr != nil:
+			log.Warn("not mergeable, and the branch not updated", "err", uerr)
+		case len(conflicts) > 0:
+			log.Info("not mergeable: the base moved and conflicts", "base", base, "conflicts", conflicts, "err", err)
+			fact.Conflicts = conflicts
+			fact.Reason, fact.ReasonCode, fact.ReasonValues = conflictReason(base, conflicts)
+			return false
+		case updated:
+			log.Info("not mergeable: the base moved, merged in and pushed", "base", base, "err", err)
+			pushed = true
+			err = fg.RequestMerge(ctx, pr, false)
+		default:
+			log.Info("not mergeable: current with the base, so the forge's own check is slow or failed", "base", base, "err", err)
+		}
+	}
+	switch {
+	case err == nil:
+		log.Info("merge asked for")
+		p.setOwed(it.Ref, false)
+	case forge.NotMergeable(err):
+		log.Warn("merge not taken: the pull request is not mergeable yet, a later pass asks again", "err", err)
+	default:
+		log.Warn("merge not asked for", "err", err)
+		fact.Reason, fact.ReasonCode, fact.ReasonValues = refusedMerge(err)
+	}
+	return pushed
 }
 
 // unsettled is the fact's pull_request for state when it sends no checks:

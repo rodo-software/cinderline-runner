@@ -197,6 +197,16 @@ func Refusal(err error) (string, text.Values) {
 	return "", nil
 }
 
+// NotMergeable says whether err is the 405 with which Forgejo and Gitea
+// refuse a merge only because the pull request is not in a mergeable state:
+// it conflicts with its base, or its mergeability check still runs or
+// failed (Forgejo's source, read 2026-12-22). No refusal of the merge as
+// such, unlike their other 405s, which have other words (CLR-552).
+func NotMergeable(err error) bool {
+	var e *apiError
+	return errors.As(err, &e) && e.forge == "Forgejo" && e.status == http.StatusMethodNotAllowed && strings.Contains(strings.ToLower(e.message), "try again later")
+}
+
 // Permanent says whether err is the forge's 401, 403 or 404, an answer that
 // does not change between two tries seconds apart (CLR-366); a 403 that
 // says a rate limit stands is not one of these: the answer changes after

@@ -98,7 +98,8 @@ func (f *Forgejo) FindPullRequest(ctx context.Context, branch string) (PullReque
 // RequestMerge asks Forgejo to squash-merge the pull request and delete
 // its branch once its checks succeed. Forgejo answers 405 while it is still
 // checking a new pull request's mergeability, so a 405 is tried again every
-// 5 seconds, 12 times in all; other refusals are not. A 409 saying the pull
+// 5 seconds, 12 times in all; other refusals are not. NotMergeable tells the
+// last such 405 from a refusal. A 409 saying the pull
 // request is already scheduled to auto merge is the merge already asked for:
 // the schedule outlives a failed CI run and merges the new head once its
 // checks pass (CLR-342). Gitea answers with the same words.

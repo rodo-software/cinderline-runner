@@ -359,6 +359,13 @@ type shared struct {
 	// unreadable is, by Review issue ref, the permanent error its last
 	// merge status read got, so it is warned about once; as reviewChecks.
 	unreadable map[string]string
+	// owed are the issues whose merge the forge has not taken because their
+	// pull request was not mergeable (forge.NotMergeable), so an upkeep pass
+	// asks again (CLR-552); guarded by mu.
+	// shortcut: in memory, so a restart forgets one whose pull request
+	// became mergeable before the next pass, until the base moves; keep it
+	// on disk if that happens.
+	owed map[string]bool
 	// uncancelled is, by ref of the last answer's cancel_merges, the error
 	// its last try got, so it is warned about once; only the loop touches it.
 	uncancelled map[string]string

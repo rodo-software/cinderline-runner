@@ -160,7 +160,27 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 	// every look, so a slow forge cannot hold the project past its merge
 	// wait (CLR-465).
 	deadline := now().Add(j.mergeWait)
-	if err := j.fg.RequestMerge(ctx, pr, false); errors.Is(err, forge.ErrNoAutoMerge) {
+	err := j.fg.RequestMerge(ctx, pr, false)
+	if forge.NotMergeable(err) {
+		cf, updated := p.updateUnmergeable(ctx, j, last, pr, err)
+		if cf != nil {
+			last.Merge, last.Conflicts = ptr("failed"), cf.files
+			last.Reason, last.ReasonCode, last.ReasonValues = conflictReason(j.base, cf.files)
+			return last, nil
+		}
+		if updated && !stopped(sctx) {
+			err = j.fg.RequestMerge(ctx, pr, false)
+		}
+	}
+	if forge.NotMergeable(err) {
+		// Pending without a reason: the app moves the issue to Review, whose
+		// upkeep asks again (CLR-552).
+		log.Warn("merge not taken: the pull request is not mergeable yet, the review upkeep asks again", "pull_request", pr.URL, "commit", deref(last.Commit), "err", err)
+		p.setOwed(j.ref, true)
+		last.Merge = ptr(string(forge.MergePending))
+		return last, nil
+	}
+	if errors.Is(err, forge.ErrNoAutoMerge) {
 		log.Info("the forge does not merge by itself, the runner merges once the checks passed", "pull_request", pr.URL)
 		direct = &pr
 	} else if err != nil {
@@ -204,6 +224,60 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 		last.ReasonCode, last.ReasonValues = state.UnscheduledCode.Code, state.UnscheduledCode.Values
 	}
 	return last, nil
+}
+
+// updateUnmergeable finds out why the forge says that pr, whose head
+// publishStep just pushed, is not mergeable, and logs it: it conflicts with
+// the base, which moved since (cf), it was behind it, so the base is merged
+// in and pushed (updated), or neither, and the cause is the forge's own
+// check. A failure on the way only logs: the review upkeep pushes the clone
+// and tries again.
+func (p *Project) updateUnmergeable(ctx context.Context, j *job, last *cinderline.LastStep, pr forge.PullRequest, refusal error) (cf *conflict, updated bool) {
+	log := p.Log.With("project", p.Config.Key, "issue", j.ref, "pull_request", pr.URL, "base", j.base, "commit", deref(last.Commit))
+	cf, err := updateBranch(ctx, p.Workspace, j.ref, j.dir, j.base, leadAuthor(j.team), j.isolate)
+	if cf != nil {
+		log.Info("not mergeable: the base moved and conflicts", "conflicts", cf.files, "err", refusal)
+		return cf, false
+	}
+	var head string
+	if err == nil {
+		head, err = p.Workspace.Head(ctx, j.dir)
+	}
+	if err == nil && head == deref(last.Commit) {
+		log.Info("not mergeable: current with the base, so the forge's own check is slow or failed", "err", refusal)
+		return nil, false
+	}
+	if err == nil {
+		_, err = p.push(ctx, j.dir, j.branch, j.base, j.ciAllowed)
+	}
+	if err != nil {
+		log.Warn("not mergeable, and the base not merged in", "err", err)
+		return nil, false
+	}
+	log.Info("not mergeable: the base moved, merged in and pushed", "head", head, "err", refusal)
+	last.Commit = &head
+	return nil, true
+}
+
+// setOwed sets whether ref's merge is still to be asked for.
+func (p *Project) setOwed(ref string, owed bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !owed {
+		delete(p.owed, ref)
+		return
+	}
+	if p.owed == nil {
+		p.owed = map[string]bool{}
+	}
+	p.owed[ref] = true
+}
+
+// owes says whether ref's merge is still to be asked for.
+func (p *Project) owes(ref string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.owed[ref]
 }
 
 // mergedPullRequest is the page of the branch's newest pull request, and

@@ -199,8 +199,33 @@ func TestForgejoRequestMergeGivesUp(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "Forgejo answered POST") || !strings.Contains(err.Error(), "405: Please try again later") {
 		t.Errorf("RequestMerge = %v, want Forgejo's 405", err)
 	}
+	if !NotMergeable(err) {
+		t.Errorf("NotMergeable(%v) = false", err)
+	}
 	if len(*reqs) != 12 || len(*waits) != 11 {
 		t.Errorf("%d requests and %d waits, want 12 and 11", len(*reqs), len(*waits))
+	}
+}
+
+// Only Forgejo's 405 for a pull request not in a mergeable state is no
+// refusal; its other 405s and other forges' are (CLR-552).
+func TestNotMergeable(t *testing.T) {
+	for _, tt := range []struct {
+		err  error
+		want bool
+	}{
+		{RefusedError("Forgejo", 405, "Please try again later"), true},
+		{RefusedError("Forgejo", 405, "User not allowed to merge PR"), false},
+		{RefusedError("Forgejo", 405, "Work in progress PRs cannot be merged"), false},
+		{RefusedError("Forgejo", 405, "PR is not ready to be merged"), false},
+		{RefusedError("Forgejo", 409, "Please try again later"), false},
+		{RefusedError("GitLab", 405, "Please try again later"), false},
+		{context.Canceled, false},
+		{nil, false},
+	} {
+		if got := NotMergeable(tt.err); got != tt.want {
+			t.Errorf("NotMergeable(%v) = %v, want %v", tt.err, got, tt.want)
+		}
 	}
 }
 
