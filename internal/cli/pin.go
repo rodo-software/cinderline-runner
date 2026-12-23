@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/rodo-software/cinderline-runner/internal/manage"
 	"github.com/rodo-software/cinderline-runner/internal/name"
 	"github.com/rodo-software/cinderline-runner/internal/tools"
 )
@@ -44,24 +45,7 @@ func (c *CLI) pin(args []string) int {
 		return 0
 	}
 	client, version := f.Arg(0), f.Arg(1)
-	if version == "latest" {
-		delete(cfg.Pinned, client)
-		if len(cfg.Pinned) == 0 {
-			cfg.Pinned = nil
-		}
-	} else {
-		if client == "agy" {
-			return c.fail(fmt.Errorf("agy cannot be pinned: Google's release manifests name only Antigravity CLI's latest release; a release that fails the runner's check is not taken anyway"))
-		}
-		if !tools.VersionPat.MatchString(version) {
-			return c.fail(fmt.Errorf("version %q is not like 2.1.316", version))
-		}
-		if cfg.Pinned == nil {
-			cfg.Pinned = map[string]string{}
-		}
-		cfg.Pinned[client] = version
-	}
-	if err := cfg.Save(c.Paths.File); err != nil {
+	if err := manage.SetPin(c.Paths, client, version); err != nil {
 		return c.fail(err)
 	}
 	if version == "latest" {

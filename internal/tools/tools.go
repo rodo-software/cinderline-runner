@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/name"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
@@ -147,7 +148,7 @@ func (t *Tools) fill(ctx context.Context, x workspace.Exec, s set) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	unlock, err := lock(toolsLock(t.State, vol))
+	unlock, err := config.Lock(toolsLock(t.State, vol))
 	if err != nil {
 		return err
 	}

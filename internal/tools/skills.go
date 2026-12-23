@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
+	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/name"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
@@ -197,7 +198,7 @@ func (s *Skills) ensure(ctx context.Context, vol, path string, fill func() error
 	if err := os.MkdirAll(filepath.Join(s.State, "skills"), 0o700); err != nil {
 		return "", SkillContents{}, err
 	}
-	unlock, err := lock(s.lockFile(vol))
+	unlock, err := config.Lock(s.lockFile(vol))
 	if err != nil {
 		return "", SkillContents{}, err
 	}
@@ -317,7 +318,7 @@ func (s *Skills) remove(ctx context.Context, vol string) error {
 	if err := os.MkdirAll(filepath.Join(s.State, "skills"), 0o700); err != nil {
 		return err
 	}
-	unlock, err := lock(s.lockFile(vol))
+	unlock, err := config.Lock(s.lockFile(vol))
 	if err != nil {
 		return err
 	}

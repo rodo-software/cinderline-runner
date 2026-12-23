@@ -42,6 +42,16 @@ func CheckRepo(p config.Project, r config.ExtraRepository) error {
 	return nil
 }
 
+// checkAddRepo returns cfg's project with ID project and its index, or why r
+// may not join its extra repositories.
+func checkAddRepo(cfg *config.Config, project string, r config.ExtraRepository) (config.Project, int, error) {
+	p, i, err := findProject(cfg, project)
+	if err != nil {
+		return p, i, err
+	}
+	return p, i, CheckRepo(p, r)
+}
+
 // AddRepo adds r as an extra repository that the project with ID project's
 // runs can read (CSR-160), after CheckRepo and a git ls-remote through x
 // that token can read its ref, and stores token in sec. It returns where
@@ -51,11 +61,8 @@ func AddRepo(ctx context.Context, log *slog.Logger, paths config.Paths, sec *sec
 	if err != nil {
 		return "", err
 	}
-	p, i, err := findProject(cfg, project)
+	p, _, err := checkAddRepo(cfg, project, r)
 	if err != nil {
-		return "", err
-	}
-	if err := CheckRepo(p, r); err != nil {
 		return "", err
 	}
 	if token == "" {
@@ -67,6 +74,16 @@ func AddRepo(ctx context.Context, log *slog.Logger, paths config.Paths, sec *sec
 		return "", Refused{fmt.Errorf("this token cannot read %s at %s: %s", r.URL, Ref(r.Ref), msg)}
 	}
 
+	// Again, as another change may have been saved during the git check.
+	cfg, unlock, err := loadToChange(paths)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	p, i, err := checkAddRepo(cfg, project, r)
+	if err != nil {
+		return "", err
+	}
 	// The config first, so a failed save stores no secret.
 	cfg.Projects[i].ExtraRepositories = append(slices.Clone(p.ExtraRepositories), r)
 	if err := save(paths, cfg); err != nil {
@@ -88,10 +105,11 @@ func AddRepo(ctx context.Context, log *slog.Logger, paths config.Paths, sec *sec
 // The next run deletes its copy.
 func RemoveRepo(paths config.Paths, sec *secrets.Secrets, project, urlOrName string) (config.ExtraRepository, error) {
 	none := config.ExtraRepository{}
-	cfg, err := Load(paths)
+	cfg, unlock, err := loadToChange(paths)
 	if err != nil {
 		return none, err
 	}
+	defer unlock()
 	p, i, err := findProject(cfg, project)
 	if err != nil {
 		return none, err

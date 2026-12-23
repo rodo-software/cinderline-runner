@@ -38,10 +38,11 @@ func CheckAddHost(paths config.Paths, project, hostPort string) error {
 
 // AddHost adds hostPort to the allow_hosts of the project, or runner-wide.
 func AddHost(paths config.Paths, project, hostPort string) error {
-	cfg, err := Load(paths)
+	cfg, unlock, err := loadToChange(paths)
 	if err != nil {
 		return err
 	}
+	defer unlock()
 	hosts, err := checkAdd(cfg, project, hostPort)
 	if err != nil {
 		return err
@@ -53,10 +54,11 @@ func AddHost(paths config.Paths, project, hostPort string) error {
 // RemoveHost removes hostPort from the allow_hosts of the project, or
 // runner-wide.
 func RemoveHost(paths config.Paths, project, hostPort string) error {
-	cfg, err := Load(paths)
+	cfg, unlock, err := loadToChange(paths)
 	if err != nil {
 		return err
 	}
+	defer unlock()
 	hosts, key, err := hostList(cfg, project)
 	if err != nil {
 		return err

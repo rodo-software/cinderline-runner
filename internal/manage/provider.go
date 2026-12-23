@@ -37,10 +37,11 @@ func CheckProvider(cfg *config.Config, p config.Provider) error {
 // stores key in sec, or deletes one left under its name when key is empty.
 // It returns where the key went, "" for none. No error holds the key.
 func AddProvider(paths config.Paths, sec *secrets.Secrets, p config.Provider, key string) (secrets.Store, error) {
-	cfg, err := Load(paths)
+	cfg, unlock, err := loadToChange(paths)
 	if err != nil {
 		return "", err
 	}
+	defer unlock()
 	if err := CheckProvider(cfg, p); err != nil {
 		return "", err
 	}
@@ -75,10 +76,11 @@ func SetProvider(paths config.Paths, name string, free *bool, maxAgents, lookahe
 	if free == nil && maxAgents == nil && lookahead == nil {
 		return false, Refused{errors.New("nothing to set: give free, max_agents or lookahead")}
 	}
-	cfg, err := Load(paths)
+	cfg, unlock, err := loadToChange(paths)
 	if err != nil {
 		return false, err
 	}
+	defer unlock()
 	j, err := findProvider(cfg, name)
 	if err != nil {
 		return false, err
@@ -107,10 +109,11 @@ func SetProvider(paths config.Paths, name string, free *bool, maxAgents, lookahe
 
 // RemoveProvider removes the provider name, then its key from sec.
 func RemoveProvider(paths config.Paths, sec *secrets.Secrets, name string) error {
-	cfg, err := Load(paths)
+	cfg, unlock, err := loadToChange(paths)
 	if err != nil {
 		return err
 	}
+	defer unlock()
 	j, err := findProvider(cfg, name)
 	if err != nil {
 		return err
@@ -143,10 +146,11 @@ func findServer(cfg *config.Config, j int, url string) (int, error) {
 // or deletes one left under its URL when key is empty. It returns where the
 // key went, "" for none. No error holds the key.
 func AddServer(paths config.Paths, sec *secrets.Secrets, name string, s config.Server, key string) (secrets.Store, error) {
-	cfg, err := Load(paths)
+	cfg, unlock, err := loadToChange(paths)
 	if err != nil {
 		return "", err
 	}
+	defer unlock()
 	j, err := findProvider(cfg, name)
 	if err != nil {
 		return "", err
@@ -185,10 +189,11 @@ func SetServer(paths config.Paths, name, url string, maxAgents, lookahead *int) 
 	if maxAgents == nil && lookahead == nil {
 		return false, Refused{errors.New("nothing to set: give max_agents or lookahead")}
 	}
-	cfg, err := Load(paths)
+	cfg, unlock, err := loadToChange(paths)
 	if err != nil {
 		return false, err
 	}
+	defer unlock()
 	j, err := findProvider(cfg, name)
 	if err != nil {
 		return false, err
@@ -224,10 +229,11 @@ func SetServer(paths config.Paths, name, url string, maxAgents, lookahead *int) 
 // Removing the first makes the next one the first, and moves its key to
 // the provider's. The last server goes only with RemoveProvider.
 func RemoveServer(paths config.Paths, sec *secrets.Secrets, name, url string) error {
-	cfg, err := Load(paths)
+	cfg, unlock, err := loadToChange(paths)
 	if err != nil {
 		return err
 	}
+	defer unlock()
 	j, err := findProvider(cfg, name)
 	if err != nil {
 		return err

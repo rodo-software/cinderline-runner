@@ -25,10 +25,11 @@ import (
 // returns it. Its secrets, which its runs in flight still read (CLR-522),
 // and what its ID names elsewhere are DropLocal's, once its loop has ended.
 func RemoveProject(paths config.Paths, which Project) (config.Project, error) {
-	cfg, err := Load(paths)
+	cfg, unlock, err := loadToChange(paths)
 	if err != nil {
 		return config.Project{}, err
 	}
+	defer unlock()
 	p, err := FindByKey(cfg, which.Key, which.URL, which.Workspace)
 	if err != nil {
 		return config.Project{}, err
@@ -62,9 +63,6 @@ func RenameProject(ctx context.Context, paths config.Paths, sec *secrets.Secrets
 	if err != nil {
 		return old, p, err
 	}
-	i := slices.IndexFunc(cfg.Projects, func(q config.Project) bool {
-		return q.URL == old.URL && q.Workspace == old.Workspace && q.Key == old.Key
-	})
 	token, _, err := sec.Get(old, secrets.RunnerToken)
 	if err != nil {
 		return old, p, Refused{fmt.Errorf("%s has no runner token to ask its instance with: %w", old.Key, err)}
@@ -89,11 +87,6 @@ func RenameProject(ctx context.Context, paths config.Paths, sec *secrets.Secrets
 	if err := checkKey(p.Key); err != nil {
 		return old, p, err
 	}
-	for j, q := range cfg.Projects {
-		if j != i && q.ID() == p.ID() {
-			return old, p, Refused{fmt.Errorf("%s at %s already names its Docker volumes and secrets %s; two projects with one name would share them", q.Key, q.URL, p.ID())}
-		}
-	}
 	st, err := status()
 	if err != nil {
 		return old, p, err
@@ -101,6 +94,26 @@ func RenameProject(ctx context.Context, paths config.Paths, sec *secrets.Secrets
 	if err := Busy(ctx, paths, x, st, old); err != nil {
 		return old, p, err
 	}
+
+	// Again, as another change may have been saved since.
+	cfg, unlock, err := loadToChange(paths)
+	if err != nil {
+		return old, p, err
+	}
+	defer unlock()
+	now, err := find(cfg, Project{Key: old.Key, URL: old.URL, Workspace: old.Workspace})
+	if err != nil {
+		return old, p, err
+	}
+	for _, q := range cfg.Projects {
+		if q.ID() == p.ID() {
+			return old, p, Refused{fmt.Errorf("%s at %s already names its Docker volumes and secrets %s; two projects with one name would share them", q.Key, q.URL, p.ID())}
+		}
+	}
+	old = *now
+	p = old
+	p.Key = proj.Key
+	p.LocalID = p.Label()
 
 	// Copy, save, then delete: a failure before the save leaves the old names whole.
 	var moved []secrets.Kind
@@ -123,7 +136,7 @@ func RenameProject(ctx context.Context, paths config.Paths, sec *secrets.Secrets
 			return undo(err)
 		}
 	}
-	cfg.Projects[i] = p
+	*now = p
 	if err := cfg.Save(paths.File); err != nil {
 		return undo(err)
 	}

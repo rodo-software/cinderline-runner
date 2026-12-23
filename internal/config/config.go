@@ -1032,6 +1032,18 @@ func WriteFile(path string, data []byte) (err error) {
 	return os.Rename(f.Name(), path)
 }
 
+// LockWrites locks the file at path against every other writer of it, in
+// this process or another, until its release: hold it from the read to the
+// WriteFile, so no write erases another (CLR-565). The lock is on a file next
+// to it, as WriteFile replaces the file itself, and that one stays: removing
+// it could let two writers take two locks.
+func LockWrites(path string) (unlock func(), err error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	return Lock(path + ".lock")
+}
+
 // ForgeKinds are the forges a project's forge may name.
 var ForgeKinds = []string{"github", "gitlab", "forgejo", "bitbucket"}
 

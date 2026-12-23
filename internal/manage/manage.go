@@ -1,8 +1,8 @@
 // Package manage holds the operations on the runner's config and secrets
 // that both the CLI and the local web page call: one write path (decision
 // 2026-11-26-local-web-page, Config management). Each loads config.json,
-// changes it, validates it and saves it; reloading the daemon is the
-// caller's.
+// changes it, validates it and saves it, under the file's lock
+// (loadToChange); reloading the daemon is the caller's.
 package manage
 
 import (
@@ -16,6 +16,7 @@ import (
 	"sync"
 
 	"github.com/rodo-software/cinderline-runner/internal/config"
+	"github.com/rodo-software/cinderline-runner/internal/tools"
 )
 
 // Refused is a value the config cannot take: the request was wrong, not
@@ -41,11 +42,12 @@ type NotFound struct{ Err error }
 func (n NotFound) Error() string { return n.Err.Error() }
 func (n NotFound) Unwrap() error { return n.Err }
 
-// Writes is held from Load to save by everything in the daemon that changes
-// config.json, so no save erases another (CLR-494). The page holds it around
-// each write route, reload included, so the functions here do not take it;
-// only those the loops and the setup window call do: SetConnections,
-// TakeForge and AddSetupItem. It does not hold back the CLI, another process.
+// Writes is held by everything in the daemon that changes config.json
+// (CLR-494). The page holds it around each write route, reload included, so
+// the functions here do not take it; only those the loops and the setup
+// window call do: SetConnections, TakeForge and AddSetupItem. It does not
+// hold back the CLI, another process: the lock loadToChange takes, always
+// after this one, does.
 var Writes sync.Mutex
 
 // Load returns config.json, or an empty config when it does not exist yet.
@@ -55,6 +57,23 @@ func Load(paths config.Paths) (*config.Config, error) {
 		return &config.Config{}, nil
 	}
 	return cfg, err
+}
+
+// loadToChange is Load for a change: until unlock, no other change, by this
+// process or another, reads or saves config.json, so no save erases another
+// (CLR-565). Never held during a request, a docker command or a question to
+// the person: load again after those. The secrets that go with a change are
+// written under it, so an undo restores what no one else has changed.
+func loadToChange(paths config.Paths) (cfg *config.Config, unlock func(), err error) {
+	unlock, err = config.LockWrites(paths.File)
+	if err != nil {
+		return nil, nil, err
+	}
+	if cfg, err = Load(paths); err != nil {
+		unlock()
+		return nil, nil, err
+	}
+	return cfg, unlock, nil
 }
 
 // save writes cfg to config.json, or refuses it when it is not valid.
@@ -79,10 +98,11 @@ func SetHostPolicy(paths config.Paths, which Project, provider, policy string) e
 	if which.Key != "" && provider != "" {
 		return Refused{errors.New("a host policy is set for a project or a provider, not both")}
 	}
-	cfg, err := Load(paths)
+	cfg, unlock, err := loadToChange(paths)
 	if err != nil {
 		return err
 	}
+	defer unlock()
 	p, err := find(cfg, which)
 	if err != nil {
 		return err
@@ -105,13 +125,42 @@ func SetHostPolicy(paths config.Paths, which Project, provider, policy string) e
 // SetAutoUpdate turns auto-update on or off for the whole runner. On removes
 // the field, as absent is on (decision 2026-12-05-auto-update).
 func SetAutoUpdate(paths config.Paths, on bool) error {
-	cfg, err := Load(paths)
+	cfg, unlock, err := loadToChange(paths)
 	if err != nil {
 		return err
 	}
+	defer unlock()
 	cfg.AutoUpdate = "off"
 	if on {
 		cfg.AutoUpdate = ""
+	}
+	return save(paths, cfg)
+}
+
+// SetPin holds the agent CLI client at version for every project, or lets it
+// follow its vendor again with "latest" (CLR-317).
+func SetPin(paths config.Paths, client, version string) error {
+	switch {
+	case !slices.Contains(tools.Clients, client):
+		return Refused{fmt.Errorf("unknown client %q; use %s", client, strings.Join(tools.Clients, ", "))}
+	case version == "latest":
+	case client == "agy":
+		return Refused{errors.New("agy cannot be pinned: Google's release manifests name only Antigravity CLI's latest release; a release that fails the runner's check is not taken anyway")}
+	case !tools.VersionPat.MatchString(version):
+		return Refused{fmt.Errorf("version %q is not like 2.1.316", version)}
+	}
+	cfg, unlock, err := loadToChange(paths)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if version == "latest" {
+		delete(cfg.Pinned, client)
+	} else {
+		if cfg.Pinned == nil {
+			cfg.Pinned = map[string]string{}
+		}
+		cfg.Pinned[client] = version
 	}
 	return save(paths, cfg)
 }
@@ -120,10 +169,11 @@ func SetAutoUpdate(paths config.Paths, on bool) error {
 // clears it with "" to take it from Cinderline (decision
 // 2026-12-10-page-language).
 func SetWebLanguage(paths config.Paths, lang string) error {
-	cfg, err := Load(paths)
+	cfg, unlock, err := loadToChange(paths)
 	if err != nil {
 		return err
 	}
+	defer unlock()
 	cfg.WebLanguage = lang
 	return save(paths, cfg)
 }
@@ -137,10 +187,11 @@ func SetTranscriptMaxSize(paths config.Paths, value string) error {
 			return Refused{err}
 		}
 	}
-	cfg, err := Load(paths)
+	cfg, unlock, err := loadToChange(paths)
 	if err != nil {
 		return err
 	}
+	defer unlock()
 	cfg.TranscriptMaxSize = size
 	return save(paths, cfg)
 }
@@ -148,10 +199,11 @@ func SetTranscriptMaxSize(paths config.Paths, value string) error {
 // SetWeb turns the local web page on or off and sets its port, runner-wide;
 // nil leaves either as it is (decision 2026-11-26-local-web-page).
 func SetWeb(paths config.Paths, on *bool, port *int) error {
-	cfg, err := Load(paths)
+	cfg, unlock, err := loadToChange(paths)
 	if err != nil {
 		return err
 	}
+	defer unlock()
 	if on != nil {
 		cfg.Web = "off"
 		if *on {
@@ -241,10 +293,11 @@ func SetMemory(paths config.Paths, project Project, value string) error {
 			return Refused{err}
 		}
 	}
-	cfg, err := Load(paths)
+	cfg, unlock, err := loadToChange(paths)
 	if err != nil {
 		return err
 	}
+	defer unlock()
 	p, err := find(cfg, project)
 	if err != nil {
 		return err
@@ -259,10 +312,11 @@ func SetParallel(paths config.Paths, project Project, n int) error {
 	if n < 0 || n > config.MaxParallel {
 		return Refused{fmt.Errorf("max_parallel_runs %q must be 1 to %d", strconv.Itoa(n), config.MaxParallel)}
 	}
-	cfg, err := Load(paths)
+	cfg, unlock, err := loadToChange(paths)
 	if err != nil {
 		return err
 	}
+	defer unlock()
 	p, err := find(cfg, project)
 	if err != nil {
 		return err
@@ -281,10 +335,11 @@ func SetTranscriptDays(paths config.Paths, project Project, days *int) error {
 	if days != nil && (*days < 0 || *days > config.MaxTranscriptDays) {
 		return Refused{fmt.Errorf("transcript_days %q must be 0 to %d", strconv.Itoa(*days), config.MaxTranscriptDays)}
 	}
-	cfg, err := Load(paths)
+	cfg, unlock, err := loadToChange(paths)
 	if err != nil {
 		return err
 	}
+	defer unlock()
 	p, err := find(cfg, project)
 	if err != nil {
 		return err
@@ -303,10 +358,11 @@ func SetTranscriptDays(paths config.Paths, project Project, days *int) error {
 // config.LimitClients (CLR-362; decision 2026-12-08-codex-usage-limits). A
 // refusal names the page's field, five_hour or week.
 func SetLimits(paths config.Paths, client string, fiveHour, week *int) error {
-	cfg, err := Load(paths)
+	cfg, unlock, err := loadToChange(paths)
 	if err != nil {
 		return err
 	}
+	defer unlock()
 	toFiveHour, toWeek := cfg.Limits(client)
 	if toFiveHour == nil {
 		return Refused{fmt.Errorf("%q has no subscription limits", client)}

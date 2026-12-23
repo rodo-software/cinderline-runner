@@ -130,13 +130,14 @@ const MaxSecretBytes = 2560
 // ErrNotFound means neither the keychain nor the fallback file holds the secret.
 var ErrNotFound = errors.New("secret not found")
 
-// Secrets reads and writes secrets. Safe for concurrent use within one process.
+// Secrets reads and writes secrets. Safe for concurrent use.
 type Secrets struct {
 	file string
 }
 
-// mu guards the read-modify-write of the fallback file. It is the package's,
-// not one per Secrets: the daemon makes several on one file (CLR-504).
+// mu guards the fallback file within this process. It is the package's, not
+// one per Secrets: the daemon makes several on one file (CLR-504). Other
+// processes are held back by the file's own lock, in updateFile.
 var mu sync.Mutex
 
 // New returns the secrets of this machine with the fallback file in stateDir.
@@ -352,8 +353,13 @@ func (s *Secrets) readFile() (map[string]string, error) {
 }
 
 // updateFile applies change to the fallback file and writes it back when change
-// reports a change. Callers hold mu.
+// reports a change, under the file's lock. Callers hold mu.
 func (s *Secrets) updateFile(change func(map[string]string) bool) error {
+	unlock, err := config.LockWrites(s.file)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	m, err := s.readFile()
 	if err != nil || !change(m) {
 		return err

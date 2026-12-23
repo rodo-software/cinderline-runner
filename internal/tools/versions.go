@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/name"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
@@ -700,7 +701,7 @@ func (u *Updater) prune(ctx context.Context, keep []Versions) {
 }
 
 func (u *Updater) remove(ctx context.Context, vol string) error {
-	unlock, err := lock(toolsLock(u.State, vol))
+	unlock, err := config.Lock(toolsLock(u.State, vol))
 	if err != nil {
 		return err
 	}

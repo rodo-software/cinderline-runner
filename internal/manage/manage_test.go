@@ -402,3 +402,25 @@ func TestSetCodexLimits(t *testing.T) {
 	refused(t, "codex week", SetLimits(p, "codex", nil, n(101)), "codex_week_limit 101 must be 1 to 100")
 	refused(t, "gemini", SetLimits(p, "gemini", n(50), nil), "no subscription limits")
 }
+
+// CLR-317: SetPin pins one client, lets it go with latest, and refuses a
+// client or version it cannot pin.
+func TestSetPin(t *testing.T) {
+	p := twoWEBs(t)
+	for _, c := range []struct{ client, version, want string }{
+		{"claude", "2.1.316", ""}, {"codex", "latest", ""},
+		{"cursor", "1.0.0", "unknown client"}, {"agy", "1.5.26", "agy cannot be pinned"}, {"claude", "2.1.316/../x", "is not like"},
+	} {
+		if err := SetPin(p, c.client, c.version); c.want != "" {
+			refused(t, c.client+" "+c.version, err, c.want)
+		} else if err != nil {
+			t.Errorf("%s %s: %v", c.client, c.version, err)
+		}
+		if got := load(t, p).Pinned; len(got) != 1 || got["claude"] != "2.1.316" {
+			t.Errorf("after %s %s: pins %v", c.client, c.version, got)
+		}
+	}
+	if err := SetPin(p, "claude", "latest"); err != nil || load(t, p).Pinned != nil {
+		t.Errorf("latest: %v, pins %v", err, load(t, p).Pinned)
+	}
+}

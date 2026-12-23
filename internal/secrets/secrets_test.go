@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -166,6 +167,37 @@ func TestInstancesShareTheFileLock(t *testing.T) {
 				if _, err := s.Set(p, ProviderKey(fmt.Sprint(i)), "v"); err != nil {
 					t.Error(err)
 				}
+			}
+		})
+	}
+	wg.Wait()
+	m, err := New(dir).readFile()
+	if err != nil || len(m) != 2*writes {
+		t.Fatalf("file holds %d secrets, %v, want %d", len(m), err, 2*writes)
+	}
+}
+
+// CLR-565: the CLI and the daemon, two processes, write the file at once and
+// every secret of both stays in it. The test runs itself as the processes.
+func TestProcessesShareTheFile(t *testing.T) {
+	const writes = 50
+	if dir := os.Getenv("SECRETS_TEST_DIR"); dir != "" {
+		keyring.MockInitWithError(errors.New("no secret service"))
+		for i := range writes {
+			if _, err := New(dir).Set(projectA, ProviderKey(os.Getenv("SECRETS_TEST_WHO")+fmt.Sprint(i)), "v"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return
+	}
+	dir := t.TempDir()
+	var wg sync.WaitGroup
+	for _, who := range []string{"cli", "daemon"} {
+		wg.Go(func() {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestProcessesShareTheFile$")
+			cmd.Env = append(os.Environ(), "SECRETS_TEST_DIR="+dir, "SECRETS_TEST_WHO="+who)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Errorf("%s: %v: %s", who, err, out)
 			}
 		})
 	}

@@ -166,16 +166,21 @@ func AddSetupItem(ctx context.Context, paths config.Paths, sec *secrets.Secrets,
 		return r, fmt.Errorf("kind %q is not one this runner knows", item.Kind)
 	}
 	in := NewProject{URL: sc.URL, RunnerToken: item.RunnerToken, NoRepository: item.NoRepository, Repository: item.Repository, Forge: item.Forge, GitToken: item.GitToken}
-	proj, err := Instance(ctx, in.URL, in.RunnerToken, version) // before the lock: it may take 30 seconds
+	proj, err := Instance(ctx, in.URL, in.RunnerToken, version) // before the locks: it may take 30 seconds
 	if err == nil {
 		Writes.Lock()
 		defer Writes.Unlock()
-		// The window may have ended or been closed during the token check or the wait for the lock.
-		if err = ctx.Err(); err == nil {
-			err = CheckSetupCode(sec, sc.Code, time.Now())
-		}
-		if err == nil {
-			_, _, err = addChecked(paths, sec, proj, in)
+		var cfg *config.Config
+		var unlock func()
+		if cfg, unlock, err = loadToChange(paths); err == nil {
+			defer unlock()
+			// The window may have ended or been closed during the token check or the wait for the locks.
+			if err = ctx.Err(); err == nil {
+				err = CheckSetupCode(sec, sc.Code, time.Now())
+			}
+			if err == nil {
+				_, _, err = addChecked(paths, sec, cfg, proj, in)
+			}
 		}
 	}
 	if err != nil {

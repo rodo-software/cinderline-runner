@@ -112,7 +112,7 @@ func TestTheReportHoldsAClientAtItsLimit(t *testing.T) {
 		f.p.Subscriptions[held].SetLimits(80, 0)
 		f.p.Subscriptions[other].SetLimits(0, 0)
 		f.p.accounts = map[string]string{held: "runner", other: "runner"}
-		reset := time.Now().Add(time.Second).Truncate(time.Second)
+		reset := time.Now().Add(2 * time.Second).Truncate(time.Second) // 1 to 2 seconds away: with 1 it could pass before the first report
 		full := &client.Windows{FiveHour: &client.Window{Utilization: 0.82, ResetsAt: reset}}
 		f.p.sawWindows(held, full)
 		f.p.sawWindows(other, full) // seen, but no limit

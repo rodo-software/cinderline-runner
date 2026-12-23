@@ -154,10 +154,11 @@ func TakeForge(paths config.Paths, project Project, kind string) error {
 func SetConnections(paths config.Paths, project Project, cs []config.Connection) error {
 	Writes.Lock()
 	defer Writes.Unlock()
-	cfg, err := Load(paths)
+	cfg, unlock, err := loadToChange(paths)
 	if err != nil {
 		return err
 	}
+	defer unlock()
 	p, err := find(cfg, project)
 	if err != nil || p == nil {
 		return cmp.Or(err, error(Refused{errors.New("connections are a project's; name one")}))
@@ -170,10 +171,11 @@ func setForge(paths config.Paths, project Project, kind string, keep bool) error
 	if project.Key == "" {
 		return Refused{errors.New("forge is set for a project; name one")}
 	}
-	cfg, err := Load(paths)
+	cfg, unlock, err := loadToChange(paths)
 	if err != nil {
 		return err
 	}
+	defer unlock()
 	p, err := find(cfg, project)
 	if err != nil {
 		return err
@@ -202,17 +204,18 @@ func AddProject(ctx context.Context, paths config.Paths, sec *secrets.Secrets, v
 	if err != nil {
 		return config.Project{}, [2]secrets.Store{}, err
 	}
-	return addChecked(paths, sec, proj, in)
+	cfg, unlock, err := loadToChange(paths)
+	if err != nil {
+		return config.Project{}, [2]secrets.Store{}, err
+	}
+	defer unlock()
+	return addChecked(paths, sec, cfg, proj, in)
 }
 
-// addChecked is AddProject once the instance has said the token is proj's:
-// no network call sits between its load and its save (CLR-494).
-func addChecked(paths config.Paths, sec *secrets.Secrets, proj cinderline.Project, in NewProject) (config.Project, [2]secrets.Store, error) {
+// addChecked is AddProject once the instance has said the token is proj's,
+// on cfg, which the caller got from loadToChange.
+func addChecked(paths config.Paths, sec *secrets.Secrets, cfg *config.Config, proj cinderline.Project, in NewProject) (config.Project, [2]secrets.Store, error) {
 	var stores [2]secrets.Store
-	cfg, err := Load(paths)
-	if err != nil {
-		return config.Project{}, stores, err
-	}
 	p, err := Entry(cfg, strings.TrimRight(in.URL, "/"), proj)
 	if err != nil {
 		return config.Project{}, stores, err

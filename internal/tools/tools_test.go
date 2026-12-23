@@ -19,7 +19,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
@@ -198,34 +197,6 @@ func TestDetectMusl(t *testing.T) {
 	f := &fakeDocker{answers: map[string]string{"docker run --rm": "what\n"}}
 	if _, err := detectMusl(context.Background(), f.exec, "x"); err == nil {
 		t.Fatal("odd answer accepted")
-	}
-}
-
-func TestLockExcludes(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "x.lock")
-	unlock, err := lock(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := make(chan func(), 1)
-	go func() {
-		u, err := lock(path)
-		if err != nil {
-			t.Error(err)
-		}
-		got <- u
-	}()
-	select {
-	case <-got:
-		t.Fatal("second lock taken while the first is held")
-	case <-time.After(100 * time.Millisecond):
-	}
-	unlock()
-	select {
-	case u := <-got:
-		u()
-	case <-time.After(5 * time.Second):
-		t.Fatal("second lock not taken after unlock")
 	}
 }
 

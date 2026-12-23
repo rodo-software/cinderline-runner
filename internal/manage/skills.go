@@ -46,10 +46,11 @@ func CheckAddSkill(paths config.Paths, project, name, url string) error {
 
 // AddSkill allows skill package name from url in the project, or runner-wide.
 func AddSkill(paths config.Paths, project, name, url string) error {
-	cfg, err := Load(paths)
+	cfg, unlock, err := loadToChange(paths)
 	if err != nil {
 		return err
 	}
+	defer unlock()
 	skills, j, err := checkAddSkill(cfg, project, name, url)
 	if err != nil {
 		return err
@@ -66,10 +67,11 @@ func AddSkill(paths config.Paths, project, name, url string) error {
 // RemoveSkill removes the entry of skill package name from the project, or
 // runner-wide.
 func RemoveSkill(paths config.Paths, project, name string) error {
-	cfg, err := Load(paths)
+	cfg, unlock, err := loadToChange(paths)
 	if err != nil {
 		return err
 	}
+	defer unlock()
 	skills, key, err := skillList(cfg, project)
 	if err != nil {
 		return err
