@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/rodo-software/cinderline-runner/internal/loopback"
+	"github.com/rodo-software/cinderline-runner/internal/run"
 )
 
 // TestMain keeps the package's tests off the network (CLR-202), gives
@@ -25,6 +26,7 @@ func TestMain(m *testing.M) {
 		}
 		return "", errors.New(strings.Join(argv, " ") + ": exit status 1")
 	}
+	run.OpenRouterModels = "http://127.0.0.1:1/" // asked for a project with a key; nothing answers
 	os.Exit(loopback.Run(m))
 }
 

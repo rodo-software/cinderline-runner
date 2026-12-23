@@ -121,6 +121,23 @@ func TestDeleteReportsAFailingKeychain(t *testing.T) {
 	}
 }
 
+// CLR-564: a keychain that fails may hold the secret, so Get gives its error
+// and not ErrNotFound; one the file holds is found all the same.
+func TestGetReportsAFailingKeychain(t *testing.T) {
+	keyring.MockInitWithError(dbus.Error{Name: "org.freedesktop.Secret.Error.IsLocked"})
+	s := New(t.TempDir())
+	if _, err := s.Set(projectA, GitToken, "git"); err != nil {
+		t.Fatal(err)
+	}
+	if v, store, err := s.Get(projectA, GitToken); err != nil || v != "git" || store != File {
+		t.Errorf("Get of one in the file = %q, %q, %v", v, store, err)
+	}
+	_, _, err := s.Get(projectA, RunnerToken)
+	if errors.Is(err, ErrNotFound) || !errors.As(err, new(dbus.Error)) || !strings.Contains(err.Error(), "runner-token of project WEB") {
+		t.Errorf("Get = %v, want the keychain's error and the secret's name", err)
+	}
+}
+
 // Without a D-Bus session Linux has no keychain, so there is none to report;
 // macOS and Windows always have one.
 func TestDeleteWithoutASessionBus(t *testing.T) {
@@ -203,7 +220,7 @@ func TestFileModes(t *testing.T) {
 func TestProjectsWithSameKeyDoNotCollide(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		if fail {
-			keyring.MockInitWithError(errors.New("no secret service"))
+			keyring.MockInitWithError(dbus.Error{Name: "org.freedesktop.DBus.Error.ServiceUnknown"})
 		} else {
 			keyring.MockInit()
 		}

@@ -45,6 +45,7 @@ type setupAsker struct {
 	code    string // the code window and c are for
 	c       *cinderline.Client
 	unknown bool   // the 404 is logged, once per code
+	failed  string // why the code could not be read, as last logged; "": it could
 	closed  string // the code the app answered closed, never asked with again
 	// handled is every item of this code's window handled, by id, so one is
 	// done once however often it arrives, as a connection's hand-over is. Not
@@ -92,12 +93,16 @@ func (s *setupAsker) status() *localapi.SetupWindow {
 func (s *setupAsker) ask(ctx context.Context) {
 	sc, ok, err := manage.StoredSetupCode(s.sec, s.now())
 	if err != nil {
-		s.log.Warn("setup code could not be read, or an ended one not deleted", "err", err)
+		if err.Error() != s.failed { // once per reason, not at every ask while a keychain is locked
+			s.failed = err.Error()
+			s.log.Warn("setup code could not be read, or an ended one not deleted", "err", err)
+		}
 		if w := s.status(); w != nil && !s.now().Before(w.Until) {
 			s.set(nil) // the end holds, also while the code cannot be deleted
 		}
 		return
 	}
+	s.failed = ""
 	if !ok || sc.Code == s.closed {
 		if w := s.status(); w != nil {
 			s.log.Info("setup window ended", "url", w.URL)

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/godbus/dbus/v5"
 	"github.com/zalando/go-keyring"
 
 	"github.com/rodo-software/cinderline-runner/internal/client"
@@ -394,5 +395,10 @@ func TestOpenRouterKeyed(t *testing.T) {
 		if got := OpenRouterKeyed(sec, c.projects); got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
+	}
+	// CLR-564: a key that could not be read may be there.
+	keyring.MockInitWithError(dbus.Error{Name: "org.freedesktop.Secret.Error.IsLocked"})
+	if !OpenRouterKeyed(secrets.New(t.TempDir()), []config.Project{testCfg}) {
+		t.Error("a key that could not be read counts as none")
 	}
 }

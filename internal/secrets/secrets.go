@@ -150,8 +150,9 @@ func entry(p config.Project, k Kind) string {
 	return string(k) + " " + p.ID() + " " + p.URL
 }
 
-// Get returns the secret and the store that held it. A failing keychain is
-// treated as not holding it: a locked or absent Secret Service is normal on headless Linux.
+// Get returns the secret and the store that held it. ErrNotFound means it is
+// not there; when the file does not hold it either, a keychain that failed is
+// an error of its own, as it may hold the secret (notHeld, CLR-564).
 // Every value it returns is registered with redact, so it never leaves the
 // runner in a log line, comment or pull request (CSR-157).
 func (s *Secrets) Get(p config.Project, k Kind) (string, Store, error) {
@@ -228,17 +229,21 @@ func label(k Kind) string {
 }
 
 func (s *Secrets) get(p config.Project, k Kind) (string, Store, error) {
-	if v, err := keyring.Get(name.Name, entry(p, k)); err == nil {
+	v, kerr := keyring.Get(name.Name, entry(p, k))
+	if kerr == nil {
 		return v, Keychain, nil
 	}
 	mu.Lock()
-	defer mu.Unlock()
 	m, err := s.readFile()
+	mu.Unlock()
 	if err != nil {
 		return "", "", err
 	}
 	if v, ok := m[entry(p, k)]; ok {
 		return v, File, nil
+	}
+	if !notHeld(kerr) {
+		return "", "", fmt.Errorf("reading %s of project %s at %s from the keychain: %w", k, p.Key, p.URL, kerr)
 	}
 	return "", "", fmt.Errorf("%s of project %s at %s: %w", k, p.Key, p.URL, ErrNotFound)
 }
@@ -276,7 +281,7 @@ func (s *Secrets) Set(p config.Project, k Kind, value string) (Store, error) {
 func (s *Secrets) Delete(p config.Project, k Kind) error {
 	e := entry(p, k)
 	kerr := keyring.Delete(name.Name, e)
-	if errors.Is(kerr, keyring.ErrNotFound) || noKeychain(kerr) {
+	if notHeld(kerr) {
 		kerr = nil
 	}
 	if kerr != nil {
@@ -286,6 +291,11 @@ func (s *Secrets) Delete(p config.Project, k Kind) error {
 	defer mu.Unlock()
 	return errors.Join(kerr, s.updateFile(func(m map[string]string) bool { _, ok := m[e]; delete(m, e); return ok }))
 }
+
+// notHeld says the keychain's error err means it does not hold the secret:
+// it says so, or there is none. After any other error it may hold it
+// (decision 2026-12-22-keychain-delete-errors, for reads too since CLR-564).
+func notHeld(err error) bool { return errors.Is(err, keyring.ErrNotFound) || noKeychain(err) }
 
 // noKeychain says the keychain's error err means this machine has none, as
 // a Linux server: no Secret Service on the D-Bus session, or no session. An

@@ -187,13 +187,15 @@ func signInSlot(p config.Project) string {
 
 // OpenRouterKeyed says whether a project of projects has an OpenRouter
 // key, its own or the runner's (modelCredential): OpenCode has no sign-in.
+// One that could not be read counts: the list needs no key, and only a
+// project whose key is usable reports it (Models.Get).
 func OpenRouterKeyed(sec *secrets.Secrets, projects []config.Project) bool {
 	if len(projects) == 0 {
 		return false
 	}
 	return slices.ContainsFunc(append([]config.Project{secrets.Runner}, projects...), func(p config.Project) bool {
 		_, _, err := sec.Get(p, secrets.OpenRouterKey)
-		return err == nil
+		return !errors.Is(err, secrets.ErrNotFound)
 	})
 }
 
@@ -449,9 +451,9 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 	for _, name := range clientNames {
 		cred, runnerLogin, place, err := modelCredential(ctx, exec, sec, cfg, name)
 		if err != nil {
-			// shortcut: a failed sign-in check leaves the client unbuilt until the
-			// next reload, or until Docker turns fine (daemon's rebuild), never on
-			// the runner's key; retry it per turn if logs show it.
+			// shortcut: a failed keychain read or sign-in check leaves the client
+			// unbuilt until the daemon builds the project again (fill, rebuild),
+			// never on the runner's key; retry it per turn if logs show it.
 			log.Warn("model credential not read, client not built", "project", cfg.Key, "client", name, "err", err)
 			p.Unbuilt = append(p.Unbuilt, name)
 			continue

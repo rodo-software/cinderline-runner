@@ -70,6 +70,10 @@ const detectInterval = time.Hour
 // sweepInterval is how often the transcripts the config keeps no longer are removed (CLR-283).
 const sweepInterval = time.Hour
 
+// retryEvery is how often a project that could not start, or a loop whose
+// secrets could not be read, is tried again (CLR-564); a variable so tests are quick.
+var retryEvery = 5 * time.Minute
+
 // runLoop runs a project's loop; a variable so tests can hold a run in flight.
 var runLoop = (*run.Project).Loop
 
@@ -110,7 +114,11 @@ type slot struct {
 	git   string              // proj's git token
 	drain chan struct{}       // closed: take no new work, end once nothing is in flight
 	stale bool                // drain is closed
-	blind bool                // proj has unbuilt clients, whose sign-ins could not be checked
+	// blind: proj has unbuilt clients, whose credentials could not be read or
+	// checked, or lacks the current config, as a secret could not be read.
+	blind bool
+	// unread: the last drainChanged could not read a token. Only Run's goroutine uses it.
+	unread bool
 }
 
 // daemon is the state Run shares with the local API handlers. Only Run's
@@ -334,6 +342,8 @@ func Run(ctx context.Context, o Options) (err error) {
 	d.sweep()
 	sweep := time.NewTicker(sweepInterval)
 	defer sweep.Stop()
+	retry := time.NewTicker(retryEvery)
+	defer retry.Stop()
 
 	// Started with the main loop, never before a return ahead of it: a
 	// project an item added reloads, which waits for the loop or the stop.
@@ -374,6 +384,11 @@ func Run(ctx context.Context, o Options) (err error) {
 			done = nil // every loop sees ctx and ends
 		case <-sweep.C:
 			d.sweep()
+		case <-retry.C:
+			if done != nil && drained != nil {
+				d.drainChanged(d.cfg)
+				d.fill()
+			}
 		case ok := <-dockerFine:
 			d.dockerOK = ok
 			if done != nil && drained != nil {
@@ -653,17 +668,21 @@ func (d *daemon) stats(ctx context.Context, project, issue string) ([]environmen
 	return env.Stats(ctx, issue)
 }
 
-// fill starts every project of the config that does not run yet, has no
-// error, and whose ID no loop holds: an older loop must end first, as both
-// would use the same Docker names. A loop that does not drain gets the
-// config's version of its project instead (renew).
+// fill starts every project of the config that does not run yet, also one
+// that could not start before, and whose ID no loop holds: an older loop must
+// end first, as both would use the same Docker names. A loop that does not
+// drain gets the config's version of its project instead (renew), again while
+// it is blind and Docker is fine.
 func (d *daemon) fill() {
 	// Run's goroutine is the only writer, so it reads without mu; building a
 	// project reads the keychain, which may ask the person, so mu is not
 	// held meanwhile and status still answers.
 	for i, p := range d.cfg.Projects {
 		s := d.slots[d.ids[i]]
-		if d.live[i] != nil || d.projects[i].LastError != "" || s != nil && s.stale {
+		if slices.Index(d.ids, d.ids[i]) < i || s != nil && s.stale {
+			continue // another project has its key (apply), or its loop still drains
+		}
+		if d.live[i] != nil && !(s != nil && s.blind && d.dockerOK) {
 			continue
 		}
 		var proj *run.Project
@@ -672,11 +691,16 @@ func (d *daemon) fill() {
 			proj, err = d.renew(s, p)
 		} else {
 			proj, err = d.start(p)
+			if err != nil && err.Error() != d.projects[i].LastError { // once per reason, not at every retry
+				d.log.Error("project not started", "project", p.Key, "err", err)
+			}
+		}
+		last, at := "", time.Time{}
+		if err != nil {
+			last, at = err.Error(), time.Now()
 		}
 		d.mu.Lock()
-		if err != nil {
-			d.projects[i].LastError, d.projects[i].LastErrorAt = err.Error(), time.Now()
-		}
+		d.projects[i].LastError, d.projects[i].LastErrorAt = last, at
 		d.live[i] = proj
 		d.mu.Unlock()
 	}
@@ -689,7 +713,6 @@ func (d *daemon) start(p config.Project) (*run.Project, error) {
 	log := d.log
 	token, _, err := secrets.New(d.o.Paths.State).Get(p, secrets.RunnerToken)
 	if err != nil {
-		log.Error("no runner token, project not started", "project", p.Key, "err", err)
 		return nil, err
 	}
 	c := cinderline.New(p.URL, token, d.o.Version)
@@ -698,12 +721,10 @@ func (d *daemon) start(p config.Project) (*run.Project, error) {
 	c.Instance = d.instance
 	git, err := gitToken(secrets.New(d.o.Paths.State), p)
 	if err != nil {
-		log.Error("no git token, project not started", "project", p.Key, "err", err)
 		return nil, err
 	}
 	proj, env, err := d.build(p, nil)
 	if err != nil {
-		log.Error("project not started", "project", p.Key, "err", err)
 		return nil, err
 	}
 	s := &slot{id: p.ID(), proj: proj, env: env, c: c, token: token, git: git, drain: make(chan struct{}), blind: len(proj.Unbuilt) > 0}
@@ -744,9 +765,17 @@ func (d *daemon) start(p config.Project) (*run.Project, error) {
 // project from the current config and keys: the runs and passes it starts
 // from its next poll on take it (decision 2026-12-09-reload-in-place). As
 // keys may have changed, its clients are detected again. A project that
-// cannot be built drains, as one that cannot start does not run.
+// cannot be built drains, as one that cannot start does not run, unless a
+// secret could not be read: its loop goes on as it is until fill's next try.
 func (d *daemon) renew(s *slot, p config.Project) (*run.Project, error) {
 	next, _, err := d.build(p, s.proj)
+	if unread(err) {
+		d.log.Warn("project not renewed yet: it keeps the config it has until its secrets can be read", "project", p.Key, "err", err)
+		d.mu.Lock()
+		s.blind = true
+		d.mu.Unlock()
+		return s.proj, nil
+	}
 	if err != nil {
 		d.log.Error("project not renewed: it stops once its runs have finished", "project", p.Key, "err", err)
 		d.mu.Lock()
@@ -836,13 +865,14 @@ func (d *daemon) leave(s *slot) {
 // and its workspace hold (decision 2026-12-09-reload-in-place). The others
 // keep running and get next's settings from apply. A forge counts as the
 // project's own when it is the kind the loop took over from the app once
-// (CLR-469).
+// (CLR-469). A token that could not be read is no changed one: its loop goes
+// on, and a call with the current config compares only those loops again (CLR-564).
 func (d *daemon) drainChanged(next *config.Config) {
 	// Run's goroutine is the only writer of slots, so it reads them without
 	// mu, which the keychain reads must not hold (fill).
 	sec := secrets.New(d.o.Paths.State)
 	for _, s := range d.slots {
-		if s.stale {
+		if s.stale || next == d.cfg && !s.unread {
 			continue
 		}
 		was := s.proj.Current().Config
@@ -854,18 +884,26 @@ func (d *daemon) drainChanged(next *config.Config) {
 			git, gitErr := gitToken(sec, p)
 			// The loop's own config keeps Forge "" after a takeover wrote the
 			// kind to config.json, so the taken kind stands in for it (CLR-469).
-			keep = err == nil && gitErr == nil && token == s.token && git == s.git &&
-				p.URL == was.URL && p.Key == was.Key && p.Workspace == was.Workspace && p.Repository == was.Repository &&
-				p.Forge == cmp.Or(was.Forge, s.proj.ForgeTaken())
+			s.unread = unread(err) || unread(gitErr)
+			keep = (unread(err) || err == nil && token == s.token) && (unread(gitErr) || gitErr == nil && git == s.git) &&
+				// Against d.cfg only a token can differ, and it may lack the kind taken since.
+				(next == d.cfg || p.URL == was.URL && p.Key == was.Key && p.Workspace == was.Workspace && p.Repository == was.Repository &&
+					p.Forge == cmp.Or(was.Forge, s.proj.ForgeTaken()))
 		}
 		if !keep {
 			d.mu.Lock()
 			s.stale = true
 			close(s.drain)
+			if i := slices.Index(d.ids, s.id); i >= 0 {
+				d.live[i] = nil // so fill starts it again without a reload
+			}
 			d.mu.Unlock()
 		}
 	}
 }
+
+// unread says err, of reading a secret, does not tell whether it is there.
+func unread(err error) bool { return err != nil && !errors.Is(err, secrets.ErrNotFound) }
 
 // gitToken is p's git token; "" for a project without a repository, which
 // has none (decision 2026-12-20-no-repository).

@@ -24,17 +24,17 @@ import (
 
 // The fetch of the providers' models (decisions 2026-11-17-provider-models
 // and 2026-11-24-model-lists).
-const (
-	ModelsEvery   = 10 * time.Minute // also each client's list (Project.ListModels)
-	maxModelsBody = 4 << 20          // a longer answer is not read as a model list
-)
+const maxModelsBody = 4 << 20 // a longer answer is not read as a model list
+
+// ModelsEvery is how often, also each client's list (Project.ListModels); a variable so tests are quick.
+var ModelsEvery = 10 * time.Minute
 
 // modelsTimeout is how long one provider may take to answer; a variable so tests need not wait.
 var modelsTimeout = 5 * time.Second
 
-// openRouterModels is OpenRouter's public list of the models that take
+// OpenRouterModels is OpenRouter's public list of the models that take
 // tools; a variable so tests can serve it.
-var openRouterModels = "https://openrouter.ai/api/v1/models?supported_parameters=tools"
+var OpenRouterModels = "https://openrouter.ai/api/v1/models?supported_parameters=tools"
 
 // Models are the model ids of the runner's providers, openrouter's too, as
 // last fetched well, shared by every project's report. A nil *Models has none.
@@ -177,32 +177,34 @@ func (m *Models) Keep(old *Models, providers []config.Provider, openRouter bool)
 }
 
 // modelSource is where one server's models are asked for, with the key of
-// that server; server is its base URL as configured, for the log.
-type modelSource struct{ provider, server, url, key string }
+// that server; server is its base URL as configured, for the log. err is why
+// the key could not be read: the server is not asked, which is a failed fetch.
+type modelSource struct {
+	provider, server, url, key string
+	err                        error
+}
 
 // Watch fetches the providers' models at once and then every ten minutes,
 // until ctx is done, with OpenRouter's when a project has its key. Each
 // server of a provider is asked with its own key (decision
-// 2026-12-16-provider-servers). A poll never waits for it: the report takes
+// 2026-12-16-provider-servers), read again each time, as the keychain may
+// fail for a moment (CLR-564). A poll never waits for it: the report takes
 // the last lists.
 func (m *Models) Watch(ctx context.Context, providers []config.Provider, openRouter bool, sec *secrets.Secrets, log *slog.Logger) {
-	var sources []modelSource
-	if openRouter {
-		sources = append(sources, modelSource{provider: "openrouter", url: openRouterModels})
-	}
-	for _, p := range providers {
-		for _, s := range p.Servers() {
-			key, err := serverKey(sec, p, s.BaseURL)
-			if err != nil {
-				log.Warn("provider keys not read, their models not fetched", "err", err)
-				return
-			}
-			sources = append(sources, modelSource{p.Name, s.BaseURL, ProviderURL(s.BaseURL, "models"), key})
-		}
-	}
 	t := time.NewTicker(ModelsEvery)
 	defer t.Stop()
-	for m.refresh(ctx, sources, log); ; m.refresh(ctx, sources, log) {
+	for {
+		var sources []modelSource
+		if openRouter {
+			sources = append(sources, modelSource{provider: "openrouter", url: OpenRouterModels})
+		}
+		for _, p := range providers {
+			for _, s := range p.Servers() {
+				key, err := serverKey(sec, p, s.BaseURL)
+				sources = append(sources, modelSource{p.Name, s.BaseURL, ProviderURL(s.BaseURL, "models"), key, err})
+			}
+		}
+		m.refresh(ctx, sources, log)
 		select {
 		case <-ctx.Done():
 			return
@@ -229,7 +231,10 @@ func (m *Models) refresh(ctx context.Context, sources []modelSource, log *slog.L
 	var wg sync.WaitGroup
 	for i, s := range sources {
 		wg.Go(func() {
-			ids, err := FetchModels(ctx, s.url, s.key)
+			ids, err := []string(nil), s.err
+			if err == nil {
+				ids, err = FetchModels(ctx, s.url, s.key)
+			}
 			if err != nil {
 				if ctx.Err() == nil {
 					log.Info("models of a provider not fetched", "provider", s.provider, "server", s.server, "err", err)

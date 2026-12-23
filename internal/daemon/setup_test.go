@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -205,13 +204,15 @@ func TestSetupAsksUntilItsEnd(t *testing.T) {
 // CLR-505: an ended code whose delete fails still ends the window.
 func TestSetupEndsWhenItsCodeCannotBeDeleted(t *testing.T) {
 	s, clk, log := newAsker(t)
-	keyring.MockInitWithError(dbus.Error{Name: "org.freedesktop.Secret.Error.IsLocked"})
+	// Made without a keychain, so in the file; a locked one makes none, as it may hold an earlier code.
+	keyring.MockInitWithError(dbus.Error{Name: "org.freedesktop.DBus.Error.ServiceUnknown"})
 	a := newSetupApp(t, cinderline.SetupWaiting)
 	ctx := context.Background()
 	sc, err := manage.MakeSetupCode(ctx, s.sec, "1.2.3", a.url, 1, clk.t)
 	if err != nil {
 		t.Fatal(err)
 	}
+	keyring.MockInitWithError(dbus.Error{Name: "org.freedesktop.Secret.Error.IsLocked"})
 	s.ask(ctx)
 	clk.t = sc.ExpiresAt
 	s.ask(ctx)
@@ -372,7 +373,7 @@ func TestSetupWithoutProjects(t *testing.T) {
 func TestSetupFreshRunnerAsksOnlyAfterACode(t *testing.T) {
 	// The fallback file: the mock keychain is not safe for the asker's reads
 	// while the test makes the code.
-	keyring.MockInitWithError(errors.New("no keychain"))
+	keyring.MockInitWithError(dbus.Error{Name: "org.freedesktop.DBus.Error.ServiceUnknown"})
 	every := setupEvery
 	t.Cleanup(func() { setupEvery = every }) // after the daemon's, registered later
 	setupEvery = 10 * time.Millisecond

@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/godbus/dbus/v5"
+	"github.com/zalando/go-keyring"
+
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
@@ -290,8 +293,8 @@ func TestOpenRouterModelsGoToProjectsWithItsKey(t *testing.T) {
 	}))
 	defer or.Close()
 	studio, _ := modelServer(t, 200, openAIList)
-	defer func(u string) { openRouterModels = u }(openRouterModels)
-	openRouterModels = or.URL + "/api/v1/models?supported_parameters=tools"
+	defer func(u string) { OpenRouterModels = u }(OpenRouterModels)
+	OpenRouterModels = or.URL + "/api/v1/models?supported_parameters=tools"
 	f := newFixture(t)
 	m := &Models{}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -448,6 +451,58 @@ func TestWatchAsksEachServerWithItsOwnKey(t *testing.T) {
 	}
 	if firstAuth() != "Bearer sk-first" || secondAuth() != "Bearer sk-second" {
 		t.Errorf("authorization %q and %q, want each server's own key", firstAuth(), secondAuth())
+	}
+}
+
+// CLR-564: a server whose key cannot be read is not asked, never without its
+// key, while the others are; a later round reads the key again.
+func TestWatchReadsTheKeysAtEachRound(t *testing.T) {
+	keyring.MockInitWithError(dbus.Error{Name: "org.freedesktop.Secret.Error.IsLocked"})
+	defer func(d time.Duration) { ModelsEvery = d }(ModelsEvery)
+	ModelsEvery = 20 * time.Millisecond
+	var mu sync.Mutex
+	var auths []string // of the requests to the server whose key fails
+	locked := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		auths = append(auths, r.Header.Get("Authorization"))
+		_, _ = w.Write([]byte(openAIList))
+	}))
+	defer locked.Close()
+	open, _ := modelServer(t, 200, `{"data":[{"id":"gemma"}]}`)
+	providers := []config.Provider{{Name: "studio", BaseURL: locked.URL + "/v1"}, {Name: "lan", BaseURL: open.URL + "/v1"}}
+	sec := secrets.New(t.TempDir()) // its file stands in for what the keychain holds
+	if _, err := sec.Set(secrets.Runner, secrets.ProviderKey("lan"), "sk-lan"); err != nil {
+		t.Fatal(err)
+	}
+	m := &Models{Out: &ServerOut{}}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { m.Watch(ctx, providers, false, sec, discard()); close(done) }()
+	defer func() { cancel(); <-done }()
+	wait := func(what string, studio int) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			got := m.Get(false)
+			if len(got) == 2 && len(got[0].Models) == studio && len(got[1].Models) == 1 {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: models = %+v", what, got)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	wait("while the key cannot be read", 0)
+	if _, err := sec.Set(secrets.Runner, secrets.ProviderKey("studio"), "sk-studio"); err != nil {
+		t.Fatal(err)
+	}
+	wait("once it can", 2)
+	mu.Lock()
+	defer mu.Unlock()
+	if slices.ContainsFunc(auths, func(a string) bool { return a != "Bearer sk-studio" }) {
+		t.Errorf("asked with %q, want only with the key", auths)
 	}
 }
 

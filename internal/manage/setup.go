@@ -42,8 +42,9 @@ func CheckSetupHours(hours int) error {
 
 // MakeSetupCode makes a new setup code for the app at url, valid hours from
 // now, and stores it. An earlier code is ended first, as CloseSetupCode ends
-// it, so it is in no request after this one is stored. A refused url or
-// hours is a Field.
+// it, so it is in no request after this one is stored; when the keychain
+// cannot say whether there is one, none is made. A refused url or hours is a
+// Field.
 func MakeSetupCode(ctx context.Context, sec *secrets.Secrets, version, url string, hours int, now time.Time) (SetupCode, error) {
 	if err := CheckSetupHours(hours); err != nil {
 		return SetupCode{}, err

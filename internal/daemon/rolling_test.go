@@ -2,18 +2,23 @@ package daemon
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/godbus/dbus/v5"
 	"github.com/zalando/go-keyring"
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/client"
 	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/environment"
+	"github.com/rodo-software/cinderline-runner/internal/localapi"
 	"github.com/rodo-software/cinderline-runner/internal/run"
 	"github.com/rodo-software/cinderline-runner/internal/secrets"
 )
@@ -440,5 +445,139 @@ func TestDrainOrStopDuringRollingReload(t *testing.T) {
 		if l := f.leaves(); !slices.Equal(l, []string{"A", "B"}) {
 			t.Errorf("drain %v: leaving polls of %v, want A and B", drain, l)
 		}
+	}
+}
+
+// lockedKeychain makes every keychain call fail as a locked one does, stores
+// pr's tokens and a key for each client, and returns lock, which takes the fallback file away so that no secret can be
+// read, and unlock, which puts it back: the file stands in for what the
+// keychain holds, as the mock keychain cannot change under a running daemon.
+func lockedKeychain(t *testing.T, p config.Paths, pr config.Project) (lock, unlock func()) {
+	t.Helper()
+	keyring.MockInitWithError(dbus.Error{Name: "org.freedesktop.Secret.Error.IsLocked"})
+	every := retryEvery
+	t.Cleanup(func() { retryEvery = every }) // after the daemon's, registered later
+	retryEvery = 20 * time.Millisecond
+	setToken(t, p, pr)
+	for _, k := range secrets.ModelCredentials { // else its clients stay unbuilt, and Docker turning fine restarts it
+		if _, err := secrets.New(p.State).Set(pr, k, "key-of-"+string(k)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := filepath.Join(p.State, "secrets.json")
+	move := func(from, to string) func() {
+		return func() {
+			t.Helper()
+			if err := os.Rename(from, to); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return move(file, file+".locked"), move(file+".locked", file)
+}
+
+// CLR-564: a project whose token the keychain could not give at the start
+// says why, and starts without a reload once it can, with its error gone.
+func TestProjectStartsOnceTheKeychainAnswers(t *testing.T) {
+	f := useFakeLoops(t)
+	p := paths(t)
+	pr := project("https://A.example.com", "A")
+	lock, unlock := lockedKeychain(t, p, pr)
+	saveConfig(t, p, nil, pr, project("https://other.example.com", "A")) // the second A never runs
+	lock()
+	c, _ := start(t, p)
+	var st localapi.Status
+	var err error
+	waitFor(t, "the reason", func() bool {
+		st, err = c.Status(ctxT(t))
+		return err == nil && len(st.Projects) == 2 && st.Projects[0].LastError != ""
+	})
+	if !strings.Contains(st.Projects[0].LastError, "IsLocked") || strings.Contains(st.Projects[0].LastError, "not found") {
+		t.Fatalf("status %+v; want the keychain's own error", st.Projects)
+	}
+	time.Sleep(5 * retryEvery)
+	if raw, _ := os.ReadFile(p.Log); strings.Count(string(raw), `"msg":"project not started"`) != 1 {
+		t.Errorf("want the reason logged once, not at every retry:\n%s", raw)
+	}
+	unlock()
+	waitFor(t, "A to start", func() bool { return len(f.of("A")) == 1 })
+	waitFor(t, "the error to go", func() bool {
+		st, err = c.Status(ctxT(t))
+		return err == nil && st.Projects[0].LastError == ""
+	})
+	time.Sleep(5 * retryEvery)
+	if st, err = c.Status(ctxT(t)); err != nil || !strings.Contains(st.Projects[1].LastError, "another project has key A") || len(f.of("A")) != 1 {
+		t.Errorf("status %+v, %v, %d starts; want only the first A to run", st.Projects, err, len(f.of("A")))
+	}
+}
+
+// CLR-564: a reload while the keychain fails drains no loop: it goes on with
+// the config it has, takes the new one once the keychain answers, and only
+// then restarts for a token that did change meanwhile.
+func TestReloadWithAFailingKeychainKeepsTheLoop(t *testing.T) {
+	const host = "new.example.com:443"
+	for _, changed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("token changed %v", changed), func(t *testing.T) {
+			f := useFakeLoops(t)
+			p := paths(t)
+			pr := project("https://A.example.com", "A")
+			lock, unlock := lockedKeychain(t, p, pr)
+			saveConfig(t, p, nil, pr)
+			c, _ := start(t, p)
+			waitFor(t, "A to start", func() bool { return len(f.of("A")) == 1 })
+			waitFor(t, "Docker fine", func() bool { return dockerOf(t, c).State == environment.DockerFine })
+			if changed {
+				if _, err := secrets.New(p.State).Set(pr, secrets.RunnerToken, "tok-new"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			lock()
+			saveConfig(t, p, []string{host}, pr)
+			if err := c.Reload(ctxT(t)); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(5 * retryEvery)
+			if m := status(t, c)["A"]; m.Draining || m.LastError != "" || len(f.of("A")) != 1 {
+				t.Fatalf("status %+v, %d starts while the keychain fails; want the loop to go on", m, len(f.of("A")))
+			}
+			unlock()
+			waitFor(t, "the new config", func() bool { return slices.Contains(f.allow("A"), host) })
+			starts := 1
+			if changed {
+				starts = 2
+			}
+			waitFor(t, "the loops", func() bool { return len(f.of("A")) == starts && !status(t, c)["A"].Draining })
+			time.Sleep(5 * retryEvery)
+			if n := len(f.of("A")); n != starts {
+				t.Errorf("A started %d times, want %d", n, starts)
+			}
+		})
+	}
+}
+
+// CLR-564: a client whose key could not be read is built once it can, in the
+// loop that runs, without a reload.
+func TestUnbuiltClientIsBuiltOnceTheKeychainAnswers(t *testing.T) {
+	f := useFakeLoops(t)
+	p := paths(t)
+	pr := project("https://A.example.com", "A")
+	lockedKeychain(t, p, pr)
+	sec := secrets.New(p.State)
+	if err := sec.Delete(pr, secrets.OpenAIKey); err == nil {
+		t.Fatal("the keychain is not locked")
+	}
+	saveConfig(t, p, nil, pr)
+	c, _ := start(t, p)
+	// Docker turning fine starts it again (rebuild), as it runs nothing yet.
+	waitFor(t, "the loop after Docker is fine", func() bool { return len(f.of("A")) == 2 && !status(t, c)["A"].Draining })
+	if cl := f.current("A").Clients; cl["codex"] != nil || cl["claude"] == nil {
+		t.Fatalf("clients %v; want claude and no codex", cl)
+	}
+	if _, err := sec.Set(pr, secrets.OpenAIKey, "key-of-codex"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "codex", func() bool { return f.current("A").Clients["codex"] != nil })
+	if n := len(f.of("A")); n != 2 {
+		t.Errorf("A started %d times, want no start for the key", n)
 	}
 }
