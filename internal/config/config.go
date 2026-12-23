@@ -139,9 +139,6 @@ const (
 	HostsStrict = "strict"
 )
 
-// Hosts is the runner-wide host policy, HostsConsent when unset.
-func (c *Config) Hosts() string { return cmp.Or(c.HostPolicy, HostsConsent) }
-
 // hostOrder are the host policies from loosest to strictest.
 var hostOrder = []string{HostsLog, HostsConsent, HostsStrict}
 

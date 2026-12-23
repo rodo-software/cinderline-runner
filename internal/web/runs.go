@@ -184,13 +184,6 @@ func runRoutes(mux *http.ServeMux, h *Handlers) {
 			http.Error(w, "step must be a number from 1", http.StatusBadRequest)
 			return
 		}
-		from := 0
-		if v := r.URL.Query().Get("from"); v != "" {
-			if from, err = strconv.Atoi(v); err != nil || from < 0 {
-				http.Error(w, "from must be a number of lines from 0", http.StatusBadRequest)
-				return
-			}
-		}
 		f, err := h.Transcripts.Open(project, issue, run, n)
 		if errors.Is(err, fs.ErrNotExist) {
 			http.NotFound(w, r)
@@ -200,7 +193,7 @@ func runRoutes(mux *http.ServeMux, h *Handlers) {
 			return
 		}
 		defer f.Close()
-		streamStep(r, newSSE(w), f, from, h.Tick*pingTicks)
+		streamStep(r, newSSE(w), f, h.Tick*pingTicks)
 	})
 	// More specific than {run}, so it wins over a run named stats, which the
 	// store's run names, made from a time, never are.
@@ -249,14 +242,14 @@ func streamStats(r *http.Request, s sse, h *Handlers, project, issue string) {
 	}
 }
 
-// streamStep sends each line of a step's file from line from on, an out
+// streamStep sends each line of a step's file from the first on, an out
 // line with the events parsed from it and, when it has escapes, its text as
 // shown in front, so the stored line stays
 // raw and parsing never slows the writing of a transcript, then
 // follows the file until its end line or the request's end. A bufio.Reader
 // tries its reader again after io.EOF, so reading on picks up what was
 // appended.
-func streamStep(r *http.Request, s sse, f io.Reader, from int, pingEvery time.Duration) {
+func streamStep(r *http.Request, s sse, f io.Reader, pingEvery time.Duration) {
 	if s.ping() != nil { // sends the headers when there is nothing to send yet
 		return
 	}
@@ -267,23 +260,22 @@ func streamStep(r *http.Request, s sse, f io.Reader, from int, pingEvery time.Du
 	defer poll.Stop()
 	ping := time.NewTicker(pingEvery)
 	defer ping.Stop()
-	for i := 0; ; {
+	for {
 		b, err := rd.ReadBytes('\n')
 		part = append(part, b...)
 		if err == nil {
 			line := part[:len(part)-1]
 			part = nil
 			var l struct{ Type, Client, Line string }
-			// Every stored line is an object that starts with {"t":, so i, and
-			// an out line's events, go in front of it without encoding it
-			// again. Any other line, only in a damaged file, is skipped but
-			// counted.
+			// Every stored line is an object that starts with {"t":, so an out
+			// line's events go in front of it without encoding it again. Any
+			// other line, only in a damaged file, is skipped.
 			ok := json.Unmarshal(line, &l) == nil && bytes.HasPrefix(line, []byte(`{"`))
 			if l.Type == "start" {
 				client = l.Client
 			}
-			if ok && i >= from {
-				head := fmt.Appendf(nil, `{"i":%d,`, i)
+			if ok {
+				head := []byte("{")
 				if l.Type == "out" {
 					events := parseOut(client, l.Line)
 					for i := range events {
@@ -302,7 +294,6 @@ func streamStep(r *http.Request, s sse, f io.Reader, from int, pingEvery time.Du
 					return
 				}
 			}
-			i++
 			if l.Type == "end" { // a step writes nothing after it
 				s.done()
 				return

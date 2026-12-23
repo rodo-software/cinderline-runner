@@ -698,11 +698,11 @@ func TestHostPolicy(t *testing.T) {
 		if err := (&Config{HostPolicy: p}).Save(path); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := Load(path); err != nil || got.Hosts() != p {
+		if got, err := Load(path); err != nil || got.HostPolicy != p {
 			t.Errorf("host_policy %s = %v, %v", p, got, err)
 		}
 	}
-	if got, err := Load(writeFile(t, `{"version": 1, "projects": []}`)); err != nil || got.Hosts() != HostsConsent {
+	if got, err := Load(writeFile(t, `{"version": 1, "projects": []}`)); err != nil || StrictestHosts(HostLevel{got.HostPolicy, "runner"}).Policy != HostsConsent {
 		t.Errorf("host_policy unset = %v, %v; want consent", got, err)
 	}
 	if _, err := Load(writeFile(t, `{"version": 1, "host_policy": "open", "projects": []}`)); err == nil {
@@ -710,12 +710,12 @@ func TestHostPolicy(t *testing.T) {
 	}
 	for body, want := range map[string]string{
 		`{"version": 1, "strict_hosts": true, "projects": []}`:                       HostsStrict,
-		`{"version": 1, "strict_hosts": false, "projects": []}`:                      HostsConsent,
+		`{"version": 1, "strict_hosts": false, "projects": []}`:                      "",
 		`{"version": 1, "strict_hosts": true, "host_policy": "log", "projects": []}`: HostsLog,
 	} {
 		got, err := Load(writeFile(t, body))
-		if err != nil || got.Hosts() != want || len(got.Dropped) > 0 {
-			t.Errorf("%s = %v, %v; want %s and nothing dropped", body, got, err, want)
+		if err != nil || got.HostPolicy != want || len(got.Dropped) > 0 {
+			t.Errorf("%s = %v, %v; want %q and nothing dropped", body, got, err, want)
 			continue
 		}
 		if err := got.Save(path); err != nil {

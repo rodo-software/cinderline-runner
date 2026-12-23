@@ -30,28 +30,27 @@ func eventsStore(t *testing.T) (Handlers, *transcript.Step) {
 }
 
 type eventOut struct {
-	I      *int
 	Type   string
 	Line   string
 	Text   string
 	Events []Event
 }
 
-// nextEvent is the stream's next data, as an event of a line.
+// nextEvent is the stream's next data, as a stored line.
 func nextEvent(t *testing.T, data <-chan string) eventOut {
 	t.Helper()
 	got := next(t, data, "event")
 	var e eventOut
-	if err := json.Unmarshal([]byte(got), &e); err != nil || e.I == nil {
-		t.Fatalf("event %s: not a line with i (%v)", got, err)
+	if err := json.Unmarshal([]byte(got), &e); err != nil || e.Type == "" {
+		t.Fatalf("event %s: not a stored line (%v)", got, err)
 	}
 	return e
 }
 
-func wantEvent(t *testing.T, e eventOut, i int, typ, line string) {
+func wantEvent(t *testing.T, e eventOut, typ, line string) {
 	t.Helper()
-	if *e.I != i || e.Type != typ || e.Line != line {
-		t.Errorf("event %d %s %q, want %d %s %q", *e.I, e.Type, e.Line, i, typ, line)
+	if e.Type != typ || e.Line != line {
+		t.Errorf("event %s %q, want %s %q", e.Type, e.Line, typ, line)
 	}
 }
 
@@ -78,40 +77,26 @@ func TestEventsOfAFinishedStep(t *testing.T) {
 	st.Out("two")
 	st.End("ok", "")
 	data, _ := streamPath(t, h, eventsPath)
-	wantEvent(t, nextEvent(t, data), 0, "start", "")
-	wantEvent(t, nextEvent(t, data), 1, "out", "one")
-	wantEvent(t, nextEvent(t, data), 2, "out", "two")
+	wantEvent(t, nextEvent(t, data), "start", "")
+	wantEvent(t, nextEvent(t, data), "out", "one")
+	wantEvent(t, nextEvent(t, data), "out", "two")
 	end := next(t, data, "end")
-	if !strings.HasPrefix(end, `{"i":3,"t":"`) || !strings.Contains(end, `"type":"end","outcome":"ok"`) {
-		t.Errorf("end event %s, want the stored line with i 3 first", end)
+	if !strings.HasPrefix(end, `{"t":"`) || !strings.Contains(end, `"type":"end","outcome":"ok"`) {
+		t.Errorf("end event %s, want the stored line", end)
 	}
-	wantDone(t, data)
-}
-
-func TestEventsFromSkips(t *testing.T) {
-	h, st := eventsStore(t)
-	st.Out("one")
-	st.Out("two")
-	st.End("ok", "")
-	data, _ := streamPath(t, h, eventsPath+"?from=2")
-	wantEvent(t, nextEvent(t, data), 2, "out", "two")
-	wantEvent(t, nextEvent(t, data), 3, "end", "")
-	wantDone(t, data)
-
-	data, _ = streamPath(t, h, eventsPath+"?from=4") // a page that has them all
 	wantDone(t, data)
 }
 
 func TestEventsFollowAGrowingStep(t *testing.T) {
 	h, st := eventsStore(t)
 	data, _ := streamPath(t, h, eventsPath)
-	wantEvent(t, nextEvent(t, data), 0, "start", "")
+	wantEvent(t, nextEvent(t, data), "start", "")
 	st.Out("one")
-	wantEvent(t, nextEvent(t, data), 1, "out", "one")
+	wantEvent(t, nextEvent(t, data), "out", "one")
 	st.Out("two")
 	st.End("failed", "boom")
-	wantEvent(t, nextEvent(t, data), 2, "out", "two")
-	wantEvent(t, nextEvent(t, data), 3, "end", "")
+	wantEvent(t, nextEvent(t, data), "out", "two")
+	wantEvent(t, nextEvent(t, data), "end", "")
 	wantDone(t, data)
 }
 
@@ -123,13 +108,13 @@ func TestEventsHoldBackAHalfLine(t *testing.T) {
 	}
 	defer f.Close()
 	data, _ := streamPath(t, h, eventsPath)
-	wantEvent(t, nextEvent(t, data), 0, "start", "")
+	wantEvent(t, nextEvent(t, data), "start", "")
 	f.WriteString(`{"t":"2026-11-28T09:00:01Z","type":"out","li`)
 	nothing(t, data, 700*time.Millisecond) // two polls
 	f.WriteString(`ne":"half"}` + "\n")
-	wantEvent(t, nextEvent(t, data), 1, "out", "half")
+	wantEvent(t, nextEvent(t, data), "out", "half")
 	f.WriteString("\n{}\nnot json\n" + `{"t":"2026-11-28T09:00:02Z","type":"out","line":"after"}` + "\n")
-	wantEvent(t, nextEvent(t, data), 5, "out", "after") // the damaged lines are skipped, but counted
+	wantEvent(t, nextEvent(t, data), "out", "after") // the damaged lines are skipped
 }
 
 func TestEventsEndWithTheRequest(t *testing.T) {
@@ -166,8 +151,6 @@ func TestEventsNotFoundOrBad(t *testing.T) {
 		"/api/runs/CLR/CLR-7/20261128T090000Z/steps/x/events":  http.StatusBadRequest,
 		"/api/runs/CLR/CLR-7/20261128T090000Z/steps/0/events":  http.StatusBadRequest,
 		"/api/runs/CLR/%2E%2E/20261128T090000Z/steps/1/events": http.StatusBadRequest,
-		eventsPath + "?from=-1":                                http.StatusBadRequest,
-		eventsPath + "?from=x":                                 http.StatusBadRequest,
 	} {
 		if w := doTo(t, hh, "GET", path, tok, nil); w.Code != code {
 			t.Errorf("GET %s = %d, want %d", path, w.Code, code)
@@ -188,9 +171,10 @@ func TestEventsParseOutLinesByClient(t *testing.T) {
 	cfg := &config.Config{}
 	h := Handlers{Transcripts: s, Config: func() *config.Config { return cfg }, Tick: time.Hour}
 
-	data, _ := streamPath(t, h, eventsPath+"?from=1") // the start line is read for its client, not sent
+	data, _ := streamPath(t, h, eventsPath)
+	nextEvent(t, data) // the start line
 	e := nextEvent(t, data)
-	wantEvent(t, e, 1, "out", text)
+	wantEvent(t, e, "out", text)
 	if want := []Event{{Kind: "text", Text: "Looking."}, {Kind: "thinking", Text: "Hm."}}; !reflect.DeepEqual(e.Events, want) {
 		t.Errorf("claude events %+v, want %+v", e.Events, want)
 	}
@@ -201,7 +185,7 @@ func TestEventsParseOutLinesByClient(t *testing.T) {
 	data, _ = streamPath(t, h, strings.Replace(eventsPath, "steps/1", "steps/2", 1))
 	nextEvent(t, data)
 	e = nextEvent(t, data)
-	wantEvent(t, e, 1, "out", text)
+	wantEvent(t, e, "out", text)
 	if want := []Event{{Kind: "raw"}}; !reflect.DeepEqual(e.Events, want) {
 		t.Errorf("gemini events %+v, want %+v", e.Events, want)
 	}
@@ -228,14 +212,16 @@ func TestEventsCleanOutLines(t *testing.T) {
 	cfg := &config.Config{}
 	h := Handlers{Transcripts: s, Config: func() *config.Config { return cfg }, Tick: time.Hour}
 
-	data, _ := streamPath(t, h, eventsPath+"?from=1")
+	data, _ := streamPath(t, h, eventsPath)
+	nextEvent(t, data) // the start line
 	for _, want := range []string{"", "\x1b[32m✓\x1b[39m ok\x1b[0m", "[redacted test key]"} {
 		if e := nextEvent(t, data); e.Text != want {
 			t.Errorf("line %q: text %q, want %q", e.Line, e.Text, want)
 		}
 	}
 
-	data, _ = streamPath(t, h, strings.Replace(eventsPath, "steps/1", "steps/2", 1)+"?from=1")
+	data, _ = streamPath(t, h, strings.Replace(eventsPath, "steps/1", "steps/2", 1))
+	nextEvent(t, data) // the start line
 	e := nextEvent(t, data)
 	if e.Text != "" {
 		t.Errorf("stream-json line has text %q", e.Text)

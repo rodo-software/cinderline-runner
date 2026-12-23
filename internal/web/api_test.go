@@ -435,7 +435,7 @@ func TestAPIHostPolicy(t *testing.T) {
 			t.Fatalf("PUT %s = %d %s, want 204", p, w.Code, w.Body)
 		}
 		cfg, err := config.Load(paths.File)
-		if err != nil || cfg.HostPolicy != p || cfg.Hosts() != p || len(cfg.Projects) != 1 {
+		if err != nil || cfg.HostPolicy != p || len(cfg.Projects) != 1 {
 			t.Errorf("%s: config %+v, %v", p, cfg, err)
 		}
 	}
@@ -649,7 +649,7 @@ func TestAPIWriteReloadFails(t *testing.T) {
 	if json.Unmarshal(w.Body.Bytes(), &e); w.Code != http.StatusInternalServerError || !strings.Contains(e.Error, "stopping") {
 		t.Errorf("PUT = %d %s, want 500 with the reload's error", w.Code, w.Body)
 	}
-	if cfg, err := config.Load(paths.File); err != nil || cfg.Hosts() != config.HostsStrict {
+	if cfg, err := config.Load(paths.File); err != nil || cfg.HostPolicy != config.HostsStrict {
 		t.Errorf("config %+v, %v; want it written", cfg, err)
 	}
 }

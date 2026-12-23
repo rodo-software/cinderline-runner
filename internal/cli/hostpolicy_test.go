@@ -13,14 +13,6 @@ func TestHostPolicy(t *testing.T) {
 	web := config.Project{Workspace: "default", URL: "https://a.example.com", Key: "WEB", Repository: "https://git.example.com/o/web"}
 	c, out, errb := newCLI(t, "")
 	saveConfig(t, c, web)
-	policy := func() string {
-		t.Helper()
-		cfg, err := config.Load(c.Paths.File)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return cfg.Hosts()
-	}
 	stored := func() string {
 		t.Helper()
 		cfg, err := config.Load(c.Paths.File)
@@ -38,8 +30,8 @@ func TestHostPolicy(t *testing.T) {
 		t.Errorf("host-policy = %d, %q; want consent", code, out.String())
 	}
 	for _, p := range []string{config.HostsStrict, config.HostsLog, config.HostsConsent} {
-		if code := c.Run([]string{"host-policy", p}); code != 0 || policy() != p || stored() != p {
-			t.Fatalf("%s: code %d, policy %s, stderr %q", p, code, policy(), errb.String())
+		if code := c.Run([]string{"host-policy", p}); code != 0 || stored() != p {
+			t.Fatalf("%s: code %d, stored %q, stderr %q", p, code, stored(), errb.String())
 		}
 		out.Reset()
 		if code := c.Run([]string{"host-policy"}); code != 0 || !strings.Contains(out.String(), "is "+p) || strings.Contains(out.String(), "not set") {
@@ -48,7 +40,7 @@ func TestHostPolicy(t *testing.T) {
 	}
 	// CLR-471: clear removes the runner's own policy, and the listing says
 	// it is not set, so it is only the default consent.
-	if code := c.Run([]string{"host-policy", "clear"}); code != 0 || stored() != "" || policy() != config.HostsConsent {
+	if code := c.Run([]string{"host-policy", "clear"}); code != 0 || stored() != "" {
 		t.Fatalf("clear: code %d, stored %q, stderr %q", code, stored(), errb.String())
 	}
 	out.Reset()

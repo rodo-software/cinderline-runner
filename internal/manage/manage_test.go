@@ -32,7 +32,7 @@ func TestSetHostPolicy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cfg.HostPolicy != on || cfg.Hosts() != on || len(cfg.Projects) != 1 || len(cfg.AllowHosts) != 1 {
+		if cfg.HostPolicy != on || len(cfg.Projects) != 1 || len(cfg.AllowHosts) != 1 {
 			t.Errorf("%s: policy %q, %d projects, allow_hosts %q", on, cfg.HostPolicy, len(cfg.Projects), cfg.AllowHosts)
 		}
 	}
@@ -152,7 +152,7 @@ func TestSetHostPolicyWithoutAConfig(t *testing.T) {
 	if err := SetHostPolicy(p, Project{}, "", config.HostsStrict); err != nil {
 		t.Fatal(err)
 	}
-	if cfg, err := config.Load(p.File); err != nil || cfg.Hosts() != config.HostsStrict {
+	if cfg, err := config.Load(p.File); err != nil || cfg.HostPolicy != config.HostsStrict {
 		t.Errorf("Load = %+v, %v; want strict hosts on", cfg, err)
 	}
 }
