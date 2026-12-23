@@ -149,7 +149,7 @@ func TestDockerPushReportsDivergedBranch(t *testing.T) {
 	if !slices.Equal(e.LocalOnly, wantLocal) || !slices.Equal(e.ForgeOnly, wantForge) {
 		t.Errorf("local_only %v\nforge_only %v\nwant %v\n%v", e.LocalOnly, e.ForgeOnly, wantLocal, wantForge)
 	}
-	if !slices.Equal(e.Markers, []string{"notes.md", "x.go"}) {
+	if !slices.Equal(e.Markers, []string{"x.go"}) {
 		t.Errorf("markers %q", e.Markers)
 	}
 	if c := text.Of(err); c.Code != "push_failed" || c.Values["branch"] != w.branch {
@@ -185,10 +185,12 @@ func TestDockerPushOtherFailureIsNotDiverged(t *testing.T) {
 
 // keep_runner: the forced push with a lease on the forge commit the person
 // saw replaces the forge's branch; once the forge moved past it, the lease
-// is refused and the fact names the forge's new head.
+// is refused and the fact names the forge's new head. A heading underlined
+// with "=======" is no conflict marker (decision
+// 2026-12-23-heading-is-no-conflict-marker).
 func TestDockerPushToKeepRunner(t *testing.T) {
 	w := newGitWorld(t)
-	w.diverge(t, map[string]string{"b": "b"})
+	w.diverge(t, map[string]string{"notes.md": "License\n=======\n"})
 	ctx := context.Background()
 
 	commitFiles(t, w.other, map[string]string{"later": "l"})
@@ -222,13 +224,13 @@ func TestDockerPushToKeepRunner(t *testing.T) {
 // files. The rescue push of keep_forge still goes, to its own branch.
 func TestDockerPushToRefusesConflictMarkers(t *testing.T) {
 	w := newGitWorld(t)
-	w.diverge(t, map[string]string{"x.go": "a\n>>>>>>> theirs\n"})
+	w.diverge(t, map[string]string{"notes.md": "License\n=======\n", "x.go": "a\n>>>>>>> theirs\n", "y.go": "<<<<<<< HEAD\na\n"})
 	ctx := context.Background()
 	for _, lease := range []string{w.forgeAt, ""} {
 		_, err := w.d.PushTo(ctx, w.dir, w.branch, "main", "", w.branch, lease)
 		var e *DivergedError
-		if !errors.As(err, &e) || !slices.Equal(e.Markers, []string{"x.go"}) || e.Forge != w.forgeAt {
-			t.Errorf("PushTo lease %q = %v, want a *DivergedError listing x.go", lease, err)
+		if !errors.As(err, &e) || !slices.Equal(e.Markers, []string{"x.go", "y.go"}) || e.Forge != w.forgeAt {
+			t.Errorf("PushTo lease %q = %v, want a *DivergedError listing x.go and y.go", lease, err)
 		}
 	}
 	if got := w.forgeHead(t, w.branch); got != w.forgeAt {

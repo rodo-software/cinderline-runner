@@ -43,8 +43,10 @@ func short(sha string) string { return sha[:min(len(sha), 7)] }
 // non-fast-forward, fetch first, or a lease that no longer holds (stale info).
 const rejected = "! [rejected]"
 
-// markerArgs greps a tree for the lines git writes for a conflict.
-var markerArgs = []string{"grep", "-l", "-z", "-I", "-e", "^<<<<<<<", "-e", "^>>>>>>>", "-e", "^=======$"}
+// markerArgs greps a tree for the first and last line git writes for a
+// conflict, not its "=======", which also underlines a heading (decision
+// 2026-12-23-heading-is-no-conflict-marker).
+var markerArgs = []string{"grep", "-l", "-z", "-I", "-e", "^<<<<<<<", "-e", "^>>>>>>>"}
 
 // diverged turns a push of head to branch that failed with pushErr into a
 // *DivergedError when git said the forge refused it and the forge's branch,
