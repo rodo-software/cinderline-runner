@@ -100,7 +100,7 @@ func TestAppOpenedPublicNameUsesPublicDialForHTTPAndConnect(t *testing.T) {
 // A real resolver query returns a private address; Control must reject it
 // before any connection, for both proxy protocols, and log the original name.
 func TestAppOpenedNameResolvingToPrivateAddressIsRefused(t *testing.T) {
-	resolver := privateResolver(t)
+	resolver := loopbackResolver(t, 192, 168, 1, 1)
 	saved := dialPublic
 	dialPublic = func(ctx context.Context, network, target string, control func(string, string, syscall.RawConn) error) (net.Conn, error) {
 		return (&net.Dialer{Timeout: time.Second, Resolver: resolver, Control: control}).DialContext(ctx, network, target)
@@ -151,9 +151,9 @@ func TestPrivateAddressRefusalIsLoggedEvenWhenDialReturnsAnotherError(t *testing
 	}
 }
 
-// privateResolver serves only loopback DNS, answering A queries with
-// 192.168.1.1 and AAAA queries with no records.
-func privateResolver(t *testing.T) *net.Resolver {
+// loopbackResolver serves only loopback DNS, answering A queries with ip and
+// AAAA queries with no records.
+func loopbackResolver(t *testing.T, ip ...byte) *net.Resolver {
 	t.Helper()
 	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
@@ -186,7 +186,7 @@ func privateResolver(t *testing.T) *net.Resolver {
 			binary.BigEndian.PutUint16(q[10:12], 0)
 			if typ == 1 {
 				binary.BigEndian.PutUint16(q[6:8], 1)
-				q = append(q, 0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 168, 1, 1)
+				q = append(append(q, 0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4), ip...)
 			}
 			_, _ = conn.WriteTo(q, peer)
 		}

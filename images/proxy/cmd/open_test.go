@@ -78,7 +78,7 @@ func TestLogModeOpensAnyPublicHostAndLogsItOnce(t *testing.T) {
 // The runner's own machine stays refused, by name or loopback address, and
 // a name that resolves to a private address too; neither is logged opened.
 func TestLogModeStillRefusesTheRunnersMachineAndPrivateAddresses(t *testing.T) {
-	resolver := privateResolver(t)
+	resolver := loopbackResolver(t, 192, 168, 1, 1)
 	saved := dialPublic
 	t.Cleanup(func() { dialPublic = saved })
 	dialPublic = func(ctx context.Context, network, target string, control func(string, string, syscall.RawConn) error) (net.Conn, error) {

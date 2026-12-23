@@ -625,6 +625,7 @@ func (d *Docker) up(ctx context.Context, issue, proxyImage string, allow []strin
 		}
 	}
 	// No --rm: down removes them, and an automatic removal would race with that.
+	// The proxy listens on what its alias resolves to (CLR-558).
 	proxy := append(append([]string{"docker", "run", "--detach"}, labels...),
 		"--name", net+"-proxy", "--network", net, "--network-alias", "proxy")
 	if hostGateway {

@@ -374,7 +374,7 @@ func TestGatewayReachesAnApprovedHostAtPublicAddressesOnly(t *testing.T) {
 	}
 
 	// A name that resolves to a private address is refused at the dial.
-	resolver := privateResolver(t)
+	resolver := loopbackResolver(t, 192, 168, 1, 1)
 	dialPublic = func(ctx context.Context, network, target string, control func(string, string, syscall.RawConn) error) (net.Conn, error) {
 		return (&net.Dialer{Timeout: time.Second, Resolver: resolver, Control: control}).DialContext(ctx, network, target)
 	}

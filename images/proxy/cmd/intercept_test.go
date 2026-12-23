@@ -255,7 +255,7 @@ func TestRunnersMachineIsNeverIntercepted(t *testing.T) {
 // refused as private_address, and its first request is read like any
 // other refused host's.
 func TestPrivateAddressIsReportedWithItsURL(t *testing.T) {
-	resolver := privateResolver(t)
+	resolver := loopbackResolver(t, 192, 168, 1, 1)
 	saved := dialPublic
 	dialPublic = func(ctx context.Context, network, target string, control func(string, string, syscall.RawConn) error) (net.Conn, error) {
 		return (&net.Dialer{Timeout: time.Second, Resolver: resolver, Control: control}).DialContext(ctx, network, target)

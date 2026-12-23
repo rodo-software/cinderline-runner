@@ -60,6 +60,16 @@ import (
 	"time"
 )
 
+// proxyAddr and gatewayAddr are on the run's internal network only: "proxy"
+// is this container's alias there (internal/environment), and no name on the
+// bridge that is its way out, whose containers must reach neither port
+// (CLR-558). Resolved, not read from the interfaces, as the bridge may or may
+// not be there yet. A name that does not resolve here ends the proxy.
+const (
+	proxyAddr   = "proxy:3128"
+	gatewayAddr = "proxy:3129"
+)
+
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "tokens" { // no host:port, so never an allowlist
 		if err := relayTokens(os.Stdin, os.Stdout); err != nil {
@@ -99,8 +109,8 @@ func main() {
 			os.Exit(1)
 		}()
 	}
-	log.Info("listening", "addr", ":3128", "allowed", len(allow), "intercepts", iss != nil, "open", open, "gateway", gw != nil)
-	srv := &http.Server{Addr: ":3128", Handler: newProxy(allow, open, iss, os.Getenv("PROXY_NAME"), log), ReadHeaderTimeout: 30 * time.Second}
+	log.Info("listening", "addr", proxyAddr, "allowed", len(allow), "intercepts", iss != nil, "open", open, "gateway", gw != nil)
+	srv := &http.Server{Addr: proxyAddr, Handler: newProxy(allow, open, iss, os.Getenv("PROXY_NAME"), log), ReadHeaderTimeout: 30 * time.Second}
 	if err := srv.ListenAndServe(); err != nil {
 		fmt.Fprintln(os.Stderr, "proxy:", err)
 		os.Exit(1)
@@ -599,7 +609,6 @@ func (s *issuer) certificate(host string) (*tls.Certificate, error) {
 // agent's MCP requests to its run's connections and adds each connection's
 // credential, which never enters the agent's container. It listens on
 // gatewayAddr beside the proxy, only when $PROXY_GATEWAY configures it.
-const gatewayAddr = ":3129"
 
 // gatewayConfig is $PROXY_GATEWAY, JSON. Strict is the runner's strict host
 // policy: a connection's host must then be on the runner's own allowlist.
