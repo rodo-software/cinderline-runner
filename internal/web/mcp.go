@@ -285,22 +285,22 @@ func listIssues(h *Handlers, a struct {
 	}
 	type kept struct {
 		issue
-		runs []transcript.RunInfo
+		runs []transcript.RunName
 	}
 	inFlight := h.inFlight()
 	runs := h.Transcripts.List()
-	slices.SortStableFunc(runs, func(a, b transcript.RunInfo) int { return a.Start.Compare(b.Start) })
+	slices.SortStableFunc(runs, func(a, b transcript.RunName) int { return a.Start.Compare(b.Start) })
 	var all []*kept
-	for _, ri := range runs {
-		if a.Project != "" && ri.Project != a.Project {
+	for _, rn := range runs {
+		if a.Project != "" && rn.Project != a.Project {
 			continue
 		}
-		i := slices.IndexFunc(all, func(k *kept) bool { return k.Project == ri.Project && k.Issue == ri.Issue })
+		i := slices.IndexFunc(all, func(k *kept) bool { return k.Project == rn.Project && k.Issue == rn.Issue })
 		if i < 0 {
-			all = append(all, &kept{issue: issue{Project: ri.Project, Issue: ri.Issue, Start: ri.Start}})
+			all = append(all, &kept{issue: issue{Project: rn.Project, Issue: rn.Issue, Start: rn.Start}})
 			i = len(all) - 1
 		}
-		all[i].runs = append(all[i].runs, ri)
+		all[i].runs = append(all[i].runs, rn)
 	}
 	// The issue run last comes first.
 	slices.SortStableFunc(all, func(a, b *kept) int { return b.runs[len(b.runs)-1].Start.Compare(a.runs[len(a.runs)-1].Start) })
@@ -309,8 +309,9 @@ func listIssues(h *Handlers, a struct {
 	for _, k := range all[:min(len(all), a.Limit)] {
 		is := k.issue
 		is.IssueURL = issueURL(cfg, is.Project, is.Issue)
-		for _, ri := range k.runs {
-			r, _ := debugSteps(ri, h.Transcripts.Steps(ri.Project, ri.Issue, ri.Run), h.live(ri, inFlight), now)
+		for _, rn := range k.runs {
+			ri, steps, _ := h.Transcripts.Info(rn.Project, rn.Issue, rn.Run) // List gives run IDs only
+			r, _ := debugSteps(ri, steps, h.live(ri, inFlight), now)
 			is.Runs = append(is.Runs, r)
 			is.RunSeconds = round1(is.RunSeconds + r.Seconds)
 			// Runs are by start; an earlier one may still have ended last.

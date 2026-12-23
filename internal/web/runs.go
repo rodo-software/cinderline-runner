@@ -130,13 +130,14 @@ func runRoutes(mux *http.ServeMux, h *Handlers) {
 		}
 		inFlight, lang := h.inFlight(), h.language(nil)
 		runs := h.Transcripts.List()
-		slices.SortStableFunc(runs, func(a, b transcript.RunInfo) int { return b.Start.Compare(a.Start) })
+		slices.SortStableFunc(runs, func(a, b transcript.RunName) int { return b.Start.Compare(a.Start) })
 		out := []any{} // [] rather than null when there are none
-		for _, ri := range runs {
+		for _, rn := range runs {
 			if len(out) == n {
 				break
 			}
-			if project == "" || ri.Project == project {
+			if project == "" || rn.Project == project {
+				ri, _, _ := h.Transcripts.Info(rn.Project, rn.Issue, rn.Run) // List gives run IDs only
 				run := toRun(h, ri, inFlight)
 				var now string // left out of a finished run, which does nothing now
 				if run.Live {

@@ -30,6 +30,16 @@ func withTranscripts(t *testing.T, f *fixture) *transcript.Store {
 	return s
 }
 
+// runInfos returns the runs s keeps, each opened.
+func runInfos(s *transcript.Store) []transcript.RunInfo {
+	var out []transcript.RunInfo
+	for _, r := range s.List() {
+		ri, _, _ := s.Info(r.Project, r.Issue, r.Run)
+		out = append(out, ri)
+	}
+	return out
+}
+
 // transcriptSteps returns the one run's step file names and, per step, its
 // lines without their time, after its prepare (CLR-445), which it checks ended ok.
 func transcriptSteps(t *testing.T, s *transcript.Store) ([]string, [][]map[string]any) {
@@ -84,7 +94,7 @@ func TestARunLeavesOneTranscriptFilePerStep(t *testing.T) {
 	if started, err := f.p.run(context.Background(), app.client(t), proj, jb, 0); !started || err != nil {
 		t.Fatalf("run = %v, %v", started, err)
 	}
-	if r := s.List(); r[0].Project != "CSR" || r[0].Issue != "CSR-1" || !r[0].Ended {
+	if r := runInfos(s); r[0].Project != "CSR" || r[0].Issue != "CSR-1" || !r[0].Ended {
 		t.Errorf("run = %+v", r)
 	}
 	names, lines := transcriptSteps(t, s)
@@ -192,7 +202,7 @@ func TestAManagerRunsTranscriptIsMarked(t *testing.T) {
 	if want := `{"agent":"Project Manager","client":"claude","host_policy":"consent (default)","kind":"run","manager":true,"type":"start"}`; jsonOf(lines[0][0]) != want {
 		t.Errorf("start = %s, want %s", jsonOf(lines[0][0]), want)
 	}
-	if r := s.List(); !r[0].Manager {
+	if r := runInfos(s); !r[0].Manager {
 		t.Errorf("run = %+v, want it marked a manager's from its prepare", r[0])
 	}
 }
@@ -354,7 +364,7 @@ func TestThePrepareIsTheRunsFirstStep(t *testing.T) {
 	f.cl.Runs = fill(1, ok("sess-1", "Done."))
 	app := &fakeApp{onNext: stepsOf(runNew, `{"kind":"stop"}`)}
 	f.p.prepare = func(_ context.Context, _ *environment.Compose, onLine func(string)) (int64, tools.Mount, error) {
-		if r := s.List(); len(r) != 1 || r[0].Ended || r[0].Steps != 1 {
+		if r := runInfos(s); len(r) != 1 || r[0].Ended || r[0].Steps != 1 {
 			t.Errorf("runs while preparing = %+v, want one in flight", r)
 		}
 		app.mu.Lock()
@@ -432,7 +442,7 @@ func TestAPrepareThatDoesNotStartTheRunEndsIt(t *testing.T) {
 			if l := app.lasts(); tc.reported != "" && (len(l) != 1 || l[0].Step != "prepare" || l[0].Outcome != tc.reported) || tc.reported == "" && len(app.requests()) != 0 {
 				t.Errorf("lasts %+v, want the prepare %q reported", l, tc.reported)
 			}
-			r := s.List()
+			r := runInfos(s)
 			if len(r) != 1 || !r[0].Ended || r[0].Steps != 1 || r[0].Outcome != tc.outcome {
 				t.Fatalf("runs = %+v, want one ended %s after its prepare", r, tc.outcome)
 			}

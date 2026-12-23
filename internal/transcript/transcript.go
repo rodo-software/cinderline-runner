@@ -82,15 +82,21 @@ type Step struct {
 	failed bool     // a write error was logged
 }
 
+// RunName is what the folders of a run on disk tell without opening a file.
+type RunName struct {
+	Project, Issue, Run string
+	Start               time.Time
+}
+
 // RunInfo is a run on disk. Ended: its last step has an end line, whose
 // outcome is Outcome. Manager: its first step is a Project Manager's.
 type RunInfo struct {
-	Project, Issue, Run string
-	Start, End          time.Time // End: of the last step, once Ended
-	Ended               bool
-	Manager             bool
-	Steps               int
-	Outcome             string
+	RunName
+	End     time.Time // of the last step, once Ended
+	Ended   bool
+	Manager bool
+	Steps   int
+	Outcome string
 }
 
 // StepInfo is a step on disk: from its start line its agent, client, model
@@ -316,14 +322,15 @@ func encode(v any) []byte {
 	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
 }
 
-// List returns the runs on disk, by project, issue and start.
-func (s *Store) List() []RunInfo {
-	var out []RunInfo
+// List returns the runs on disk, by project, issue and start. It opens no
+// file: Info does, for the runs the caller shows (CLR-571).
+func (s *Store) List() []RunName {
+	var out []RunName
 	for _, p := range dirs(s.Dir) {
 		for _, i := range dirs(filepath.Join(s.Dir, p)) {
 			for _, r := range dirs(filepath.Join(s.Dir, p, i)) {
-				if ri, _, ok := s.Info(p, i, r); ok {
-					out = append(out, ri)
+				if start, err := time.Parse(RunID, r); err == nil {
+					out = append(out, RunName{Project: p, Issue: i, Run: r, Start: start})
 				}
 			}
 		}
@@ -348,7 +355,7 @@ func (s *Store) Info(project, issue, run string) (ri RunInfo, steps []StepInfo, 
 	if err != nil {
 		return RunInfo{}, nil, false
 	}
-	ri = RunInfo{Project: project, Issue: issue, Run: run, Start: start}
+	ri = RunInfo{RunName: RunName{Project: project, Issue: issue, Run: run, Start: start}}
 	if steps = s.Steps(project, issue, run); len(steps) > 0 {
 		last := steps[len(steps)-1]
 		ri.Ended, ri.Manager, ri.Steps, ri.Outcome, ri.End = last.Ended, steps[0].Manager, len(steps), last.Outcome, last.End

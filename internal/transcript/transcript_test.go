@@ -61,10 +61,12 @@ func TestRunOfTwoStepsReadBack(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(s.Dir, "CLR", "CLR-277", "20261128T080507Z", "01-run.ndjson")); err != nil {
 		t.Fatal(err)
 	}
-	got := s.List()
-	want := []RunInfo{{Project: "CLR", Issue: "CLR-277", Run: "20261128T080507Z", Start: start.UTC(), Ended: false, Manager: true, Steps: 2}}
-	if len(got) != 1 || got[0] != want[0] {
-		t.Fatalf("List = %+v, want %+v", got, want)
+	name := RunName{Project: "CLR", Issue: "CLR-277", Run: "20261128T080507Z", Start: start.UTC()}
+	if got := s.List(); len(got) != 1 || got[0] != name {
+		t.Fatalf("List = %+v, want %+v", got, name)
+	}
+	if got, _, ok := s.Info("CLR", "CLR-277", name.Run); !ok || got != (RunInfo{RunName: name, Manager: true, Steps: 2}) {
+		t.Fatalf("Info = %+v, %v, want a manager's run of 2 steps, not ended", got, ok)
 	}
 	steps := s.Steps("CLR", "CLR-277", "20261128T080507Z")
 	if len(steps) != 2 || steps[0].Start.IsZero() || steps[0].End.Before(steps[0].Start) || steps[1].Start.IsZero() || !steps[1].End.IsZero() {
@@ -98,8 +100,8 @@ func TestRunOfTwoStepsReadBack(t *testing.T) {
 	}
 
 	b.End("failed", "check failed")
-	if got := s.List(); !got[0].Ended || got[0].Outcome != "failed" {
-		t.Fatalf("List = %+v, want ended with its last step's outcome", got)
+	if got, _, _ := s.Info("CLR", "CLR-277", name.Run); !got.Ended || got.Outcome != "failed" {
+		t.Fatalf("Info = %+v, want ended with its last step's outcome", got)
 	}
 	if st := s.Steps("CLR", "CLR-277", "20261128T080507Z")[1]; st.Outcome != "failed" || st.Error != "check failed" {
 		t.Fatalf("step 2 = %+v, want its end line's outcome and error", st)

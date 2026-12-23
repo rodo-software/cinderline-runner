@@ -2,8 +2,12 @@ package web
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -112,6 +116,55 @@ func TestRunsFilterAndLimit(t *testing.T) {
 	getJSON(t, h, tok, "/api/runs?project=NONE", &got)
 	if len(got) != 0 {
 		t.Errorf("project=NONE: %v, want none", got)
+	}
+}
+
+// CLR-571: a list opens only the runs it shows. Opening one of these runs
+// takes over 100 kB, for its long line, so opening all 40 would show in the
+// memory allocated. A folder that is not a run ID is left out before the
+// limit counts, and of two runs of the same second the first issue's leads.
+func TestListsOpenOnlyTheRunsTheyShow(t *testing.T) {
+	store, state := t.TempDir(), t.TempDir()
+	long := `{"t":"` + at(0) + `","type":"start","kind":"run","agent":"` + strings.Repeat("a", 60<<10) + `"}`
+	put := func(project, issue, run string) {
+		writeLines(t, filepath.Join(store, project, issue, run, "01-run.ndjson"), long)
+	}
+	for i := range 40 {
+		put("CLR", fmt.Sprintf("CLR-%d", 100+i), t1.Add(time.Duration(i)*time.Minute).Format(transcript.RunID))
+	}
+	put("CLR", "CLR-7", t2.Format(transcript.RunID))
+	put("CLR", "CLR-8", t2.Format(transcript.RunID))
+	put("CLR", "CLR-7", "latest")
+	put("WEB", "WEB-1", t3.Format(transcript.RunID))
+	h := Handler(state, port, Handlers{Transcripts: transcript.Store{Dir: store}, Config: func() *config.Config { return &config.Config{} }})
+	tok, debugTok := token(t, state), debugToken(t, state)
+
+	allocated := func(list func()) uint64 {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		list()
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	var runs []struct {
+		runOut
+		Steps int
+	}
+	if n := allocated(func() { getJSON(t, h, tok, "/api/runs?project=CLR&limit=2", &runs) }); n > 2<<20 {
+		t.Errorf("/api/runs allocated %d bytes for 2 runs of 42: it opened more than it shows", n)
+	}
+	if len(runs) != 2 || runs[0].Issue != "CLR-7" || runs[1].Issue != "CLR-8" || runs[0].Steps != 1 || !runs[0].Live {
+		t.Errorf("runs = %+v, want CLR-7 then CLR-8, each live with its step", runs)
+	}
+	var kept struct {
+		Issues []struct{ Issue string }
+		Kept   int `json:"issues_kept"`
+	}
+	if n := allocated(func() { tool(t, h, debugTok, "list_issues", `{"project":"CLR","limit":2}`, &kept) }); n > 2<<20 {
+		t.Errorf("list_issues allocated %d bytes for 2 issues of 42: it opened more than it shows", n)
+	}
+	if len(kept.Issues) != 2 || kept.Issues[0].Issue != "CLR-7" || kept.Kept != 42 {
+		t.Errorf("list_issues = %+v, want CLR-7 first of 42 kept", kept)
 	}
 }
 
