@@ -73,7 +73,7 @@ var debugTools = []debugTool{
 	{"list_issues", `The issues the runner ran last, newest first, each with its runs, oldest first. Per issue: wall_seconds from its first run's start to its last run's end, run_seconds inside runs, and between_runs_seconds when no run of it was going. Per run: seconds, prepare_seconds (from the job taken to the end of its prepare step: the claim in Cinderline, fetching, cloning, the environment; left out for a run kept by an older runner), between_steps_seconds (reporting a step and waiting for Cinderline to name the next) and step_seconds per kind of step (run and resolve: agent turns; check: the project's check command; publish: push, pull request, and the wait for CI and the merge; stop).`,
 		json.RawMessage(`{"type":"object","properties":{"limit":{"type":"integer","description":"How many issues, 1 to 50. Default 10."},"project":{"type":"string","description":"Only this project's, by its key."}}}`),
 		call(listIssues)},
-	{"get_run", `One run's steps in order, each with its agent, client, model (asked for), served_model (the model the turn's own output named; absent when it named none), start, end, seconds, outcome and error, and gap_seconds: the time since the step before ended. Step 1 is the run's prepare, from the job taken (the claim in Cinderline, fetching, cloning, the environment); a run kept by an older runner has none, and its gap before step 1 is the prepare. time is the runner's own split of the step, as it reported it to Cinderline: setup_seconds (the container and its services starting, attachments), wait_seconds (for a place on a model provider), merge_wait_seconds (publish: for CI and the forge to merge), command_seconds (an agent turn's time inside its tool calls, overlapping ones counted once) and commands (its tool calls of 30 seconds or more). What is left of an agent turn is the model's time. A step kept by an older runner has no time.`,
+	{"get_run", `One run's steps in order, each with its agent, client, model (asked for), served_model (the model the turn's own output named; absent when it named none), start, end, seconds, outcome and error, and gap_seconds: the time since the step before ended. Step 1 is the run's prepare, from the job taken (the claim in Cinderline, fetching, cloning, the environment); a run kept by an older runner has none, and its gap before step 1 is the prepare. time is the runner's own split of the step, as it reported it to Cinderline: setup_seconds (the container and its services starting, attachments), wait_seconds (for a place on a model provider), merge_wait_seconds (publish: for CI and the forge to merge), command_seconds (an agent turn's time inside its tool calls, overlapping ones counted once) and commands (its tool calls of 30 seconds or more). What is left of an agent turn is the model's time. A step kept by an older runner has no time. A step without an end in a run that is not live is one the runner died in: its seconds are 0, not known.`,
 		json.RawMessage(`{"type":"object","properties":{` + runArgs + `},"required":["project","issue","run"]}`),
 		call(getRun)},
 	{"get_step", `What happened inside one step, in order: its prompt, the agent's texts and tool calls (Claude Code and Codex; another client's output and a check's are raw lines), refused hosts, the hosts the log-only host policy opened, and its end. Each event has at, the seconds since the step started, and seconds: for a tool_call the time until its result (until the step's last line when none came), for any other event the time until the next line. So after a tool_result it is the model's time to answer, unless another tool call was still running; after the prompt it is the container's start and the model's first answer; after a raw line of a check it is how long the command stayed silent. by_tool adds up every tool's calls over the whole step. Texts are cut to 200 characters.`,
@@ -182,7 +182,7 @@ func round1(v float64) float64 { return math.Round(v*10) / 10 }
 type debugRun struct {
 	Run                 string             `json:"run"`
 	Start               time.Time          `json:"start"`
-	End                 time.Time          `json:"end,omitzero"` // left out while the run is live
+	End                 time.Time          `json:"end,omitzero"` // left out while the run is live, or when it died
 	Live                bool               `json:"live,omitempty"`
 	Manager             bool               `json:"manager,omitempty"`
 	Outcome             string             `json:"outcome,omitempty"`
@@ -201,7 +201,7 @@ type debugStep struct {
 	Model      string          `json:"model,omitempty"`
 	Served     string          `json:"served_model,omitempty"` // the model the turn's output named (CLR-417)
 	Start      time.Time       `json:"start"`
-	End        time.Time       `json:"end,omitzero"` // left out while the step runs
+	End        time.Time       `json:"end,omitzero"` // left out while the step runs, or when the runner died in it
 	Seconds    float64         `json:"seconds"`
 	GapSeconds float64         `json:"gap_seconds"`
 	Outcome    string          `json:"outcome,omitempty"`
@@ -209,20 +209,24 @@ type debugStep struct {
 	Time       json.RawMessage `json:"time,omitempty"`
 }
 
-// debugSteps is a run with its times added up, and its steps. A step in
-// flight, and so its run, lasts until now.
-// shortcut: a step the runner died in never ends, so it and its run count
-// until now and stay live; tell them from Status' runs in flight if that
-// ever misleads.
-func debugSteps(ri transcript.RunInfo, steps []transcript.StepInfo, now time.Time) (debugRun, []debugStep) {
-	r := debugRun{Run: ri.Run, Start: ri.Start, End: ri.End, Live: !ri.Ended, Manager: ri.Manager, Outcome: ri.Outcome,
+// debugSteps is a run with its times added up, and its steps. A live run,
+// and so its step in flight, lasts until now; a step the runner died in
+// (CLR-567) takes no time, as when it died is not known.
+func debugSteps(ri transcript.RunInfo, steps []transcript.StepInfo, live bool, now time.Time) (debugRun, []debugStep) {
+	r := debugRun{Run: ri.Run, Start: ri.Start, End: ri.End, Live: live, Manager: ri.Manager, Outcome: ri.Outcome,
 		StepSeconds: map[string]float64{}, Steps: len(steps)}
+	if live {
+		r.End, r.Outcome = time.Time{}, "" // they are the last step's, not the run's
+	}
 	end, timed := ri.Start, false // the end of the step before; whether a step has the runner's time
 	out := make([]debugStep, len(steps))
 	for i, st := range steps {
 		stepEnd := st.End
 		if !st.Ended {
-			stepEnd = now
+			stepEnd = st.Start
+			if live {
+				stepEnd = now
+			}
 		}
 		out[i] = debugStep{N: st.N, Kind: st.Kind, Agent: st.Agent, Client: st.Client, Model: st.Model, Served: st.ServedModel, Start: st.Start, End: st.End,
 			Seconds: secs(stepEnd.Sub(st.Start)), GapSeconds: secs(st.Start.Sub(end)), Outcome: st.Outcome, Error: st.Error, Time: st.Time}
@@ -246,6 +250,9 @@ func debugSteps(ri transcript.RunInfo, steps []transcript.StepInfo, now time.Tim
 	// as a run whose first step has not ended yet.
 	if timed && r.PrepareSeconds == nil {
 		r.PrepareSeconds = &out[0].GapSeconds
+	}
+	if live {
+		end = now
 	}
 	r.Seconds = secs(end.Sub(ri.Start))
 	for k, v := range r.StepSeconds {
@@ -280,6 +287,7 @@ func listIssues(h *Handlers, a struct {
 		issue
 		runs []transcript.RunInfo
 	}
+	inFlight := h.inFlight()
 	runs := h.Transcripts.List()
 	slices.SortStableFunc(runs, func(a, b transcript.RunInfo) int { return a.Start.Compare(b.Start) })
 	var all []*kept
@@ -302,11 +310,11 @@ func listIssues(h *Handlers, a struct {
 		is := k.issue
 		is.IssueURL = issueURL(cfg, is.Project, is.Issue)
 		for _, ri := range k.runs {
-			r, _ := debugSteps(ri, h.Transcripts.Steps(ri.Project, ri.Issue, ri.Run), now)
+			r, _ := debugSteps(ri, h.Transcripts.Steps(ri.Project, ri.Issue, ri.Run), h.live(ri, inFlight), now)
 			is.Runs = append(is.Runs, r)
 			is.RunSeconds = round1(is.RunSeconds + r.Seconds)
 			// Runs are by start; an earlier one may still have ended last.
-			if end := cmp.Or(ri.End, now); end.After(is.End) {
+			if end := cmp.Or(r.End, ri.Start.Add(time.Duration(r.Seconds*float64(time.Second)))); end.After(is.End) {
 				is.End = end
 			}
 		}
@@ -325,11 +333,12 @@ type runArg struct {
 }
 
 func getRun(h *Handlers, a runArg) (any, error) {
+	inFlight := h.inFlight()
 	ri, steps, ok := h.Transcripts.Info(a.Project, a.Issue, a.Run)
 	if !ok || len(steps) == 0 { // Steps refuses a name that is not plain
 		return nil, fmt.Errorf("no run %s of %s in project %s: list_issues gives the runs kept", a.Run, a.Issue, a.Project)
 	}
-	r, out := debugSteps(ri, steps, time.Now())
+	r, out := debugSteps(ri, steps, h.live(ri, inFlight), time.Now())
 	return struct {
 		Project  string `json:"project"`
 		Issue    string `json:"issue"`

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/config"
+	"github.com/rodo-software/cinderline-runner/internal/localapi"
 	"github.com/rodo-software/cinderline-runner/internal/transcript"
 )
 
@@ -345,6 +346,57 @@ func TestDebugListIssues(t *testing.T) {
 	}
 	if text, failed := tool(t, h, tok, "list_issues", `{"limit":51}`, nil); !failed {
 		t.Errorf("limit 51 = %q, want a failure", text)
+	}
+}
+
+// CLR-567: a run the runner died in is not live and its last step takes no
+// time, while the issue's run in flight lasts until now, also between steps.
+func TestDebugRunThatDied(t *testing.T) {
+	store, state := t.TempDir(), t.TempDir()
+	died := day.Format(transcript.RunID)
+	for _, issue := range []string{"CLR-1", "CLR-2"} {
+		dir := filepath.Join(store, "CLR", issue, died)
+		writeLines(t, filepath.Join(dir, "01-prepare.ndjson"),
+			`{"t":"`+at(0)+`","type":"start","kind":"prepare"}`, `{"t":"`+at(10)+`","type":"end","outcome":"ok","error":""}`)
+		writeLines(t, filepath.Join(dir, "02-run.ndjson"), `{"t":"`+at(30)+`","type":"start","kind":"run"}`)
+	}
+	writeLines(t, filepath.Join(store, "CLR", "CLR-1", day.Add(time.Minute).Format(transcript.RunID), "01-prepare.ndjson"),
+		`{"t":"`+at(60)+`","type":"start","kind":"prepare"}`, `{"t":"`+at(70)+`","type":"end","outcome":"ok","error":""}`)
+	st := localapi.Status{Projects: []localapi.ProjectStatus{{Project: "CLR", Issues: []string{"CLR-1"}}}}
+	tok, h := debugToken(t, state), Handler(state, port, Handlers{Transcripts: transcript.Store{Dir: store},
+		Config: func() *config.Config { return &config.Config{} }, Status: func() localapi.Status { return st }})
+
+	var out struct {
+		Issues []struct {
+			Issue       string
+			WallSeconds float64 `json:"wall_seconds"`
+			Runs        []struct {
+				debugRunOut
+				End     *time.Time
+				Outcome string
+			}
+		}
+	}
+	tool(t, h, tok, "list_issues", `{}`, &out)
+	if len(out.Issues) != 2 || out.Issues[0].Issue != "CLR-1" || len(out.Issues[0].Runs) != 2 || len(out.Issues[1].Runs) != 1 {
+		t.Fatalf("issues = %+v, want CLR-1 with two runs, then CLR-2 with one", out.Issues)
+	}
+	for _, is := range out.Issues {
+		if r := is.Runs[0]; r.Live || r.End != nil || r.Outcome != "" || r.Seconds != 30 || r.StepSeconds["run"] != 0 {
+			t.Errorf("%s's run that died = %+v, want not live, without an end, 30 s", is.Issue, r)
+		}
+	}
+	if w := out.Issues[1].WallSeconds; w != 30 {
+		t.Errorf("CLR-2's wall_seconds = %v, want 30", w)
+	}
+	if r := out.Issues[0].Runs[1]; !r.Live || r.End != nil || r.Outcome != "" || r.Seconds < 3600 {
+		t.Errorf("CLR-1's run between two steps = %+v, want live until now", r)
+	}
+
+	var one debugRunOut
+	tool(t, h, tok, "get_run", `{"project":"CLR","issue":"CLR-2","run":"`+died+`"}`, &one)
+	if one.Live || one.Seconds != 30 {
+		t.Errorf("get_run = %+v, want not live, 30 s", one)
 	}
 }
 

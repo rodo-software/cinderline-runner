@@ -197,6 +197,48 @@ func TestRunIsLiveBetweenTwoSteps(t *testing.T) {
 	check()
 }
 
+// CLR-567: a step the runner died in never gets its end line. Its run is not
+// live once the daemon has no run in flight for the issue, nor is it when the
+// issue's next run is in its first step.
+func TestRunThatDiedIsNotLive(t *testing.T) {
+	s := transcript.Store{Dir: t.TempDir()}
+	for _, issue := range []string{"CLR-1", "CLR-2"} {
+		s.Begin("CLR", issue, t1).Step("run", transcript.Start{})
+	}
+	s.Begin("CLR", "CLR-1", t2).Step("prepare", transcript.Start{})
+	st := localapi.Status{Projects: []localapi.ProjectStatus{{Project: "CLR", Issues: []string{"CLR-1"}}}}
+	dir := t.TempDir()
+	tok, h := token(t, dir), Handler(dir, port, Handlers{Transcripts: s, Config: func() *config.Config { return &config.Config{} },
+		Status: func() localapi.Status { return st }})
+	check := func(inFlight string) {
+		t.Helper()
+		type run struct {
+			runOut
+			End      *time.Time
+			Activity string
+		}
+		var list []run
+		getJSON(t, h, tok, "/api/runs", &list)
+		if len(list) != 3 {
+			t.Fatalf("got %d runs: %+v", len(list), list)
+		}
+		for _, r := range list {
+			live := r.Start.Equal(t2) && r.Issue == inFlight
+			if r.Live != live || r.End != nil || r.Outcome != "" || (r.Activity != "") != live {
+				t.Errorf("list: %+v, want live %v, no end and no outcome", r, live)
+			}
+			var one run
+			getJSON(t, h, tok, "/api/runs/CLR/"+r.Issue+"/"+r.Run, &one)
+			if one.Live != live || one.End != nil || one.Outcome != "" {
+				t.Errorf("detail: %+v, want live %v, no end and no outcome", one, live)
+			}
+		}
+	}
+	check("CLR-1")
+	st = localapi.Status{} // the runner started again, with nothing in flight
+	check("")
+}
+
 func TestRunUnknownOrNotPlain(t *testing.T) {
 	_, tok, h := runsHandler(t)
 	for path, code := range map[string]int{

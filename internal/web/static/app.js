@@ -224,6 +224,10 @@ const took = (ms) => {
   return m < 60 ? m + " min" : Math.floor(m / 60) + " h " + (m % 60) + " min";
 };
 
+// lasted is how long x, a run or a step, took, until now while live; empty
+// for one the runner died in, whose end is not known (CLR-567).
+const lasted = (x, live) => x.end || live ? took(new Date(x.end || Date.now()) - new Date(x.start)) : "";
+
 // outcomeWords are the words of the outcomes, the contract's and the
 // transcript's codes; one it does not have shows as its code.
 const outcomeWords = {

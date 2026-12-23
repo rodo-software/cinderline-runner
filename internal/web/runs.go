@@ -33,7 +33,7 @@ type runJSON struct {
 	Issue    string    `json:"issue"`
 	Run      string    `json:"run"`
 	Start    time.Time `json:"start"`
-	End      time.Time `json:"end,omitzero"` // left out while the run is live
+	End      time.Time `json:"end,omitzero"` // left out while the run is live, or when it died
 	Live     bool      `json:"live"`
 	Manager  bool      `json:"manager"`
 	Outcome  string    `json:"outcome"`
@@ -48,12 +48,15 @@ type stepJSON struct {
 	Model   string    `json:"model"`
 	Served  string    `json:"served_model,omitempty"` // the model the turn's output named (CLR-417)
 	Start   time.Time `json:"start"`
-	End     time.Time `json:"end,omitzero"` // left out while the step runs
+	End     time.Time `json:"end,omitzero"` // left out while the step runs, or when the runner died in it
 	Outcome string    `json:"outcome"`
 	Error   string    `json:"error"`
 }
 
-// inFlight is the issues the daemon has a run in flight for.
+// inFlight is the issues the daemon has a run in flight for. Read it before
+// the transcripts: a run that ends in between then still counts as live, and
+// the page asks again, where the other way round it would look like one that
+// died and the page would stop.
 func (h *Handlers) inFlight() []string {
 	if h.Status == nil {
 		return nil
@@ -65,15 +68,24 @@ func (h *Handlers) inFlight() []string {
 	return refs
 }
 
-// toRun is ri for the page. Between two steps the last step on disk has
-// ended while the run goes on, so the newest run of an issue in inFlight is
-// live too (CLR-521). The issue alone is compared: its ref holds the
-// project's key, while the status names a project by its label.
+// live says whether ri is in flight: the newest run of an issue in inFlight.
+// Its last step on disk does not tell: between two steps it has ended while
+// the run goes on (CLR-521), and one the runner died in never ends (CLR-567).
+// The issue alone is compared: its ref holds the project's key, while the
+// status names a project by its label.
+func (h *Handlers) live(ri transcript.RunInfo, inFlight []string) bool {
+	if h.Status == nil {
+		return !ri.Ended
+	}
+	return slices.Contains(inFlight, ri.Issue) && h.Transcripts.Latest(ri.Project, ri.Issue) == ri.Run
+}
+
+// toRun is ri for the page. A run that died has no end and no outcome.
 func toRun(h *Handlers, ri transcript.RunInfo, inFlight []string) runJSON {
-	r := runJSON{Project: ri.Project, Issue: ri.Issue, Run: ri.Run, Start: ri.Start, End: ri.End, Live: !ri.Ended,
+	r := runJSON{Project: ri.Project, Issue: ri.Issue, Run: ri.Run, Start: ri.Start, End: ri.End, Live: h.live(ri, inFlight),
 		Manager: ri.Manager, Outcome: ri.Outcome, IssueURL: issueURL(h.Config(), ri.Project, ri.Issue)}
-	if ri.Ended && slices.Contains(inFlight, ri.Issue) && h.Transcripts.Latest(ri.Project, ri.Issue) == ri.Run {
-		r.Live, r.End, r.Outcome = true, time.Time{}, "" // they are the last step's, not the run's
+	if r.Live {
+		r.End, r.Outcome = time.Time{}, "" // they are the last step's, not the run's
 	}
 	return r
 }
@@ -116,9 +128,9 @@ func runRoutes(mux *http.ServeMux, h *Handlers) {
 			http.Error(w, "project is not a plain name", http.StatusBadRequest)
 			return
 		}
+		inFlight, lang := h.inFlight(), h.language(nil)
 		runs := h.Transcripts.List()
 		slices.SortStableFunc(runs, func(a, b transcript.RunInfo) int { return b.Start.Compare(a.Start) })
-		inFlight, lang := h.inFlight(), h.language(nil)
 		out := []any{} // [] rather than null when there are none
 		for _, ri := range runs {
 			if len(out) == n {
@@ -145,6 +157,7 @@ func runRoutes(mux *http.ServeMux, h *Handlers) {
 			http.Error(w, "not a plain name", http.StatusBadRequest)
 			return
 		}
+		inFlight := h.inFlight()
 		ri, steps, ok := h.Transcripts.Info(project, issue, run)
 		if !ok || len(steps) == 0 {
 			http.NotFound(w, r)
@@ -158,7 +171,7 @@ func runRoutes(mux *http.ServeMux, h *Handlers) {
 		writeJSON(w, struct {
 			runJSON
 			Steps []stepJSON `json:"steps"`
-		}{toRun(h, ri, h.inFlight()), out})
+		}{toRun(h, ri, inFlight), out})
 	})
 	mux.HandleFunc("GET /api/runs/{project}/{issue}/{run}/steps/{n}/events", func(w http.ResponseWriter, r *http.Request) {
 		project, issue, run := r.PathValue("project"), r.PathValue("issue"), r.PathValue("run")

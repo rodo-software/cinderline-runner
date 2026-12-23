@@ -23,8 +23,9 @@
     $("project").textContent = r.project;
     $("project").href = "runs.html?" + new URLSearchParams({ project: r.project });
     $("issue").textContent = r.issue;
-    const lead = [outcome(r.outcome, r.live), el("span", "", ...around(t("started {when}"), when(r.start))),
-      el("span", "", took(new Date(r.end || Date.now()) - new Date(r.start)))];
+    const lead = [outcome(r.outcome, r.live), el("span", "", ...around(t("started {when}"), when(r.start)))];
+    const dur = lasted(r, r.live);
+    if (dur) lead.push(el("span", "", dur));
     if (r.manager) lead.push(el("span", "badge", t("Project Manager")));
     $("lead").replaceChildren(...lead);
     $("lead").hidden = false;
@@ -411,9 +412,9 @@
     // runner's own provider asks <provider>/<id> and is served <id> (CLR-417).
     const served = st.served_model, asked = st.model || "";
     if (served && served !== asked && served !== asked.slice(asked.indexOf("/") + 1)) facts.push(t("served by {model}", { model: served }));
-    facts.push(new Date(st.start).toLocaleTimeString(locale), took(new Date(st.end || Date.now()) - new Date(st.start)));
+    facts.push(new Date(st.start).toLocaleTimeString(locale), lasted(st, live));
     p.running = live && !st.end;
-    p.sum.replaceChildren(el("span", "name", stepWords[st.kind] || st.kind), el("span", "fact", facts.join(" · ")), p.use, outcome(st.outcome, p.running));
+    p.sum.replaceChildren(el("span", "name", stepWords[st.kind] || st.kind), el("span", "fact", facts.filter(Boolean).join(" · ")), p.use, outcome(st.outcome, p.running));
     p.v?.root.classList.toggle("live", p.running); // shows the running mark of calls without a result
     p.err.textContent = st.error;
     p.err.hidden = !st.error;

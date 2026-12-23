@@ -28,7 +28,7 @@
     // "3 minutes ago" and a live run's duration move on with each refresh.
     const tick = () => {
       start.replaceChildren(when(r.start));
-      dur.textContent = took(new Date(r.end || Date.now()) - new Date(r.start));
+      dur.textContent = lasted(r, r.live);
     };
     return { tr, tick, now };
   };
