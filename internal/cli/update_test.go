@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rodo-software/cinderline-runner/internal/localapi"
 	"github.com/rodo-software/cinderline-runner/internal/name"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
@@ -199,17 +200,117 @@ func TestUpdateReplacesBinary(t *testing.T) {
 	}
 }
 
-// CSR-44: when the latest release is the running version, nothing changes.
+// CSR-44: when the latest release is the running version, nothing changes,
+// whether a daemon runs that version or none runs.
 func TestUpdateAlreadyCurrent(t *testing.T) {
+	for _, running := range []bool{false, true} {
+		t.Run(fmt.Sprintf("running=%v", running), func(t *testing.T) {
+			releaseServer(t, []byte("new"), "")
+			c, _, calls := updateCLI(t, "1.2.3", nil) // newCLI's version, and startDaemon's
+			c.startService = func(string) (bool, error) { t.Error("started the service"); return true, nil }
+			if running {
+				saveConfig(t, c)
+				startDaemon(t, c)
+			}
+			out, errb := c.Stdout.(*bytes.Buffer), c.Stderr.(*bytes.Buffer)
+			if code := c.Run([]string{"update"}); code != 0 {
+				t.Fatalf("code %d; stderr %q", code, errb.String())
+			}
+			if got, want := out.String(), "Already at 1.2.3\n"; got != want {
+				t.Errorf("stdout %q, want %q", got, want)
+			}
+			for _, argv := range calls() {
+				if strings.Join(argv[1:], " ") == "update --refresh" {
+					t.Errorf("refreshed although already current: %q", calls())
+				}
+			}
+			if _, err := c.daemon().Status(context.Background()); running && err != nil {
+				t.Errorf("the daemon no longer answers: %v", err)
+			}
+		})
+	}
+}
+
+// CLR-563: an update whose refresh failed leaves the new binary beside a
+// daemon on the old version; the next update, run by that new binary,
+// refreshes, drains and restarts.
+func TestUpdateFinishesAnEarlierOne(t *testing.T) {
+	defer func(d time.Duration) { drainPoll = d }(drainPoll)
+	drainPoll = 10 * time.Millisecond
+	releaseServer(t, []byte("new"), "")
+	c, exe, _ := updateCLI(t, "9.9.9", nil)
+	x, refreshErr, refreshes := c.exec, errors.New("docker is off"), 0
+	c.exec = func(ctx context.Context, env []string, argv ...string) (string, error) {
+		if argv[0] == exe && strings.Join(argv[1:], " ") == "update --refresh" {
+			refreshes++
+			return "", refreshErr
+		}
+		return x(ctx, env, argv...)
+	}
+	var started []string
+	c.startService = func(path string) (bool, error) { started = append(started, path); return true, nil }
+	saveConfig(t, c)
+	done := startDaemon(t, c) // on 1.2.3
+	out, errb := c.Stdout.(*bytes.Buffer), c.Stderr.(*bytes.Buffer)
+
+	if code := c.Run([]string{"update"}); code != 1 || !strings.Contains(errb.String(), "docker is off") {
+		t.Fatalf("first update: code %d, want 1; stderr %q", code, errb.String())
+	}
+	c.Version = "9.9.9" // the binary the first one installed
+
+	// Docker still off: it fails again instead of saying all is well.
+	errb.Reset()
+	if code := c.Run([]string{"update"}); code != 1 || !strings.Contains(errb.String(), "docker is off") {
+		t.Fatalf("update with Docker still off: code %d, want 1; stderr %q", code, errb.String())
+	}
+	if len(started) != 0 {
+		t.Fatalf("a failed refresh started the service: %q", started)
+	}
+
+	refreshErr, refreshes = nil, 0
+	out.Reset()
+	errb.Reset()
+	if code := c.Run([]string{"update"}); code != 0 {
+		t.Fatalf("second update: code %d; stderr %q", code, errb.String())
+	}
+	if refreshes != 1 {
+		t.Errorf("refreshed %d times, want once", refreshes)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("daemon.Run = %v, want nil", err)
+		}
+	case <-time.After(time.Second):
+		t.Error("the daemon was not drained")
+	}
+	if len(started) != 1 || started[0] != exe {
+		t.Errorf("startService calls %q, want one with %q", started, exe)
+	}
+	if !strings.Contains(out.String(), "from 1.2.3 to 9.9.9") {
+		t.Errorf("stdout %q, want it to name the daemon's version and the new one", out.String())
+	}
+}
+
+// CLR-563: a daemon on the old version that is updating itself (the page's
+// button or the automatic update) is left to it: it re-execs with the same
+// PID, so waiting for its exit would hang.
+func TestUpdateLeavesADaemonThatUpdatesItself(t *testing.T) {
 	releaseServer(t, []byte("new"), "")
 	c, _, calls := updateCLI(t, "1.2.3", nil) // newCLI's version
-	errb := c.Stderr.(*bytes.Buffer)
+	c.startService = func(string) (bool, error) { t.Error("started the service"); return true, nil }
+	serve(t, c, localapi.Handlers{Version: "1.2.2", Status: func() []localapi.ProjectStatus { return nil },
+		Update: func() string { return "running" }, Drain: func() { t.Error("drained the daemon") }})
+	out, errb := c.Stdout.(*bytes.Buffer), c.Stderr.(*bytes.Buffer)
 	if code := c.Run([]string{"update"}); code != 0 {
 		t.Fatalf("code %d; stderr %q", code, errb.String())
 	}
+	if !strings.Contains(out.String(), "already updating from 1.2.2") {
+		t.Errorf("stdout %q, want it to say the runner is updating", out.String())
+	}
 	for _, argv := range calls() {
 		if strings.Join(argv[1:], " ") == "update --refresh" {
-			t.Errorf("refreshed although already current: %q", calls())
+			t.Errorf("refreshed beside the daemon's own update: %q", calls())
 		}
 	}
 }

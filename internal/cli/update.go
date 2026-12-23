@@ -14,7 +14,8 @@ import (
 )
 
 // update installs the latest release and refreshes the tools (manage.Update),
-// and restarts a running runner once its runs have finished.
+// and restarts a running runner once its runs have finished. It also finishes
+// an earlier update that failed between the two.
 func (c *CLI) update(args []string) int {
 	f := c.flags("update", "[--refresh]")
 	refresh := f.Bool("refresh", false, "only refresh the tools volume and default image; update runs the new binary with it")
@@ -45,11 +46,29 @@ func (c *CLI) update(args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	if newVersion == c.Version {
-		fmt.Fprintf(c.Stdout, "Already at %s\n", c.Version)
-		return 0
+	from := c.Version
+	if newVersion == from {
+		// An earlier update may have replaced the binary and then failed its
+		// refresh: the daemon still runs the old version (CLR-563).
+		st, err := c.daemon().Status(ctx)
+		if err != nil && !errors.Is(err, localapi.ErrNotRunning) {
+			return c.fail(fmt.Errorf("asking the running %s its version: %w", name.Name, err))
+		}
+		if err != nil || st.Version == newVersion {
+			fmt.Fprintf(c.Stdout, "Already at %s\n", newVersion)
+			return 0
+		}
+		if st.Update == "running" {
+			// It restarts in place, keeping its PID, so a wait for its exit would never end.
+			fmt.Fprintf(c.Stdout, "The running %s is already updating from %s and restarts itself once its runs have finished\n", name.Name, st.Version)
+			return 0
+		}
+		from = st.Version
+		if _, err := c.exec(ctx, nil, exe, "update", "--refresh"); err != nil {
+			return c.fail(fmt.Errorf("update --refresh: %w", err))
+		}
 	}
-	fmt.Fprintf(c.Stdout, "Updated %s from %s to %s\n", name.Name, c.Version, newVersion)
+	fmt.Fprintf(c.Stdout, "Updated %s from %s to %s\n", name.Name, from, newVersion)
 
 	err = c.drainAndWait(ctx, true)
 	if errors.Is(err, localapi.ErrNotRunning) {
