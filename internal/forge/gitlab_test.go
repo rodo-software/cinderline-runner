@@ -3,6 +3,9 @@ package forge
 import (
 	"context"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -471,4 +474,105 @@ func TestGitLabSetBody(t *testing.T) {
 	if got, want := (*reqs)[0].body, map[string]any{"description": " /merge\nSee a/b.\n\n /close\n /title x\n"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("body = %q, want %q", got, want)
 	}
+}
+
+// CLR-561: Go keeps a custom header such as PRIVATE-TOKEN on a redirect to
+// another host, so the forge refuses that redirect: no request reaches the
+// other host, and the refusal is an answer, not tried again.
+func TestGitLabRefusesARedirectToAnotherHost(t *testing.T) {
+	withReadWaits(t)
+	other := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		t.Errorf("the other host got %s %s with the token %q", r.Method, r.URL, r.Header.Get("PRIVATE-TOKEN"))
+	}))
+	defer other.Close()
+
+	calls := map[string]func(*GitLab) error{
+		"read": func(g *GitLab) error { _, err := g.DefaultBranch(context.Background()); return err },
+		"write": func(g *GitLab) error {
+			_, err := g.OpenPullRequest(context.Background(), input)
+			return err
+		},
+		"job log": func(g *GitLab) error {
+			_, err := g.CheckLog(context.Background(), Check{job: "70"})
+			return err
+		},
+	}
+	for _, code := range []int{301, 302, 307, 308} {
+		for name, call := range calls {
+			t.Run(fmt.Sprintf("%s %d", name, code), func(t *testing.T) {
+				var asked int
+				g := redirectingGitLab(t, func(w http.ResponseWriter, r *http.Request) {
+					asked++
+					http.Redirect(w, r, other.URL+"/sign_in?state=x", code)
+				})
+				err := call(g)
+				if host := strings.TrimPrefix(other.URL, "https://"); status(err) != code || !strings.Contains(shortError(err), "a redirect to "+host+" over https, not followed") {
+					t.Errorf("error = %v, want a %d that names %s", err, code, host)
+				}
+				if err != nil && strings.Contains(err.Error(), testToken) {
+					t.Errorf("the error holds the token: %v", err)
+				}
+				if asked != 1 {
+					t.Errorf("%d requests, want 1", asked)
+				}
+			})
+		}
+	}
+
+	t.Run("clear text", func(t *testing.T) {
+		g := redirectingGitLab(t, func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "http://"+r.Host+r.URL.Path, http.StatusFound)
+		})
+		if _, err := g.DefaultBranch(context.Background()); status(err) != 302 {
+			t.Errorf("error = %v, want the refused 302", err)
+		}
+	})
+}
+
+// CLR-561: a redirect on GitLab's own host is followed with the token, as
+// before, and a redirect loop still ends.
+func TestGitLabFollowsARedirectOnItsHost(t *testing.T) {
+	g := redirectingGitLab(t, func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/new") {
+			http.Redirect(w, r, "/new"+r.URL.Path, http.StatusTemporaryRedirect)
+			return
+		}
+		if got := r.Header.Get("PRIVATE-TOKEN"); got != testToken {
+			t.Errorf("token after the redirect = %q", got)
+		}
+		if strings.HasSuffix(r.URL.Path, "/trace") {
+			io.WriteString(w, "tail of the log")
+			return
+		}
+		io.WriteString(w, `{"default_branch":"main"}`)
+	})
+	if b, err := g.DefaultBranch(context.Background()); b != "main" || err != nil {
+		t.Errorf("DefaultBranch = %q, %v", b, err)
+	}
+	if log, err := g.CheckLog(context.Background(), Check{job: "70"}); log != "tail of the log" || err != nil {
+		t.Errorf("CheckLog = %q, %v", log, err)
+	}
+
+	var asked int
+	g = redirectingGitLab(t, func(w http.ResponseWriter, r *http.Request) {
+		asked++
+		http.Redirect(w, r, r.URL.Path, http.StatusFound)
+	})
+	if _, err := g.DefaultBranch(context.Background()); err == nil || asked != 10 {
+		t.Errorf("a redirect loop = %v after %d requests, want an error after 10", err, asked)
+	}
+}
+
+// redirectingGitLab is the Forge of a repository on a test server, with the
+// client NewGitLab made: only its Transport trusts the server's certificate.
+func redirectingGitLab(t *testing.T, h http.HandlerFunc) *GitLab {
+	t.Helper()
+	srv := httptest.NewTLSServer(h)
+	t.Cleanup(srv.Close)
+	g, err := NewGitLab(srv.URL+"/group/repo", testToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.HTTP.Transport = srv.Client().Transport
+	return g
 }

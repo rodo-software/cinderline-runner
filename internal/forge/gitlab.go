@@ -3,6 +3,7 @@ package forge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -48,12 +49,29 @@ func NewGitLab(repository, token string) (*GitLab, error) {
 		}
 	}
 	return &GitLab{
-		HTTP: &http.Client{Timeout: 30 * time.Second},
+		HTTP: &http.Client{Timeout: 30 * time.Second, CheckRedirect: sameHost},
 		// PathEscape also escapes the slashes: GitLab takes the project's full path as one segment.
 		project: "https://" + host + "/api/v4/projects/" + url.PathEscape(path),
 		web:     "https://" + host + "/" + path,
 		token:   token,
 	}, nil
+}
+
+// sameHost refuses a redirect to another host, another port or plain http.
+// Go drops an Authorization header on the way to another host, but never a
+// custom one such as PRIVATE-TOKEN (CLR-561). The refusal is GitLab's own
+// 3xx answer, so send does not try it again.
+func sameHost(req *http.Request, via []*http.Request) error {
+	from, _, _ := parseRepository(via[0].URL.String())
+	if to, _, err := parseRepository(req.URL.String()); err != nil || to != from {
+		return &apiError{forge: "GitLab", method: via[0].Method, url: via[0].URL.String(), status: req.Response.StatusCode,
+			// No scheme://, which the app client would cut to <URL>, host included.
+			message: "a redirect to " + req.URL.Host + " over " + req.URL.Scheme + ", not followed: the token goes only to " + from + " over https"}
+	}
+	if len(via) >= 10 { // the limit of Go's own CheckRedirect, which this one replaces
+		return errors.New("stopped after 10 redirects")
+	}
+	return nil
 }
 
 // gitlabMR is the part of a GitLab merge request the runner reads.

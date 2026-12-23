@@ -289,7 +289,8 @@ var readWaits = []time.Duration{2 * time.Second, 8 * time.Second}
 func send(hc *http.Client, req *http.Request) (*http.Response, error) {
 	for i := 0; ; i++ {
 		resp, err := hc.Do(req)
-		retry := err != nil || resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests
+		// An err with a status is a refused redirect (sameHost): an answer.
+		retry := err != nil && status(err) == 0 || err == nil && (resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests)
 		if !retry || req.Method != http.MethodGet || i == len(readWaits) || req.Context().Err() != nil {
 			return resp, err
 		}
