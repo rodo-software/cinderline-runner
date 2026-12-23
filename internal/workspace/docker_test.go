@@ -34,11 +34,20 @@ func recorder(fail map[int]error) (*Docker, *[]execCall) {
 		Token:      token,
 		Exec: func(_ context.Context, env []string, argv ...string) (string, error) {
 			calls = append(calls, execCall{env, argv})
-			return "", fail[len(calls)-1]
+			return atBranch(argv), fail[len(calls)-1]
 		},
 	}
 	shared(d)
 	return d, &calls
+}
+
+// atBranch is the answer to a push's look at the clone's HEAD (Docker.atBranch)
+// that lets it go on: the branch asked for; "" for any other command.
+func atBranch(argv []string) string {
+	if slices.Contains(argv, "--points-at") {
+		return argv[len(argv)-1] + "\n"
+	}
+	return ""
 }
 
 // shared tells d that every clone of these tests, /runs/CSR-1 to
@@ -94,6 +103,9 @@ func TestDockerPush(t *testing.T) {
 		t.Fatal(found, err)
 	}
 	want := []execCall{
+		// The clone's HEAD is at the branch's commit (CLR-574).
+		{nil, agentArgvGit("/runs/CSR-29", "CSR-29",
+			"for-each-ref", "--points-at", "HEAD", "--format=%(refname)", "refs/heads/cinderline/CSR-29")},
 		// The agent's clone is read only and the fetch from it has no token.
 		{nil, helperArgv(issueLabels, noTokenEnv, runsMount,
 			"-c", "safe.directory=/runs/CSR-29", "-C", "/repo", "fetch", "--quiet", "--no-tags",
@@ -135,7 +147,7 @@ func TestDockerWritesTheRepoOneAtATime(t *testing.T) {
 				}
 				time.Sleep(5 * time.Millisecond)
 			}
-			return "", nil
+			return atBranch(argv), nil
 		},
 	}
 	var wg sync.WaitGroup
@@ -245,7 +257,7 @@ func TestCommandErrorCommand(t *testing.T) {
 	want := []string{
 		"docker volume create", "docker run", "git fetch", // Fetch: init is a script
 		"docker volume create", "docker run", "git clone", "git rev-parse", "git checkout", // Prepare
-		"git fetch", "git log", "git diff", "git push", "git update-ref", // Push
+		"git for-each-ref", "git fetch", "git log", "git diff", "git push", "git update-ref", // Push
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("commands = %q, want %q", got, want)

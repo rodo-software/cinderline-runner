@@ -361,3 +361,68 @@ func TestDockerInBaseAfterASquashMerge(t *testing.T) {
 		t.Error("InBase = true with a new commit, want false")
 	}
 }
+
+// CLR-574: work the agent committed on a branch of its own, or on a detached
+// HEAD, is not on the issue's branch: a push of that is refused, not "up to
+// date", and names where HEAD is. Also when the issue's branch is gone, as
+// after a rename. Another branch at the same commit is no difference, and a
+// rescue push goes wherever HEAD is.
+func TestDockerPushRefusesAHeadOffTheBranch(t *testing.T) {
+	for _, tc := range []struct {
+		name, on string
+		leave    [][]string // git commands that leave the issue's branch
+		rename   bool
+	}{
+		{name: "another branch", on: "fix-login", leave: [][]string{{"checkout", "--quiet", "-b", "fix-login"}}},
+		{name: "detached", leave: [][]string{{"checkout", "--quiet", "--detach"}}},
+		{name: "renamed", on: "fix-login", leave: [][]string{{"branch", "-m", "fix-login"}}, rename: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newGitWorld(t)
+			ctx := context.Background()
+			pushed := commitFiles(t, w.clone, map[string]string{"a": "a"})
+			if _, err := w.d.Push(ctx, w.dir, w.branch, "main", ""); err != nil {
+				t.Fatal(err)
+			}
+			for _, args := range tc.leave {
+				repoGit(t, w.clone, args...)
+			}
+			if !tc.rename {
+				if _, err := w.d.Push(ctx, w.dir, w.branch, "main", ""); err != nil {
+					t.Errorf("Push at the branch's own commit = %v, want it to go", err)
+				}
+			}
+			commitFiles(t, w.clone, map[string]string{"b": "b"})
+
+			_, err := w.d.Push(ctx, w.dir, w.branch, "main", "")
+			var off *OffBranchError
+			if !errors.As(err, &off) || *off != (OffBranchError{Branch: w.branch, On: tc.on}) {
+				t.Fatalf("Push = %v, want an *OffBranchError on %q", err, tc.on)
+			}
+			on := tc.on
+			if on == "" {
+				on = "a detached HEAD"
+			}
+			want := "the issue's clone is on " + on + ", not " + w.branch + ", so nothing was pushed"
+			if c := text.Of(err); err.Error() != want || c.Code != "push_failed" || c.Values["error"] != want {
+				t.Errorf("Push = %q with %+v, want %q as push_failed", err, c, want)
+			}
+			if _, err := w.d.PushTo(ctx, w.dir, w.branch, "main", "", w.branch, pushed); !errors.As(err, &off) {
+				t.Errorf("PushTo the branch = %v, want an *OffBranchError", err)
+			}
+			if got := w.forgeHead(t, w.branch); got != pushed {
+				t.Errorf("the forge's branch moved to %s", got)
+			}
+			if tc.rename {
+				return // no branch to rescue
+			}
+			rescue := "cinderline/rescue/CSR-1-" + pushed[:7]
+			if _, err := w.d.PushTo(ctx, w.dir, w.branch, "main", "", rescue, ""); err != nil {
+				t.Errorf("rescue push = %v", err)
+			}
+			if got := w.forgeHead(t, rescue); got != pushed {
+				t.Errorf("rescue branch at %q, want %s", got, pushed)
+			}
+		})
+	}
+}

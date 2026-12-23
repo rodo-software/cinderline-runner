@@ -129,7 +129,7 @@ func TestDockerPushStopsAtCIFiles(t *testing.T) {
 		case slices.Contains(argv, "rev-parse"):
 			return head + "\n", nil
 		}
-		return "", nil
+		return atBranch(argv), nil
 	}
 	_, err := d.Push(context.Background(), "/runs/CSR-29", "cinderline/CSR-29", "main", "")
 	var ci *CIFilesError

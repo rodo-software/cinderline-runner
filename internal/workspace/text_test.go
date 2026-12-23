@@ -43,7 +43,12 @@ func TestDockerPushCodes(t *testing.T) {
 	} {
 		t.Run(tc.code, func(t *testing.T) {
 			d, _ := recorder(nil)
-			d.Exec = func(_ context.Context, _ []string, argv ...string) (string, error) { return tc.exec(argv) }
+			d.Exec = func(_ context.Context, _ []string, argv ...string) (string, error) {
+				if at := atBranch(argv); at != "" {
+					return at, nil
+				}
+				return tc.exec(argv)
+			}
 			_, err := d.Push(context.Background(), "/runs/CSR-29", "cinderline/CSR-29", "main", "")
 			if err == nil || err.Error() != tc.text {
 				t.Fatalf("Push = %v, want %q", err, tc.text)

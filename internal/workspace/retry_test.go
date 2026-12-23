@@ -98,7 +98,7 @@ func TestPushFailsAtOnceOnAuthentication(t *testing.T) {
 			pushes++
 			return "", gitFailure(authFailed)
 		}
-		return "", nil
+		return atBranch(argv), nil
 	}
 	_, err := d.Push(context.Background(), dir, "cinderline/CSR-30", "main", "")
 	if err == nil || !strings.Contains(err.Error(), "Authentication failed") {

@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
+	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/forge"
 	"github.com/rodo-software/cinderline-runner/internal/redact"
+	"github.com/rodo-software/cinderline-runner/internal/text"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
@@ -503,5 +505,53 @@ func TestAnOpenPullRequestGetsTheStepsDescription(t *testing.T) {
 				t.Errorf("warned = %v, want %v, and no text of the description in the log:\n%s", warned, tc.warn, log.String())
 			}
 		})
+	}
+}
+
+// CLR-574: a clone the agent left on another branch, or detached, is never
+// reported as published: the publish fails at once, with no pull request
+// looked for and no merge asked for, a stop is not_pushed, and a check only
+// logs it. Each names where the clone is.
+func TestAPushOffTheIssuesBranchIsNoPublish(t *testing.T) {
+	for _, on := range []string{"fix-login", ""} {
+		off := &workspace.OffBranchError{Branch: "cinderline/CSR-1", On: on}
+		values := text.Values{"branch": off.Branch, "error": off.Error()}
+		for _, tc := range []struct{ step, outcome string }{
+			{`{"kind":"publish","merge":true}`, "failed"},
+			{`{"kind":"publish","push_only":true}`, "failed"},
+			{`{"kind":"stop"}`, "not_pushed"},
+			{`{"kind":"check","issue":{"ref":"CSR-1","title":"Fix it"}}`, "passed"},
+		} {
+			t.Run(tc.step+" on "+on, func(t *testing.T) {
+				f := newFixture(t)
+				var logs bytes.Buffer
+				f.p.Log = slog.New(slog.NewTextHandler(&logs, nil))
+				f.ws.Pushes = []error{text.Wrap(off, "push_failed", values)}
+				f.env.Runs = []environment.RunReply{{}}
+				app := &fakeApp{onNext: stepsOf(tc.step)}
+				if _, err := f.run(t, app); err != nil {
+					t.Fatal(err)
+				}
+				l := app.lasts()
+				if len(l) != 1 || l[0].Outcome != tc.outcome || l[0].PullRequest != nil || l[0].Merge != nil {
+					t.Fatalf("lasts %+v, want one %s without a pull request or merge", l, tc.outcome)
+				}
+				if tc.outcome == "passed" {
+					if !strings.Contains(logs.String(), off.Error()) {
+						t.Errorf("log %q lacks %q", logs.String(), off.Error())
+					}
+				} else if deref(l[0].Error) != off.Error() || l[0].ErrorCode != "push_failed" || fmt.Sprint(l[0].ErrorValues) != fmt.Sprint(values) {
+					t.Errorf("error %q, %q %v; want %q as push_failed", deref(l[0].Error), l[0].ErrorCode, l[0].ErrorValues, off.Error())
+				}
+				if n := len(calls(f.ws, "Push")); n != 1 {
+					t.Errorf("%d pushes, want 1", n)
+				}
+				for _, c := range f.fg.Calls() {
+					if c.Method == "OpenPullRequest" || c.Method == "RequestMerge" {
+						t.Errorf("asked the forge for %s", c.Method)
+					}
+				}
+			})
+		}
 	}
 }

@@ -118,8 +118,9 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 			return last, nil
 		}
 		// Not tried again: the forge refuses the push until it moves or a
-		// person chooses (app decision 2026-12-02-diverged-branch-choices).
-		if d := (*workspace.DivergedError)(nil); attempt == publishAttempts || errors.As(err, &d) {
+		// person chooses (app decision 2026-12-02-diverged-branch-choices),
+		// and a clone off the issue's branch stays there (CLR-574).
+		if attempt == publishAttempts || errors.As(err, new(*workspace.DivergedError)) || errors.As(err, new(*workspace.OffBranchError)) {
 			last.Outcome = "failed"
 			setError(last, err)
 			last.Commit = p.head(ctx, j)

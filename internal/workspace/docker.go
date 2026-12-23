@@ -251,6 +251,7 @@ const initRepoScript = `git init --quiet --bare "$1" && rm -f -- "$1/FETCH_HEAD"
 // allowed stop it with a *CIFilesError. Either way the clone stays as it is.
 // A push the forge refuses because its branch has commits the clone lacks
 // is a *DivergedError (app decision 2026-12-02-diverged-branch-choices).
+// A clone whose HEAD is not at branch's commit is an *OffBranchError.
 // Its error has the code and values of its sentence (text.Of).
 func (d *Docker) Push(ctx context.Context, dir, branch, base, allowed string) ([]Secret, error) {
 	return d.coded(branch)(d.push(ctx, dir, branch, base, allowed, branch, "", false))
@@ -294,6 +295,12 @@ func (d *Docker) push(ctx context.Context, dir, branch, base, allowed, to, lease
 	}
 	if base == "" {
 		return nil, fmt.Errorf("push %s: no base branch to check its CI files against", branch)
+	}
+	// A push onto another branch, a rescue, saves what branch holds wherever HEAD is.
+	if to == branch {
+		if err := d.atBranch(ctx, dir, branch); err != nil {
+			return nil, err
+		}
 	}
 	labels := d.labels(strings.TrimPrefix(branch, name.Name+"/"))
 	scratch := "refs/push/" + branch
@@ -353,6 +360,30 @@ func (d *Docker) push(ctx context.Context, dir, branch, base, allowed, to, lease
 	// the agent squashes its unpushed commits onto it.
 	_, err = d.git(ctx, dir, "update-ref", "refs/remotes/origin/"+branch, "refs/heads/"+branch)
 	return found, err
+}
+
+// OffBranchError is a push refused because the clone's HEAD is not at the
+// commit of Branch, the one pushed: the agent left it on the branch On, or
+// detached (""), and what the runner committed and reports is there (CLR-574).
+type OffBranchError struct{ Branch, On string }
+
+func (e *OffBranchError) Error() string {
+	return fmt.Sprintf("the issue's clone is on %s, not %s, so nothing was pushed", cmp.Or(e.On, "a detached HEAD"), e.Branch)
+}
+
+// atBranch is an *OffBranchError unless the clone's HEAD is at branch's
+// commit. It compares commits, not names: on another branch at the same
+// commit, the push carries all of HEAD's work.
+func (d *Docker) atBranch(ctx context.Context, dir, branch string) error {
+	at, err := d.git(ctx, dir, "for-each-ref", "--points-at", "HEAD", "--format=%(refname)", "refs/heads/"+branch)
+	if err != nil || strings.TrimSpace(at) == "refs/heads/"+branch {
+		return err
+	}
+	on, err := d.git(ctx, dir, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if _, err := ExitedZero(err); err != nil { // exit 1: detached
+		return err
+	}
+	return &OffBranchError{Branch: branch, On: strings.TrimSpace(on)}
 }
 
 // helper runs git with args in a throwaway helper container with the repo

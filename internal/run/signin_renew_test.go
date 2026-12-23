@@ -242,8 +242,6 @@ func TestSignInEnds(t *testing.T) {
 // call tries again, a forced one too.
 func TestRenewalFails(t *testing.T) {
 	old := guardedTimeout
-	guardedTimeout = 200 * time.Millisecond
-	t.Cleanup(func() { guardedTimeout = old })
 	useFakeClock(t)
 	for what, page := range map[string]any{
 		"a server error":  503,
@@ -267,7 +265,12 @@ func TestRenewalFails(t *testing.T) {
 				}
 				before, right := r.held(t), r.f.pages["POST /token"]
 				r.f.pages["POST /token"] = page
-				if got, err := r.p.accessToken(t.Context(), r.crm, refused); got != "" || err == nil || errors.Is(err, environment.ErrSignedOut) || redact.String(err.Error()) != err.Error() {
+				if what == "no answer" {
+					guardedTimeout = 200 * time.Millisecond // this request only: on a busy machine a good one takes longer
+				}
+				got, err := r.p.accessToken(t.Context(), r.crm, refused)
+				guardedTimeout = old
+				if got != "" || err == nil || errors.Is(err, environment.ErrSignedOut) || redact.String(err.Error()) != err.Error() {
 					t.Errorf("accessToken = %q, %v, want an error without a token", got, err)
 				}
 				if v := r.held(t); v != before || !r.reported(t) {
