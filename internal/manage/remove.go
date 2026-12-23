@@ -52,8 +52,8 @@ func RemoveProject(paths config.Paths, which Project) (config.Project, error) {
 // that status answers once the instance has. It copies the secrets to the
 // new ID, saves, then deletes the old ones; one not deleted goes to warn.
 // It returns the project before and after: with one ID it had the key
-// already, and nothing changed. The old ID's Docker volumes, notes and
-// outbox are DropLocal's, once its loop has ended.
+// already, and nothing changed. The old ID's Docker volumes, files, notes
+// and outbox are DropLocal's, once its loop has ended.
 func RenameProject(ctx context.Context, paths config.Paths, sec *secrets.Secrets, x workspace.Exec, version, instance string, status func() (localapi.Status, error), which Project, newKey string, warn func(error)) (old, p config.Project, err error) {
 	cfg, err := Load(paths)
 	if err != nil {
@@ -200,16 +200,17 @@ func Busy(ctx context.Context, paths config.Paths, x workspace.Exec, st localapi
 
 // DropLocal removes what p's ID names outside config.json: its Docker
 // containers, networks and volumes (the clones and the clients' sign-ins,
-// decision 2026-11-11-audit-fixes) unless a project in config.json still
-// has the ID, and its secrets, its session notes and its outbox unless a
-// project there still has both p's URL and its ID (CLR-468): a project
-// removed and added again keeps what its runs left there, and the secrets
-// it may hold itself. Its runs hold them: call it once p's loop has ended.
-// It only warns.
+// decision 2026-11-11-audit-fixes), its runs' attachments, outbox and
+// library skills folders and the subscription windows last seen for it
+// (CLR-566) unless a project in config.json still has the ID, and its
+// secrets, its session notes and its outbox unless a project there still
+// has both p's URL and its ID (CLR-468): a project removed and added again
+// keeps what its runs left there, and the secrets it may hold itself. Its
+// runs hold them: call it once p's loop has ended. It only warns.
 func DropLocal(ctx context.Context, paths config.Paths, sec *secrets.Secrets, x workspace.Exec, p config.Project, warn func(error)) {
 	keepNotes := false
 	var keepSecrets []secrets.Kind
-	// Docker names carry only the ID, so a namesake on another instance still uses them.
+	// These names carry only the ID, so a namesake on another instance still uses them.
 	if cfg, err := Load(paths); err != nil {
 		warn(err)
 	} else {
@@ -217,6 +218,14 @@ func DropLocal(ctx context.Context, paths config.Paths, sec *secrets.Secrets, x 
 			label := "label=" + workspace.ProjectLabel(p.ID())
 			if err := RemoveLabelled(ctx, x, label); err != nil {
 				warn(fmt.Errorf("%s's Docker volumes, with its clones and sign-ins, are not all removed; list them with `docker volume ls --filter %s`: %w", p.Key, label, err))
+			}
+			if err := run.DropFiles(paths.State, p); err != nil {
+				warn(err)
+			}
+			for _, client := range config.LimitClients {
+				if err := run.ForgetWindows(paths.State, client, p); err != nil {
+					warn(err)
+				}
 			}
 		}
 		// A project added again at the same URL keeps the notes and outbox its old runs left (CLR-468).

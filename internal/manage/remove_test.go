@@ -3,6 +3,7 @@ package manage
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -115,8 +116,10 @@ func (d *docker) exec(_ context.Context, _ []string, argv ...string) (string, er
 // CLR-302: DropLocal removes the Docker containers, networks and volumes,
 // the session notes and the outbox of p's ID, the Docker ones only when no
 // project in config.json still has the ID and the notes and outbox only
-// when no project has both the same URL and the ID (CLR-468). Of a project
-// added again it deletes only the secrets the new entry cannot hold (CLR-522).
+// when no project has both the same URL and the ID (CLR-468). The files of
+// its runs and its windows last seen go with the Docker ones (CLR-566). Of a
+// project added again it deletes only the secrets the new entry cannot hold
+// (CLR-522).
 func TestDropLocal(t *testing.T) {
 	gone := web
 	gone.URL = "https://b.example.com"
@@ -125,7 +128,7 @@ func TestDropLocal(t *testing.T) {
 	for _, tt := range []struct {
 		what   string
 		inCfg  *config.Project // a project config.json also holds
-		docker bool            // want the Docker volumes removed
+		docker bool            // want the Docker volumes, run files and windows removed
 		notes  bool            // want the notes, outbox and tokens deleted
 	}{
 		{"not in the config", nil, true, true},
@@ -138,7 +141,16 @@ func TestDropLocal(t *testing.T) {
 		}
 		p, sec := addSetup(t, append(ps, config.Project{Workspace: "default", URL: "https://c.example.com", Key: "API", Repository: "https://git.example.com/o/api"})...)
 		notes, outbox := run.PausedDir(p.State, gone), run.OutboxFile(p.State, gone)
-		for _, f := range []string{filepath.Join(notes, "WEB-1.json"), outbox} {
+		var files []string // of WEB's and of API's runs, in turn
+		for _, dir := range []string{"attachments", "agent-outbox", "library-skills"} {
+			files = append(files, filepath.Join(p.State, dir, "WEB", "WEB-1", "f"), filepath.Join(p.State, dir, "API", "API-1", "f"))
+		}
+		for _, client := range config.LimitClients {
+			if err := os.WriteFile(filepath.Join(p.State, run.WindowsFile(client)), []byte(`{"runner":{"label":"runner"},"project WEB":{"label":"WEB"},"project API":{"label":"API"}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, f := range append([]string{filepath.Join(notes, "WEB-1.json"), outbox}, files...) {
 			if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -169,6 +181,29 @@ func TestDropLocal(t *testing.T) {
 		}
 		if !reflect.DeepEqual(d.calls, want) {
 			t.Errorf("%s: docker calls %q, want %q", tt.what, d.calls, want)
+		}
+		for i, f := range files {
+			removed := tt.docker && i%2 == 0
+			if removed {
+				f = filepath.Dir(filepath.Dir(f)) // the project's whole folder
+			}
+			if _, err := os.Stat(f); errors.Is(err, os.ErrNotExist) != removed {
+				t.Errorf("%s: %s: %v", tt.what, f, err)
+			}
+		}
+		for _, client := range config.LimitClients {
+			wantSeen := []string{"API", "WEB", "runner"}
+			if tt.docker {
+				wantSeen = []string{"API", "runner"}
+			}
+			var labels []string
+			_, _, seen := run.NewSubscription(p.State, client, slog.New(slog.DiscardHandler)).Status()
+			for _, s := range seen {
+				labels = append(labels, s.Label)
+			}
+			if !slices.Equal(labels, wantSeen) {
+				t.Errorf("%s: %s windows of %q, want %q", tt.what, client, labels, wantSeen)
+			}
 		}
 		for _, f := range []string{notes, outbox} {
 			_, err := os.Stat(f)

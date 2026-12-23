@@ -2,6 +2,8 @@ package run
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -39,6 +41,21 @@ func (p *Project) dropAttachments(ref string) error {
 		}
 	}
 	return err
+}
+
+// DropFiles deletes the attachments, outbox and library skills folders of
+// every issue of p, a project no longer in the config (CLR-566). They are
+// named by p's ID alone: call it only when no other project has that ID.
+func DropFiles(state string, p config.Project) error {
+	var errs []error
+	for _, dir := range []string{attachmentsDir(state, p, ""), outboxDir(state, p, ""), libraryDir(state, p, "")} {
+		// The config allows any id without whitespace: one like ".." names a folder that is not p's.
+		if filepath.Base(dir) != p.ID() {
+			return fmt.Errorf("the id %q is no folder name, so its attachments, outbox and library skills folders are not removed", p.ID())
+		}
+		errs = append(errs, os.RemoveAll(dir))
+	}
+	return errors.Join(errs...)
 }
 
 // outboxDir is the host folder the agent containers of the run on ref mount
