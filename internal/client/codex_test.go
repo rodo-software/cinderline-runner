@@ -219,7 +219,7 @@ func TestParseCodexBareStatusNotSignedOut(t *testing.T) {
 // the prompt on stdin, only the OpenAI key and the token, the state volume
 // prepared and the team's time limit. Codex has no turn limit to hit.
 func TestCodexRunFresh(t *testing.T) {
-	out := "noise\n" + `{"type":"thread.started","thread_id":"th_1"}` + "\n" +
+	out := "noise\n" + `{"type":"thread.started","thread_id":"019a5c3e-0000-7000-8000-000000000001"}` + "\n" +
 		`{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Done."}}` + "\n" +
 		`{"type":"turn.completed","usage":{"input_tokens":5,"cached_input_tokens":0,"output_tokens":1,"reasoning_output_tokens":0}}`
 	env := &environment.Fake{Runs: []environment.RunReply{{Output: out}}}
@@ -259,7 +259,7 @@ func TestCodexRunFresh(t *testing.T) {
 	if s := turnSpec(calls[0]); !reflect.DeepEqual(s, want) {
 		t.Errorf("Spec =\n%+v\nwant\n%+v", s, want)
 	}
-	if res.SessionID != "th_1" || res.Report != "Done." || res.Tail != environment.Tail(out) || res.Usage == nil || res.HitTurnLimit {
+	if res.SessionID != "019a5c3e-0000-7000-8000-000000000001" || res.Report != "Done." || res.Tail != environment.Tail(out) || res.Usage == nil || res.HitTurnLimit {
 		t.Errorf("Result = %+v", res)
 	}
 	if len(docker) != 3 || !slices.Contains(docker[0], "volume") || !slices.Contains(docker[1], "chown 1000:1000 /s && cd /s && mkdir -p codex codex/skills && chown 1000:1000 codex codex/skills") {

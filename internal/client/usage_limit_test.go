@@ -15,7 +15,7 @@ import (
 
 // CL-267's recorded fields, with unrelated fields omitted. The weekly case
 // uses the same event shape; the duration is not part of detection.
-const claudeUsageResult = `{"type":"result","is_error":true,"api_error_status":429,"api_error":"usage_limit_reached","result":"You've hit your 5-hour limit · resets 10:40am (UTC)","session_id":"s1"}`
+const claudeUsageResult = `{"type":"result","is_error":true,"api_error_status":429,"api_error":"usage_limit_reached","result":"You've hit your 5-hour limit · resets 10:40am (UTC)","session_id":"5f0c4ad6-1b0e-4c1e-9a43-0d1c2e1b7a10"}`
 
 func TestParseClaudeUsageLimit(t *testing.T) {
 	event := func(status, limit, reset string) string {
@@ -71,17 +71,17 @@ func TestParseClaudeUsageLimit(t *testing.T) {
 }
 
 func TestClaudeUsageLimitKeepsSession(t *testing.T) {
-	for _, session := range []string{"", "s1"} {
+	for _, session := range []string{"", "5f0c4ad6-1b0e-4c1e-9a43-0d1c2e1b7a10"} {
 		for _, exitErr := range []error{nil, errors.New("exit status 1")} {
 			// A resumed CLI can reject before printing a session ID.
 			out := claudeUsageResult
 			if session != "" {
-				out = strings.ReplaceAll(out, `,"session_id":"s1"`, "")
+				out = strings.ReplaceAll(out, `,"session_id":"5f0c4ad6-1b0e-4c1e-9a43-0d1c2e1b7a10"`, "")
 			}
 			env := &environment.Fake{Runs: []environment.RunReply{{Output: out, Err: exitErr}}}
 			c := &CLI{Name: "claude", Project: "CSR", Env: env, Exec: func(context.Context, []string, ...string) (string, error) { return "", nil }}
 			got, err := c.Run(context.Background(), Turn{Dir: "/runs/CSR-1", SessionID: session})
-			if err == nil || !got.HitUsageLimit || got.SessionID != "s1" || got.Tail != out {
+			if err == nil || !got.HitUsageLimit || got.SessionID != "5f0c4ad6-1b0e-4c1e-9a43-0d1c2e1b7a10" || got.Tail != out {
 				t.Errorf("Run = %+v, %v", got, err)
 			}
 			if exitErr != nil && !errors.Is(err, exitErr) {
@@ -98,17 +98,17 @@ func TestClaudeUsageLimitKeepsSession(t *testing.T) {
 // as a subscription limit. These are synthetic boundary cases.
 func TestGeneric429IsNotUsageLimit(t *testing.T) {
 	for name, out := range map[string]string{
-		"claude":   `{"type":"result","is_error":true,"api_error_status":429,"api_error":"rate_limit_error","session_id":"s1"}`,
-		"codex":    `{"type":"thread.started","thread_id":"s1"}` + "\n" + `{"type":"turn.failed","error":{"message":"unexpected status 429 Too Many Requests"}}`,
-		"gemini":   `{"type":"init","session_id":"s1"}` + "\n" + `{"type":"result","status":"error","error":{"type":"APIError","message":"429 Too Many Requests"}}`,
-		"opencode": `{"type":"error","sessionID":"s1","error":{"name":"APIError","data":{"statusCode":429,"message":"Too Many Requests"}}}`,
+		"claude":   `{"type":"result","is_error":true,"api_error_status":429,"api_error":"rate_limit_error","session_id":"5f0c4ad6-1b0e-4c1e-9a43-0d1c2e1b7a10"}`,
+		"codex":    `{"type":"thread.started","thread_id":"5f0c4ad6-1b0e-4c1e-9a43-0d1c2e1b7a10"}` + "\n" + `{"type":"turn.failed","error":{"message":"unexpected status 429 Too Many Requests"}}`,
+		"gemini":   `{"type":"init","session_id":"5f0c4ad6-1b0e-4c1e-9a43-0d1c2e1b7a10"}` + "\n" + `{"type":"result","status":"error","error":{"type":"APIError","message":"429 Too Many Requests"}}`,
+		"opencode": `{"type":"error","sessionID":"5f0c4ad6-1b0e-4c1e-9a43-0d1c2e1b7a10","error":{"name":"APIError","data":{"statusCode":429,"message":"Too Many Requests"}}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			boom := errors.New("exit 1")
 			env := &environment.Fake{Runs: []environment.RunReply{{Output: out, Err: boom}}}
 			c := &CLI{Name: name, Project: "CSR", Credential: "test-key", Env: env, Exec: func(context.Context, []string, ...string) (string, error) { return "", nil }}
 			got, err := c.Run(context.Background(), Turn{Dir: "/runs/CSR-1"})
-			if !errors.Is(err, boom) || got.HitUsageLimit || !got.ResetsAt.IsZero() || got.SessionID != "s1" {
+			if !errors.Is(err, boom) || got.HitUsageLimit || !got.ResetsAt.IsZero() || got.SessionID != "5f0c4ad6-1b0e-4c1e-9a43-0d1c2e1b7a10" {
 				t.Errorf("Run = %+v, %v", got, err)
 			}
 		})
@@ -116,9 +116,9 @@ func TestGeneric429IsNotUsageLimit(t *testing.T) {
 }
 
 func TestClaudeUsageLimitEventKeepsEarlierSession(t *testing.T) {
-	out := `{"type":"system","subtype":"init","session_id":"s1"}` + "\n" + `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected"}}`
+	out := `{"type":"system","subtype":"init","session_id":"5f0c4ad6-1b0e-4c1e-9a43-0d1c2e1b7a10"}` + "\n" + `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected"}}`
 	got := parseClaude(out)
-	if !got.HitUsageLimit || got.SessionID != "s1" {
+	if !got.HitUsageLimit || got.SessionID != "5f0c4ad6-1b0e-4c1e-9a43-0d1c2e1b7a10" {
 		t.Fatalf("result = %+v", got)
 	}
 }

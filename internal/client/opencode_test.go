@@ -248,8 +248,8 @@ func TestParseOpenCodeRecordedError(t *testing.T) {
 // libraries, the state volume prepared for the agent user, and the team's
 // time limit; OpenCode names the session.
 func TestOpenCodeRunFresh(t *testing.T) {
-	out := "noise\n" + `{"type":"text","sessionID":"ses_1","part":{"messageID":"m","text":"Done."}}` + "\n" +
-		`{"type":"step_finish","sessionID":"ses_1","part":{"tokens":{"output":5}}}`
+	out := "noise\n" + `{"type":"text","sessionID":"ses_e4e31bb00ffeDTtaaRXCNF5InN","part":{"messageID":"m","text":"Done."}}` + "\n" +
+		`{"type":"step_finish","sessionID":"ses_e4e31bb00ffeDTtaaRXCNF5InN","part":{"tokens":{"output":5}}}`
 	env := &environment.Fake{Runs: []environment.RunReply{{Output: out}}}
 	var docker [][]string
 	c := &CLI{
@@ -287,7 +287,7 @@ func TestOpenCodeRunFresh(t *testing.T) {
 	if s := turnSpec(calls[0]); !reflect.DeepEqual(s, want) {
 		t.Errorf("Spec =\n%+v\nwant\n%+v", s, want)
 	}
-	if res.SessionID != "ses_1" || res.Report != "Done." || res.Tail != environment.Tail(out) || res.Usage == nil || res.HitTurnLimit {
+	if res.SessionID != "ses_e4e31bb00ffeDTtaaRXCNF5InN" || res.Report != "Done." || res.Tail != environment.Tail(out) || res.Usage == nil || res.HitTurnLimit {
 		t.Errorf("Result = %+v", res)
 	}
 	if len(docker) != 2 || !slices.Contains(docker[0], "volume") || !slices.Contains(docker[1], "chown 1000:1000 /s") {

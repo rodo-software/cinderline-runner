@@ -113,8 +113,8 @@ func TestParseClaudeTurnLimit(t *testing.T) {
 
 // parseRun reads the result of Claude Code JSON output.
 func TestParseClaudeResult(t *testing.T) {
-	out := "noise\n" + `{"type":"result","subtype":"success","result":" Report. ","session_id":"u-1"}`
-	if got, want := parseClaude(out), (Result{SessionID: "u-1", Report: "Report."}); !reflect.DeepEqual(got, want) {
+	out := "noise\n" + `{"type":"result","subtype":"success","result":" Report. ","session_id":"5f0c4ad6-1b0e-4c1e-9a43-0d1c2e1b7a10"}`
+	if got, want := parseClaude(out), (Result{SessionID: "5f0c4ad6-1b0e-4c1e-9a43-0d1c2e1b7a10", Report: "Report."}); !reflect.DeepEqual(got, want) {
 		t.Errorf("parseClaude = %+v, want %+v", got, want)
 	}
 	if !parseClaude(`{"subtype":"error_max_turns"}`).HitTurnLimit {
@@ -169,16 +169,16 @@ func TestParseClaudeServedModel(t *testing.T) {
 // stderr, leaves the result its report, usage and limits (CLR-399).
 func TestParseClaudeResultBeforeLaterJSON(t *testing.T) {
 	out := strings.Join([]string{
-		`{"type":"system","subtype":"init","session_id":"s1"}`,
-		`{"type":"result","subtype":"error_max_turns","api_error":"usage_limit_reached","result":"Done.","session_id":"s1","total_cost_usd":1.5,"usage":{"input_tokens":7}}`,
-		`{"level":"info","msg":"mcp server shut down","result":"ignored","usage":{"input_tokens":99}}`,
+		`{"type":"system","subtype":"init","session_id":"5f0c4ad6-1b0e-4c1e-9a43-0d1c2e1b7a10"}`,
+		`{"type":"result","subtype":"error_max_turns","api_error":"usage_limit_reached","result":"Done.","session_id":"5f0c4ad6-1b0e-4c1e-9a43-0d1c2e1b7a10","total_cost_usd":1.5,"usage":{"input_tokens":7}}`,
+		`{"level":"info","msg":"mcp server shut down","result":"5f0c4ad6-1b0e-4c1e-9a43-0d1c2e1b7a10","usage":{"input_tokens":99}}`,
 	}, "\n")
 	got := parseClaude(out)
 	cost := 1.5
 	if want := (&Usage{InputTokens: 7, CostUSD: &cost}); !reflect.DeepEqual(got.Usage, want) {
 		t.Errorf("usage = %+v, want %+v", got.Usage, want)
 	}
-	if got.Report != "Done." || !got.HitTurnLimit || !got.HitUsageLimit || got.SessionID != "s1" {
+	if got.Report != "Done." || !got.HitTurnLimit || !got.HitUsageLimit || got.SessionID != "5f0c4ad6-1b0e-4c1e-9a43-0d1c2e1b7a10" {
 		t.Errorf("parseClaude = %+v", got)
 	}
 }
@@ -244,7 +244,7 @@ var wantIdentity = []string{"GIT_AUTHOR_NAME=Dev / Coder", "GIT_AUTHOR_EMAIL=" +
 // credential and token, the state volume prepared for the agent user, and the
 // team's time limit; the result comes from the whole output.
 func TestClaudeRunFresh(t *testing.T) {
-	out := "noise\n" + `{"type":"result","subtype":"success","result":"Done.","session_id":"ignored","usage":{"output_tokens":5}}`
+	out := "noise\n" + `{"type":"result","subtype":"success","result":"Done.","session_id":"5f0c4ad6-1b0e-4c1e-9a43-0d1c2e1b7a10","usage":{"output_tokens":5}}`
 	env := &environment.Fake{Runs: []environment.RunReply{{Output: out}}}
 	var docker [][]string
 	c := &CLI{
@@ -283,7 +283,7 @@ func TestClaudeRunFresh(t *testing.T) {
 	if !reflect.DeepEqual(s, want) {
 		t.Errorf("Spec =\n%+v\nwant\n%+v", s, want)
 	}
-	if res.SessionID != "ignored" || res.Report != "Done." || res.Tail != environment.Tail(out) || res.Usage == nil {
+	if res.SessionID != "5f0c4ad6-1b0e-4c1e-9a43-0d1c2e1b7a10" || res.Report != "Done." || res.Tail != environment.Tail(out) || res.Usage == nil {
 		t.Errorf("Result = %+v", res)
 	}
 	if len(docker) != 3 || !slices.Contains(docker[0], "volume") || !slices.Contains(docker[1], "chown 1000:1000 /s && cd /s && mkdir -p claude && chown 1000:1000 claude") {
@@ -420,8 +420,8 @@ func TestClaudeRunRefusesDirOutsideRuns(t *testing.T) {
 // A stream-json turn stopped before its result event ends with a message
 // line: the session is kept for a resume, and there is no report or usage.
 func TestParseClaudeStoppedStream(t *testing.T) {
-	out := `{"type":"system","subtype":"init","session_id":"s1"}` + "\n" + `{"type":"assistant","message":{"usage":{"output_tokens":3}},"session_id":"s1"}`
-	if got, want := parseClaude(out), (Result{SessionID: "s1"}); !reflect.DeepEqual(got, want) {
+	out := `{"type":"system","subtype":"init","session_id":"5f0c4ad6-1b0e-4c1e-9a43-0d1c2e1b7a10"}` + "\n" + `{"type":"assistant","message":{"usage":{"output_tokens":3}},"session_id":"5f0c4ad6-1b0e-4c1e-9a43-0d1c2e1b7a10"}`
+	if got, want := parseClaude(out), (Result{SessionID: "5f0c4ad6-1b0e-4c1e-9a43-0d1c2e1b7a10"}); !reflect.DeepEqual(got, want) {
 		t.Errorf("parseClaude = %+v, want %+v", got, want)
 	}
 }

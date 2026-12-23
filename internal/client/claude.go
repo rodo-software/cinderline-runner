@@ -182,7 +182,7 @@ func parseClaude(out string) Result {
 			RateLimitInfo RateLimit `json:"rate_limit_info"`
 		}
 		_ = json.Unmarshal([]byte(line), &e)
-		if e.SessionID != "" {
+		if sessionID.MatchString(e.SessionID) { // a hook's line may name another (CLR-559)
 			res.SessionID = e.SessionID
 		}
 		if (e.Type == "assistant" || e.Type == "result") && (e.Error == "authentication_failed" || e.APIErrorStatus == 401 || e.APIErrorStatus == 403) {

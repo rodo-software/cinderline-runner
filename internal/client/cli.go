@@ -231,6 +231,9 @@ func (c *CLI) Run(ctx context.Context, t Turn) (Result, error) {
 		c.forgetState()
 	}
 	res := k.parse(out)
+	if !sessionID.MatchString(res.SessionID) {
+		res.SessionID = "" // a hook's or MCP server's, never one to resume or delete by (CLR-559)
+	}
 	res.SessionID = cmp.Or(res.SessionID, t.SessionID)
 	res.Tail = environment.Tail(out)
 	res.CommandSeconds, res.Commands = cs.report(began, ended)
@@ -419,23 +422,35 @@ func PrepareState(ctx context.Context, x workspace.Exec, project, client string)
 	return nil
 }
 
-// sessionName is what a session ID or issue ref may hold before it goes
-// into a find pattern: no glob or path characters.
-var sessionName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
+// refName is what an issue ref may hold before it goes into a find pattern:
+// no glob or path characters.
+var refName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
+
+// sessionID is the shape of every client's session IDs: OpenCode's ses_ and
+// 26 characters (at least 20, as a shorter one could be the start of
+// several), the others' a UUID, of any version as Mistral Vibe's is random
+// hex (read in 3.2.9). Any other value came from a hook or MCP server
+// on the turn's output, and may be part of the name of a sign-in or of every
+// session's folder (CLR-559).
+var sessionID = regexp.MustCompile(`^([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|ses_[0-9A-Za-z]{20,})$`)
 
 // DeleteSession removes a finished issue's client files from the project's
 // state volumes: the issue's own folder (ownStateDir), every file or folder
-// whose name holds session, and Claude Code's folder for the issue's clone
-// /runs/<ref>, which also holds its workers' sessions. Every client's volume
-// is searched, as an issue's agents run on several clients, but only those
-// that exist: mounting a missing volume would create it.
+// whose name holds session, if that is a sessionID, and Claude Code's folder
+// for the issue's clone /runs/<ref>, which also holds its workers' sessions.
+// Every client's volume is searched, as an issue's agents run on several
+// clients, but only those that exist: mounting a missing volume would create
+// it.
 //
 // shortcut: by name, so Gemini CLI's chat files (named by an ID prefix) and
 // OpenCode's message parts or database rows stay; delete per client when
 // those grow large.
 func DeleteSession(ctx context.Context, x workspace.Exec, project, ref, session string) error {
-	if !sessionName.MatchString(ref) || session != "" && (len(session) < 8 || !sessionName.MatchString(session)) {
-		return fmt.Errorf("delete session: %q / %q is not an issue ref and session ID", ref, session)
+	if !refName.MatchString(ref) {
+		return fmt.Errorf("delete session: %q is not an issue ref", ref)
+	}
+	if !sessionID.MatchString(session) {
+		session = "" // not an error: a note from before CLR-559 may hold one, and the rest must still go
 	}
 	out, err := x(ctx, nil, "docker", "volume", "ls", "--quiet", "--filter", "name="+StateVolume(project, ""))
 	if err != nil {

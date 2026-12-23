@@ -241,7 +241,7 @@ func geminiTools() tools.Mount {
 // needs, only the key and the token, the state volume prepared and the team's
 // time limit.
 func TestGeminiRunFresh(t *testing.T) {
-	out := `{"type":"init","session_id":"s-1","model":"gemini-2.5-pro"}` + "\n" +
+	out := `{"type":"init","session_id":"739e1123-0386-4683-911a-96ff5f72dcf2","model":"gemini-2.5-pro"}` + "\n" +
 		`{"type":"message","role":"assistant","content":"Done.","delta":true}` + "\n" +
 		`{"type":"result","status":"success","stats":{"total_tokens":6,"input_tokens":5,"output_tokens":1,"cached":0,"input":5}}`
 	env := &environment.Fake{Runs: []environment.RunReply{{Output: out}}}
@@ -279,7 +279,7 @@ func TestGeminiRunFresh(t *testing.T) {
 	if s := turnSpec(calls[0]); !reflect.DeepEqual(s, want) {
 		t.Errorf("Spec =\n%+v\nwant\n%+v", s, want)
 	}
-	if res.SessionID != "s-1" || res.Report != "Done." || res.Tail != environment.Tail(out) || res.Usage == nil || res.HitTurnLimit {
+	if res.SessionID != "739e1123-0386-4683-911a-96ff5f72dcf2" || res.Report != "Done." || res.Tail != environment.Tail(out) || res.Usage == nil || res.HitTurnLimit {
 		t.Errorf("Result = %+v", res)
 	}
 	if len(docker) != 2 || !slices.Contains(docker[0], "volume") || !slices.Contains(docker[1], "chown 1000:1000 /s && cd /s && mkdir -p gemini gemini/.gemini gemini/.gemini/extensions gemini/.agents gemini/.agents/skills && chown 1000:1000 gemini gemini/.gemini gemini/.gemini/extensions gemini/.agents gemini/.agents/skills") {
