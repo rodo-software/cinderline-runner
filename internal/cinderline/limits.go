@@ -307,13 +307,17 @@ func cleanRequest(method, u string) bool {
 // codedAsIs is a text's code and values, each string redacted, as the app
 // takes them: their strings together are at most limit, the text's cap the
 // app checks them against. Over it, or without a code, neither goes and the
-// app shows the text (TextValues). As is, for a text that keeps its URLs, as
-// a workspace note and a report error do, so a value does too.
+// app shows the text (TextValues). A blank string is left out: the app makes
+// it null and refuses the whole request with 422, and without the value it
+// shows the text (CLR-577). As is, for a text that keeps its URLs, as a
+// workspace note and a report error do, so a value does too.
 func codedAsIs(code string, values map[string]any, limit int) (string, map[string]any) {
 	out, n := make(map[string]any, len(values)), 0 // empty is left out, as nil is
 	for k, v := range values {
 		if s, ok := v.(string); ok {
-			s = redact.String(s)
+			if s = redact.String(s); strings.TrimSpace(s) == "" {
+				continue
+			}
 			n += utf8.RuneCountInString(s)
 			v = s
 		}

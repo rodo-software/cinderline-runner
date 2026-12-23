@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"math"
 	"math/rand/v2"
+	"net/http"
 	"path"
 	"regexp"
 	"runtime/debug"
@@ -318,6 +318,7 @@ func (l *loop) poll() (wait time.Duration) {
 		return l.standBy()
 	}
 	if err != nil {
+		l.dropRefused(err, req)
 		return l.failed(err)
 	}
 	l.backoff, l.upgrade = 0, ""
@@ -511,6 +512,34 @@ func (l *loop) failed(err error) time.Duration {
 	l.backoff = min(max(2*l.backoff, time.Second), maxBackoff)
 	p.Log.Warn("poll failed", "project", p.Config.Key, "err", err, "retry_in", l.backoff)
 	return waitFor(l.backoff)
+}
+
+// dropRefused drops the review and merge check facts of a poll the app
+// refused with 422, so one it does not take cannot keep the project from
+// every later poll (CLR-577). The app lists their issues again, so the next
+// pass or check finds them again.
+func (l *loop) dropRefused(err error, req cinderline.PollRequest) {
+	var api *cinderline.APIError
+	if !errors.As(err, &api) || api.StatusCode != http.StatusUnprocessableEntity {
+		return
+	}
+	var refs []string
+	// Only what was in the poll: review facts that wait for review_after did not cause it.
+	if len(req.Review) > 0 {
+		l.facts = nil
+		for _, f := range req.Review {
+			refs = append(refs, f.Ref)
+		}
+	}
+	if len(req.MergeChecks) > 0 {
+		l.checked = nil
+		for _, f := range req.MergeChecks {
+			refs = append(refs, f.Ref)
+		}
+	}
+	if len(refs) > 0 {
+		l.p.Log.Warn("the app refused the poll, its review and merge check facts dropped", "project", l.p.Config.Key, "issues", refs)
+	}
 }
 
 // report is the runner's report, whole.
@@ -934,8 +963,6 @@ func updateError(client string, f tools.Failure) cinderline.ReportError {
 		code, msg = "cli_release_unchecked", fmt.Sprintf("The runner could not check %s %s, so it %s: %s", client, f.Version, stays, why)
 	}
 	values := text.Values{"client": client, "version": f.Version, "live": f.Live, "error": why}
-	// The app answers 422 to a poll with an empty value.
-	maps.DeleteFunc(values, func(_ string, v any) bool { return v == "" })
 	return cinderline.ReportError{Kind: cinderline.KindCLIUpdate, Message: msg, MessageCode: code, MessageValues: values}
 }
 

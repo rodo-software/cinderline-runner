@@ -14,13 +14,14 @@ import (
 // reason and of a failed check's description and log, each string value
 // redacted and without URLs as the text is. Without a text, or with values
 // over the text's cap, neither goes: the app shows the text.
+// A blank value never goes: the app would refuse the request (CLR-577).
 func TestNextSendsCodesBesideTexts(t *testing.T) {
 	redact.Add("test secret", "secret-value-1234567890")
 	s := &server{status: []int{200, 200, 200}, body: `{"state":"x","step":{"kind":"done"}}`}
 	c := s.client(t)
 	words := "push https://git.example/o/r.git failed: secret-value-1234567890"
 	last := LastStep{Step: "publish", Outcome: "failed", Error: new("Pushing failed: " + words), ErrorCode: "push_failed", ErrorValues: map[string]any{"branch": "b", "error": words},
-		Reason: new("The forge refused: 405"), ReasonCode: "merge_refused", ReasonValues: map[string]any{"forge": "GitLab", "status": 405, "message": "no"},
+		Reason: new("The forge refused: 405"), ReasonCode: "merge_refused", ReasonValues: map[string]any{"forge": "GitLab", "status": 405, "message": "no", "blank": " \n"},
 		Checks: []FailedCheck{{Name: "pipeline", Description: "pipeline failed", DescriptionCode: "pipeline_status", DescriptionValues: map[string]any{"status": "failed"},
 			Log: "No log", LogCode: "no_log_failed_only"}}}
 	if _, err := c.Next(context.Background(), "CSR-1", NextRequest{ID: "id", Last: &last}); err != nil {
