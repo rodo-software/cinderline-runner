@@ -122,9 +122,9 @@ type loop struct {
 // startHold is a slot's wait after a run that did not start.
 type startHold struct {
 	wait       time.Duration
-	since      time.Time // when the run that did not start ended
-	at         time.Time // no job before this
-	notStarted *cinderline.ReportError
+	since      time.Time               // when the run that did not start ended
+	at         time.Time               // no job before this
+	notStarted *cinderline.ReportError // reported until at
 }
 
 // Loop polls the app for the project every poll_after seconds and does
@@ -180,7 +180,7 @@ func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan s
 		case facts := <-l.upkeepDone:
 			l.upkeep, l.upkeepRefs, l.facts, l.lastUpkeep = false, nil, facts, time.Now()
 			p.setUpkeep(false)
-			timer.Reset(0) // its facts, and a job the pass held back, need not wait for poll_after
+			timer.Reset(0) // a job the pass held back need not wait for poll_after; its facts wait for review_after
 		case facts := <-l.watchDone:
 			l.watching, l.checked = false, append(l.checked, facts...) // for the next poll, which need not come sooner
 		case f := <-l.signInDone:
@@ -282,8 +282,8 @@ func (l *loop) poll() (wait time.Duration) {
 	}()
 	var asked []string
 	var stranded []workspace.Clone
-	// Standing by, the poll is refused anyway: no Docker work to list the clones each poll_after.
-	tidy := !l.upkeep && !l.draining && !l.standby && l.dockerOK && (l.lastTidy.IsZero() || time.Since(l.lastTidy) >= tidyEvery)
+	// Standing by or backing off, the poll likely fails again: no Docker work to list the clones each time.
+	tidy := !l.upkeep && !l.draining && !l.standby && l.backoff == 0 && l.dockerOK && (l.lastTidy.IsZero() || time.Since(l.lastTidy) >= tidyEvery)
 	if tidy {
 		var ok bool
 		if asked, stranded, ok = p.held(l.ctx); !ok {
@@ -558,7 +558,7 @@ func (l *loop) report() cinderline.Report {
 		errs = append(errs, cinderline.ReportError{Kind: cinderline.KindDocker, Message: l.dockerWhy.Error(), MessageCode: c.Code, MessageValues: c.Values})
 	}
 	for _, h := range []startHold{l.teamHold, l.managerHold} {
-		if h.notStarted != nil {
+		if h.notStarted != nil && time.Now().Before(h.at) {
 			errs = append(errs, *h.notStarted)
 		}
 	}
@@ -810,9 +810,9 @@ func (l *loop) start(proj cinderline.Project, jb cinderline.Job, slot int, place
 	}()
 }
 
-// ended records how a run ended. One that did not start is reported and
-// holds off the next job, longer each time; one that starts after it ends
-// that.
+// ended records how a run ended. One that did not start holds off
+// the next job, longer each time, and is reported while it does; one that
+// starts after it ends that.
 func (l *loop) ended(e ended) {
 	p := l.p
 	l.lastTidy = time.Time{}

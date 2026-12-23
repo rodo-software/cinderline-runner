@@ -365,7 +365,7 @@ func TestTidyPushesOnlyTheIssuesOwnClone(t *testing.T) {
 
 // A stranded clone is pushed only against a known base: when the forge
 // cannot name it, the push gets none, which Workspace.Push refuses, and
-// the forge is asked only when there is a stranded clone.
+// the forge is asked only when there is a stranded clone or one to remove.
 func TestTidyWithoutABase(t *testing.T) {
 	noBase := proj
 	noBase.BaseBranch = ""
@@ -572,4 +572,25 @@ func TestTidyBundles(t *testing.T) {
 		t.Errorf("left %q, want %q", left, want)
 	}
 	(&Project{State: t.TempDir(), Log: discard()}).tidyBundles() // no cache yet: nothing to do
+}
+
+// CLR-569: a closed issue's uncommitted work strands its clone only once it
+// is committed, so the base is looked up then too, and the work is pushed.
+func TestTidyLooksUpTheBaseForWorkLeftInAClone(t *testing.T) {
+	noBase := proj
+	noBase.BaseBranch = ""
+	f := newFixture(t)
+	f.fg.DefaultBranches = []forge.DefaultBranchReply{{Branch: "trunk"}}
+	f.ws.Clones = []string{workspace.RunsPath + "/CSR-7"}
+	f.ws.Strandeds = []workspace.StrandedReply{{Clones: []workspace.Clone{{Dir: workspace.RunsPath + "/CSR-7", Branch: name.Name + "/CSR-7"}}}}
+	f.ws.Removes = []error{nil}
+	f.p.tidy(context.Background(), noBase, []string{"CSR-7"}, []cinderline.HeldItem{{Ref: "CSR-7", Session: "drop"}}, nil)
+	for _, c := range f.ws.Calls() {
+		if (c.Method == "InBase" && c.Args[1] != "trunk") || (c.Method == "Push" && c.Args[2] != "trunk") {
+			t.Errorf("%s %v; want it against trunk", c.Method, c.Args)
+		}
+	}
+	if got := methods(f.ws); !slices.Contains(got, "Push") || !slices.Contains(got, "Remove") {
+		t.Errorf("workspace calls %v; want the work pushed and the clone removed", got)
+	}
 }

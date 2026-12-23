@@ -150,8 +150,8 @@ func TestCodexSignInReadsItsWindows(t *testing.T) {
 		t.Fatalf("models %q, %v", ids, err)
 	}
 	want := &Windows{
-		FiveHour: &Window{Utilization: 0.12, ResetsAt: time.Unix(1765200000, 0)},
-		SevenDay: &Window{Utilization: 0.82, ResetsAt: time.Unix(1765700000, 0)},
+		FiveHour: &Window{Utilization: 0.12, ResetsAt: time.Unix(1765200000, 0).UTC()},
+		SevenDay: &Window{Utilization: 0.82, ResetsAt: time.Unix(1765700000, 0).UTC()},
 	}
 	if !reflect.DeepEqual(w, want) {
 		t.Errorf("windows %+v, %+v; want %+v, %+v", w.FiveHour, w.SevenDay, want.FiveHour, want.SevenDay)
@@ -174,6 +174,7 @@ func TestParseCodexWindowsFailsSafe(t *testing.T) {
 		{"no rateLimits", `{"id":2,"result":{}}`},
 		{"another shape", `{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":"high"}}}}`},
 		{"other lengths, no reset", `{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":25,"windowDurationMins":15,"resetsAt":1},"secondary":{"usedPercent":25,"windowDurationMins":10080,"resetsAt":null}}}}`},
+		{"a reset in milliseconds", `{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":25,"windowDurationMins":300,"resetsAt":1765200000000}}}}`}, // CLR-569
 	} {
 		if w := parseCodexWindows(tc.out); w == nil || w.FiveHour != nil || w.SevenDay != nil {
 			t.Errorf("%s: %+v, want both unknown", tc.name, w)

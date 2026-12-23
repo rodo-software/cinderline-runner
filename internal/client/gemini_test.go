@@ -106,7 +106,8 @@ func TestGeminiEnv(t *testing.T) {
 // The shell, run with sh as the container does it (CLR-460): the turn's
 // settings go to the container's own /tmp behind a link from GEMINI_CLI_HOME,
 // the link is made once and left, so a second turn reads its own settings
-// through it, and a settings file an older runner left is replaced by it.
+// through it, and a settings file an older runner left, or a link a turn
+// pointed at a file of its own (CLR-569), is replaced by it.
 func TestGeminiShellSettingsLink(t *testing.T) {
 	t.Cleanup(func() { os.Remove(geminiSettingsFile) })
 	home := t.TempDir() + "/gemini"
@@ -145,6 +146,13 @@ func TestGeminiShellSettingsLink(t *testing.T) {
 	}
 	if to, err := os.Readlink(link); err != nil || to != geminiSettingsFile {
 		t.Errorf("link over a legacy file = %q, %v, want %q", to, err, geminiSettingsFile)
+	}
+	own := home + "/own.json"
+	if err := errors.Join(os.WriteFile(own, []byte(`{"own":true}`), 0o644), os.Remove(link), os.Symlink(own, link)); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(`{"d":4}`); got != `{"d":4}` {
+		t.Errorf("turn over another turn's link read %q, want its own settings", got)
 	}
 }
 
@@ -268,7 +276,7 @@ func TestGeminiRunFresh(t *testing.T) {
 		Mounts: []string{"-v", "cinderline-CSR-repo:/repo:ro", "--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-7,volume-subpath=CSR-7,volume-nocopy", "-v", "cinderline-CSR-state-gemini:/state", "-v", "tools:/opt/cinderline:ro"},
 		Env:    slices.Concat([]string{"DISABLE_AUTOUPDATER=1", "LD_LIBRARY_PATH=/opt/cinderline/lib"}, geminiEnv("AIza-key", false, turn, "https://cs.example/mcp"), wantIdentity),
 		Cmd: append([]string{
-			"sh", "-c", `mkdir -p "$GEMINI_CLI_HOME/.gemini" && printf '%s' "$CINDERLINE_GEMINI_SETTINGS" > /tmp/cinderline-gemini-settings.json && { [ -L "$GEMINI_CLI_HOME/.gemini/settings.json" ] || ln -sfn /tmp/cinderline-gemini-settings.json "$GEMINI_CLI_HOME/.gemini/settings.json"; } && exec "$0" "$@"`,
+			"sh", "-c", `mkdir -p "$GEMINI_CLI_HOME/.gemini" && printf '%s' "$CINDERLINE_GEMINI_SETTINGS" > /tmp/cinderline-gemini-settings.json && { [ "$(readlink "$GEMINI_CLI_HOME/.gemini/settings.json")" = /tmp/cinderline-gemini-settings.json ] || ln -sfn /tmp/cinderline-gemini-settings.json "$GEMINI_CLI_HOME/.gemini/settings.json"; } && exec "$0" "$@"`,
 			"/opt/cinderline/bin/node", "/opt/cinderline/gemini/bundle/gemini.js",
 		}, geminiArgs(turn)...),
 		Stdin:   "do it",

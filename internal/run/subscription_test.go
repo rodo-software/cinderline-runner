@@ -199,3 +199,16 @@ func TestForgetWindows(t *testing.T) {
 		t.Errorf("after the project's: %+v", seen)
 	}
 }
+
+// CLR-569: windows that cannot be encoded leave the file, and so what was
+// seen of every other sign-in, as it was.
+func TestWindowsThatCannotBeEncodedAreNotWritten(t *testing.T) {
+	s := NewSubscription(t.TempDir(), "codex", discard())
+	s.SetLimits(80, 0)
+	now := time.Now()
+	s.saw("runner", "runner", &client.Windows{FiveHour: &client.Window{Utilization: 0.9, ResetsAt: now.Add(time.Hour)}})
+	s.saw("project WEB", "WEB", &client.Windows{FiveHour: &client.Window{Utilization: 0.9, ResetsAt: time.UnixMilli(now.UnixMilli() * 1000)}})
+	if _, held := s.held("runner", now); !held {
+		t.Error("the runner's windows were lost")
+	}
+}

@@ -256,6 +256,29 @@ func TestAFailedPollBacksOff(t *testing.T) {
 	}
 }
 
+// CLR-569: while the app does not answer, the clones are listed for the
+// first poll only; tidying goes on at the poll after an answered one.
+func TestAFailedPollPutsTidyingOff(t *testing.T) {
+	f := newFixture(t)
+	old := waitFor
+	t.Cleanup(func() { waitFor = old })
+	waitFor = func(time.Duration) time.Duration { return time.Millisecond }
+	var listed []int // by poll
+	runLoop(t, f, &fakeApp{}, nil, nil, func(n int, _ cinderline.PollRequest, stop func()) reply {
+		listed = append(listed, strings.Count(strings.Join(methods(f.ws), " "), "Stranded"))
+		if n < 3 {
+			return reply{503, `{"message":"down"}`}
+		}
+		if n == 4 {
+			stop()
+		}
+		return answer(t, proj, "")
+	})
+	if want := []int{1, 1, 1, 1, 2}; !slices.Equal(listed, want) {
+		t.Errorf("clones listed by each poll = %v, want %v", listed, want)
+	}
+}
+
 // A run that does not start is reported with its issue, and no job is
 // taken for a while.
 func TestARunThatDoesNotStartIsReported(t *testing.T) {
@@ -269,6 +292,21 @@ func TestARunThatDoesNotStartIsReported(t *testing.T) {
 	}
 	if len(app.requests()) != 0 {
 		t.Error("a run that did not start called next")
+	}
+}
+
+// CLR-569: the error of a run that did not start is reported only while it
+// holds off the next job: no later run may come to clear it.
+func TestANotStartedErrorEndsWithItsWait(t *testing.T) {
+	f := newFixture(t)
+	l := &loop{p: f.p, c: (&fakeApp{}).client(t)}
+	l.ended(ended{ref: "CSR-2", slot: managerSlot, began: time.Now(), err: errors.New("no")})
+	if errs := l.report().Errors; len(errs) != 1 || errs[0].Issue != "CSR-2" {
+		t.Errorf("errors during the wait = %+v, want CSR-2's", errs)
+	}
+	l.managerHold.at = time.Now()
+	if errs := l.report().Errors; len(errs) != 0 {
+		t.Errorf("errors after the wait = %+v, want none", errs)
 	}
 }
 

@@ -224,9 +224,8 @@ func parseClaude(out string) Result {
 	if res.HitUsageLimit {
 		res.RateLimit = &info
 	}
-	// Only timestamps representable as RFC3339 can cross the API boundary.
-	if res.HitUsageLimit && info.ResetsAt > 0 && info.ResetsAt <= 253402300799 {
-		res.ResetsAt = time.Unix(info.ResetsAt, 0).UTC()
+	if res.HitUsageLimit {
+		res.ResetsAt = resetTime(info.ResetsAt)
 	}
 	if u := r.Usage; u != nil {
 		res.Usage = &Usage{InputTokens: u.Input, OutputTokens: u.Output, CacheReadTokens: u.CacheRead, CacheWriteTokens: u.CacheWrite, CostUSD: r.Cost}
@@ -360,10 +359,10 @@ type claudeWindow struct {
 // window is w as the runner keeps it; nil without a utilization or a
 // reset representable as RFC3339.
 func (w *claudeWindow) window() *Window {
-	if w == nil || w.Utilization == nil || w.ResetsAt <= 0 || w.ResetsAt > 253402300799 {
+	if w == nil || w.Utilization == nil || resetTime(w.ResetsAt).IsZero() {
 		return nil
 	}
-	return &Window{Utilization: *w.Utilization, ResetsAt: time.Unix(w.ResetsAt, 0).UTC()}
+	return &Window{Utilization: *w.Utilization, ResetsAt: resetTime(w.ResetsAt)}
 }
 
 // timeClaude times Claude Code's tool calls: a tool_use block of an

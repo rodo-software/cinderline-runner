@@ -101,8 +101,6 @@ const MaxRefused = 20
 // MaxOpened is the most opened hosts of a step (last.opened).
 const MaxOpened = 20
 
-// modelID is a model id the app accepts (AgentClient::MODEL_ID); any other
-// id is left out.
 // aURL is a URL in a text: a scheme, ://, and what follows up to a space,
 // a quote or a bracket.
 var aURL = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>()\[\]{}]*`)
@@ -110,6 +108,8 @@ var aURL = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>()\[\]{}]*`)
 // noURLs is s with every URL replaced by "<URL>".
 func noURLs(s string) string { return aURL.ReplaceAllString(s, "<URL>") }
 
+// modelID is a model id the app accepts (AgentClient::MODEL_ID); any other
+// id is left out.
 var modelID = regexp.MustCompile(`^[A-Za-z0-9._:/-]{1,150}$`)
 
 // modelIDs is the first maxModels ids of s the app accepts, of at most chars

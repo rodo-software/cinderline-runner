@@ -272,7 +272,7 @@ func parseCodexModels(out string) ([]string, error) {
 // (id 2): the 5-hour and weekly windows of its codex bucket, rateLimits.
 // A window is told by its length, within 5% as Codex's /status tells it,
 // not by being primary or secondary; one of another length, or without a
-// length or reset, is left out. Nil: no answer; both windows nil: an answer
+// length or a reset resetTime takes, is left out. Nil: no answer; both windows nil: an answer
 // without them, an error included, which holds nothing back (decision
 // 2026-12-08-codex-usage-limits).
 func parseCodexWindows(out string) *Windows {
@@ -294,10 +294,10 @@ func parseCodexWindows(out string) *Windows {
 			return w
 		}
 		for _, cw := range []*codexWindow{res.RateLimits.Primary, res.RateLimits.Secondary} {
-			if cw == nil || cw.UsedPercent == nil || cw.Minutes == nil || cw.ResetsAt == nil {
+			if cw == nil || cw.UsedPercent == nil || cw.Minutes == nil || resetTime(cw.ResetsAt).IsZero() {
 				continue
 			}
-			win := &Window{Utilization: *cw.UsedPercent / 100, ResetsAt: time.Unix(*cw.ResetsAt, 0)}
+			win := &Window{Utilization: *cw.UsedPercent / 100, ResetsAt: resetTime(cw.ResetsAt)}
 			switch m := *cw.Minutes; {
 			case m*100 >= 95*300 && m*100 <= 105*300:
 				w.FiveHour = win
@@ -314,7 +314,7 @@ func parseCodexWindows(out string) *Windows {
 type codexWindow struct {
 	UsedPercent *float64 `json:"usedPercent"` // an integer in 0.167.0; a float is read too
 	Minutes     *int64   `json:"windowDurationMins"`
-	ResetsAt    *int64   `json:"resetsAt"` // Unix seconds
+	ResetsAt    int64    `json:"resetsAt"` // Unix seconds
 }
 
 // parseGeminiModels reads `gemini models list --output-format json`: a JSON

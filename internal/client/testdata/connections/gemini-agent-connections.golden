@@ -2,7 +2,7 @@
   "cmd": [
     "sh",
     "-c",
-    "mkdir -p \"$GEMINI_CLI_HOME/.gemini\" \u0026\u0026 printf '%s' \"$CINDERLINE_GEMINI_SETTINGS\" \u003e /tmp/cinderline-gemini-settings.json \u0026\u0026 { [ -L \"$GEMINI_CLI_HOME/.gemini/settings.json\" ] || ln -sfn /tmp/cinderline-gemini-settings.json \"$GEMINI_CLI_HOME/.gemini/settings.json\"; } \u0026\u0026 exec \"$0\" \"$@\"",
+    "mkdir -p \"$GEMINI_CLI_HOME/.gemini\" \u0026\u0026 printf '%s' \"$CINDERLINE_GEMINI_SETTINGS\" \u003e /tmp/cinderline-gemini-settings.json \u0026\u0026 { [ \"$(readlink \"$GEMINI_CLI_HOME/.gemini/settings.json\")\" = /tmp/cinderline-gemini-settings.json ] || ln -sfn /tmp/cinderline-gemini-settings.json \"$GEMINI_CLI_HOME/.gemini/settings.json\"; } \u0026\u0026 exec \"$0\" \"$@\"",
     "/opt/cinderline/bin/node",
     "/opt/cinderline/gemini/bundle/gemini.js",
     "-p",

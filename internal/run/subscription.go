@@ -135,8 +135,11 @@ func (s *Subscription) saw(account, label string, w *client.Windows) {
 	defer fileMu.Unlock()
 	seen := s.seen()
 	seen[account] = Seen{Label: label, Windows: *w, Unknown: unknown, At: time.Now()}
-	b, _ := json.Marshal(seen)
-	if err := config.WriteFile(s.file, b); err != nil {
+	b, err := json.Marshal(seen)
+	if err == nil { // else an empty file would replace every account's windows
+		err = config.WriteFile(s.file, b)
+	}
+	if err != nil {
 		s.log.Warn("subscription windows not written", "client", s.client, "err", err)
 	}
 }

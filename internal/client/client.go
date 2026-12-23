@@ -242,6 +242,15 @@ type Window struct {
 	ResetsAt    time.Time `json:"resets_at"`
 }
 
+// resetTime is a client's reset at sec, Unix seconds, in UTC; zero for none
+// or one past the year 9999, which RFC3339, and so JSON, cannot hold.
+func resetTime(sec int64) time.Time {
+	if sec <= 0 || sec > 253402300799 {
+		return time.Time{}
+	}
+	return time.Unix(sec, 0).UTC()
+}
+
 // countTool counts one call of the tool name; a call without a name is not counted.
 func (r *Result) countTool(name string) {
 	if name == "" {

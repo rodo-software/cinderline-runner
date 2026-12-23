@@ -70,15 +70,15 @@ const geminiSettingsFile = "/tmp/" + name.Name + "-gemini-settings.json"
 // geminiSettingsLink is where Gemini CLI reads its user settings file,
 // $GEMINI_CLI_HOME/.gemini/settings.json: fixed in 0.67.0 (Storage.
 // getGlobalSettingsPath over homedir(), which GEMINI_CLI_HOME sets), with no
-// variable or flag to move it. The shell links it to geminiSettingsFile once
-// and leaves the link; every container writes its own file and reads it
+// variable or flag to move it. The shell links it to geminiSettingsFile and
+// leaves a link that is right; every container writes its own file and reads it
 // through the same link, so parallel turns never read each other's.
 const geminiSettingsLink = `"$GEMINI_CLI_HOME/.gemini/settings.json"`
 
 // geminiShell writes the settings of geminiSettingsVar to the container's own
-// /tmp, links the CLI's settings file to it when it is not one yet, and runs
-// the CLI.
-var geminiShell = `mkdir -p "$GEMINI_CLI_HOME/.gemini" && printf '%s' "$` + geminiSettingsVar + `" > ` + geminiSettingsFile + ` && { [ -L ` + geminiSettingsLink + ` ] || ln -sfn ` + geminiSettingsFile + ` ` + geminiSettingsLink + `; } && exec "$0" "$@"`
+// /tmp, links the CLI's settings file to it unless it already points there (a
+// turn may have pointed it elsewhere, CLR-569), and runs the CLI.
+var geminiShell = `mkdir -p "$GEMINI_CLI_HOME/.gemini" && printf '%s' "$` + geminiSettingsVar + `" > ` + geminiSettingsFile + ` && { [ "$(readlink ` + geminiSettingsLink + `)" = ` + geminiSettingsFile + ` ] || ln -sfn ` + geminiSettingsFile + ` ` + geminiSettingsLink + `; } && exec "$0" "$@"`
 
 // geminiArgs is Gemini CLI's headless argv for one turn; the prompt goes in
 // on stdin through "-p". Options before a possible --resume.

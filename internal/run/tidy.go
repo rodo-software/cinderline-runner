@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
@@ -77,19 +78,21 @@ func ownClone(c workspace.Clone) bool {
 // pushed: a merged branch is never pushed again, as the review upkeep
 // holds it (decision 2026-12-17-unchanged-publish-unstrands).
 func (p *Project) tidy(ctx context.Context, proj cinderline.Project, asked []string, items []cinderline.HeldItem, stranded []workspace.Clone) {
-	var (
-		base string      // only a stranded clone is pushed, so only then is it looked up
-		fg   forge.Forge // and the guard reads the pull request's state from it
-	)
-	if len(stranded) > 0 {
+	var fg forge.Forge // set by base; the guard reads the pull request's state from it
+	// Asked once, and only when a stranded clone is pushed or a clone's work is kept before it goes.
+	base := sync.OnceValue(func() (b string) {
 		var err error
 		fg, err = p.Forge(proj.Forge)
 		if err == nil {
-			base, err = baseBranch(ctx, proj, fg)
+			b, err = baseBranch(ctx, proj, fg)
 		}
 		if err != nil {
-			p.Log.Warn("base branch not known, so no stranded clone is pushed", "project", p.Config.Key, "err", err)
+			p.Log.Warn("base branch not known, so no work left in a clone is pushed", "project", p.Config.Key, "err", err)
 		}
+		return b
+	})
+	if len(stranded) > 0 {
+		base()
 	}
 	for _, c := range stranded {
 		ref := path.Base(c.Dir)
@@ -113,7 +116,7 @@ func (p *Project) tidy(ctx context.Context, proj cinderline.Project, asked []str
 			p.Log.Info("stranded branch not pushed: its pull request is merged or closed", "project", p.Config.Key, "issue", ref, "branch", c.Branch, "state", s)
 			continue
 		}
-		if _, err := p.push(ctx, c.Dir, c.Branch, base, ""); err != nil {
+		if _, err := p.push(ctx, c.Dir, c.Branch, base(), ""); err != nil {
 			p.Log.Warn("stranded branch not pushed", "project", p.Config.Key, "issue", ref, "err", err)
 			continue
 		}
@@ -197,14 +200,14 @@ func (p *Project) removeClone(ctx context.Context, j *job) {
 // remove deletes ref's clone, once its work is kept, its client session
 // files and its note, in that order, so a failure leaves the note for the
 // next tidy. why is logged; for a session pruned by the limits it replaces
-// the note, so the next run says why it starts fresh. base is what a push
-// of its unpushed work is guarded against.
-func (p *Project) remove(ctx context.Context, ref string, n Note, why, base string) {
+// the note, so the next run says why it starts fresh. base names what a
+// push of its unpushed work is guarded against, asked only when needed.
+func (p *Project) remove(ctx context.Context, ref string, n Note, why string, base func() string) {
 	log := p.Log.With("project", p.Config.Key, "issue", ref)
 	if n.Dir != "" && p.Workspace != nil {
 		// A folder of a project without a repository is a cache: nothing in it is kept (decision 2026-12-20-no-repository).
 		if !n.Manager && p.Config.HasRepository() {
-			if err := p.keepWork(ctx, ref, "", ref+": work left in the clone", base, ""); err != nil {
+			if err := p.keepWork(ctx, ref, "", ref+": work left in the clone", base(), ""); err != nil {
 				log.Warn("clone not deleted", "err", err)
 				return
 			}

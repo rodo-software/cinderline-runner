@@ -8,6 +8,7 @@ import (
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/config"
+	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
 // ProviderTurns are the agent turns in flight on each server of the
@@ -353,8 +354,12 @@ func (p *Project) askServer(ctx context.Context, issue, run string, pr config.Pr
 // the note still names a session to resume (CLR-443): a ticket returns to
 // its own server while the runner holds a context of it. A note that names
 // no session names no own server, and one from before the ticket names
-// none, so the ticket picks like a new one.
+// none, so the ticket picks like a new one. The loop asks before the run
+// checks its job's ref, which names the note's file, so it is checked here.
 func (p *Project) noteServers(ref string) map[string]string {
+	if !workspace.IssueRef.MatchString(ref) {
+		return nil
+	}
 	n, ok := p.readNote(ref)
 	if !ok || len(n.sessions()) == 0 {
 		return nil

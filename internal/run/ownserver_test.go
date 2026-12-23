@@ -109,6 +109,19 @@ func TestOwnServerComesFromTheNote(t *testing.T) {
 	}
 }
 
+// CLR-569: a job's ref that is no issue reference reads no file, also when
+// the path it makes holds a note.
+func TestOwnServerReadsNoNoteOutsideItsFolder(t *testing.T) {
+	f := newFixture(t)
+	f.p.saveNote("../../x", Note{Session: "s1", Servers: map[string]string{"lan": "http://a:1/v1"}})
+	if _, ok := f.p.readNote("../../x"); !ok {
+		t.Fatal("no note outside the folder to read")
+	}
+	if got := f.p.ownServer("../../x", config.Provider{Name: "lan"}); got != "" {
+		t.Errorf("own server %q from a file outside the notes folder, want none", got)
+	}
+}
+
 // CLR-443: a moved ticket resumes its session on the server it moved to:
 // the model string stays <provider>/<model id>, so the turn resumes the
 // session the note names, and the note then names the server it moved to.
