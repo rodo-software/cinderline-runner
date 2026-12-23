@@ -26,6 +26,7 @@ import (
 
 	"github.com/zalando/go-keyring"
 
+	"github.com/rodo-software/cinderline-runner/internal/ca"
 	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/localapi"
@@ -527,6 +528,48 @@ func TestLogStream(t *testing.T) {
 	}
 	if reloads != 1 {
 		t.Errorf("got %d reload lines in the stream, want 1: %v", reloads, got)
+	}
+}
+
+// CLR-576: a start that fails ends the process, so the service manager and
+// the user see it.
+func TestAFailedStartReturns(t *testing.T) {
+	keyring.MockInit()
+	for _, tc := range []struct {
+		name, log string
+		breakIt   func(config.Paths) error
+	}{
+		{"config", "config failed to load", func(p config.Paths) error {
+			return os.WriteFile(p.File, []byte(`{"projects": [`), 0o600)
+		}},
+		{"CA", "the runner's CA failed to load", func(p config.Paths) error {
+			if err := os.MkdirAll(p.State, 0o700); err != nil {
+				return err
+			}
+			return os.WriteFile(ca.Dir(p.State), nil, 0o600) // a file where the CA's folder goes
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := paths(t)
+			if err := tc.breakIt(p); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- Run(ctx, Options{Paths: p, Version: "1.2.3"}) }()
+			select {
+			case err := <-done:
+				if err == nil {
+					t.Error("Run = nil, want the error")
+				}
+			case <-time.After(5 * time.Second):
+				t.Error("Run did not return")
+			}
+			if !logged(p, tc.log) {
+				t.Errorf("the log has no %q", tc.log)
+			}
+		})
 	}
 }
 

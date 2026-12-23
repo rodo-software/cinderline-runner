@@ -306,8 +306,10 @@ func Run(ctx context.Context, o Options) (err error) {
 	setup.reload, d.setupChanged = d.reload, setup.poke
 	d.restart = func() { drainOnce.Do(func() { restarting.Store(true); d.updating.Store(true); close(drain) }) }
 	var auto sync.WaitGroup
-	auto.Go(func() { d.autoUpdate(ctx, drain) })
-	defer auto.Wait() // it ends with the daemon's ctx or its drain, both of which Run returns after
+	autoCtx, stopAuto := context.WithCancel(ctx)
+	auto.Go(func() { d.autoUpdate(autoCtx, drain) })
+	defer auto.Wait()
+	defer stopAuto() // before the wait: a failed start returns without a stop or a drain. Not stop(): the restart's check above reads ctx.Err()
 	srv := &http.Server{Handler: localapi.Handler(api)}
 	go srv.Serve(ln)
 	defer srv.Close() // closes the listener, which removes the socket file
