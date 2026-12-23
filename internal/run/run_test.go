@@ -693,6 +693,53 @@ func TestAResolveIsJudgedByItsMergeNotItsMessage(t *testing.T) {
 	}
 }
 
+// CLR-560: after a resolve that failed or did not start, the app sends one
+// for the agent's next lineup entry (CL-766): it gets the same conflict, on a
+// clone without the first turn's work.
+func TestAResolveAfterAFailedOneGetsTheSameConflict(t *testing.T) {
+	const resolve = `{"kind":"resolve","agent":"Coder","session":"new","token":null,"prompt":"Resolve."}`
+	for _, tc := range []struct {
+		first, step string
+		runs        []client.RunReply
+		resets      []error
+	}{
+		{"failed", resolve, []client.RunReply{{Err: errors.New("exit status 1")}, ok("r2", "Merged.")}, []error{nil}},
+		// No turn ran, so there is nothing to undo.
+		{"not_started", strings.Replace(resolve, `"agent":"Coder"`, `"agent":"Coder","client":"gemini","model":"g-1","effort":null`, 1), []client.RunReply{ok("r2", "Merged.")}, nil},
+	} {
+		t.Run(tc.first, func(t *testing.T) {
+			f := newFixture(t)
+			f.ws.MergeBases = append([]workspace.MergeBaseReply{{}, {Conflicts: []string{"a.go"}}}, f.ws.MergeBases...)
+			f.ws.Logs = []workspace.LogReply{{Log: "abc fix"}}
+			f.ws.Cleans = []workspace.BoolReply{{Yes: true}}
+			f.ws.Ancestors = []workspace.IsAncestorReply{{Yes: true}, {Yes: true}}
+			f.ws.Markers = []workspace.BoolReply{{}}
+			f.ws.Resets = tc.resets
+			f.cl.Runs = tc.runs
+			app := &fakeApp{onNext: stepsOf(`{"kind":"publish","resolve_conflicts":true}`, tc.step, resolve)}
+			if _, err := f.run(t, app); err != nil {
+				t.Fatal(err)
+			}
+			lasts := app.lasts()
+			if len(lasts) != 3 || lasts[1].Step != "resolve" || lasts[1].Outcome != tc.first || lasts[2].Step != "resolve" || lasts[2].Outcome != "finished" {
+				t.Fatalf("lasts = %+v; want a resolve %s, then one finished", lasts, tc.first)
+			}
+			var resets int
+			for _, c := range f.ws.Calls() {
+				if c.Method == "Reset" {
+					resets++
+				}
+				if c.Method == "ConflictMarkers" && !slices.Equal(c.Args[1].([]string), []string{"a.go"}) {
+					t.Errorf("verified %v, want the reported conflict's files", c.Args)
+				}
+			}
+			if resets != len(tc.resets) {
+				t.Errorf("%d resets, want %d", resets, len(tc.resets))
+			}
+		})
+	}
+}
+
 // A resolve does not take out_of_memory (app decision
 // 2026-11-24-out-of-memory-outcome): a resolve killed at the limit failed,
 // and its merge is undone.

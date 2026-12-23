@@ -350,7 +350,7 @@ func (p *Project) notPrepared(ctx context.Context, c *cinderline.Client, ref str
 // done. It holds no policy: it sends facts and echoes state.
 func (p *Project) steps(ctx context.Context, c *cinderline.Client, j *job, cf *conflict, h *held, req cinderline.NextRequest) (started bool, err error) {
 	log := p.Log.With("project", p.Config.Key, "issue", j.ref)
-	pending := cf    // the conflict the request reports, for a resolve step
+	pending := cf    // the reported conflict a resolve step may still get
 	failing := false // the last request was the runner's own stop
 	for first := true; ; first = false {
 		req.ID = rand.Text()
@@ -479,7 +479,11 @@ func (p *Project) step(ctx context.Context, c *cinderline.Client, j *job, h *hel
 		if cf == nil {
 			return nil, malformed(c, step.Kind, "no conflict was reported")
 		}
-		return p.resolveStep(ctx, c, j, h, step, cf)
+		last, err = p.resolveStep(ctx, c, j, h, step, cf)
+		if err == nil && last.Outcome != "finished" {
+			*pending = cf // the agent's next lineup entry may get it too (CL-766)
+		}
+		return last, err
 	case "check":
 		return p.checkStep(ctx, c, j, h, step)
 	case "publish":
@@ -699,11 +703,12 @@ func (p *Project) runStep(ctx context.Context, c *cinderline.Client, j *job, h *
 	return last, nil
 }
 
-// resolveStep has the named agent resolve the conflict the last request
-// reported. The runner checks the result itself: finished is a merge it
-// verified; any other outcome, and not_verified, is undone, so a
-// half-resolved merge is never pushed. Only verifyMerge decides: the
-// agent's final message is never read (decision 2026-11-30-runner-verifies-merge).
+// resolveStep has the named agent resolve cf, the conflict last reported.
+// The runner checks the result itself: finished is a merge it verified; any
+// other outcome, and not_verified, is undone, so a half-resolved merge is
+// never pushed. A turn that did not start ran no container, so there is
+// nothing to undo. Only verifyMerge decides: the agent's final message is
+// never read (decision 2026-11-30-runner-verifies-merge).
 func (p *Project) resolveStep(ctx context.Context, c *cinderline.Client, j *job, h *held, step cinderline.Step, cf *conflict) (*cinderline.LastStep, error) {
 	log := p.Log.With("project", p.Config.Key, "issue", j.ref)
 	last, err := p.agentTurn(ctx, c, j, h, step, j.ref)
