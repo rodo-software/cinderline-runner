@@ -182,7 +182,7 @@ func (d *Docker) Fetch(ctx context.Context) error {
 	// The URL is given on every fetch and push, never stored as a remote, so
 	// a changed repository can't leave the token going to the old one, and
 	// no FETCH_HEAD keeps it where the agents read the repo volume.
-	return d.helper(ctx, labels, true, false, "-C", RepoPath, "fetch", "--prune", "--quiet", "--no-tags", "--no-write-fetch-head", d.Repository, "+refs/heads/*:refs/heads/*")
+	return d.helper(ctx, labels, true, "", "-C", RepoPath, "fetch", "--prune", "--quiet", "--no-tags", "--no-write-fetch-head", d.Repository, "+refs/heads/*:refs/heads/*")
 }
 
 // InitBase pushes one empty root commit, "Initial commit" by the runner, to
@@ -206,17 +206,17 @@ func (d *Docker) InitBase(ctx context.Context, base string) (bool, error) {
 	d.repoMu.Lock()
 	defer d.repoMu.Unlock()
 	labels := d.labels("")
-	tree, err := d.helperOutput(ctx, labels, false, false, "-C", RepoPath, "hash-object", "-t", "tree", "-w", "/dev/null")
+	tree, err := d.helperOutput(ctx, labels, false, "", "-C", RepoPath, "hash-object", "-t", "tree", "-w", "/dev/null")
 	if err != nil {
 		return false, err
 	}
-	commit, err := d.helperOutput(ctx, labels, false, false, "-C", RepoPath, "-c", "user.name="+runnerName, "-c", "user.email="+Email,
+	commit, err := d.helperOutput(ctx, labels, false, "", "-C", RepoPath, "-c", "user.name="+runnerName, "-c", "user.email="+Email,
 		"commit-tree", "-m", "Initial commit", strings.TrimSpace(tree))
 	if err != nil {
 		return false, err
 	}
 	// No "+" and no --force: a base someone pushed meanwhile stays.
-	err = d.helper(ctx, labels, true, false, "-C", RepoPath, "push", "--quiet", d.Repository, strings.TrimSpace(commit)+":refs/heads/"+base)
+	err = d.helper(ctx, labels, true, "", "-C", RepoPath, "push", "--quiet", d.Repository, strings.TrimSpace(commit)+":refs/heads/"+base)
 	if err == nil {
 		return true, nil
 	}
@@ -228,7 +228,7 @@ func (d *Docker) InitBase(ctx context.Context, base string) (bool, error) {
 
 // heads lists the names of the forge's branches.
 func (d *Docker) heads(ctx context.Context) ([]string, error) {
-	out, err := d.helperOutput(ctx, d.labels(""), true, false, "ls-remote", "--heads", d.Repository)
+	out, err := d.helperOutput(ctx, d.labels(""), true, "", "ls-remote", "--heads", d.Repository)
 	var names []string
 	for line := range strings.Lines(out) {
 		if _, ref, ok := strings.Cut(strings.TrimSpace(line), "\t"); ok {
@@ -243,10 +243,11 @@ func (d *Docker) heads(ctx context.Context) ([]string, error) {
 // agent never gets it (CL decision 2026-11-25-forge-off-limits-for-agents).
 const initRepoScript = `git init --quiet --bare "$1" && rm -f -- "$1/FETCH_HEAD"`
 
-// Push fetches branch from the agent's clone at dir, mounted read-only and
-// without the token, into the helper's clone, scans the branch's commits for
-// secrets, then pushes it from there. No git runs inside the agent's clone
-// with the token, so its hooks and config can't run with it or redirect it.
+// Push fetches branch from the agent's clone at dir, the only one mounted,
+// read-only and without the token, into the helper's clone, scans the
+// branch's commits for secrets, then pushes it from there. No git runs
+// inside the agent's clone with the token, so its hooks and config can't
+// run with it or redirect it.
 // It returns what the scan found; a secret the runner knows stops the push
 // with ErrSecret, and CI files changed against base that are not as at
 // allowed stop it with a *CIFilesError. Either way the clone stays as it is.
@@ -298,23 +299,20 @@ func (d *Docker) push(ctx context.Context, dir, branch, base, allowed, to, lease
 		return nil, fmt.Errorf("push %s: no base branch to check its CI files against", branch)
 	}
 	// A push onto another branch, a rescue, saves what branch holds wherever HEAD is.
-	if to == branch {
-		if err := d.atBranch(ctx, dir, branch); err != nil {
-			return nil, err
-		}
+	tip, err := d.tip(ctx, dir, branch, to == branch)
+	if err != nil {
+		return nil, err
 	}
 	labels := d.labels(strings.TrimPrefix(branch, name.Name+"/"))
 	scratch := "refs/push/" + branch
 	d.repoMu.Lock()
 	defer d.repoMu.Unlock()
-	// The clone belongs to the agent's UID, so git needs it named safe; only
-	// that exact path.
-	if err := d.helper(ctx, labels, false, true, "-c", "safe.directory="+dir, "-C", RepoPath, "fetch", "--quiet", "--no-tags", dir, "+refs/heads/"+branch+":"+scratch); err != nil {
+	if err := d.fetchFromClone(ctx, labels, dir, "+"+tip+":"+scratch); err != nil {
 		return nil, err
 	}
 	// shortcut: the whole log is held in memory, fine for an agent's
 	// commits; stream it if a run ever commits hundreds of megabytes.
-	log, err := d.helperOutput(ctx, labels, false, false, scanArgs(scratch, branch)...)
+	log, err := d.helperOutput(ctx, labels, false, "", scanArgs(scratch, branch)...)
 	if err != nil {
 		return nil, err
 	}
@@ -327,7 +325,7 @@ func (d *Docker) push(ctx context.Context, dir, branch, base, allowed, to, lease
 		return found, err
 	}
 	if len(files) > 0 {
-		head, err := d.helperOutput(ctx, labels, false, false, "-C", RepoPath, "rev-parse", "--verify", scratch+"^{commit}")
+		head, err := d.helperOutput(ctx, labels, false, "", "-C", RepoPath, "rev-parse", "--verify", scratch+"^{commit}")
 		if err != nil {
 			return found, err
 		}
@@ -347,7 +345,7 @@ func (d *Docker) push(ctx context.Context, dir, branch, base, allowed, to, lease
 	if lease != "" {
 		args = append(args, "--force-with-lease=refs/heads/"+to+":"+lease)
 	}
-	if err := d.helper(ctx, labels, true, false, append(args, d.Repository, scratch+":refs/heads/"+to)...); err != nil {
+	if err := d.helper(ctx, labels, true, "", append(args, d.Repository, scratch+":refs/heads/"+to)...); err != nil {
 		if to == branch {
 			err = d.diverged(ctx, labels, branch, scratch, err)
 		}
@@ -372,33 +370,56 @@ func (e *OffBranchError) Error() string {
 	return fmt.Sprintf("the issue's clone is on %s, not %s, so nothing was pushed", cmp.Or(e.On, "a detached HEAD"), e.Branch)
 }
 
-// atBranch is an *OffBranchError unless the clone's HEAD is at branch's
-// commit. It compares commits, not names: on another branch at the same
-// commit, the push carries all of HEAD's work.
-func (d *Docker) atBranch(ctx context.Context, dir, branch string) error {
-	at, err := d.git(ctx, dir, "for-each-ref", "--points-at", "HEAD", "--format=%(refname)", "refs/heads/"+branch)
-	if err != nil || strings.TrimSpace(at) == "refs/heads/"+branch {
-		return err
+// tip is the commit of the clone's branch, as git reads it with only the
+// clone's own mounts; with atHead an *OffBranchError unless HEAD is at it.
+// It compares commits, not names: on another branch at the same commit, the
+// push carries all of HEAD's work.
+func (d *Docker) tip(ctx context.Context, dir, branch string, atHead bool) (string, error) {
+	args := []string{"for-each-ref", "--format=%(objectname)"}
+	if atHead {
+		args = append(args, "--points-at", "HEAD")
+	}
+	out, err := d.git(ctx, dir, append(args, "refs/heads/"+branch)...)
+	if err != nil {
+		return "", err
+	}
+	if c := strings.TrimSpace(out); hash.MatchString(c) {
+		return c, nil
+	}
+	if !atHead {
+		return "", fmt.Errorf("the issue's clone has no branch %s", branch)
 	}
 	on, err := d.git(ctx, dir, "symbolic-ref", "--quiet", "--short", "HEAD")
 	if _, err := ExitedZero(err); err != nil { // exit 1: detached
-		return err
+		return "", err
 	}
-	return &OffBranchError{Branch: branch, On: strings.TrimSpace(on)}
+	return "", &OffBranchError{Branch: branch, On: strings.TrimSpace(on)}
+}
+
+// fetchFromClone fetches specs from the agent's clone at dir into the
+// helper's clone. The agent writes the clone's .git, so a ref or alternate in
+// it may point at another run's clone or branch (CLR-579): the helper mounts
+// no other clone, and each spec's source is a commit hash read with the
+// clone's own mounts, never a ref name, which could be a link into the repo
+// volume, mounted here but not for an entry of a comparison.
+func (d *Docker) fetchFromClone(ctx context.Context, labels []string, dir string, specs ...string) error {
+	// The clone belongs to the agent's UID, so git needs it named safe; only
+	// that exact path.
+	return d.helper(ctx, labels, false, dir, append([]string{"-c", "safe.directory=" + dir, "-C", RepoPath, "fetch", "--quiet", "--no-tags", dir}, specs...)...)
 }
 
 // helper runs git with args in a throwaway helper container with the repo
-// volume, and the runs volume read-only when runs is set. Only with token
+// volume, and the clone at dir read-only unless dir is "". Only with token
 // does the container get the token, by name: its value travels in the docker
 // command's environment, never in argv. A command with the token is one that
 // needs the network, and is retried on a transient network error.
-func (d *Docker) helper(ctx context.Context, labels []string, token, runs bool, args ...string) error {
-	_, err := d.helperOutput(ctx, labels, token, runs, args...)
+func (d *Docker) helper(ctx context.Context, labels []string, token bool, dir string, args ...string) error {
+	_, err := d.helperOutput(ctx, labels, token, dir, args...)
 	return err
 }
 
 // helperOutput is helper, returning git's standard output.
-func (d *Docker) helperOutput(ctx context.Context, labels []string, token, runs bool, args ...string) (string, error) {
+func (d *Docker) helperOutput(ctx context.Context, labels []string, token bool, dir string, args ...string) (string, error) {
 	argv := append([]string{"docker", "run", "--rm"}, labels...)
 	var env []string
 	if token {
@@ -406,8 +427,8 @@ func (d *Docker) helperOutput(ctx context.Context, labels []string, token, runs 
 		env = []string{"GIT_TOKEN=" + d.Token}
 	}
 	argv = append(argv, "-e", "GIT_TERMINAL_PROMPT=0", "-v", d.volume("repo")+":"+RepoPath)
-	if runs {
-		argv = append(argv, "-v", d.volume("runs")+":"+RunsPath+":ro")
+	if dir != "" {
+		argv = append(argv, "--mount", cloneMount(d.Project, dir)+",readonly")
 	}
 	argv = append(argv, "--entrypoint", "sh", GitImage, "-c", askpassScript, "sh", "git")
 	argv = append(argv, args...)
@@ -449,11 +470,16 @@ func CloneMounts(project, dir string, isolated bool) ([]string, error) {
 	if err := checkDir(dir); err != nil {
 		return nil, err
 	}
-	runs := []string{"--mount", "type=volume,src=" + Volume(project, "runs") + ",dst=" + dir + ",volume-subpath=" + path.Base(dir) + ",volume-nocopy"}
+	runs := []string{"--mount", cloneMount(project, dir)}
 	if isolated {
 		return runs, nil
 	}
 	return append([]string{"-v", Volume(project, "repo") + ":" + RepoPath + ":ro"}, runs...), nil
+}
+
+// cloneMount is the --mount value of only the clone dir of the runs volume.
+func cloneMount(project, dir string) string {
+	return "type=volume,src=" + Volume(project, "runs") + ",dst=" + dir + ",volume-subpath=" + path.Base(dir) + ",volume-nocopy"
 }
 
 func (d *Docker) labels(issue string) []string { return Labels(d.Project, issue) }
@@ -883,7 +909,7 @@ func (d *Docker) Judge(ctx context.Context, branch, start string, entries []Entr
 // repoCommit resolves rev to a full commit hash in the helper's clone,
 // without token or network; "": there is no such commit.
 func (d *Docker) repoCommit(ctx context.Context, labels []string, rev string) (string, error) {
-	out, err := d.helperOutput(ctx, labels, false, false, "-C", RepoPath, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
+	out, err := d.helperOutput(ctx, labels, false, "", "-C", RepoPath, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
 	if ok, err := ExitedZero(err); !ok {
 		return "", err
 	}
@@ -1356,7 +1382,7 @@ func (d *Docker) SaveBranches(ctx context.Context, dir string) ([]string, error)
 	for _, t := range tips {
 		if slices.Contains(unsaved, t[0]) {
 			to := "refs/kept/" + ref + "/" + strings.TrimPrefix(t[1], "refs/heads/") + "/" + t[0]
-			saved, specs = append(saved, to), append(specs, t[1]+":"+to)
+			saved, specs = append(saved, to), append(specs, t[0]+":"+to)
 		}
 	}
 	if len(saved) == 0 {
@@ -1364,9 +1390,7 @@ func (d *Docker) SaveBranches(ctx context.Context, dir string) ([]string, error)
 	}
 	d.repoMu.Lock()
 	defer d.repoMu.Unlock()
-	// As push fetches the issue's branch.
-	fetch := append([]string{"-c", "safe.directory=" + dir, "-C", RepoPath, "fetch", "--quiet", "--no-tags", dir}, specs...)
-	if err := d.helper(ctx, d.labels(ref), false, true, fetch...); err != nil {
+	if err := d.fetchFromClone(ctx, d.labels(ref), dir, specs...); err != nil {
 		return nil, err
 	}
 	return saved, nil
@@ -1403,7 +1427,7 @@ func (d *Docker) Conflicts(ctx context.Context, branch, base string) ([]string, 
 		return nil, err
 	}
 	ours := "refs/heads/" + branch
-	out, mergeErr := d.helperOutput(ctx, d.labels(""), false, false, "-C", RepoPath, "-c", "attr.tree="+ours,
+	out, mergeErr := d.helperOutput(ctx, d.labels(""), false, "", "-C", RepoPath, "-c", "attr.tree="+ours,
 		"merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", ours, "refs/heads/"+base)
 	if clean, err := ExitedZero(mergeErr); clean || err != nil {
 		return nil, err

@@ -13,6 +13,8 @@
 
    *Amended by 2026-12-16-runner-git-no-lazy-fetch (CLR-456): the premise about `branch -r --contains` did not hold — in a clone with a promisor remote a missing object makes git lazy-fetch and run the planted `remote.<name>.uploadpack`. `Stranded`'s container and every other runner git in a clone now runs with `GIT_NO_LAZY_FETCH=1`.*
 
+   *Amended in CLR-579: the helper's fetch from the clone did leave more than config. It had the whole runs volume mounted, so a branch the agent linked to another clone's, with that clone's objects as alternates, put the other issue's unpushed commits on the agent's branch at the forge. It now mounts only the clone's folder, read-only. An entry's branch could be linked into the repo volume the same way, which the helper needs, so the fetch asks for the commit hash that git reads with the clone's own mounts, not for the ref. Known limit: an agent that knows the full hash of a commit in the repo volume can still name it.*
+
 ## Reason
 
 The agent can write its clone's config and attributes, and the runner's git read them, so an agent could make the runner run a command of its choosing outside the agent's container: for an entry of a comparison, with the repo volume that holds the other entries' branches (decision 2026-12-15-comparison-entries point 7). A list of keys alone does not close that (nested repositories, git adding new keys), so the containers are made no stronger than the agent's own, and the list is kept as a second line. The marker keeps the knowledge of which clone is isolated with the clone and out of the agent's reach, for callers that have no job to take it from.

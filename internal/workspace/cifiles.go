@@ -46,7 +46,7 @@ var allowedCommit = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
 func (d *Docker) ciFiles(ctx context.Context, labels []string, base, head, allowed string) ([]string, error) {
 	diff := func(args ...string) (string, error) {
 		args = append([]string{"-C", RepoPath, "diff", "--no-ext-diff", "--no-textconv", "--no-renames"}, args...)
-		return d.helperOutput(ctx, labels, false, false, append(append(args, "--"), ciPaths...)...)
+		return d.helperOutput(ctx, labels, false, "", append(append(args, "--"), ciPaths...)...)
 	}
 	// -z: names as they are, unquoted; --no-renames: both sides of a rename.
 	out, err := diff("--name-only", "-z", "refs/heads/"+base+"..."+head)
@@ -57,7 +57,7 @@ func (d *Docker) ciFiles(ctx context.Context, labels []string, base, head, allow
 	if !allowedCommit.MatchString(allowed) {
 		return files, nil
 	}
-	_, err = d.helperOutput(ctx, labels, false, false, "-C", RepoPath, "rev-parse", "--verify", "--quiet", allowed+"^{commit}")
+	_, err = d.helperOutput(ctx, labels, false, "", "-C", RepoPath, "rev-parse", "--verify", "--quiet", allowed+"^{commit}")
 	if there, err := ExitedZero(err); !there || err != nil {
 		return files, err
 	}

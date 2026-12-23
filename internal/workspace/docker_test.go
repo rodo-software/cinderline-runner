@@ -43,14 +43,16 @@ func recorder(fail map[int]error) (*Docker, *[]execCall) {
 	return d, &calls
 }
 
-// atBranch is the answer to a push's look at the clone's HEAD (Docker.atBranch)
-// that lets it go on: the branch asked for; "" for any other command.
+// atBranch is the answer to a push's look at the clone's HEAD (Docker.tip)
+// that lets it go on: the branch's commit, tip; "" for any other command.
 func atBranch(argv []string) string {
 	if slices.Contains(argv, "--points-at") {
-		return argv[len(argv)-1] + "\n"
+		return tip + "\n"
 	}
 	return ""
 }
+
+const tip = "7e1d2c3b4a5968778695a4b3c2d1e0f123456789"
 
 // shared tells d that every clone of these tests, /runs/CSR-1 to
 // /runs/CSR-99, is a shared one, so its git looks up no marker; a test of
@@ -77,8 +79,10 @@ var (
 	tokenEnv     = []string{"-e", "GIT_TOKEN", "-e", "GIT_ASKPASS=/tmp/askpass", "-e", "GIT_TERMINAL_PROMPT=0"}
 	noTokenEnv   = []string{"-e", "GIT_TERMINAL_PROMPT=0"}
 	repoMount    = []string{"-v", "cinderline-CSR-repo:/repo"}
-	runsMount    = []string{"-v", "cinderline-CSR-repo:/repo", "-v", "cinderline-CSR-runs:/runs:ro"}
-	tokenVar     = []string{"GIT_TOKEN=" + token}
+	// Only the clone's own folder of the runs volume (CLR-579).
+	cloneMounts = []string{"-v", "cinderline-CSR-repo:/repo",
+		"--mount", "type=volume,src=cinderline-CSR-runs,dst=/runs/CSR-29,volume-subpath=CSR-29,volume-nocopy,readonly"}
+	tokenVar = []string{"GIT_TOKEN=" + token}
 )
 
 func TestDockerFetch(t *testing.T) {
@@ -107,11 +111,12 @@ func TestDockerPush(t *testing.T) {
 	want := []execCall{
 		// The clone's HEAD is at the branch's commit (CLR-574).
 		{nil, agentArgvGit("/runs/CSR-29", "CSR-29",
-			"for-each-ref", "--points-at", "HEAD", "--format=%(refname)", "refs/heads/cinderline/CSR-29")},
-		// The agent's clone is read only and the fetch from it has no token.
-		{nil, helperArgv(issueLabels, noTokenEnv, runsMount,
+			"for-each-ref", "--format=%(objectname)", "--points-at", "HEAD", "refs/heads/cinderline/CSR-29")},
+		// Only the agent's clone is mounted, read only; the fetch from it has no
+		// token and names the commit, not a ref the agent can link elsewhere.
+		{nil, helperArgv(issueLabels, noTokenEnv, cloneMounts,
 			"-c", "safe.directory=/runs/CSR-29", "-C", "/repo", "fetch", "--quiet", "--no-tags",
-			"/runs/CSR-29", "+refs/heads/cinderline/CSR-29:refs/push/cinderline/CSR-29")},
+			"/runs/CSR-29", "+"+tip+":refs/push/cinderline/CSR-29")},
 		// The scan: every commit no other remote branch has, with what it adds.
 		{nil, helperArgv(issueLabels, noTokenEnv, repoMount,
 			"-C", "/repo", "log", "-p", "--text", "--no-color", "--no-textconv", "--no-ext-diff", "--diff-merges=remerge", "--pretty=medium", "--no-decorate",
@@ -132,6 +137,20 @@ func TestDockerPush(t *testing.T) {
 		t.Errorf("calls =\n%q\nwant\n%q", *calls, want)
 	}
 	tokenOnlyInEnv(t, *calls)
+}
+
+// CLR-579: the fetch of side branches mounts and names what a push's does.
+func TestDockerSaveBranchesMountsOnlyTheClone(t *testing.T) {
+	d, calls := scripted([]string{"  " + tip + " refs/heads/side\n", tip + "\n"}, nil)
+	kept := "refs/kept/CSR-29/side/" + tip
+	if got, err := d.SaveBranches(context.Background(), "/runs/CSR-29"); err != nil || !slices.Equal(got, []string{kept}) {
+		t.Fatalf("SaveBranches = %q, %v", got, err)
+	}
+	want := execCall{nil, helperArgv(issueLabels, noTokenEnv, cloneMounts,
+		"-c", "safe.directory=/runs/CSR-29", "-C", "/repo", "fetch", "--quiet", "--no-tags", "/runs/CSR-29", tip+":"+kept)}
+	if got := (*calls)[len(*calls)-1]; !reflect.DeepEqual(got, want) {
+		t.Errorf("fetch =\n%q\nwant\n%q", got, want)
+	}
 }
 
 // CLR-194: two runs of a project, the team's and the Project Manager's,

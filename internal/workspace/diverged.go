@@ -60,7 +60,7 @@ func (d *Docker) diverged(ctx context.Context, labels []string, branch, head str
 	if err := d.fetchBranch(ctx, labels, branch); err != nil {
 		return pushErr
 	}
-	_, err := d.helperOutput(ctx, labels, false, false, "-C", RepoPath, "merge-base", "--is-ancestor", "refs/heads/"+branch, head)
+	_, err := d.helperOutput(ctx, labels, false, "", "-C", RepoPath, "merge-base", "--is-ancestor", "refs/heads/"+branch, head)
 	if in, err := ExitedZero(err); in || err != nil {
 		return pushErr
 	}
@@ -75,7 +75,7 @@ func (d *Docker) diverged(ctx context.Context, labels []string, branch, head str
 // fetched into the helper's clone.
 func (d *Docker) divergence(ctx context.Context, labels []string, branch, head string) (*DivergedError, error) {
 	git := func(args ...string) (string, error) {
-		return d.helperOutput(ctx, labels, false, false, append([]string{"-C", RepoPath}, args...)...)
+		return d.helperOutput(ctx, labels, false, "", append([]string{"-C", RepoPath}, args...)...)
 	}
 	e := &DivergedError{Branch: branch}
 	for _, h := range []struct {
@@ -111,7 +111,7 @@ func (d *Docker) divergence(ctx context.Context, labels []string, branch, head s
 // markers lists the files of commit's tree with a conflict marker line, the
 // first maxDiverged.
 func (d *Docker) markers(ctx context.Context, labels []string, commit string) ([]string, error) {
-	out, err := d.helperOutput(ctx, labels, false, false, append(append([]string{"-C", RepoPath}, markerArgs...), commit)...)
+	out, err := d.helperOutput(ctx, labels, false, "", append(append([]string{"-C", RepoPath}, markerArgs...), commit)...)
 	if found, err := ExitedZero(err); !found || err != nil {
 		return nil, err
 	}
@@ -128,7 +128,7 @@ func (d *Docker) markers(ctx context.Context, labels []string, commit string) ([
 // no such branch.
 func (d *Docker) ForgeHead(ctx context.Context, branch string) (string, error) {
 	ref := "refs/heads/" + branch
-	out, err := d.helperOutput(ctx, d.labels(strings.TrimPrefix(branch, name.Name+"/")), true, false, "ls-remote", d.Repository, ref)
+	out, err := d.helperOutput(ctx, d.labels(strings.TrimPrefix(branch, name.Name+"/")), true, "", "ls-remote", d.Repository, ref)
 	if err != nil {
 		return "", err
 	}
@@ -157,5 +157,5 @@ func (d *Docker) refuseMarkers(ctx context.Context, labels []string, branch, hea
 // fetchBranch fetches the forge's branch into the helper's clone.
 func (d *Docker) fetchBranch(ctx context.Context, labels []string, branch string) error {
 	forge := "refs/heads/" + branch
-	return d.helper(ctx, labels, true, false, "-C", RepoPath, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", d.Repository, "+"+forge+":"+forge)
+	return d.helper(ctx, labels, true, "", "-C", RepoPath, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", d.Repository, "+"+forge+":"+forge)
 }
