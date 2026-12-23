@@ -7,6 +7,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"net/http"
@@ -150,6 +151,45 @@ func TestInstallShGoodChecksumInstallsIntoLocalBin(t *testing.T) {
 	}
 	if info, _ := os.Stat(installed(home)); info.Mode()&0o111 == 0 {
 		t.Fatalf("installed binary is not executable: %v", info.Mode())
+	}
+}
+
+// CLR-562: a download that stalls fails instead of hanging, both before the
+// answer and halfway through the file. The script's own 60 seconds are cut to 1.
+func TestInstallShStalledDownloadFails(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh is for macOS and Linux")
+	}
+	script := strings.Replace(string(InstallSh), "--speed-time 60", "--speed-time 1", 1)
+	if script == string(InstallSh) {
+		t.Fatal("install.sh has no --speed-time 60")
+	}
+	for desc, body := range map[string]string{"no answer": "", "half the file": "half"} {
+		t.Run(desc, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if body != "" {
+					w.Header().Set("Content-Length", "1000000")
+					_, _ = w.Write([]byte(body))
+					w.(http.Flusher).Flush()
+				}
+				<-r.Context().Done() // until curl gives up
+			}))
+			t.Cleanup(srv.Close)
+			t.Cleanup(srv.CloseClientConnections) // first, or Close waits for a curl that hangs
+			home := t.TempDir()
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, "sh", "-c", script)
+			cmd.WaitDelay = time.Second
+			cmd.Env = append(os.Environ(), "HOME="+home, urlEnv+"="+srv.URL)
+			out, err := cmd.CombinedOutput()
+			if err == nil || ctx.Err() != nil {
+				t.Fatalf("install.sh = %v, want curl to give up on the stalled download\n%s", err, out)
+			}
+			if _, err := os.Stat(installed(home)); err == nil {
+				t.Error("binary installed from a stalled download")
+			}
+		})
 	}
 }
 

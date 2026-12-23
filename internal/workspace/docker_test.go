@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -207,6 +208,23 @@ func TestRunCommand(t *testing.T) {
 	var exit interface{ ExitCode() int }
 	if !errors.As(err, &exit) || exit.ExitCode() == 0 {
 		t.Errorf("RunCommand error = %v, want its exit code", err)
+	}
+}
+
+// CLR-562: a command whose context ends returns soon, also when a child it
+// started lives on and keeps the output open, as curl does under the install
+// script's sh.
+func TestRunCommandReturnsWhenAChildKeepsTheOutputOpen(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs sh")
+	}
+	t.Parallel() // it waits out outputWait
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	began := time.Now()
+	_, err := RunCommand(ctx, nil, "sh", "-c", "sleep 30; echo x")
+	if took := time.Since(began); err == nil || took > 20*time.Second {
+		t.Errorf("RunCommand = %v after %s, want an error soon after its context ended", err, took)
 	}
 }
 

@@ -52,7 +52,7 @@ func updatesTo(t *testing.T, tag, to string, checkEvery time.Duration) (u *fakeU
 	t.Cleanup(func() {
 		webExec, releaseURL, firstRelease, releaseEvery, autoEvery, autoClock = oldExec, oldURL, oldFirst, oldEvery, oldAuto, oldClock
 	})
-	webExec = func(_ context.Context, _ []string, argv ...string) (string, error) {
+	webExec = func(ctx context.Context, _ []string, argv ...string) (string, error) {
 		switch argv[len(argv)-1] {
 		case "version":
 			return name.Name + " " + u.to + "\n", nil
@@ -61,7 +61,11 @@ func updatesTo(t *testing.T, tag, to string, checkEvery time.Duration) (u *fakeU
 		}
 		u.installs.Add(1)
 		if u.gate != nil {
-			<-u.gate
+			select {
+			case <-u.gate:
+			case <-ctx.Done():
+				return "", errors.New("signal: killed") // as workspace.RunCommand
+			}
 		}
 		if u.fail.Load() {
 			return "", errors.New("checksum mismatch")
@@ -262,6 +266,23 @@ func TestAutoUpdateFailsAndTriesAgain(t *testing.T) {
 		return err != nil || st.Update == "running"
 	})
 	wantRestart(t, done)
+}
+
+// CLR-562: an update that hangs is given up after updateLimit: the status
+// says so and a new update can start.
+func TestUpdateThatHangsFails(t *testing.T) {
+	u, _, _ := updatesTo(t, "v9.9.9", "9.9.9", 50*time.Millisecond)
+	u.gate = make(chan struct{}) // never closed: the install script hangs
+	old := updateLimit
+	t.Cleanup(func() { updateLimit = old })
+	updateLimit = 50 * time.Millisecond
+	c, done := start(t, quiet(t, ""))
+	waitFor(t, "the failure in the status", func() bool {
+		st, _ := c.Status(ctxT(t))
+		return strings.HasPrefix(st.Update, "failed: not finished after 50ms")
+	})
+	waitFor(t, "a new update", func() bool { return u.installs.Load() >= 2 })
+	wantRunning(t, done)
 }
 
 // CLR-371: the button's update and the automatic one share one state:

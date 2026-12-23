@@ -3,6 +3,7 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
@@ -13,12 +14,14 @@ import (
 )
 
 // autoEvery is how often the automatic update looks whether it may run,
-// autoClock its clock and inFlight whether a project's loop has work in
-// flight; variables so tests fake them.
+// autoClock its clock, inFlight whether a project's loop has work in flight
+// and updateLimit how long an update may take, with the download of every
+// tool and the default image on a slow line; variables so tests fake them.
 var (
-	autoEvery = time.Minute
-	autoClock = time.Now
-	inFlight  = (*run.Project).InFlight
+	autoEvery   = time.Minute
+	autoClock   = time.Now
+	inFlight    = (*run.Project).InFlight
+	updateLimit = 2 * time.Hour
 )
 
 // autoWait is how long the automatic update waits for a moment without
@@ -36,22 +39,28 @@ func (d *daemon) startUpdate(to string) bool {
 		return false
 	}
 	d.update = "running"
-	go d.runUpdate(to, webExec)
+	go d.runUpdate(to, webExec, updateLimit)
 	return true
 }
 
 // runUpdate installs the latest release and, when it is new, has the daemon
-// restart with it once its runs have finished. The outcome goes to the log
+// restart with it once its runs have finished. It fails after limit, so that
+// one that hangs does not hold back the next. The outcome goes to the log
 // and to d.update, which stays "running" after a restart is asked for, until
 // the new binary runs.
-func (d *daemon) runUpdate(to string, x workspace.Exec) {
+func (d *daemon) runUpdate(to string, x workspace.Exec, limit time.Duration) {
 	from := d.o.Version
 	d.log.Info("update started", "from", from, "to", cmp.Or(to, "the latest release"))
 	exe, err := manage.Exe()
 	v := ""
 	if err == nil {
 		// shortcut: not cancelled when the daemon stops; the process ends it, the install script may run on to its end.
-		v, err = manage.Update(context.Background(), x, exe, from)
+		ctx, cancel := context.WithTimeout(context.Background(), limit)
+		defer cancel()
+		v, err = manage.Update(ctx, x, exe, from)
+		if err != nil && ctx.Err() != nil {
+			err = fmt.Errorf("not finished after %s: %w", limit, err) // the command's own error is only "signal: killed"
+		}
 	}
 	state := ""
 	switch {

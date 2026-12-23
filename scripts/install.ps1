@@ -15,8 +15,10 @@ New-Item -ItemType Directory -Path $tmp | Out-Null
 
 try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-    Invoke-WebRequest -UseBasicParsing -OutFile (Join-Path $tmp $file) "$base/$file"
-    Invoke-WebRequest -UseBasicParsing -OutFile (Join-Path $tmp 'checksums.txt') "$base/checksums.txt"
+    # The limit is for the answer to begin, so a slow download is not cut off;
+    # Windows PowerShell itself gives up on one that stalls for 5 minutes.
+    Invoke-WebRequest -UseBasicParsing -TimeoutSec 60 -OutFile (Join-Path $tmp $file) "$base/$file"
+    Invoke-WebRequest -UseBasicParsing -TimeoutSec 60 -OutFile (Join-Path $tmp 'checksums.txt') "$base/checksums.txt"
 
     $expected = $null
     Get-Content (Join-Path $tmp 'checksums.txt') | ForEach-Object {

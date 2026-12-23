@@ -28,8 +28,12 @@ FILE="cinderline_${OS}_${ARCH}.tar.gz"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
-curl -fsSL -o "$WORK/$FILE" "$BASE/$FILE"
-curl -fsSL -o "$WORK/checksums.txt" "$BASE/checksums.txt"
+# Gives up on a download that stalls for a minute, not on a slow one.
+download() {
+	curl -fsSL --connect-timeout 30 --speed-limit 1000 --speed-time 60 -o "$WORK/$1" "$BASE/$1"
+}
+download "$FILE"
+download checksums.txt
 
 EXPECTED=$(awk '$2 == "'"$FILE"'" { print $1 }' "$WORK/checksums.txt")
 
