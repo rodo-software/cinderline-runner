@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/rodo-software/cinderline-runner/internal/redact"
 )
 
 const token = "s3cret-token"
@@ -220,6 +222,21 @@ func TestRunCommand(t *testing.T) {
 	var exit interface{ ExitCode() int }
 	if !errors.As(err, &exit) || exit.ExitCode() == 0 {
 		t.Errorf("RunCommand error = %v, want its exit code", err)
+	}
+}
+
+// CLR-578: a secret that lies across the cut of a failed command's output
+// leaves no part of itself. It is all digits, which nothing else there holds.
+func TestRunCommandRedactsASecretAcrossTheCut(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs sh")
+	}
+	const secret = "4815162342481516234248151623424815162342"
+	redact.Add("git token", secret)
+	_, err := RunCommand(t.Context(), nil, "sh", "-c", `echo "$0"; exit 1`, secret+strings.Repeat("x", 1980))
+	var ce *CommandError
+	if !errors.As(err, &ce) || strings.ContainsAny(ce.Output, "0123456789") || !strings.HasSuffix(ce.Output, "xxx\n") {
+		t.Errorf("RunCommand's error leaves part of the secret: %#v", err)
 	}
 }
 

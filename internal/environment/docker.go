@@ -25,6 +25,7 @@ import (
 	proxyimage "github.com/rodo-software/cinderline-runner/images/proxy"
 	"github.com/rodo-software/cinderline-runner/internal/ca"
 	"github.com/rodo-software/cinderline-runner/internal/name"
+	"github.com/rodo-software/cinderline-runner/internal/redact"
 	"github.com/rodo-software/cinderline-runner/internal/text"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
@@ -706,9 +707,10 @@ func (d *Docker) exec(ctx context.Context, argv ...string) (string, error) {
 }
 
 // tail is the last lines of output, at most maxChars characters, for a
-// comment when a run fails.
+// comment when a run fails. Redacted before the cut: what a cut leaves of a
+// secret matches no known value (CLR-578).
 func tail(output string, lines, maxChars int) string {
-	l := strings.Split(strings.TrimSpace(output), "\n")
+	l := strings.Split(strings.TrimSpace(redact.String(output)), "\n")
 	r := []rune(strings.Join(l[max(0, len(l)-lines):], "\n"))
 	if len(r) > maxChars {
 		return "…" + string(r[len(r)-maxChars:])
@@ -717,9 +719,9 @@ func tail(output string, lines, maxChars int) string {
 }
 
 // lastLine is the output's last non-empty line, at most 300 characters, for
-// the note of an idle run.
+// the note of an idle run. Redacted before the cut, as in tail.
 func lastLine(out string) string {
-	out = strings.TrimSpace(out)
+	out = strings.TrimSpace(redact.String(out))
 	line := out[strings.LastIndexByte(out, '\n')+1:]
 	if r := []rune(line); len(r) > 300 {
 		line = string(r[:300]) + "…"

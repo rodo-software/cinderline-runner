@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -24,6 +25,7 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/ca"
 	"github.com/rodo-software/cinderline-runner/internal/redact"
 	"github.com/rodo-software/cinderline-runner/internal/text"
+	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
 // TestMain reads Docker's memory flag once, as no fake sets it late: a
@@ -310,6 +312,29 @@ func TestTail(t *testing.T) {
 	}
 	if got := tail("ééé", 1, 2); got != "…éé" {
 		t.Errorf("tail = %q, want whole characters", got)
+	}
+}
+
+// CLR-578: a secret that lies across a cut leaves no part of itself, as only
+// the whole value is known to redact. This one is all digits, which nothing
+// else here holds.
+func TestSecretAcrossACutIsRedacted(t *testing.T) {
+	const key = "4815162342481516234248151623424815162342"
+	redact.Add("model key", key)
+	const digits = "0123456789"
+	if got := Tail("KEY=" + key + strings.Repeat("x", 3980)); strings.ContainsAny(got, digits) || !strings.HasSuffix(got, "xxx") {
+		t.Errorf("Tail leaves part of the secret: %.60q", got)
+	}
+	if got := lastLine("first\n" + strings.Repeat("x", 280) + key + "\n"); strings.ContainsAny(got, digits) || !strings.HasPrefix(got, "xxx") {
+		t.Errorf("lastLine leaves part of the secret: %q", got)
+	}
+	if runtime.GOOS == "windows" {
+		return // needs sh
+	}
+	_, err := composeRun(t.Context(), nil, nil, "/bin/sh", "-c", `echo "$0"; exit 1`, key+strings.Repeat("x", 1980))
+	var ce *workspace.CommandError
+	if !errors.As(err, &ce) || strings.ContainsAny(ce.Output, digits) || !strings.HasSuffix(ce.Output, "xxx") {
+		t.Errorf("composeRun's error leaves part of the secret: %#v", err)
 	}
 }
 

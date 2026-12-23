@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/name"
+	"github.com/rodo-software/cinderline-runner/internal/redact"
 	"github.com/rodo-software/cinderline-runner/internal/text"
 )
 
@@ -60,7 +61,7 @@ func RunCommand(ctx context.Context, env []string, argv ...string) (string, erro
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		return stdout.String(), &CommandError{Argv: argv, Err: err, Output: tail(stdout.String()+stderr.String(), 2000)}
+		return stdout.String(), &CommandError{Argv: argv, Err: err, Output: tail(redact.String(stdout.String()+stderr.String()), 2000)} // redacted before the cut (CLR-578)
 	}
 	return stdout.String(), nil
 }
