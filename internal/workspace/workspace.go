@@ -34,7 +34,8 @@ type Workspace interface {
 	Judge(ctx context.Context, branch, start string, entries []Entry) (string, error)
 	// Commit commits everything left in dir, with author ("<team> / <agent>")
 	// as author and committer, and reports whether there was anything to
-	// commit.
+	// commit. A merge with unresolved files is undone first, never
+	// committed; unresolved files of anything else are an error.
 	Commit(ctx context.Context, dir, author, message string) (bool, error)
 	// MergeBase fetches and merges base into the clone's branch and returns
 	// the conflicting files; none means the merge succeeded. A conflicted

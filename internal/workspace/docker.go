@@ -940,8 +940,13 @@ func Identity(author string) []string {
 	return []string{"GIT_AUTHOR_NAME=" + author, "GIT_AUTHOR_EMAIL=" + Email, "GIT_COMMITTER_NAME=" + author, "GIT_COMMITTER_EMAIL=" + Email}
 }
 
-// Commit commits everything in the clone as author, without hooks.
+// Commit commits everything in the clone as author, without hooks. A merge
+// with unresolved files is undone first: add would mark them as resolved,
+// conflict markers and all.
 func (d *Docker) Commit(ctx context.Context, dir, author, message string) (bool, error) {
+	if err := d.undoUnresolved(ctx, dir); err != nil {
+		return false, err
+	}
 	if _, err := d.git(ctx, dir, "add", "--all"); err != nil {
 		return false, err
 	}
@@ -950,6 +955,48 @@ func (d *Docker) Commit(ctx context.Context, dir, author, message string) (bool,
 	}
 	_, err := d.gitAs(ctx, dir, author, "commit", "--quiet", "--no-verify", "-m", message)
 	return err == nil, err
+}
+
+// undoUnresolved aborts a merge in progress that has unmerged files, so the
+// next merge meets the conflict again. What the merge left alone keeps its
+// uncommitted changes; the partial resolution is lost. Unmerged files of a
+// rebase, cherry-pick or stash are an error: undoing those could lose work.
+func (d *Docker) undoUnresolved(ctx context.Context, dir string) error {
+	files, err := d.unmerged(ctx, dir)
+	if len(files) == 0 || err != nil {
+		return err
+	}
+	merging, err := d.merging(ctx, dir)
+	if err != nil {
+		return err
+	}
+	if !merging {
+		return fmt.Errorf("nothing committed: a rebase, cherry-pick or stash in the clone left unresolved conflicts in %q", files)
+	}
+	// The abort refuses a file the merge staged and the agent edited after
+	// that; staging the edit (--again: only files staged already) lets it go.
+	if _, err := d.git(ctx, dir, "update-index", "--add", "--remove", "--again"); err != nil {
+		return err
+	}
+	if _, err := d.git(ctx, dir, "merge", "--abort"); err != nil {
+		return err
+	}
+	cmp.Or(d.Logger, slog.Default()).Warn("unresolved merge undone", "project", d.Project, "issue", path.Base(dir), "conflicts", files)
+	return nil
+}
+
+// unmerged lists the files with an unresolved conflict.
+func (d *Docker) unmerged(ctx context.Context, dir string) ([]string, error) {
+	out, err := d.git(ctx, dir, "diff", "-z", "--name-only", "--diff-filter=U")
+	if out == "" || err != nil {
+		return nil, err
+	}
+	return strings.Split(strings.TrimSuffix(out, "\x00"), "\x00"), nil
+}
+
+// merging reports whether a merge is in progress.
+func (d *Docker) merging(ctx context.Context, dir string) (bool, error) {
+	return d.succeeds(ctx, dir, "rev-parse", "--verify", "--quiet", "MERGE_HEAD")
 }
 
 // MergeBase fetches into the helper's clone and from there into the agent's,
@@ -964,17 +1011,17 @@ func (d *Docker) MergeBase(ctx context.Context, dir, base, author string, isolat
 	if merged || mergeErr != nil {
 		return nil, mergeErr
 	}
-	out, err := d.git(ctx, dir, "diff", "-z", "--name-only", "--diff-filter=U")
+	files, err := d.unmerged(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
-	if out == "" {
+	if len(files) == 0 {
 		return nil, fmt.Errorf("merge origin/%s failed without conflicts", base)
 	}
 	if _, err := d.git(ctx, dir, "merge", "--abort"); err != nil {
 		return nil, err
 	}
-	return strings.Split(strings.TrimSuffix(out, "\x00"), "\x00"), nil
+	return files, nil
 }
 
 // fetchClone fetches into the helper's clone and from there into the
@@ -1049,7 +1096,7 @@ func (d *Docker) Clean(ctx context.Context, dir string) (bool, error) {
 	if out, err := d.git(ctx, dir, "status", "--porcelain"); out != "" || err != nil {
 		return false, err
 	}
-	merging, err := d.succeeds(ctx, dir, "rev-parse", "--verify", "--quiet", "MERGE_HEAD")
+	merging, err := d.merging(ctx, dir)
 	return !merging && err == nil, err
 }
 

@@ -571,12 +571,13 @@ func TestDockerCommit(t *testing.T) {
 		{"nothing to commit", nil, false, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			d, calls := scripted(nil, map[int]error{1: tt.staged})
+			d, calls := scripted(nil, map[int]error{2: tt.staged})
 			got, err := d.Commit(context.Background(), dir, "Solo / Coder", "CSR-30: -m a title")
 			if err != nil || got != tt.want {
 				t.Fatalf("Commit = %v, %v; want %v", got, err, tt.want)
 			}
 			want := []execCall{
+				{nil, agentArgv("diff", "-z", "--name-only", "--diff-filter=U")},
 				{nil, agentArgv("add", "--all")},
 				{nil, agentArgv("diff", "--cached", "--quiet")},
 			}
