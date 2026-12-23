@@ -51,7 +51,7 @@ On 2026-12-22 the code found the sign-in servers of Linear, Notion and Sentry an
 - **Once.** The runner's half is dropped as the swap starts, or as the issuer check fails. What stays for the rest of the ten minutes is the id and its answer, so the same item again gets it. An item that arrives while its swap runs is not answered.
 - **A connection that leaves the block during the swap**: the swap is ended and nothing it gives is stored. The item is `address_refused`, as at a start.
 - **Tokens that no store took**, for another reason than their size, are `code_refused`: the contract has no better word, and starting again is what helps. Tokens the keychain took are `done`, also when an older copy in the fallback file could not be removed.
-- **While the loop drains** a finish item is still taken, as only this loop has its half. A loop that ends during the swap, or before the report says `done`, loses that: the next one answers `code_refused` and the admin starts again. A sign-in stored just before is then held and served although Cinderline shows the failed try.
+- **While the loop drains** a finish item is still taken, as only this loop has its half. A loop, also one that is stopped, ends only once a swap in flight is done and its tokens are stored, at most ten seconds later (CLR-568). A loop that ends before the report says `done` still loses that answer: the next one answers `code_refused`, and the sign-in is held and served although Cinderline shows the failed try.
 
 ## How a sign-in is renewed (CLR-547)
 

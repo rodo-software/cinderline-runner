@@ -41,6 +41,7 @@ type pendingSignIn struct {
 	cancel context.CancelFunc         // ends its requests
 	answer cinderline.McpServerSignIn // State "" while its requests run
 	half   signInHalf                 // only while ready: a code is good for one swap
+	swaps  bool                       // its code is being swapped: the loop does not end meanwhile
 }
 
 // signInHalf is the runner's half of a sign-in that is ready: what the
@@ -141,28 +142,39 @@ func (l *loop) startSignIn(it cinderline.McpServerSignInItem) {
 	l.signIns[it.Name] = s
 	l.p.Log.Info("connection's sign-in started", "project", l.p.Config.Key, "connection", it.Name, "url", it.URL)
 	local := l.p.ProxyHosts
-	l.askForSignIn(s, func(ctx context.Context) signInFound {
+	l.askForSignIn(l.signInCtx, s, func(ctx context.Context) signInFound {
 		half, address, err := findSignIn(ctx, guardedClient(local), local, it)
 		return signInFound{of: s, half: half, address: address, err: err}
 	})
 }
 
 // finishSignIn swaps the code of the finish item it for the tokens of s,
-// which is ready. Its half is gone from here on, so nothing swaps twice.
+// which is ready. Its half is gone from here on, so nothing swaps twice, and
+// the loop's end does not cancel the swap: the server takes the code once.
 func (l *loop) finishSignIn(s *pendingSignIn, it cinderline.McpServerSignInItem) {
 	half := s.half
-	s.half, s.answer = signInHalf{}, cinderline.McpServerSignIn{}
+	s.half, s.answer, s.swaps = signInHalf{}, cinderline.McpServerSignIn{}, true
 	c := guardedClient(l.p.ProxyHosts)
-	l.askForSignIn(s, func(ctx context.Context) signInFound {
+	l.askForSignIn(context.WithoutCancel(l.signInCtx), s, func(ctx context.Context) signInFound { // bounded by the guarded client
 		v, err := swapCode(ctx, c, half, s.item, it)
 		return signInFound{of: s, signIn: v, err: err}
 	})
 }
 
-// askForSignIn runs the requests of s beside the loop, which gets what they
-// came to on signInDone.
-func (l *loop) askForSignIn(s *pendingSignIn, requests func(ctx context.Context) signInFound) {
-	ctx, cancel := context.WithCancel(l.signInCtx)
+// swapping says a code is being swapped, whose tokens the loop has to store.
+func (l *loop) swapping() bool {
+	for _, s := range l.signIns {
+		if s.swaps {
+			return true
+		}
+	}
+	return false
+}
+
+// askForSignIn runs the requests of s beside the loop, until ctx is done; the
+// loop gets what they came to on signInDone.
+func (l *loop) askForSignIn(ctx context.Context, s *pendingSignIn, requests func(ctx context.Context) signInFound) {
+	ctx, cancel := context.WithCancel(ctx)
 	s.cancel = cancel
 	go func() {
 		defer cancel()
@@ -181,6 +193,7 @@ func (l *loop) foundSignIn(f signInFound) {
 	if l.signIns[s.item.Name] != s {
 		return // replaced or dropped meanwhile
 	}
+	s.swaps = false
 	log := l.p.Log.With("project", l.p.Config.Key, "connection", s.item.Name)
 	err := f.err
 	if err == nil && f.address == "" {

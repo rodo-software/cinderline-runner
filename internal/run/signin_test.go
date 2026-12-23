@@ -716,6 +716,46 @@ func TestSignInNotFinished(t *testing.T) {
 	}
 }
 
+// A loop that ends while a code is swapped stores the tokens first: the
+// sign-in server takes the code once, and the next loop has no half of it.
+func TestSignInIsFinishedAsTheLoopEnds(t *testing.T) {
+	for _, how := range []string{"drain", "stop"} {
+		t.Run(how, func(t *testing.T) {
+			f, fx, drain := newFakeSignIn(t), newFixture(t), make(chan struct{})
+			fx.p.ProxyHosts = f.local()
+			var end func()
+			token := f.pages["POST /token"]
+			f.pages["POST /token"] = func(w http.ResponseWriter, r *http.Request) {
+				end()
+				time.Sleep(100 * time.Millisecond) // time for a loop that does not wait to end
+				f.answer(w, r, token)
+			}
+			pr, issuer := proj, f.auth.URL+"/tenant1"
+			pr.McpServers = []cinderline.McpServer{{Name: "crm", URL: f.mcp.URL + "/mcp", SignIn: true}}
+			it := f.item("id-1")
+			runLoop(t, fx, &fakeApp{}, nil, drain, func(_ int, req cinderline.PollRequest, stop func()) reply {
+				if stands := req.Report.McpServerSignIns; len(stands) > 0 && stands[0].State == "ready" {
+					it, end = f.finish("id-1", &issuer), stop
+					if how == "drain" {
+						end = func() { close(drain) }
+					}
+				}
+				b, err := json.Marshal([]cinderline.McpServerSignInItem{it})
+				if err != nil {
+					t.Error(err)
+				}
+				return answer(t, pr, `"mcp_server_sign_ins":`+string(b))
+			})
+			if held, err := f.heldSignIn(t); err != nil || held.AccessToken != "new-access-0123456789" || held.RenewalToken != "new-renewal-0123456789" {
+				t.Errorf("the loop ended and the store holds %+v, %v", held, err)
+			}
+			if n := len(f.swapped()); n != 1 {
+				t.Errorf("%d token requests, want one", n)
+			}
+		})
+	}
+}
+
 // A connection that left the block while its code was swapped is failed,
 // and its tokens are not stored.
 func TestSignInFinishedForNoListedConnection(t *testing.T) {

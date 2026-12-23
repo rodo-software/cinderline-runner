@@ -116,7 +116,7 @@ type loop struct {
 	signIns       map[string]*pendingSignIn    // the pending sign-ins, by connection
 	signInAnswers []cinderline.McpServerSignIn // how they stand, for the next report
 	signInDone    chan signInFound
-	signInCtx     context.Context // done once the loop ends
+	signInCtx     context.Context // of the searches for a sign-in address: done once the loop ends
 }
 
 // startHold is a slot's wait after a run that did not start.
@@ -148,7 +148,7 @@ func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan s
 	}
 	restarted := p.Restarted
 	for {
-		if l.draining && !l.teamBusy() && l.manager == "" && !l.upkeep && !l.watching && !(restarted != nil && l.restarting()) {
+		if l.draining && !l.teamBusy() && l.manager == "" && !l.upkeep && !l.watching && !l.swapping() && !(restarted != nil && l.restarting()) {
 			return
 		}
 		select {
@@ -163,6 +163,9 @@ func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan s
 			}
 			if l.watching {
 				<-l.watchDone
+			}
+			for l.swapping() {
+				l.foundSignIn(<-l.signInDone)
 			}
 			return
 		case <-drain:
