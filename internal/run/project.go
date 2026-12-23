@@ -581,7 +581,7 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 			// A new CLI with the mount, not a copy: a CLI holds locks.
 			c := client.CLI{Name: cl.Name, Project: cl.Project, Env: cl.Env, Exec: cl.Exec, Credential: cl.Credential, RunnerLogin: cl.RunnerLogin, BaseURL: cl.BaseURL, Vertex: cl.Vertex, Tools: mount}
 			wg.Go(func() {
-				ids, w, err := c.Models(ctx, image)
+				ids, w, err := c.Models(ctx, image, cfg.MemoryLimit())
 				if err != nil {
 					if ctx.Err() == nil {
 						p.Log.Info("models of a client not listed", "project", cfg.Key, "client", c.Name, "err", err)
@@ -612,7 +612,7 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 		a, ok := p.accesses["codex"][cinderline.AccessSignin]
 		if cl, isCLI := a.cl.(*client.CLI); ok && isCLI && a.account != p.accounts["codex"] && slices.Contains(names, "codex") {
 			c := client.CLI{Name: cl.Name, Project: cl.Project, Env: cl.Env, Exec: cl.Exec, RunnerLogin: cl.RunnerLogin, BaseURL: cl.BaseURL, Tools: mount}
-			if _, w, err := c.Models(ctx, image); err != nil {
+			if _, w, err := c.Models(ctx, image, cfg.MemoryLimit()); err != nil {
 				p.Log.Info("windows of the codex sign-in not read", "project", cfg.Key, "err", err)
 			} else {
 				p.sawWindowsOf("codex", a.account, w)

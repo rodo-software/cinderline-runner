@@ -188,7 +188,7 @@ func TestLoginChecksCredentials(t *testing.T) {
 				if code := c.Run([]string{"login", "codex", "--project", "WEB"}); code != tc.code {
 					t.Fatalf("code %d, want %d; stderr %q", code, tc.code, errb.String())
 				}
-				if !strings.Contains(strings.Join(signIn, " "), volume+":/state") {
+				if !strings.Contains(strings.Join(signIn, " "), volume+":/signin") {
 					t.Errorf("sign-in argv %q does not mount %s", signIn, volume)
 				}
 				if tc.ttyErr != nil {
@@ -290,10 +290,11 @@ func testLoginRunner(t *testing.T, cl string) {
 			if want := []string{"docker", "volume", "create", volume}; !slices.Equal(created, want) {
 				t.Errorf("volume made with %q, want %q: no project label", created, want)
 			}
-			for what, argv := range map[string][]string{"sign-in": signIn, "check": checked} {
-				if !slices.Contains(argv, volume+":/state") {
-					t.Errorf("%s argv %q does not mount %s", what, argv, volume)
-				}
+			if !slices.Contains(signIn, volume+":/signin") {
+				t.Errorf("sign-in argv %q does not mount %s", signIn, volume)
+			}
+			if !slices.Contains(checked, volume+":/state") {
+				t.Errorf("check argv %q does not mount %s", checked, volume)
 			}
 			want := "sk-cinderline"
 			if tc.code == 0 && (!strings.Contains(out.String(), cl+" is signed in for the runner") || kind != "" && !strings.Contains(out.String(), cl+" now has a key and a sign-in for the runner")) {

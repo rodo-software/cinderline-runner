@@ -240,15 +240,9 @@ func TestLoginArgvAgy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := []string{
-			"docker", "run", "--rm", "--interactive", "--tty",
-			"--user", workspace.AgentUser,
-			"-v", vol + ":" + StatePath,
-			"-v", "tools:" + tools.Path + ":ro",
-			"-e", "DISABLE_AUTOUPDATER=1",
-			"img:1", "sh", "-c", agyHome + ` && exec "$0" "$@"`, tools.Path + "/bin/agy", "acp", "--login",
-		}
-		if !reflect.DeepEqual(got, want) {
+		want := append(loginPrefix(project, "agy"),
+			"img:1", "sh", "-c", agyHome+" && "+loginShell("agy"), tools.Path+"/bin/agy", "acp", "--login")
+		if !reflect.DeepEqual(got, want) || !slices.Contains(got, vol+":/signin") {
 			t.Errorf("project %q argv\n got %q\nwant %q", project, got, want)
 		}
 	}

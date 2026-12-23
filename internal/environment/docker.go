@@ -78,18 +78,18 @@ const trustScript = `for f in "${SSL_CERT_FILE:-}" /etc/ssl/certs/ca-certificate
 done
 exec "$@"`
 
-// hardening keeps the agent from gaining privileges (CSR-63): no
+// Hardening keeps the agent from gaining privileges (CSR-63): no
 // capabilities, none through setuid binaries, and Docker's default seccomp
 // profile, which then refuses unshare and clone with new namespaces.
-var hardening = []string{"--cap-drop", "ALL", "--security-opt", "no-new-privileges"}
+var Hardening = []string{"--cap-drop", "ALL", "--security-opt", "no-new-privileges"}
 
 // proxyMemory is the egress proxy's memory limit, swap included: a fixed
 // small one (decision 2026-11-24-agent-memory-limit).
 const proxyMemory = "64m"
 
-// memoryLimit limits a container to bytes of memory without swap, so going
+// MemoryLimit limits a container to bytes of memory without swap, so going
 // over kills it instead of slowing the machine (decision 2026-11-24-agent-memory-limit).
-func memoryLimit(bytes string) []string {
+func MemoryLimit(bytes string) []string {
 	return []string{"--memory", bytes, "--memory-swap", bytes}
 }
 
@@ -233,7 +233,7 @@ func (d *Docker) Run(ctx context.Context, s Spec) (string, error) {
 		"--name", agent, "--network", net)
 	// No --add-host host.docker.internal: decision 2026-11-09-network-allowlist;
 	// a local provider maps it in the proxy only (2026-11-17-local-model-providers).
-	argv = slices.Concat(argv, hardening, memoryLimit(strconv.FormatInt(memory, 10)), []string{"--user", workspace.AgentUser, "--workdir", s.Dir})
+	argv = slices.Concat(argv, Hardening, MemoryLimit(strconv.FormatInt(memory, 10)), []string{"--user", workspace.AgentUser, "--workdir", s.Dir})
 	for _, kv := range env {
 		argv = append(argv, "-e", kv)
 	}
@@ -647,7 +647,7 @@ func (d *Docker) up(ctx context.Context, issue, proxyImage string, allow []strin
 		}
 		proxy, env = append(proxy, "-e", "PROXY_GATEWAY"), append(env, "PROXY_GATEWAY="+string(b))
 	}
-	proxy = slices.Concat(proxy, hardening, []string{"--read-only"}, memoryLimit(proxyMemory), []string{proxyImage}, allow)
+	proxy = slices.Concat(proxy, Hardening, []string{"--read-only"}, MemoryLimit(proxyMemory), []string{proxyImage}, allow)
 	if _, err := d.Exec(ctx, env, proxy...); err != nil {
 		return errors.Join(err, d.down(context.WithoutCancel(ctx), issue))
 	}

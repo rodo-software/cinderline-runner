@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/rodo-software/cinderline-runner/internal/name"
@@ -61,20 +62,22 @@ func hideLoginMount(client string, t tools.Mount) []string {
 }
 
 // signInPath is where a container has the Codex sign-in it runs on when that
-// is not on its own state folder (signInMount).
+// is not on its own state folder (signInMount), and login's container the
+// volume it saves a sign-in on (LoginArgv).
 const signInPath = "/signin"
 
 // LoginArgv returns the docker argv that runs the CLI's own sign-in in an
-// interactive container with LoginVolume mounted: the project's, or for
-// project "" the runner's. The credentials land on the volume; the runner
-// never reads or copies them.
+// interactive container that then saves it on LoginVolume: the project's, or
+// for project "" the runner's. The runner itself never reads the credentials.
+// The CLI starts on an empty state, as an agent may have written the project's:
+// a BROWSER in Claude Code's settings.json ran, and it and a .env of Codex's
+// chose the proxy of the sign-in (seen with 2.1.354 and 0.180.0; decision
+// 2026-12-23-no-agent-state).
 func LoginArgv(client, project, image string, t tools.Mount) ([]string, error) {
-	prefix := []string{
-		"docker", "run", "--rm", "--interactive", "--tty",
+	prefix := slices.Concat([]string{
+		"docker", "run", "--rm", "--init", "--interactive", "--tty",
 		"--user", workspace.AgentUser,
-		"-v", LoginVolume(project, client) + ":" + StatePath,
-	}
-	prefix = append(prefix, t.Args...)
+	}, emptyStateMounts(client), []string{"-v", LoginVolume(project, client) + ":" + signInPath}, t.Args)
 	for _, kv := range t.Env {
 		prefix = append(prefix, "-e", kv)
 	}
@@ -83,13 +86,14 @@ func LoginArgv(client, project, image string, t tools.Mount) ([]string, error) {
 	case "claude":
 		argv := append(prefix,
 			"-e", claudeHome,
-			image, tools.Path+"/bin/claude", "auth", "login")
+			image, "sh", "-c", loginShell(client),
+			tools.Path+"/bin/claude", "auth", "login")
 		return argv, nil
 
 	case "codex":
 		argv := append(prefix,
 			"-e", codexHome,
-			image, "sh", "-c", codexLoginShell,
+			image, "sh", "-c", loginShell(client),
 			tools.Path+"/bin/codex", "login", "--device-auth")
 		return argv, nil
 
@@ -104,7 +108,7 @@ func LoginArgv(client, project, image string, t tools.Mount) ([]string, error) {
 		// acp --login prints the Google sign-in link, takes the code pasted
 		// back, saves the token and exits, without a model turn.
 		argv := append(prefix,
-			image, "sh", "-c", agyHome+` && exec "$0" "$@"`,
+			image, "sh", "-c", agyHome+" && "+loginShell(client),
 			agyBin, "acp", "--login")
 		return argv, nil
 
@@ -114,6 +118,20 @@ func LoginArgv(client, project, image string, t tools.Mount) ([]string, error) {
 	default:
 		return nil, fmt.Errorf("%s has no sign-in of its own here; supported clients: claude, codex, agy", client)
 	}
+}
+
+// loginShell runs the sign-in and, once it succeeded, saves its file on the
+// volume at signInPath; one that fails or saves nothing keeps the old sign-in.
+// It writes in place, not with cp, busybox's replaces the file: turns may have
+// it mounted, and the project's Codex sign-in may be a link to the moved one
+// (codexSignInMove). What it cannot write to it removes first: the empty file
+// docker made for root as a mount point, and a link a turn on the runner's
+// Codex sign-in left (codexShell), whose target is not on this volume.
+func loginShell(client string) string {
+	file := loginFiles[client]
+	saved := signInPath + strings.TrimPrefix(file, StatePath)
+	return `"$0" "$@" && { [ -s ` + file + ` ] || { echo "the sign-in saved no credentials" >&2; exit 1; }; } && umask 077 && ` +
+		`{ [ -w ` + saved + ` ] || rm -f ` + saved + `; } && cat ` + file + ` > ` + saved
 }
 
 // loginFiles are where each CLI's own sign-in leaves its credentials on its

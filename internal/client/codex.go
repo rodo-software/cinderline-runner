@@ -47,12 +47,6 @@ const (
 	codexHome  = "CODEX_HOME=" + StatePath + "/codex"
 	codexMkdir = `mkdir -p "$CODEX_HOME" && `
 	codexAuth  = `"$CODEX_HOME/auth.json"`
-	// codexLoginShell removes a link a turn on the runner's sign-in left
-	// (codexShell): codex login would follow it out of the volume, to a
-	// path its container does not mount, and the sign-in would be lost. A
-	// link to the project's own moved sign-in (codexSignInMove) stays: codex
-	// login follows it, and a login that fails keeps the old sign-in.
-	codexLoginShell = codexMkdir + `{ [ -e ` + codexAuth + ` ] || rm -f ` + codexAuth + `; } && ` + rgExec
 )
 
 // codexSignInDir is the folder of a project's state volume that holds its
@@ -72,8 +66,8 @@ const codexSignInMove = "mkdir -p /s/" + codexSignInDir + "/codex && chown " + w
 	"{ ln -f auth.json ../" + codexSignInDir + "/codex/auth.json && ln -sfn ../" + codexSignInDir + "/codex/auth.json auth.json.link && mv -f auth.json.link auth.json; }; }"
 
 // codexShell starts Codex. On a sign-in at signInPath, the runner's or for a
-// turn with Turn.OwnState the project's, it first links its auth.json to
-// that one, unless there is a sign-in already: the link, or one of the
+// turn with Turn.OwnState and a model list the project's, it first links its
+// auth.json to that one, unless there is a sign-in already: the link, or one of the
 // project's own (a file, or codexSignInMove's link). The right link stays
 // also when nothing is behind it, as in agyShell. A link, not a file
 // mount as for Claude Code: Codex writes a refreshed token to a temporary file next to

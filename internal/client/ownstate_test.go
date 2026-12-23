@@ -85,7 +85,7 @@ func TestOwnStateMounts(t *testing.T) {
 // codexSignInMove in a real shell: a sign-in file moves behind a link that
 // reads the same, a second run changes nothing, a new sign-in replaces the
 // moved one, and an empty file, a link to the runner's sign-in and no file
-// are left as they are. The other Codex shells keep the link.
+// are left as they are. The other Codex shell keeps the link.
 func TestCodexSignInMove(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the script runs in a Linux container; Windows' sh copies instead of links")
@@ -155,8 +155,6 @@ func TestCodexSignInMove(t *testing.T) {
 	check("moved", "one")
 	sh(codexSignInMove)
 	check("moved twice", "one")
-	sh(codexLoginShell)
-	check("codex login", "one")
 	sh(codexShell(true))
 	check("turn on the runner's sign-in", "one")
 	write("two")
@@ -216,6 +214,29 @@ func TestDockerOwnState(t *testing.T) {
 			}
 			if exists, err := LoginExists(ctx, workspace.RunCommand, project, client); !exists || err != nil {
 				t.Errorf("LoginExists = %v, %v", exists, err)
+			}
+			// A model list sees no file of the volume but the sign-in, and can write
+			// its state and the sign-in (decision 2026-12-23-no-agent-state).
+			if client == "codex" {
+				save = "echo three > /signin/codex/.auth-1; mv /signin/codex/.auth-1 " + file
+			} else {
+				save = "echo three > " + file
+			}
+			list := slices.Concat(emptyStateMounts(client), c.ownSignInMount())
+			if got := in(list, "grep -rl secret /state /signin 2>/dev/null || true; touch /state/"+client+"/mine; cat "+file+"; "+save); got != "two" {
+				t.Errorf("a model list's state shows %q, want only the sign-in", got)
+			}
+			// login starts empty and saves its sign-in on the volume.
+			login := slices.Concat([]string{"run", "--rm", "--network", "none", "--user", workspace.AgentUser}, emptyStateMounts(client), []string{"-v", vol + ":" + signInPath,
+				"--entrypoint", "sh", workspace.GitImage, "-c", loginShell(client), "sh", "-c", "cat " + loginFiles[client] + " 2>/dev/null; echo two > " + loginFiles[client]})
+			if got := in(all, "cat "+loginFiles[client]); got != "three" {
+				t.Errorf("after the model list's refresh the volume shows %q", got)
+			}
+			if got := docker(login...); got != "" {
+				t.Errorf("login starts on a state with %q", got)
+			}
+			if got := in(all, "cat "+loginFiles[client]); got != "two" {
+				t.Errorf("after login the volume shows %q", got)
 			}
 			docker("run", "--rm", "--network", "none", "-v", vol+":/s", "--entrypoint", "touch", workspace.GitImage, "/s/complete")
 			hide := hideLoginMount(client, tools.Mount{Empty: "type=volume,src=" + vol + ",volume-subpath=complete,readonly"})

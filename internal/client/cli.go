@@ -314,12 +314,32 @@ const ownStateDir = "own"
 // other turns have the whole volume, and the sign-in the turn runs on, if it
 // does. volume-nocopy as for a clone (workspace.CloneMounts).
 func (c *CLI) ownStateMounts(ref string) []string {
-	m := []string{"--mount", "type=volume,src=" + StateVolume(c.Project, c.Name) + ",dst=" + StatePath + ",volume-subpath=" + ownStateDir + "/" + ref + ",volume-nocopy"}
+	return append([]string{"--mount", "type=volume,src=" + StateVolume(c.Project, c.Name) + ",dst=" + StatePath + ",volume-subpath=" + ownStateDir + "/" + ref + ",volume-nocopy"}, c.ownSignInMount()...)
+}
+
+// ownSignInMount mounts the sign-in the CLI runs on, if it does, into a
+// container that has not the project's whole state volume.
+func (c *CLI) ownSignInMount() []string {
 	switch {
 	case c.RunnerLogin:
-		m = append(m, signInMount("", c.Name)...)
+		return signInMount("", c.Name)
 	case c.projectLogin():
-		m = append(m, signInMount(c.Project, c.Name)...)
+		return signInMount(c.Project, c.Name)
+	}
+	return nil
+}
+
+// emptyStateMounts gives a container that runs client outside a turn an empty
+// state folder, gone with the container, where a turn has the state volume:
+// an agent can write that volume in any turn, and the CLIs run commands and
+// take a proxy from the config on it (decision 2026-12-23-no-agent-state).
+// Never a folder of the volume (ownStateDir), which an agent can write too. A
+// tmpfs for each of the stateDirs as well: docker would make the folders
+// above a sign-in's mount point for root.
+func emptyStateMounts(client string) []string {
+	var m []string
+	for _, dir := range append([]string{""}, kinds[client].stateDirs...) {
+		m = append(m, "--mount", "type=tmpfs,dst="+path.Join(StatePath, dir)+",tmpfs-mode=1777")
 	}
 	return m
 }
@@ -361,8 +381,9 @@ func (c *CLI) prepareState(ctx context.Context) (hide bool, err error) {
 	return hide, nil
 }
 
-// ownStateMu is held while an own folder is prepared: an entry's and a
-// judge's run at once, and codexSignInMove must not run twice at a time.
+// ownStateMu is held while an own folder or a model list's sign-in is
+// prepared: an entry's and a judge's run at once, and codexSignInMove must not
+// run twice at a time.
 var ownStateMu sync.Mutex
 
 // prepareOwnState makes issue ref's own folder of the state volume, which
@@ -374,12 +395,19 @@ func (c *CLI) prepareOwnState(ctx context.Context, ref string) error {
 	if c.Name == "codex" && c.projectLogin() {
 		script += " && " + codexSignInMove
 	}
-	ownStateMu.Lock()
-	defer ownStateMu.Unlock()
-	if _, err := c.Exec(ctx, nil, "docker", "run", "--rm", "--network", "none", "-v", StateVolume(c.Project, c.Name)+":/s", "--entrypoint", "sh", workspace.GitImage, "-c", script, "sh", ref); err != nil {
+	if err := c.inStateVolume(ctx, script, ref); err != nil {
 		return fmt.Errorf("the issue's own client state: %w", err)
 	}
 	return nil
+}
+
+// inStateVolume runs script on the state volume at /s, with args as $1 and on,
+// one at a time (ownStateMu).
+func (c *CLI) inStateVolume(ctx context.Context, script string, args ...string) error {
+	ownStateMu.Lock()
+	defer ownStateMu.Unlock()
+	_, err := c.Exec(ctx, nil, append([]string{"docker", "run", "--rm", "--network", "none", "-v", StateVolume(c.Project, c.Name) + ":/s", "--entrypoint", "sh", workspace.GitImage, "-c", script, "sh"}, args...)...)
+	return err
 }
 
 // stateScript hands root, a state folder as the shell reads it, and the

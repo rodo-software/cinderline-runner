@@ -7,7 +7,11 @@ package client
 import (
 	"context"
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,15 +24,24 @@ import (
 
 var loginMount = tools.Mount{Args: []string{"-v", "tools:" + tools.Path + ":ro"}, Env: []string{"DISABLE_AUTOUPDATER=1"}}
 
+// loginPrefix has the sign-in's volume at /signin, never as the CLI's state:
+// an agent may have written the project's (decision 2026-12-23-no-agent-state).
 func loginPrefix(project, client string) []string {
-	return []string{
-		"docker", "run", "--rm", "--interactive", "--tty",
+	return slices.Concat([]string{
+		"docker", "run", "--rm", "--init", "--interactive", "--tty",
 		"--user", workspace.AgentUser,
-		"-v", StateVolume(project, client) + ":" + StatePath,
+	}, emptyStateMounts(client), []string{
+		"-v", LoginVolume(project, client) + ":/signin",
 		"-v", "tools:" + tools.Path + ":ro",
 		"-e", "DISABLE_AUTOUPDATER=1",
-	}
+	})
 }
+
+// saveClaude and saveCodex run the sign-in and save it on the volume.
+const (
+	saveClaude = `"$0" "$@" && { [ -s /state/claude/.credentials.json ] || { echo "the sign-in saved no credentials" >&2; exit 1; }; } && umask 077 && { [ -w /signin/claude/.credentials.json ] || rm -f /signin/claude/.credentials.json; } && cat /state/claude/.credentials.json > /signin/claude/.credentials.json`
+	saveCodex  = `"$0" "$@" && { [ -s /state/codex/auth.json ] || { echo "the sign-in saved no credentials" >&2; exit 1; }; } && umask 077 && { [ -w /signin/codex/auth.json ] || rm -f /signin/codex/auth.json; } && cat /state/codex/auth.json > /signin/codex/auth.json`
+)
 
 func TestLoginArgvClaude(t *testing.T) {
 	got, err := LoginArgv("claude", "WEB", "img:1", loginMount)
@@ -37,7 +50,7 @@ func TestLoginArgvClaude(t *testing.T) {
 	}
 	want := append(loginPrefix("WEB", "claude"),
 		"-e", "CLAUDE_CONFIG_DIR="+StatePath+"/claude",
-		"img:1", tools.Path+"/bin/claude", "auth", "login")
+		"img:1", "sh", "-c", saveClaude, tools.Path+"/bin/claude", "auth", "login")
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("argv\n got %q\nwant %q", got, want)
 	}
@@ -50,17 +63,12 @@ func TestLoginArgvCodex(t *testing.T) {
 	}
 	want := append(loginPrefix("WEB", "codex"),
 		"-e", "CODEX_HOME="+StatePath+"/codex",
-		"img:1", "sh", "-c", codexLoginWant,
+		"img:1", "sh", "-c", saveCodex,
 		tools.Path+"/bin/codex", "login", "--device-auth")
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("argv\n got %q\nwant %q", got, want)
 	}
 }
-
-// codexLoginWant removes a link to the runner's sign-in before codex login,
-// which would follow it out of the volume (decision
-// 2026-11-30-runner-wide-credentials), and keeps one to the project's own.
-const codexLoginWant = `mkdir -p "$CODEX_HOME" && { [ -e "$CODEX_HOME/auth.json" ] || rm -f "$CODEX_HOME/auth.json"; } && export PATH="/opt/cinderline/rg:$PATH" && exec "$0" "$@"`
 
 // Decision 2026-11-30-runner-wide-credentials: codex login without a project
 // signs in on the runner's sign-in volume and mounts nothing else, so a
@@ -70,17 +78,11 @@ func TestLoginArgvCodexRunner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{
-		"docker", "run", "--rm", "--interactive", "--tty",
-		"--user", workspace.AgentUser,
-		"-v", "cinderline-signin-codex:" + StatePath,
-		"-v", "tools:" + tools.Path + ":ro",
-		"-e", "DISABLE_AUTOUPDATER=1",
-		"-e", "CODEX_HOME=" + StatePath + "/codex",
-		"img:1", "sh", "-c", codexLoginWant,
-		tools.Path + "/bin/codex", "login", "--device-auth",
-	}
-	if !reflect.DeepEqual(got, want) {
+	want := append(loginPrefix("", "codex"),
+		"-e", "CODEX_HOME="+StatePath+"/codex",
+		"img:1", "sh", "-c", saveCodex,
+		tools.Path+"/bin/codex", "login", "--device-auth")
+	if !reflect.DeepEqual(got, want) || !slices.Contains(got, "cinderline-signin-codex:/signin") {
 		t.Errorf("argv\n got %q\nwant %q", got, want)
 	}
 }
@@ -143,16 +145,10 @@ func TestLoginRunnerVolume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{
-		"docker", "run", "--rm", "--interactive", "--tty",
-		"--user", workspace.AgentUser,
-		"-v", "cinderline-signin-claude:" + StatePath,
-		"-v", "tools:" + tools.Path + ":ro",
-		"-e", "DISABLE_AUTOUPDATER=1",
-		"-e", "CLAUDE_CONFIG_DIR=" + StatePath + "/claude",
-		"img:1", tools.Path + "/bin/claude", "auth", "login",
-	}
-	if !reflect.DeepEqual(got, want) {
+	want := append(loginPrefix("", "claude"),
+		"-e", "CLAUDE_CONFIG_DIR="+StatePath+"/claude",
+		"img:1", "sh", "-c", saveClaude, tools.Path+"/bin/claude", "auth", "login")
+	if !reflect.DeepEqual(got, want) || !slices.Contains(got, "cinderline-signin-claude:/signin") {
 		t.Errorf("argv\n got %q\nwant %q", got, want)
 	}
 
@@ -221,6 +217,77 @@ func TestLoginExists(t *testing.T) {
 	}
 }
 
+// loginShell in a real shell, with a fake CLI: a new sign-in is written over
+// the old in place, through the link to a moved one, and over what it cannot
+// write to; a CLI that fails or saves nothing leaves the old one.
+func TestLoginShell(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the script runs in a Linux container")
+	}
+	dir := t.TempDir()
+	saved, moved := filepath.Join(dir, "vol/codex/auth.json"), filepath.Join(dir, "vol/signin/codex/auth.json")
+	made := filepath.Join(dir, "state/codex/auth.json")
+	for _, f := range []string{saved, moved, made} {
+		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := strings.NewReplacer(signInPath+"/", dir+"/vol/", StatePath+"/", dir+"/state/").Replace(loginShell("codex"))
+	login := func(cli string) error {
+		_ = os.Remove(made)
+		return exec.Command("sh", "-c", script, "sh", "-c", cli).Run()
+	}
+	write := func(s string) string { return "printf " + s + " > " + made }
+	check := func(when, want string) os.FileInfo {
+		t.Helper()
+		if b, err := os.ReadFile(saved); err != nil || string(b) != want {
+			t.Errorf("%s: %q, %v; want %q", when, b, err, want)
+		}
+		fi, err := os.Stat(saved)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fi
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	must(login(write("one")))
+	first := check("new", "one")
+	if first.Mode().Perm() != 0o600 {
+		t.Errorf("saved with mode %v, want only the agent user to read it", first.Mode())
+	}
+	must(login(write("two")))
+	if !os.SameFile(first, check("again", "two")) {
+		t.Error("the file was replaced; a turn that has it mounted keeps the old sign-in")
+	}
+	for what, cli := range map[string]string{"failed": write("bad") + "; false", "saved nothing": "true"} {
+		if login(cli) == nil {
+			t.Errorf("%s: no error", what)
+		}
+		check(what, "two")
+	}
+	must(os.Remove(saved))
+	must(os.WriteFile(saved, nil, 0o444)) // as docker's mount point, root's
+	must(login(write("three")))
+	check("over a file it cannot write", "three")
+	must(os.Remove(saved))
+	must(os.Symlink(filepath.Join(dir, "gone/auth.json"), saved)) // to the runner's sign-in
+	must(login(write("four")))
+	check("over a dangling link", "four")
+	must(os.Rename(saved, moved))
+	must(os.Symlink("../signin/codex/auth.json", saved))
+	must(login(write("five")))
+	check("moved", "five")
+	if link, _ := os.Readlink(saved); link == "" {
+		t.Error("the link to the moved sign-in is gone")
+	}
+}
+
 // noSignIn is an Exec whose docker commands succeed, in a project without a
 // sign-in: LoginExists finds none.
 func noSignIn(_ context.Context, _ []string, argv ...string) (string, error) {
@@ -236,8 +303,8 @@ func (e exitCode) Error() string { return "exit status " + strconv.Itoa(int(e)) 
 func (e exitCode) ExitCode() int { return int(e) }
 
 // Decision 2026-12-22-key-turn-hides-sign-in: in a project with a sign-in of
-// its own, a turn and a model list on a key or a setup-token get an empty file
-// over it. A turn on a sign-in does not, nor does a project without one, and a
+// its own, a turn on a key or a setup-token gets an empty file over it (a model
+// list has no state to hide: TestAListingGetsNoStateAnAgentWrote). A turn on a sign-in does not, nor does a project without one, and a
 // check that fails runs no turn.
 func TestKeyTurnHidesTheSignIn(t *testing.T) {
 	const empty = "type=volume,src=tools,volume-subpath=complete,readonly"
@@ -261,44 +328,31 @@ func TestKeyTurnHidesTheSignIn(t *testing.T) {
 		{"check fails", "claude", "sk-ant-api03-k", false, broke, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			vendor(t, 200, `{"data":[]}`, &anthropicModels)
-			vendor(t, 200, `{"models":[]}`, &googleModels)
 			env := &environment.Fake{Runs: make([]environment.RunReply, 2)}
-			var list []string
 			checks := 0
 			x := func(_ context.Context, _ []string, argv ...string) (string, error) {
-				switch {
-				case slices.Contains(argv, "test"):
+				if slices.Contains(argv, "test") {
 					checks++
 					return "", tt.login
-				case slices.Contains(argv, "--user"):
-					list = argv
 				}
 				return "", nil
 			}
-			newCLI := func() *CLI {
-				return &CLI{Name: tt.client, Project: "CSR", Env: env, Exec: x, Credential: tt.cred, RunnerLogin: tt.runner, Tools: mount}
-			}
-			c := newCLI()
+			c := &CLI{Name: tt.client, Project: "CSR", Env: env, Exec: x, Credential: tt.cred, RunnerLogin: tt.runner, Tools: mount}
 			for range 2 {
 				if _, err := c.Run(context.Background(), Turn{Dir: "/runs/CSR-7"}); !errors.Is(err, tt.login) && tt.login == broke || err != nil && tt.login != broke {
 					t.Fatalf("Run: %v", err)
 				}
 			}
-			_, _, _ = newCLI().Models(context.Background(), "img:1") // only its argv matters here
 			if tt.login == broke {
-				if len(env.Calls()) != 0 || list != nil {
-					t.Errorf("ran without knowing what to hide: %d turns, list %q", len(env.Calls()), list)
+				if len(env.Calls()) != 0 {
+					t.Errorf("ran without knowing what to hide: %d turns", len(env.Calls()))
 				}
 				return
 			}
-			if checks > 2 {
-				t.Errorf("%d checks for 2 turns and a list, want one per CLI", checks)
+			if checks > 1 {
+				t.Errorf("%d checks for 2 turns, want one per CLI", checks)
 			}
-			for what, argv := range map[string][]string{"turn 1": turnSpec(env.Calls()[0]).Mounts, "turn 2": turnSpec(env.Calls()[1]).Mounts, "list": list} {
-				if argv == nil {
-					t.Fatalf("%s: no container", what)
-				}
+			for what, argv := range map[string][]string{"turn 1": turnSpec(env.Calls()[0]).Mounts, "turn 2": turnSpec(env.Calls()[1]).Mounts} {
 				i := slices.IndexFunc(argv, func(a string) bool { return strings.HasPrefix(a, empty) })
 				if tt.want == "" && i >= 0 || tt.want != "" && (i < 1 || argv[i-1] != "--mount" || argv[i] != empty+",dst="+tt.want) {
 					t.Errorf("%s: argv %q, want %q covered", what, argv, tt.want)

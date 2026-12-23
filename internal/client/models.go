@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/tools"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
@@ -70,9 +71,9 @@ const (
 
 // Models are the models the CLI can run with its credential, its default
 // first (decision 2026-11-24-model-lists): what the CLI itself lists for its
-// account, asked in a short container of image with its state volume and
-// credential, without a turn. For a Claude Code API key it is Anthropic's
-// list after the CLI's default (Willem, CLR-218, answer B); for a Gemini API
+// account, asked in a short container of image with an empty state and its
+// credential, limited to memory bytes, without a turn. For a Claude Code API
+// key it is Anthropic's list after the CLI's default (Willem, CLR-218, answer B); for a Gemini API
 // key, Google's generateContent models follow the CLI's list (decision
 // all-gemini-models in the app repository). For Mistral Vibe it is the model
 // catalog Vibe fetches with the key, asked directly. For Antigravity CLI it
@@ -81,11 +82,11 @@ const (
 //
 // w is a Codex ChatGPT sign-in's usage windows, read in the same container
 // (parseCodexWindows); nil for every other client, and for a Codex key.
-func (c *CLI) Models(ctx context.Context, image string) (ids []string, w *Windows, err error) {
+func (c *CLI) Models(ctx context.Context, image string, memory int64) (ids []string, w *Windows, err error) {
 	switch c.Name {
 	case "claude":
 		var out string
-		if out, err = c.list(ctx, image, append([]string{tools.Path + "/bin/node", "-e", askScript, tools.Path + "/bin/claude"}, claudeListArgs...), claudeAsk); err == nil {
+		if out, err = c.list(ctx, image, memory, append([]string{tools.Path + "/bin/node", "-e", askScript, tools.Path + "/bin/claude"}, claudeListArgs...), claudeAsk); err == nil {
 			ids, err = parseClaudeModels(out)
 		}
 		if err == nil && c.Credential != "" && !ClaudeOAuth(c.Credential) {
@@ -94,7 +95,7 @@ func (c *CLI) Models(ctx context.Context, image string) (ids []string, w *Window
 			ids = defaultFirst(ids[:min(1, len(ids))], api)
 		}
 	case "codex":
-		argv := []string{tools.Path + "/bin/node", "-e", askScript, "sh", "-c", codexShell(c.RunnerLogin), tools.Path + "/bin/codex"}
+		argv := []string{tools.Path + "/bin/node", "-e", askScript, "sh", "-c", codexShell(c.RunnerLogin || c.projectLogin()), tools.Path + "/bin/codex"}
 		if c.BaseURL != "" {
 			argv = append(argv, "-c", "openai_base_url="+strconv.Quote(c.BaseURL))
 		}
@@ -103,7 +104,7 @@ func (c *CLI) Models(ctx context.Context, image string) (ids []string, w *Window
 			ask += codexLimitsAsk
 		}
 		var out string
-		if out, err = c.list(ctx, image, append(argv, "app-server"), ask); err == nil {
+		if out, err = c.list(ctx, image, memory, append(argv, "app-server"), ask); err == nil {
 			ids, err = parseCodexModels(out)
 		}
 		if err == nil && c.Credential == "" {
@@ -111,13 +112,12 @@ func (c *CLI) Models(ctx context.Context, image string) (ids []string, w *Window
 		}
 	case "gemini":
 		var out string
-		// No settings file here, which a turn writes to the shared state
-		// volume (CLR-460): the CLI takes its auth from the environment
+		// No settings file here: the CLI takes its auth from the environment
 		// (getAuthTypeFromEnv in 0.67.0: GEMINI_API_KEY, or Vertex's two
 		// variables, which geminiEnv always sets), and models list reads
 		// no MCP servers and no turn settings.
 		argv := []string{"timeout", "60", tools.Path + "/bin/node", tools.Path + "/gemini/bundle/gemini.js", "models", "list", "--output-format", "json"}
-		if out, err = c.list(ctx, image, argv, ""); err == nil {
+		if out, err = c.list(ctx, image, memory, argv, ""); err == nil {
 			ids, err = parseGeminiModels(out)
 		}
 		if err == nil && c.Credential != "" && !c.Vertex {
@@ -129,7 +129,7 @@ func (c *CLI) Models(ctx context.Context, image string) (ids []string, w *Window
 		ids, err = fetchIDs(ctx, vibeModels, map[string]string{"Authorization": "Bearer " + c.Credential}, vibeIDs)
 	case "agy":
 		var out string
-		if out, err = c.list(ctx, image, []string{"timeout", "60", "sh", "-c", agyHome + ` && exec "$0" "$@"`, agyBin, "models"}, ""); err == nil {
+		if out, err = c.list(ctx, image, memory, []string{"timeout", "60", "sh", "-c", agyHome + ` && exec "$0" "$@"`, agyBin, "models"}, ""); err == nil {
 			ids, err = parseAgyModels(out)
 		}
 	default:
@@ -142,31 +142,32 @@ func (c *CLI) Models(ctx context.Context, image string) (ids []string, w *Window
 }
 
 // claudeListArgs start Claude Code to answer control requests on stdin.
-var claudeListArgs = []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"}
+var claudeListArgs = []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--strict-mcp-config"}
 
-// list runs argv in a container of image with the client's state volume, the
-// tools and the client's environment, as a turn has them but on Docker's
-// default network, as detection's key check; the request goes in as $REQ.
+// list runs argv in a container of image with the tools, the client's
+// environment and a turn's hardening and memory limit, but on Docker's
+// default network, as detection's key check; the request goes in as $REQ. Of
+// the client's state it gets only the sign-in it runs on, writable, as the CLI
+// may refresh it: the rest an agent may have written (decision
+// 2026-12-23-no-agent-state).
 // Every value of the environment goes by name: it may be the credential.
 // argv must end by itself: stopping docker run leaves the container running.
 // --init is for argv's timeout: busybox's runs the command in its own
 // process, which as PID 1 would ignore the signal (CLR-537).
-func (c *CLI) list(ctx context.Context, image string, argv []string, req string) (string, error) {
+func (c *CLI) list(ctx context.Context, image string, memory int64, argv []string, req string) (string, error) {
 	k := kinds[c.Name]
-	hide, err := c.prepareState(ctx)
-	if err != nil {
-		return "", err
+	if c.Name == "codex" && c.projectLogin() {
+		if err := c.inStateVolume(ctx, codexSignInMove); err != nil {
+			return "", fmt.Errorf("the project's sign-in: %w", err)
+		}
 	}
 	mount := c.Tools
 	env := slices.Concat(mount.Env, mount.OpenCodeEnv, k.env(c, Turn{}))
 	if req != "" {
 		env = append(env, "REQ="+req)
 	}
-	docker := slices.Concat([]string{"docker", "run", "--rm", "--init", "--user", workspace.AgentUser}, stateMounts(c.Project, c.Name, c.RunnerLogin))
-	docker = append(docker, mount.Args...)
-	if hide {
-		docker = append(docker, hideLoginMount(c.Name, mount)...)
-	}
+	docker := slices.Concat([]string{"docker", "run", "--rm", "--init"}, environment.Hardening, environment.MemoryLimit(strconv.FormatInt(memory, 10)),
+		[]string{"--user", workspace.AgentUser}, emptyStateMounts(c.Name), c.ownSignInMount(), mount.Args)
 	for _, kv := range env {
 		name, _, _ := strings.Cut(kv, "=")
 		docker = append(docker, "-e", name)
