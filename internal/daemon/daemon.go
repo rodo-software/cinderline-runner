@@ -680,6 +680,9 @@ func (d *daemon) fill() {
 	// project reads the keychain, which may ask the person, so mu is not
 	// held meanwhile and status still answers.
 	for i, p := range d.cfg.Projects {
+		if d.ctx.Err() != nil {
+			return // a stop: no further project starts (CLR-581)
+		}
 		s := d.slots[d.ids[i]]
 		if slices.Index(d.ids, d.ids[i]) < i || s != nil && s.stale {
 			continue // another project has its key (apply), or its loop still drains
@@ -810,7 +813,7 @@ func (d *daemon) build(p config.Project, first *run.Project) (*run.Project, *env
 		OnOpened:  func(issue, host, port string) { proj.AddOpened(issue, host, port) },
 		CA:        ca.Dir(d.o.Paths.State),
 	}
-	proj, err := run.NewProject(p, cfg.Providers, sec, d.o.Paths.State, env, log)
+	proj, err := run.NewProject(d.ctx, p, cfg.Providers, sec, d.o.Paths.State, env, log)
 	if err != nil {
 		return nil, nil, err
 	}

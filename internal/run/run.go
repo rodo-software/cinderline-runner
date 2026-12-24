@@ -36,6 +36,11 @@ var nextWaits = []time.Duration{2 * time.Second, 8 * time.Second}
 // errStopped is the cause of a turn the poll's stop ended.
 var errStopped = errors.New("stopped by Cinderline")
 
+// removeCloneLimit bounds what a manager run removes at its end, so a stop
+// ends also while Docker hangs (CLR-581); it comes on top of the turn's own
+// cleanup, so it is shorter. A variable so tests need not wait.
+var removeCloneLimit = 30 * time.Second
+
 // job is a run's fixed facts for its steps.
 type job struct {
 	ref, title, body string // the issue's; body is untrusted
@@ -273,7 +278,11 @@ func (p *Project) run(ctx context.Context, c *cinderline.Client, proj cinderline
 	}
 	// A manager run never commits or pushes: its clone is only read.
 	if j.manager {
-		defer p.removeClone(context.WithoutCancel(ctx), j) // also after a plain stop
+		defer func() {
+			clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), removeCloneLimit) // also after a plain stop
+			defer cancel()
+			p.removeClone(clean, j)
+		}()
 	}
 	j.library, j.librarySkills, j.ws.LibrarySkills = p.writeLibrarySkills(ctx, c, j.ref, jb.LibrarySkills, j.skills)
 	defer p.dropLibrarySkills(j.ref)

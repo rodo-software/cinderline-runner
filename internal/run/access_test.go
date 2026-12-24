@@ -96,7 +96,7 @@ func TestASetupTokenIsASignInWithoutAnAccess(t *testing.T) {
 			if _, err := sec.Set(c.owner, secrets.AnthropicCredential, "sk-ant-oat01-token"); err != nil {
 				t.Fatal(err)
 			}
-			p, err := NewProject(testCfg, nil, sec, state, &environment.Docker{Project: testCfg.ID(), Exec: x.exec, Log: discard()}, discard())
+			p, err := NewProject(t.Context(), testCfg, nil, sec, state, &environment.Docker{Project: testCfg.ID(), Exec: x.exec, Log: discard()}, discard())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -134,7 +134,7 @@ func TestNewProjectAccesses(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			sec, x, state := credSetup(t, c)
-			p, err := NewProject(testCfg, nil, sec, state, &environment.Docker{Project: testCfg.ID(), Exec: x.exec, Log: discard()}, discard())
+			p, err := NewProject(t.Context(), testCfg, nil, sec, state, &environment.Docker{Project: testCfg.ID(), Exec: x.exec, Log: discard()}, discard())
 			if err != nil {
 				t.Fatal(err)
 			}

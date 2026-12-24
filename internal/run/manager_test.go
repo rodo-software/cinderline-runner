@@ -14,6 +14,7 @@ import (
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/client"
+	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/localapi"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
@@ -304,6 +305,40 @@ func TestAManagerRunsStopDoesNotPush(t *testing.T) {
 	}
 	if n, ok := f.p.readNote("CSR-2"); !ok || !n.Manager || n.Session != "s-2" || n.Origin != "paused" || n.Client != "claude" {
 		t.Errorf("note = %+v, %v", n, ok)
+	}
+}
+
+// hangingDrop is an Environment whose Docker does not answer Drop.
+type hangingDrop struct{ environment.Environment }
+
+func (hangingDrop) Drop(ctx context.Context, _ string) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// CLR-581: what a manager run removes at its end has a limit, so a stop
+// ends while Docker hangs.
+func TestAManagerRunEndsWhileDockerHangs(t *testing.T) {
+	old := removeCloneLimit
+	t.Cleanup(func() { removeCloneLimit = old })
+	removeCloneLimit = 50 * time.Millisecond
+	f := newFixture(t)
+	f.p.Env = hangingDrop{f.env}
+	f.ws.Prepares = []workspace.PrepareReply{{Dir: "/runs/CSR-2"}}
+	f.ws.Removes = []error{nil}
+	app := &fakeApp{onNext: stepsOf(`{"kind":"done","session":"paused"}`)}
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.p.run(context.Background(), app.client(t), proj, managerJob(), managerSlot)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the run did not end")
 	}
 }
 

@@ -51,7 +51,7 @@ func TestNewProjectBuildsClientsForKeys(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			p, err := NewProject(cfg, nil, sec, state, &environment.Docker{Project: cfg.Key, Exec: noSignIn, Log: discard()}, discard())
+			p, err := NewProject(t.Context(), cfg, nil, sec, state, &environment.Docker{Project: cfg.Key, Exec: noSignIn, Log: discard()}, discard())
 			if err != nil {
 				t.Fatalf("NewProject: %v", err)
 			}
@@ -88,7 +88,7 @@ func TestNewProjectNamesUnbuiltClients(t *testing.T) {
 	down := func(context.Context, []string, ...string) (string, error) {
 		return "", errors.New("Cannot connect to the Docker daemon")
 	}
-	p, err := NewProject(cfg, nil, sec, state, &environment.Docker{Project: cfg.Key, Exec: down, Log: discard()}, discard())
+	p, err := NewProject(t.Context(), cfg, nil, sec, state, &environment.Docker{Project: cfg.Key, Exec: down, Log: discard()}, discard())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestNewProjectCodexFromConfig(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	p, err := NewProject(pc, nil, sec, state, &environment.Docker{Project: pc.Key, Exec: noSignIn, Log: discard()}, discard())
+	p, err := NewProject(t.Context(), pc, nil, sec, state, &environment.Docker{Project: pc.Key, Exec: noSignIn, Log: discard()}, discard())
 	if err != nil {
 		t.Fatalf("NewProject: %v", err)
 	}
@@ -137,7 +137,7 @@ func TestNewProjectGeminiFromConfig(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	p, err := NewProject(pc, nil, sec, state, &environment.Docker{Project: pc.Key, Exec: noSignIn, Log: discard()}, discard())
+	p, err := NewProject(t.Context(), pc, nil, sec, state, &environment.Docker{Project: pc.Key, Exec: noSignIn, Log: discard()}, discard())
 	if err != nil {
 		t.Fatalf("NewProject: %v", err)
 	}
@@ -159,7 +159,7 @@ func TestNewProjectNeedsGitToken(t *testing.T) {
 	if _, err := sec.Set(cfg, secrets.AnthropicCredential, "k"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewProject(cfg, nil, sec, state, &environment.Docker{Project: cfg.Key, Exec: noSignIn, Log: discard()}, discard()); err == nil {
+	if _, err := NewProject(t.Context(), cfg, nil, sec, state, &environment.Docker{Project: cfg.Key, Exec: noSignIn, Log: discard()}, discard()); err == nil {
 		t.Fatal("NewProject without a git token: no error")
 	}
 }
@@ -186,7 +186,7 @@ func TestNewProjectForgeByKind(t *testing.T) {
 		if _, err := sec.Set(pc, secrets.GitToken, "git"); err != nil {
 			t.Fatal(err)
 		}
-		p, err := NewProject(pc, nil, sec, state, &environment.Docker{Project: pc.Key, Exec: noSignIn, Log: discard()}, discard())
+		p, err := NewProject(t.Context(), pc, nil, sec, state, &environment.Docker{Project: pc.Key, Exec: noSignIn, Log: discard()}, discard())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -220,7 +220,7 @@ func TestNewProjectNamesByWorkspace(t *testing.T) {
 	if _, err := sec.Set(pc, secrets.GitToken, "git"); err != nil {
 		t.Fatal(err)
 	}
-	p, err := NewProject(pc, nil, sec, state, &environment.Docker{Project: pc.ID(), Exec: noSignIn, Log: discard()}, discard())
+	p, err := NewProject(t.Context(), pc, nil, sec, state, &environment.Docker{Project: pc.ID(), Exec: noSignIn, Log: discard()}, discard())
 	if err != nil {
 		t.Fatalf("NewProject: %v", err)
 	}
@@ -254,7 +254,7 @@ func TestNewProjectOpenCodeProviders(t *testing.T) {
 	if _, err := sec.Set(secrets.Runner, secrets.ProviderKey("cerebellum"), "sk-local"); err != nil {
 		t.Fatal(err)
 	}
-	p, err := NewProject(pc, providers, sec, state, &environment.Docker{Project: pc.Key, Exec: noSignIn, Log: discard()}, discard())
+	p, err := NewProject(t.Context(), pc, providers, sec, state, &environment.Docker{Project: pc.Key, Exec: noSignIn, Log: discard()}, discard())
 	if err != nil {
 		t.Fatalf("NewProject: %v", err)
 	}

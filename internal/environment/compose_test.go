@@ -11,10 +11,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
@@ -104,6 +106,21 @@ func TestComposeRunStreams(t *testing.T) {
 	out, err := composeRun(t.Context(), []string{}, &w, "/bin/sh", "-c", "echo built; echo warned >&2")
 	if err != nil || out != "built\nwarned\n" || w.String() != out {
 		t.Errorf("composeRun = %q, %v, wrote %q", out, err, w.String())
+	}
+}
+
+// docker runs compose as a child, which lives on when docker is killed at
+// its limit and keeps the output open (CLR-581).
+func TestComposeRunReturnsWhenAChildKeepsTheOutputOpen(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs sh")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	began := time.Now()
+	_, err := composeRun(ctx, os.Environ(), nil, "sh", "-c", "sleep 30; echo x")
+	if took := time.Since(began); err == nil || took > 20*time.Second {
+		t.Errorf("composeRun = %v after %s, want an error soon after its context ended", err, took)
 	}
 }
 

@@ -597,6 +597,33 @@ func TestStop(t *testing.T) {
 	}
 }
 
+// CLR-581: a stop while the projects start and Docker does not answer their
+// sign-in checks ends the check in flight and starts no further project.
+func TestStopWhileProjectsStart(t *testing.T) {
+	keyring.MockInit()
+	old := projectExec
+	t.Cleanup(func() { projectExec = old })
+	asked := make(chan struct{}, 100)
+	projectExec = func(ctx context.Context, _ []string, _ ...string) (string, error) {
+		asked <- struct{}{}
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	a := newApp(t)
+	p := paths(t)
+	pa, pb := project(a.url, "A"), project(a.url, "B")
+	writeConfig(t, p, pa, pb)
+	setToken(t, p, pa)
+	setToken(t, p, pb)
+	c, done := start(t, p)
+	<-asked
+	stopAndWait(t, false, c, done)
+	raw, _ := os.ReadFile(p.Log)
+	if strings.Contains(string(raw), `"msg":"project started","project":"B"`) {
+		t.Errorf("B started after the stop:\n%s", raw)
+	}
+}
+
 func TestReload(t *testing.T) {
 	keyring.MockInit()
 	a := newApp(t)
@@ -1162,7 +1189,7 @@ func TestNewModelsNotAsked(t *testing.T) {
 	state := paths(t).State
 	noDocker := func(context.Context, []string, ...string) (string, error) { return "", errors.New("no docker") }
 	// Never detected, so its Claude Code is not ready.
-	proj, err := run.NewProject(config.Project{URL: "http://cinderline.invalid", Key: "A", NoRepository: true}, nil, secrets.New(state), state,
+	proj, err := run.NewProject(t.Context(), config.Project{URL: "http://cinderline.invalid", Key: "A", NoRepository: true}, nil, secrets.New(state), state,
 		&environment.Docker{Exec: noDocker}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
@@ -1181,7 +1208,7 @@ func TestFailedUpdatesOutliveAReload(t *testing.T) {
 	old := projectExec
 	t.Cleanup(func() { projectExec = old })
 	projectExec = func(context.Context, []string, ...string) (string, error) { return "", errors.New("no docker") }
-	d := &daemon{o: Options{Paths: paths(t)}, log: slog.New(slog.DiscardHandler), cfg: &config.Config{}, failures: &tools.Failures{},
+	d := &daemon{ctx: t.Context(), o: Options{Paths: paths(t)}, log: slog.New(slog.DiscardHandler), cfg: &config.Config{}, failures: &tools.Failures{},
 		releases: newReleases("1.2.3", slog.New(slog.DiscardHandler))}
 	p := config.Project{URL: "http://cinderline.invalid", Key: "A", NoRepository: true}
 	proj, _, err := d.build(p, nil)

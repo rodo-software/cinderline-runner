@@ -280,7 +280,7 @@ func TestNewProjectCredentialOrder(t *testing.T) {
 	for _, c := range credCases {
 		t.Run(c.name, func(t *testing.T) {
 			sec, x, state := credSetup(t, c)
-			p, err := NewProject(testCfg, nil, sec, state, &environment.Docker{Project: testCfg.ID(), Exec: x.exec, Log: discard()}, discard())
+			p, err := NewProject(t.Context(), testCfg, nil, sec, state, &environment.Docker{Project: testCfg.ID(), Exec: x.exec, Log: discard()}, discard())
 			if err != nil {
 				t.Fatal(err)
 			}

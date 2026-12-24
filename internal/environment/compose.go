@@ -588,6 +588,7 @@ func (d *Docker) composeExec(ctx context.Context, argv ...string) (string, error
 var composeRun = func(ctx context.Context, env []string, out io.Writer, argv ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Env = append([]string{}, env...) // never nil: nil means the runner's environment
+	cmd.WaitDelay = workspace.OutputWait // compose is a child of docker, which outlives it (CLR-581)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if out != nil {

@@ -266,7 +266,7 @@ func TestRunCommandReturnsWhenAChildKeepsTheOutputOpen(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("needs sh")
 	}
-	t.Parallel() // it waits out outputWait
+	t.Parallel() // it waits out OutputWait
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	began := time.Now()

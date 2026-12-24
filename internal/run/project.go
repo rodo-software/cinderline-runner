@@ -408,8 +408,9 @@ type shared struct {
 }
 
 // NewProject builds a project's dependencies; providers are the runner's
-// model providers, which every project's OpenCode agents can use.
-func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Secrets, state string, env *environment.Docker, log *slog.Logger) (*Project, error) {
+// model providers, which every project's OpenCode agents can use. The end of
+// ctx ends its sign-in checks.
+func NewProject(ctx context.Context, cfg config.Project, providers []config.Provider, sec *secrets.Secrets, state string, env *environment.Docker, log *slog.Logger) (*Project, error) {
 	gitToken := "" // none without a repository (decision 2026-12-20-no-repository)
 	if cfg.HasRepository() {
 		var err error
@@ -446,7 +447,7 @@ func NewProject(cfg config.Project, providers []config.Provider, sec *secrets.Se
 	var clis []*client.CLI // the real clients
 	// Bounds the sign-in checks of modelCredential; a login reloads the
 	// runner, so what they find holds until the next NewProject.
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	for _, name := range clientNames {
 		cred, runnerLogin, place, err := modelCredential(ctx, exec, sec, cfg, name)

@@ -841,6 +841,65 @@ func TestRunCancelledStillTearsDown(t *testing.T) {
 	}
 }
 
+// CLR-581: a stop while Docker hangs ends once the cleanup's limit is over,
+// whatever the turn was doing, and says that containers may be left. The
+// agent and the proxy are asked to go within the limit, also after compose
+// services that did not.
+func TestRunStoppedWhileDockerHangs(t *testing.T) {
+	old := cleanupLimit
+	t.Cleanup(func() { cleanupLimit = old })
+	cleanupLimit = 400 * time.Millisecond
+	for _, tc := range []struct {
+		name, during string // the command the stop comes during
+		spec         Spec
+		warned       bool // else the error says it
+	}{
+		{"in the turn", "", turn, true},
+		{"in a compose turn", "", composeTurn(), true},
+		{"as the proxy starts", "docker run --detach", turn, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			d, _, _ := composeRunner(t, `{"name": "cinderline-csr-csr-31", "services": {"agent": {"image": "a"}, "db": {"image": "postgres:17"}}}`)
+			var logs bytes.Buffer
+			d.Log = slog.New(slog.NewTextHandler(&logs, nil))
+			d.Stream = func(ctx context.Context, _ []string, _ string, _ io.Writer, _ ...string) error {
+				cancel()
+				return ctx.Err()
+			}
+			removed, answer := false, d.Exec
+			d.Exec = func(c context.Context, env []string, argv ...string) (string, error) {
+				if tc.during != "" && strings.HasPrefix(strings.Join(argv, " "), tc.during) {
+					cancel()
+				}
+				if ctx.Err() == nil {
+					return answer(c, env, argv...)
+				}
+				removed = removed || argv[1] == "rm" && c.Err() == nil
+				<-c.Done()
+				return "", c.Err()
+			}
+			done := make(chan error, 1)
+			go func() { _, err := d.Run(ctx, tc.spec); done <- err }()
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.Canceled) {
+					t.Errorf("Run = %v, want Canceled", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("Run did not return after the stop")
+			}
+			if !removed {
+				t.Error("the agent and the proxy were not asked to go")
+			}
+			if got := strings.Contains(logs.String(), "run's containers not removed"); got != tc.warned {
+				t.Errorf("warned %v, want %v:\n%s", got, tc.warned, logs.String())
+			}
+		})
+	}
+}
+
 func TestRunWithoutServicesRunsNoAgent(t *testing.T) {
 	boom := errors.New("boom")
 	d, calls, _ := runner(map[string]error{"docker network create": boom}, func(context.Context, io.Writer) error {

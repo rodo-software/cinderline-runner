@@ -142,6 +142,17 @@ func streamCommand(ctx context.Context, env []string, stdin string, out io.Write
 	return cmd.Run()
 }
 
+// cleanupLimit bounds the removal of what a turn left, so a stop ends also
+// while Docker hangs (CLR-581); Cleanup at the next start removes the rest.
+// Var for tests.
+var cleanupLimit = time.Minute
+
+// detached is ctx without its stop, for what must also run after one, for
+// at most limit.
+func detached(ctx context.Context, limit time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), limit)
+}
+
 // Run runs one agent turn: an internal network with the egress proxy
 // allowing d.Allow and s.Allow, then the hardened agent container with only
 // ProxyEnv and s.Env, limited to d.Memory without swap, stopped with docker
@@ -201,14 +212,20 @@ func (d *Docker) Run(ctx context.Context, s Spec) (string, error) {
 	var p *composed
 	// Removal must also happen when the runner stops.
 	defer func() {
+		clean, cancel := detached(ctx, cleanupLimit)
+		defer cancel()
 		var err error
 		if p != nil {
 			if p.args != nil {
-				err = d.composeDown(context.WithoutCancel(ctx), p)
+				// Not the whole limit: services slow to stop must leave time to
+				// remove the agent and the proxy, which hold credentials.
+				services, cancel := context.WithTimeout(clean, cleanupLimit*3/4)
+				err = d.composeDown(services, p)
+				cancel()
 			}
 			err = errors.Join(err, os.RemoveAll(p.dir))
 		}
-		if err = errors.Join(err, d.down(context.WithoutCancel(ctx), s.Issue)); err != nil {
+		if err = errors.Join(err, d.down(clean, s.Issue)); err != nil {
 			d.log().Warn("run's containers not removed", "project", d.Project, "issue", s.Issue, "err", err)
 		}
 	}()
@@ -281,7 +298,9 @@ func (d *Docker) Run(ctx context.Context, s Spec) (string, error) {
 	if n := out.dropped(); n > 0 {
 		d.log().Warn("output cut in the middle; tool counts and OpenCode's usage miss it", "project", d.Project, "issue", s.Issue, "bytes", n)
 	}
-	d.refused(context.WithoutCancel(ctx), s.Issue)
+	logs, cancel := detached(ctx, cleanupLimit/6)
+	d.refused(logs, s.Issue)
+	cancel()
 	if timedOut.Load() {
 		err = text.Wrap(fmt.Errorf("%w (%s)", ErrTimeout, s.Timeout), "time_limit", text.Values{"limit": s.Timeout.String()})
 	} else if idled.Load() {
@@ -611,6 +630,11 @@ func (d *Docker) network(issue string) string {
 // failure after the network was made leaves nothing behind, also when a stop
 // cancelled ctx.
 func (d *Docker) up(ctx context.Context, issue, proxyImage string, allow []string, hostGateway, open bool, intermediate []byte, gateway *Gateway) error {
+	undo := func(err error) error {
+		clean, cancel := detached(ctx, cleanupLimit)
+		defer cancel()
+		return errors.Join(err, d.down(clean, issue))
+	}
 	labels := workspace.Labels(d.Project, issue)
 	net := d.network(issue)
 	create := append(append([]string{"docker", "network", "create", "--internal"}, labels...), net)
@@ -644,16 +668,16 @@ func (d *Docker) up(ctx context.Context, issue, proxyImage string, allow []strin
 	if gateway != nil {
 		b, err := json.Marshal(gateway)
 		if err != nil {
-			return errors.Join(err, d.down(context.WithoutCancel(ctx), issue))
+			return undo(err)
 		}
 		proxy, env = append(proxy, "-e", "PROXY_GATEWAY"), append(env, "PROXY_GATEWAY="+string(b))
 	}
 	proxy = slices.Concat(proxy, Hardening, []string{"--read-only"}, MemoryLimit(proxyMemory), []string{proxyImage}, allow)
 	if _, err := d.Exec(ctx, env, proxy...); err != nil {
-		return errors.Join(err, d.down(context.WithoutCancel(ctx), issue))
+		return undo(err)
 	}
 	if _, err := d.exec(ctx, "docker", "network", "connect", "bridge", net+"-proxy"); err != nil {
-		return errors.Join(err, d.down(context.WithoutCancel(ctx), issue))
+		return undo(err)
 	}
 	return nil
 }

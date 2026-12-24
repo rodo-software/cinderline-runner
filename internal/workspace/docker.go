@@ -46,18 +46,18 @@ const askpassScript = `printf '%s\n' '#!/bin/sh' 'case "$1" in Username*) echo x
 // and git command line.
 type Exec func(ctx context.Context, env []string, argv ...string) (string, error)
 
-// outputWait is how long RunCommand waits for the output to close once the
-// command was killed or has exited: a child it left behind may keep it open.
-const outputWait = 5 * time.Second
+// OutputWait is how long RunCommand, and environment's compose commands, wait
+// for the output to close once the command was killed or has exited: a child it left behind may keep it open.
+const OutputWait = 5 * time.Second
 
 // RunCommand is the real Exec. Standard error goes only into the error, so
 // docker's pull progress never mixes into git's output. A failed command
 // returns a *CommandError, as does one whose output stays open for
-// outputWait after it ended.
+// OutputWait after it ended.
 func RunCommand(ctx context.Context, env []string, argv ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Env = append(os.Environ(), env...)
-	cmd.WaitDelay = outputWait
+	cmd.WaitDelay = OutputWait
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
