@@ -35,7 +35,10 @@ type Workspace interface {
 	// Commit commits everything left in dir, with author ("<team> / <agent>")
 	// as author and committer, and reports whether there was anything to
 	// commit. A merge with unresolved files is undone first, never
-	// committed; unresolved files of anything else are an error.
+	// committed; unresolved files of anything else are an error. The files
+	// of a repository inside the clone are committed as normal files, a
+	// submodule of .gitmodules as a link (decision
+	// 2026-12-24-nested-repositories-as-files).
 	Commit(ctx context.Context, dir, author, message string) (bool, error)
 	// MergeBase fetches and merges base into the clone's branch and returns
 	// the conflicting files; none means the merge succeeded. A conflicted

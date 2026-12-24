@@ -615,7 +615,7 @@ func lockCalls() []execCall {
 		{nil, []string{"docker", "ps", "--quiet", "--filter", "label=cinderline.project=CSR", "--filter", "label=cinderline.issue=CSR-30", "--filter", "volume=cinderline-CSR-runs"}},
 		{nil, []string{"docker", "run", "--rm", "--label", "cinderline.project=CSR", "--label", "cinderline.issue=CSR-30", "--network", "none", "--user", "1000:1000",
 			"--mount", "type=volume,src=cinderline-CSR-runs,dst=" + dir + ",volume-subpath=CSR-30,volume-nocopy",
-			"-w", dir, "--entrypoint", "sh", GitImage, "-c", locksScript}},
+			"-w", dir, "--entrypoint", "sh", GitImage, "-c", locksScript, "sh"}},
 	}
 }
 
@@ -630,13 +630,14 @@ func TestDockerCommit(t *testing.T) {
 		{"nothing to commit", nil, false, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			d, calls := scripted(nil, map[int]error{4: tt.staged})
+			d, calls := scripted(nil, map[int]error{5: tt.staged})
 			got, err := d.Commit(context.Background(), dir, "Solo / Coder", "CSR-30: -m a title")
 			if err != nil || got != tt.want {
 				t.Fatalf("Commit = %v, %v; want %v", got, err, tt.want)
 			}
 			want := append(lockCalls(),
-				execCall{nil, agentArgv("diff", "-z", "--name-only", "--diff-filter=U")},
+				execCall{nil, agentArgv("diff", "-z", "--name-only", "--diff-filter=U", "--ignore-submodules=dirty")},
+				execCall{nil, agentArgv("ls-files", "-t", "-s", "-o", "--exclude-standard", "-z")},
 				execCall{nil, agentArgv("add", "--all")},
 				execCall{nil, agentArgv("diff", "--cached", "--quiet")},
 			)
@@ -665,7 +666,7 @@ func TestDockerMergeBase(t *testing.T) {
 		t.Fatalf("MergeBase = %q, %v; want the two conflicts", conflicts, err)
 	}
 	checkCalls(t, *calls, append(fetchCalls(), fetch, merge,
-		execCall{nil, agentArgv("diff", "-z", "--name-only", "--diff-filter=U")},
+		execCall{nil, agentArgv("diff", "-z", "--name-only", "--diff-filter=U", "--ignore-submodules=dirty")},
 		execCall{nil, agentArgv("merge", "--abort")},
 	))
 
@@ -801,7 +802,7 @@ func TestDockerResetHeadLog(t *testing.T) {
 	// reset --hard also ends a merge in progress.
 	checkCalls(t, *calls, append(lockCalls(),
 		execCall{nil, agentArgv("reset", "--quiet", "--hard", sha)},
-		execCall{nil, agentArgv("clean", "-fdq")},
+		execCall{nil, agentArgv("clean", "-ffdq")},
 	))
 	if err := d.Reset(context.Background(), dir, "--hard"); err == nil {
 		t.Error("Reset accepted a commit that is not a hash")

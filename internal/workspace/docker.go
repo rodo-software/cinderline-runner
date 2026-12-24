@@ -1000,12 +1000,16 @@ func Identity(author string) []string {
 
 // Commit commits everything in the clone as author, without hooks. A merge
 // with unresolved files is undone first: add would mark them as resolved,
-// conflict markers and all.
+// conflict markers and all. A repository inside the clone is committed as
+// normal files (nestedAsFiles).
 func (d *Docker) Commit(ctx context.Context, dir, author, message string) (bool, error) {
 	if err := d.clearLocks(ctx, dir); err != nil {
 		return false, err
 	}
 	if err := d.undoUnresolved(ctx, dir); err != nil {
+		return false, err
+	}
+	if err := d.nestedAsFiles(ctx, dir); err != nil {
 		return false, err
 	}
 	if _, err := d.git(ctx, dir, "add", "--all"); err != nil {
@@ -1030,10 +1034,6 @@ find .git/refs -type f -name '*.lock' -print -exec rm -f -- {} +`
 // container it could not remove may still run and hold a lock that is in use,
 // so while a running container of the issue mounts the runs volume the locks stay.
 func (d *Docker) clearLocks(ctx context.Context, dir string) error {
-	mounts, err := CloneMounts(d.Project, dir, true) // only the clone's folder
-	if err != nil {
-		return err
-	}
 	issue := path.Base(dir)
 	labels := d.labels(issue)
 	log := cmp.Or(d.Logger, slog.Default()).With("project", d.Project, "issue", issue)
@@ -1045,13 +1045,24 @@ func (d *Docker) clearLocks(ctx context.Context, dir string) error {
 		log.Warn("a container still runs on the clone, so git locks in it are left", "containers", ids)
 		return nil
 	}
-	argv := append([]string{"docker", "run", "--rm"}, labels...)
-	argv = append(append(argv, "--network", "none", "--user", AgentUser), mounts...)
-	out, err := d.Exec(ctx, nil, append(argv, "-w", dir, "--entrypoint", "sh", GitImage, "-c", locksScript)...)
+	out, err := d.cloneShell(ctx, dir, locksScript)
 	if locks := strings.Fields(out); len(locks) > 0 {
 		log.Warn("git locks left in the clone removed", "locks", locks)
 	}
 	return err
+}
+
+// cloneShell runs script in the clone as the agent's user, with args as
+// $1..., without network and with only the clone's folder mounted.
+func (d *Docker) cloneShell(ctx context.Context, dir, script string, args ...string) (string, error) {
+	mounts, err := CloneMounts(d.Project, dir, true)
+	if err != nil {
+		return "", err
+	}
+	argv := append([]string{"docker", "run", "--rm"}, d.labels(path.Base(dir))...)
+	argv = append(append(argv, "--network", "none", "--user", AgentUser), mounts...)
+	argv = append(argv, "-w", dir, "--entrypoint", "sh", GitImage, "-c", script, "sh")
+	return d.Exec(ctx, nil, append(argv, args...)...)
 }
 
 // undoUnresolved aborts a merge in progress that has unmerged files, so the
@@ -1082,9 +1093,11 @@ func (d *Docker) undoUnresolved(ctx context.Context, dir string) error {
 	return nil
 }
 
-// unmerged lists the files with an unresolved conflict.
+// unmerged lists the files with an unresolved conflict. It asks for no
+// submodule's own changes: git would run git status in each, with that
+// repository's config, which the agent can write.
 func (d *Docker) unmerged(ctx context.Context, dir string) ([]string, error) {
-	out, err := d.git(ctx, dir, "diff", "-z", "--name-only", "--diff-filter=U")
+	out, err := d.git(ctx, dir, "diff", "-z", "--name-only", "--diff-filter=U", "--ignore-submodules=dirty")
 	if out == "" || err != nil {
 		return nil, err
 	}
@@ -1217,7 +1230,8 @@ func (d *Docker) ConflictMarkers(ctx context.Context, dir string, files []string
 
 // Reset moves the branch back to commit, which also ends a merge in
 // progress, and removes untracked files: everything was committed before the
-// merge, so they are the resolver's.
+// merge, so they are the resolver's. -ff: a repository it left too, whose
+// files the next Commit would otherwise take.
 func (d *Docker) Reset(ctx context.Context, dir, commit string) error {
 	if !hash.MatchString(commit) {
 		return fmt.Errorf("reset: %q is not a commit", commit)
@@ -1228,7 +1242,7 @@ func (d *Docker) Reset(ctx context.Context, dir, commit string) error {
 	if _, err := d.git(ctx, dir, "reset", "--quiet", "--hard", commit); err != nil {
 		return err
 	}
-	_, err := d.git(ctx, dir, "clean", "-fdq")
+	_, err := d.git(ctx, dir, "clean", "-ffdq")
 	return err
 }
 
