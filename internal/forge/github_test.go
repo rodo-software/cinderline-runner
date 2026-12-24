@@ -424,6 +424,7 @@ func TestGitHubMergeState(t *testing.T) {
 	const list = "GET https://api.github.com/repos/willem/cinderline/pulls?state=all&head=willem%3Acinderline%2FEMBER-1"
 	const checks = "GET https://api.github.com/repos/willem/cinderline/commits/abc/check-runs?per_page=100&page=1"
 	const combined = "GET https://api.github.com/repos/willem/cinderline/commits/abc/status?per_page=100"
+	const runs = "GET https://api.github.com/repos/willem/cinderline/actions/runs?head_sha=abc&per_page=100&page=1"
 	pr := func(fields string) reply {
 		return reply{200, `[{"head":{"sha":"abc"},"merged_at":null,"html_url":"https://github.com/willem/cinderline/pull/7",` + fields + `}]`}
 	}
@@ -443,7 +444,7 @@ func TestGitHubMergeState(t *testing.T) {
 			{200, `{"check_runs":[{"status":"completed","conclusion":"cancelled"}]}`}, none}, MergeFailed, false, []string{list, checks, combined}},
 		{"running checks", []reply{pr(`"state":"open"`),
 			{200, `{"check_runs":[{"status":"in_progress","conclusion":null}]}`}, none}, MergePending, true, []string{list, checks, combined}},
-		{"no checks", []reply{pr(`"state":"open"`), {200, `{"check_runs":[]}`}, none}, MergePending, false, []string{list, checks, combined}},
+		{"no checks", []reply{pr(`"state":"open"`), {200, `{"check_runs":[]}`}, none, {200, `{"workflow_runs":[]}`}}, MergePending, false, []string{list, checks, combined, runs}},
 		// CLR-244: commit statuses, which external CI sets, count too.
 		{"failed status", []reply{pr(`"state":"open"`), {200, `{"check_runs":[]}`},
 			{200, `{"state":"failure","statuses":[{"state":"failure","context":"ci/jenkins"}]}`}}, MergeFailed, false, []string{list, checks, combined}},
@@ -669,6 +670,101 @@ func TestGitHubMergeStateActionsFallback(t *testing.T) {
 		t.Errorf("MergeState with check runs 500 = %v, want the 500", err)
 	}
 	wantURLs(t, *reqs, list, checks)
+}
+
+// CLR-583: every conclusion but success, neutral and skipped, the ones
+// GitHub itself lets a merge through on, is a failed check: of a check run,
+// and of a completed workflow run without jobs, which is how GitHub ends one
+// it could not start. That run has no check run either, so both tokens read
+// it from the workflow runs.
+func TestGitHubConclusions(t *testing.T) {
+	open := reply{200, `[{"head":{"sha":"abc"},"state":"open","auto_merge":{}}]`}
+	refused := reply{403, `{"message":"Resource not accessible by personal access token"}`}
+	none := reply{200, `{"state":"pending","statuses":[]}`}
+	const page = "https://github.com/willem/cinderline/actions/runs/7"
+	for conclusion, failed := range map[string]bool{
+		"success": false, "neutral": false, "skipped": false,
+		"failure": true, "timed_out": true, "cancelled": true, "action_required": true, "startup_failure": true, "stale": true,
+	} {
+		run := `{"id":7,"name":"CI","path":".github/workflows/ci.yml","status":"completed","conclusion":"` + conclusion + `","html_url":"` + page + `"}`
+		noJobs := Check{Name: "CI", Description: conclusion, URL: page, text: conclusion}
+		for path, tt := range map[string]struct {
+			replies []reply
+			check   Check
+		}{
+			"check run":                            {[]reply{open, {200, `{"check_runs":[` + run + `]}`}, none}, Check{Name: "CI", URL: page}},
+			"run without jobs, classic token":      {[]reply{open, {200, `{"check_runs":[]}`}, none, {200, `{"workflow_runs":[` + run + `]}`}}, noJobs},
+			"run without jobs, fine-grained token": {[]reply{open, refused, {200, `{"workflow_runs":[` + run + `]}`}, {200, `{"jobs":[]}`}, none}, noJobs},
+		} {
+			t.Run(conclusion+" "+path, func(t *testing.T) {
+				want := PullState{State: MergePending, Head: "abc"}
+				if failed {
+					want.State, want.Failed = MergeFailed, []Check{tt.check}
+				}
+				if path == "check run" && !failed { // looks green: the workflow runs are read too
+					tt.replies = append(tt.replies, reply{200, `{"workflow_runs":[` + run + `]}`})
+				}
+				g, _ := recorded(t, "https://github.com/willem/cinderline.git", tt.replies...)
+				if s, err := g.MergeState(context.Background(), "cinderline/EMBER-1", false); err != nil || !reflect.DeepEqual(s, want) {
+					t.Errorf("MergeState = %+v, %v; want %+v", s, err, want)
+				}
+			})
+		}
+	}
+}
+
+// CLR-583: a failed run whose failed job is listed is that job's check
+// alone; one whose listed jobs all passed is a check of its own. GitHub
+// leaves the name of a run it could not start empty: its path then.
+func TestGitHubFailedRunBesideItsJobs(t *testing.T) {
+	const run = `{"workflow_runs":[{"id":7,"name":"","path":"BuildFailed","status":"completed","conclusion":"failure","html_url":"h7"}]}`
+	for jobConclusion, want := range map[string]Check{
+		"failure": {Name: "test", URL: "h32", job: "32"},
+		"success": {Name: "BuildFailed", Description: "failure", URL: "h7", text: "failure"},
+	} {
+		g, _ := recorded(t, "https://github.com/willem/cinderline.git",
+			reply{200, `[{"head":{"sha":"abc"},"state":"open"}]`},
+			reply{403, `{"message":"Resource not accessible by personal access token"}`},
+			reply{200, run},
+			reply{200, `{"jobs":[{"id":32,"name":"test","status":"completed","conclusion":"` + jobConclusion + `","html_url":"h32"}]}`},
+			reply{200, `{"state":"pending","statuses":[]}`})
+		if s, err := g.MergeState(context.Background(), "cinderline/EMBER-1", false); err != nil || !reflect.DeepEqual(s.Failed, []Check{want}) {
+			t.Errorf("job %s: MergeState = %+v, %v; want the failed check %+v", jobConclusion, s, err, want)
+		}
+	}
+}
+
+// Willem's A in CLR-583: with the check runs read, the workflow runs cost a
+// request only where the pull request would else count as green. A 404 is a
+// GitHub without Actions; any other error is one, never "no failure".
+func TestGitHubWorkflowRunsReadWhenGreen(t *testing.T) {
+	open := reply{200, `[{"head":{"sha":"abc"},"state":"open","auto_merge":{}}]`}
+	passed := reply{200, `{"check_runs":[{"name":"vet","status":"completed","conclusion":"success"}]}`}
+	none := reply{200, `{"state":"pending","statuses":[]}`}
+	for _, tt := range []struct {
+		name    string
+		replies []reply
+		want    PullState
+		status  int
+	}{
+		{"green", []reply{open, passed, none, {200, `{"workflow_runs":[{"id":7,"name":"CI","status":"completed","conclusion":"startup_failure","html_url":"h7"}]}`}},
+			PullState{State: MergeFailed, Head: "abc", Failed: []Check{{Name: "CI", Description: "startup_failure", URL: "h7", text: "startup_failure"}}}, 0},
+		{"running status", []reply{open, passed, {200, `{"statuses":[{"state":"pending","context":"ci"}]}`}}, PullState{State: MergePending, Head: "abc", Running: true}, 0},
+		{"failed status", []reply{open, passed, {200, `{"statuses":[{"state":"failure","context":"ci"}]}`}}, PullState{State: MergeFailed, Head: "abc", Failed: []Check{{Name: "ci"}}}, 0},
+		{"no Actions", []reply{open, passed, none, {404, `{"message":"Not Found"}`}}, PullState{State: MergePending, Head: "abc"}, 0},
+		{"refused", []reply{open, passed, none, {403, `{"message":"API rate limit exceeded"}`}}, PullState{}, 403},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			g, reqs := recorded(t, "https://github.com/willem/cinderline.git", tt.replies...)
+			s, err := g.MergeState(context.Background(), "cinderline/EMBER-1", false)
+			if status(err) != tt.status || (err != nil) != (tt.status != 0) || !reflect.DeepEqual(s, tt.want) {
+				t.Errorf("MergeState = %+v, %v; want %+v, status %d", s, err, tt.want, tt.status)
+			}
+			if len(*reqs) != len(tt.replies) {
+				t.Errorf("%d requests, want %d", len(*reqs), len(tt.replies))
+			}
+		})
+	}
 }
 
 // CLR-466: a 403 that says a rate limit stands (X-RateLimit-Remaining: 0, a

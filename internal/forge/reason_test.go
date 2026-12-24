@@ -63,6 +63,7 @@ func TestUnscheduledPerForge(t *testing.T) {
 		return reply{200, `[{"head":{"sha":"abc"},"merged_at":null,"state":"open","auto_merge":` + autoMerge + `}]`}
 	}
 	noRuns, none := reply{200, `{"check_runs":[]}`}, reply{200, `{"state":"pending","statuses":[]}`}
+	noActions := reply{200, `{"workflow_runs":[]}`}
 	running := reply{200, `{"check_runs":[{"status":"in_progress","conclusion":null}]}`}
 	for _, tt := range []struct {
 		name    string
@@ -70,8 +71,8 @@ func TestUnscheduledPerForge(t *testing.T) {
 		want    string
 		code    text.Coded
 	}{
-		{"dropped", []reply{ghPull(`null`), noRuns, none}, "GitHub has no auto-merge enabled on it", text.Coded{Code: "merge_dropped_github"}},
-		{"scheduled", []reply{ghPull(`{"merge_method":"squash"}`), noRuns, none}, "", text.Coded{}},
+		{"dropped", []reply{ghPull(`null`), noRuns, none, noActions}, "GitHub has no auto-merge enabled on it", text.Coded{Code: "merge_dropped_github"}},
+		{"scheduled", []reply{ghPull(`{"merge_method":"squash"}`), noRuns, none, noActions}, "", text.Coded{}},
 		{"running", []reply{ghPull(`null`), running, none}, "", text.Coded{}},
 	} {
 		g, _ := recorded(t, "https://github.com/willem/cinderline.git", tt.replies...)
