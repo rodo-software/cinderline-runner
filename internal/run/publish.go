@@ -423,6 +423,7 @@ func (p *Project) awaitMerge(ctx context.Context, fg forge.Forge, branch, base, 
 		case failed && !state.Running:
 			return state, nil, nil
 		case direct != nil && state.Unscheduled != "" && sameCommit(state.Head, head):
+			direct.Head = state.Head // not a newer push, whose checks nobody saw: GitHub refuses that one (CLR-598)
 			err := fg.RequestMerge(ctx, *direct, true)
 			switch {
 			case err == nil:

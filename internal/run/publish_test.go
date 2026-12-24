@@ -148,6 +148,16 @@ func TestAMergeWithoutProtectionWaitsThenMergesDirectly(t *testing.T) {
 	if got := mergeNows(fg); !slices.Equal(got, []bool{false, true}) {
 		t.Errorf("RequestMerge now = %v, want the first ask not now, the merge now", got)
 	}
+	// CLR-598: the merge names the commit whose checks passed.
+	var heads []string
+	for _, c := range fg.Calls() {
+		if c.Method == "RequestMerge" {
+			heads = append(heads, c.Args[0].(forge.PullRequest).Head)
+		}
+	}
+	if !slices.Equal(heads, []string{"", "abc123"}) {
+		t.Errorf("RequestMerge heads = %q, want the checked head on the merge", heads)
+	}
 }
 
 // CLR-355: a check that starts inside the wait and fails is reported as

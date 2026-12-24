@@ -38,8 +38,9 @@ type Forge interface {
 	// RequestMerge asks the forge to merge pr once its checks pass, or merges
 	// it now when it can. ErrNoAutoMerge: the forge merges nothing by itself.
 	// now is true only when the runner, after ErrNoAutoMerge, saw the checks
-	// of pr's head pass: only then may GitHub merge at once (decision
-	// 2026-12-04-github-merge-right-after-push); other forges ignore it.
+	// of pr.Head pass: only then may GitHub merge at once, and only that
+	// commit (decision 2026-12-04-github-merge-right-after-push); other
+	// forges ignore it.
 	RequestMerge(ctx context.Context, pr PullRequest, now bool) error
 	// CancelMerge cancels the merge scheduled on the open pull request pr
 	// and nothing else: pr stays open. Nothing scheduled is success.
@@ -86,6 +87,9 @@ type PullRequest struct {
 	// AlreadyOpen: OpenPullRequest found it instead of opening it, so it does
 	// not have the body it was given. FindPullRequest leaves it false.
 	AlreadyOpen bool
+	// Head is the commit whose checks the runner saw pass, set only for a
+	// RequestMerge with now; no forge fills it.
+	Head string
 }
 
 // MergeState is where a pull request stands.

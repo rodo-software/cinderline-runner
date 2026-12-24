@@ -250,16 +250,17 @@ func TestGitHubRequestMerge(t *testing.T) {
 }
 
 // With now, RequestMerge merges directly, squashed and pinned to the head
-// it read, when GitHub refuses auto-merge because the pull request can
-// merge now.
+// whose checks passed, when GitHub refuses auto-merge because the pull
+// request can merge now. CLR-598: also when a newer push has since become
+// the pull request's head, which GitHub then answers with a 409.
 func TestGitHubRequestMergeCleanStatus(t *testing.T) {
 	g, reqs := recorded(t, "https://github.com/willem/cinderline.git",
-		reply{200, `{"number":7,"node_id":"PR_1","head":{"sha":"abc123"}}`},
+		reply{200, `{"number":7,"node_id":"PR_1","head":{"sha":"newer"}}`},
 		githubRepo,
 		reply{200, `{"errors":[{"message":"Pull request Pull request is in clean status"}]}`},
 		reply{200, `{"merged":true}`})
 
-	if err := g.RequestMerge(context.Background(), PullRequest{Number: 7}, true); err != nil {
+	if err := g.RequestMerge(context.Background(), PullRequest{Number: 7, Head: "abc123"}, true); err != nil {
 		t.Fatal(err)
 	}
 	wantURLs(t, *reqs,
@@ -290,7 +291,7 @@ func TestGitHubRequestMergeMethod(t *testing.T) {
 				reply{200, tt.repo},
 				reply{200, `{"errors":[{"message":"Pull request Pull request is in clean status"}]}`},
 				reply{200, `{"merged":true}`})
-			if err := g.RequestMerge(context.Background(), PullRequest{Number: 7}, true); err != nil {
+			if err := g.RequestMerge(context.Background(), PullRequest{Number: 7, Head: "abc123"}, true); err != nil {
 				t.Fatal(err)
 			}
 			if len(*reqs) != 4 {
@@ -317,7 +318,7 @@ func TestGitHubRequestMergeCleanStatusRefused(t *testing.T) {
 			githubRepo,
 			reply{200, `{"errors":[{"message":"Pull request Pull request is in clean status"}]}`},
 			answer)
-		err := g.RequestMerge(context.Background(), PullRequest{Number: 7}, true)
+		err := g.RequestMerge(context.Background(), PullRequest{Number: 7, Head: "abc123"}, true)
 		if want := strconv.Itoa(answer.status) + ": "; err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("RequestMerge = %v, want the %d", err, answer.status)
 		}
@@ -342,7 +343,7 @@ func TestGitHubRequestMergeWithoutProtection(t *testing.T) {
 			reply{200, `{"number":7,"node_id":"PR_1","head":{"sha":"abc123"}}`}, githubRepo,
 			reply{200, `{"errors":[{"message":"` + tt.message + `"}]}`})
 
-		err := g.RequestMerge(context.Background(), PullRequest{Number: 7}, tt.now)
+		err := g.RequestMerge(context.Background(), PullRequest{Number: 7, Head: "abc123"}, tt.now)
 		if !errors.Is(err, ErrNoAutoMerge) {
 			t.Fatalf("%q, now %v: RequestMerge = %v, want ErrNoAutoMerge", tt.message, tt.now, err)
 		}

@@ -128,12 +128,12 @@ func (g *GitHub) FindPullRequest(ctx context.Context, branch, base string) (Pull
 // pass, with the method mergeMethod picks. It needs "Allow auto-merge".
 // GitHub refuses auto-merge with "clean status" on a pull request that can
 // merge right now, which just after the push may be before CI started; then
-// it merges directly only when now, pinned to the head it read, so a newer
-// push is refused (409), not merged. On a base branch without protection
-// GitHub never auto-merges and, while the pull request cannot merge yet,
-// answers "Protected branch rules not configured". Both answers, "clean
-// status" when not now, are ErrNoAutoMerge, and the caller waits for the
-// checks itself (decisions 2026-12-04-github-merge-without-protection,
+// it merges directly only when now, pinned to pr.Head, the commit whose
+// checks passed, so a newer push is refused (409), not merged. On a base
+// branch without protection GitHub never auto-merges and, while the pull
+// request cannot merge yet, answers "Protected branch rules not configured".
+// Both answers, "clean status" when not now, are ErrNoAutoMerge, and the
+// caller waits for the checks itself (decisions 2026-12-04-github-merge-without-protection,
 // 2026-12-04-github-merge-right-after-push).
 // Deleting the branch is the repository's own setting (0117). A 405 is not
 // retried, unlike on Forgejo.
@@ -159,7 +159,7 @@ func (g *GitHub) RequestMerge(ctx context.Context, pr PullRequest, now bool) err
 	clean := strings.Contains(e.message, "clean status")
 	if clean && now {
 		return g.do(ctx, http.MethodPut, g.repo+"/pulls/"+strconv.Itoa(pr.Number)+"/merge",
-			map[string]string{"merge_method": method, "sha": p.Head.SHA}, nil)
+			map[string]string{"merge_method": method, "sha": pr.Head}, nil)
 	}
 	if clean || strings.Contains(e.message, "Protected branch rules not configured") {
 		return ErrNoAutoMerge
