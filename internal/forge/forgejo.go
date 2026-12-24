@@ -174,34 +174,47 @@ func (f *Forgejo) MergeState(ctx context.Context, branch, base string, _ bool) (
 	}
 	// The combined status lists the newest status of each context; the
 	// statuses endpoint lists every one ever set, so a context that failed
-	// and then passed would still look failed there.
-	var status struct {
-		State    string `json:"state"`
-		Statuses []struct {
-			Status      string `json:"status"` // pending, success, error, failure or warning
-			Context     string `json:"context"`
-			Description string `json:"description"`
-			TargetURL   string `json:"target_url"`
-		} `json:"statuses"`
-	}
-	if err := f.do(ctx, http.MethodGet, f.repo+"/commits/"+url.PathEscape(pr.Head.SHA)+"/status", nil, &status); err != nil {
-		return PullState{}, err
-	}
+	// and then passed would still look failed there. It is paged, and in
+	// Gitea and Forgejo up to 17 its state is of the page asked for only, as
+	// their source has it (read 2026-12-24, CLR-608).
+	// shortcut: at most 10 pages, 500 checks.
 	s := PullState{State: MergePending, Head: pr.Head.SHA, URL: pr.HTMLURL, Target: pr.Base.Ref, Unmergeable: pr.Mergeable != nil && !*pr.Mergeable}
-	for _, st := range status.Statuses {
-		switch st.Status {
-		case "pending":
-			s.Running = true
-		case "failure", "error":
-			s.Failed = append(s.Failed, Check{Name: st.Context, Description: st.Description, URL: st.TargetURL, head: pr.Head.SHA})
+	combined := "" // the failed combined state of a page
+	for page := 1; page <= 10; page++ {
+		var status struct {
+			State    string `json:"state"`
+			Statuses []struct {
+				Status      string `json:"status"` // pending, success, error, failure or warning
+				Context     string `json:"context"`
+				Description string `json:"description"`
+				TargetURL   string `json:"target_url"`
+			} `json:"statuses"`
+		}
+		u := f.repo + "/commits/" + url.PathEscape(pr.Head.SHA) + "/status?limit=" + strconv.Itoa(forgejoPageSize) + "&page=" + strconv.Itoa(page)
+		if err := f.do(ctx, http.MethodGet, u, nil, &status); err != nil {
+			return PullState{}, err
+		}
+		if status.State == "failure" || status.State == "error" {
+			combined = status.State
+		}
+		for _, st := range status.Statuses {
+			switch st.Status {
+			case "pending":
+				s.Running = true
+			case "failure", "error":
+				s.Failed = append(s.Failed, Check{Name: st.Context, Description: st.Description, URL: st.TargetURL, head: pr.Head.SHA})
+			}
+		}
+		if len(status.Statuses) < forgejoPageSize {
+			break
 		}
 	}
-	if len(s.Failed) > 0 || status.State == "failure" || status.State == "error" {
+	if len(s.Failed) > 0 || combined != "" {
 		s.State = MergeFailed
 	}
 	if s.State == MergeFailed && len(s.Failed) == 0 { // never failed with nothing to say (CLR-244)
-		s.Failed = []Check{{Name: "combined status", Description: "The head's combined commit status is " + status.State + " without a failed status.", head: pr.Head.SHA,
-			DescriptionCode: text.Coded{Code: "combined_status", Values: text.Values{"state": status.State}}}}
+		s.Failed = []Check{{Name: "combined status", Description: "The head's combined commit status is " + combined + " without a failed status.", head: pr.Head.SHA,
+			DescriptionCode: text.Coded{Code: "combined_status", Values: text.Values{"state": combined}}}}
 	}
 	return s, nil
 }
@@ -283,8 +296,9 @@ func (f *Forgejo) page(u string) string {
 	return strings.TrimSuffix(base.ResolveReference(ref).String(), "/")
 }
 
-// forgejoPageSize is the page size used when listing pull requests, and
-// forgejoPages the most pages find reads.
+// forgejoPageSize is the page size used when listing pull requests and
+// checks, Forgejo's default maximum, and forgejoPages the most pages find
+// reads.
 const (
 	forgejoPageSize = 50
 	forgejoPages    = 3

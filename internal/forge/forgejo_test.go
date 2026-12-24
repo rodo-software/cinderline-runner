@@ -270,7 +270,7 @@ func TestForgejoMergeState(t *testing.T) {
 	const open = "GET " + pulls + "?state=open&sort=recentupdate&limit=50&page=1"
 	const list = "GET " + pulls + "?state=all&sort=recentupdate&limit=50&page=1"
 	none := reply{200, `[]`}
-	const status = "GET https://git.rodo.nl/api/v1/repos/willem/cinderline/commits/abc/status"
+	const status = "GET https://git.rodo.nl/api/v1/repos/willem/cinderline/commits/abc/status?limit=50&page=1"
 	pr := func(fields string) reply {
 		return reply{200, `[{"head":{"label":"cinderline/OTHER","ref":"cinderline/OTHER","sha":"x"}},{"head":{"label":"cinderline/EMBER-1","ref":"cinderline/EMBER-1","sha":"abc"},"html_url":"https://git.rodo.nl/willem/cinderline/pulls/7",` + fields + `}]`}
 	}
@@ -316,7 +316,44 @@ func TestForgejoMergeStateOpenBeforeClosed(t *testing.T) {
 		t.Errorf("MergeState = %+v, %v; want pending at new", s, err)
 	}
 	wantURLs(t, *reqs, "GET "+pulls+"?state=open&sort=recentupdate&limit=50&page=1",
-		"GET https://git.rodo.nl/api/v1/repos/willem/cinderline/commits/new/status")
+		"GET https://git.rodo.nl/api/v1/repos/willem/cinderline/commits/new/status?limit=50&page=1")
+}
+
+// CLR-608: Forgejo pages the statuses of a commit, and up to 17 works out
+// the combined state from the page asked for only, so MergeState reads every
+// page. The page after the last one has no state.
+func TestForgejoMergeStatePagesOfChecks(t *testing.T) {
+	const status = "GET https://git.rodo.nl/api/v1/repos/willem/cinderline/commits/abc/status?limit=50&page="
+	const open = "GET " + pulls + "?state=open&sort=recentupdate&limit=50&page=1"
+	page := func(state string, n int, last string) reply {
+		one := `{"status":"success","context":"ok"}`
+		return reply{200, `{"state":"` + state + `","statuses":[` + strings.Repeat(one+",", n-1) + last + `]}`}
+	}
+	const passed, running = `{"status":"success","context":"ok"}`, `{"status":"pending","context":"slow"}`
+	const failed = `{"status":"failure","context":"test","description":"Failing","target_url":"/run/1"}`
+	test := []Check{{Name: "test", Description: "Failing", URL: "/run/1", head: "abc"}}
+	for _, tt := range []struct {
+		name    string
+		replies []reply
+		want    MergeState
+		running bool
+		failed  []Check
+	}{
+		{"failed on page 2", []reply{page("pending", 50, running), page("failure", 3, failed)}, MergeFailed, true, test},
+		{"failed on page 1, running on page 2", []reply{page("failure", 50, failed), page("pending", 1, running)}, MergeFailed, true, test},
+		{"running on page 2", []reply{page("success", 50, passed), page("pending", 1, running)}, MergePending, true, nil},
+		{"failed on page 1, page 2 empty", []reply{page("failure", 50, failed), {200, `{"state":"","statuses":null}`}}, MergeFailed, false, test},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f, reqs, _ := recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git",
+				append([]reply{{200, `[{"number":7,"head":{"label":"cinderline/EMBER-1","sha":"abc"},"state":"open"}]`}}, tt.replies...)...)
+			s, err := f.MergeState(context.Background(), "cinderline/EMBER-1", "main", false)
+			if err != nil || s.State != tt.want || s.Running != tt.running || !reflect.DeepEqual(s.Failed, tt.failed) {
+				t.Errorf("MergeState = %+v, %v; want %q, running %v, failed %+v", s, err, tt.want, tt.running, tt.failed)
+			}
+			wantURLs(t, *reqs, open, status+"1", status+"2")
+		})
+	}
 }
 
 // pullRequestOutcome throws on an error answer (Forgejo).
