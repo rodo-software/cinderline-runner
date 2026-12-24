@@ -310,6 +310,32 @@ func TestACombineConflictKeepsTheKeptSession(t *testing.T) {
 	}
 }
 
+// A combine that conflicts, then a clone that could not be checked: the
+// prepare fails and the fact holds, so the person's choice is still carried
+// out by the next run (CLR-607).
+func TestAnUncheckedCloneKeepsTheDivergedFact(t *testing.T) {
+	f := newFixture(t)
+	f.ws.Clones = []string{clone1.Dir}
+	f.p.saveNote("CSR-1", Note{Dir: clone1.Dir, Session: "old", Client: "claude", Origin: "kept"})
+	f.ws.ForgeHeads = []workspace.HeadReply{{Commit: forgeHead}}
+	f.ws.MergeBases = []workspace.MergeBaseReply{{Conflicts: []string{"a.go"}}}
+	f.ws.Logs = []workspace.LogReply{{Log: "aaaaaaa local"}}
+	f.ws.ExistsErrs = []error{nil, errors.New("docker is away")} // the choice's, then the resume's
+	f.p.keepDiverged("CSR-1", divergedAt(forgeHead))
+	jb := soloJob()
+	jb.DivergedChoice = &cinderline.DivergedChoice{Choice: "combine", Forge: forgeHead}
+	app := &fakeApp{onNext: stepsOf()}
+	if started, err := f.p.run(context.Background(), app.client(t), proj, jb, 0); !started || err != nil {
+		t.Fatalf("run = %v, %v", started, err)
+	}
+	if l := app.lasts(); len(l) != 1 || l[0].Step != "prepare" || l[0].Outcome != "failed" {
+		t.Errorf("lasts %+v, want the prepare failed", l)
+	}
+	if got := factsHeld(f.p); !slices.Equal(got, []string{"CSR-1@f"}) {
+		t.Errorf("held %v, want the fact kept", got)
+	}
+}
+
 // A publish the forge refuses as diverged is not tried again: it fails at
 // once, and the fact holds.
 func TestAPublishOfADivergedBranchIsNotRetried(t *testing.T) {

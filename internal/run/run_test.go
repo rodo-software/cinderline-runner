@@ -925,6 +925,51 @@ func TestAKeptSessionIsResumed(t *testing.T) {
 	}
 }
 
+// A clone that could not be checked is not a clone that is gone: the prepare
+// fails with the error and keeps the note, so the next run resumes the
+// session (CLR-607).
+func TestAnUncheckedCloneKeepsItsSession(t *testing.T) {
+	f := newFixture(t)
+	dir := t.TempDir()
+	f.p.saveNote("CSR-1", Note{Dir: dir, Session: "old", Client: "claude", Origin: "paused"})
+	f.ws.ExistsErrs = []error{errors.New("docker is away")}
+	app := &fakeApp{onNext: stepsOf()}
+	if started, err := f.run(t, app); !started || err != nil {
+		t.Fatalf("run = %v, %v", started, err)
+	}
+	if l := app.lasts(); len(l) != 1 || l[0].Step != "prepare" || l[0].Outcome != "failed" || !strings.Contains(deref(l[0].Error), "docker is away") {
+		t.Errorf("lasts = %+v, want the prepare failed with the error", l)
+	}
+	if n, ok := f.p.readNote("CSR-1"); !ok || n.Session != "old" {
+		t.Fatalf("note = %+v, %v; want it kept", n, ok)
+	}
+
+	f.cl.Runs = []client.RunReply{ok("old", "Again.")}
+	app = &fakeApp{onNext: stepsOf(strings.Replace(runNew, `"new"`, `"resume"`, 1))}
+	if _, err := f.run(t, app); err != nil {
+		t.Fatal(err)
+	}
+	if ts := turns(f.cl); len(ts) != 1 || ts[0].SessionID != "old" || ts[0].Dir != dir {
+		t.Errorf("turns = %+v, want the session resumed in its clone", ts)
+	}
+}
+
+// A clone that is gone still drops a solo run's note, and the run starts fresh.
+func TestAGoneCloneDropsItsSession(t *testing.T) {
+	f := newFixture(t)
+	f.p.saveNote("CSR-1", Note{Dir: t.TempDir() + "/gone", Session: "old", Client: "claude", Origin: "paused"})
+	app := &fakeApp{onNext: stepsOf()}
+	if _, err := f.run(t, app); err != nil {
+		t.Fatal(err)
+	}
+	if r := app.requests()[0]; r.Last.Outcome != "prepared" || len(r.Sessions) != 0 {
+		t.Errorf("request = %+v, want a fresh run prepared", r)
+	}
+	if n, ok := f.p.readNote("CSR-1"); ok {
+		t.Errorf("note = %+v, want it dropped", n)
+	}
+}
+
 // A note whose session tidying deleted becomes a workspace note.
 func TestAPrunedSessionIsANote(t *testing.T) {
 	f := newFixture(t)

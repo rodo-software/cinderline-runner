@@ -118,6 +118,7 @@ type Fake struct {
 	Removes      []error
 	Frees        []FreeReply
 	Clones       []string // dirs List returns and Exists reports, besides those on disk
+	ExistsErrs   []error  // what each Exists fails with, in order; nil or none left: it looks
 	InitBaseErr  error    // what InitBase returns; it never pushes
 	// Root is the host folder Folder makes each dir in, by its base name,
 	// and Remove removes it from; "": Folder is not scripted.
@@ -307,6 +308,13 @@ func (f *Fake) Exists(_ context.Context, dir string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("Exists", dir)
+	if len(f.ExistsErrs) > 0 {
+		err := f.ExistsErrs[0]
+		f.ExistsErrs = f.ExistsErrs[1:]
+		if err != nil {
+			return false, err
+		}
+	}
 	_, err := os.Stat(dir)
 	return err == nil || slices.Contains(f.Clones, dir), nil
 }

@@ -341,14 +341,17 @@ func (p *Project) prepareRun(ctx context.Context, c *cinderline.Client, proj cin
 		if chosen, err = p.choose(ctx, ref, leadAuthor(team), base, j.ciAllowed, j.isolate, *ch); err != nil {
 			return nil, nil, nil, err
 		}
-		if chosen != nil {
-			p.keepDiverged(ref, nil) // the run resolves it, then pushes as any run does
-		}
 	}
 	// The ticket's own servers, while its note names a session (CLR-443),
 	// taken before resume, which drops a solo run's note.
 	h.servers = p.noteServers(ref)
-	n, resumed, more := p.resume(ctx, j, chosen != nil)
+	n, resumed, more, err := p.resume(ctx, j, chosen != nil)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if chosen != nil {
+		p.keepDiverged(ref, nil) // the run resolves it, then pushes as any run does
+	}
 	notes = append(notes, more...)
 	// A run's attachments come from its steps; another run's files must not linger.
 	if err := p.resetAttachments(ref); err != nil {
@@ -419,54 +422,58 @@ func (p *Project) managerResume(j *job, cl string) (Note, bool) {
 // diverged, so the fast-forward cannot go and the run resolves the conflict
 // in the clone (CLR-463). What it had to drop gets a note for the workspace.
 // A solo run's note is removed, so a crash during it starts fresh; a team's
-// stays.
-func (p *Project) resume(ctx context.Context, j *job, chosen bool) (Note, bool, []wsNote) {
+// stays. A clone that could not be checked is an error, not a clone that is
+// gone, and keeps the note for the next run (CLR-607).
+func (p *Project) resume(ctx context.Context, j *job, chosen bool) (_ Note, _ bool, _ []wsNote, err error) {
 	ref := j.ref
 	if !j.isTeam() {
-		defer p.dropNote(ref)
+		defer func() {
+			if err == nil {
+				p.dropNote(ref)
+			}
+		}()
 	}
 	n, ok := p.readNote(ref)
 	switch {
 	case !ok:
-		return Note{}, false, nil
+		return Note{}, false, nil, nil
 	case n.Pruned != "":
 		p.dropNote(ref)
 		return Note{}, false, []wsNote{noted(prunedCodes[n.Pruned], map[string]any{"ref": ref},
-			"The agent's earlier session on "+ref+" was deleted because "+n.Pruned+", so this run starts a fresh session")}
+			"The agent's earlier session on "+ref+" was deleted because "+n.Pruned+", so this run starts a fresh session")}, nil
 	}
 	if n = n.on(j.team); len(n.sessions()) == 0 {
-		return Note{}, false, nil
+		return Note{}, false, nil, nil
 	}
 	if j.ownState && !n.OwnState {
 		// Sessions from before CLR-516, on the volume the entry no longer sees.
 		p.dropNote(ref)
 		p.forget(ctx, ref, n.sessions()...)
-		return Note{}, false, nil
+		return Note{}, false, nil, nil
 	}
 	exists := p.Workspace.Exists
 	if !p.Config.HasRepository() {
 		// A folder, not a clone, with no remote branch to catch up with.
 		exists = func(ctx context.Context, dir string) (bool, error) { return p.Workspace.Folder(ctx, dir, true) }
 	}
-	if ok, err := exists(ctx, n.Dir); !ok {
-		if err != nil {
-			p.Log.Warn("paused clone not checked", "project", p.Config.Key, "issue", ref, "err", err)
-		}
-		return Note{}, false, nil
+	if ok, err := exists(ctx, n.Dir); err != nil {
+		return Note{}, false, nil, fmt.Errorf("the clone of the issue's earlier session could not be checked, so the session is kept: %w", err)
+	} else if !ok {
+		return Note{}, false, nil, nil
 	}
 	// A combine that conflicted (chosen) leaves the branch diverged, so the
 	// fast-forward could only fail and drop the session (CLR-463).
 	if n.Origin != "kept" || chosen || !p.Config.HasRepository() {
-		return n, true, nil
+		return n, true, nil, nil
 	}
 	if err := p.Workspace.FastForward(ctx, n.Dir, j.branch, j.isolate); err != nil {
 		p.Log.Warn("kept session dropped: its clone is not up to date", "project", p.Config.Key, "issue", ref, "err", err)
 		p.dropNote(ref)
 		p.forget(ctx, ref, n.sessions()...)
 		return Note{}, false, []wsNote{noted("session_not_continued", map[string]any{"ref": ref, "branch": j.branch},
-			"The agent's earlier session on "+ref+" could not be continued: its clone could not be brought up to date with the remote branch "+j.branch+"; this run starts a fresh session")}
+			"The agent's earlier session on "+ref+" could not be continued: its clone could not be brought up to date with the remote branch "+j.branch+"; this run starts a fresh session")}, nil
 	}
-	return n, true, nil
+	return n, true, nil, nil
 }
 
 // keepWork commits what the issue's clone at RunsPath/<ref> holds and
