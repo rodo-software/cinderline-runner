@@ -181,6 +181,6 @@ func TestRenameWhileTheRunnerIsOnline(t *testing.T) {
 		return []localapi.ProjectStatus{{Project: old.Label(), StandingBy: standingBy}}
 	}})
 	refused("`cinderline stop --drain`")
-	standingBy = "another runner uses this project's runner token."
+	standingBy = "another runner uses your runner token for this project."
 	refused(manage.ErrTokenInUse.Error())
 }

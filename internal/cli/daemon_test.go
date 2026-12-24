@@ -137,7 +137,7 @@ func TestStatusPrintsEachProject(t *testing.T) {
 		return []localapi.ProjectStatus{
 			{Project: "WEB", Connected: true, LastPoll: at, Issues: []string{"WEB-7"}, Manager: "WEB-9", Draining: true},
 			{Project: "API", LastError: "token not found", LastErrorAt: at},
-			{Project: "OPS", LastPoll: at, StandingBy: "another runner uses this project's runner token."},
+			{Project: "OPS", LastPoll: at, StandingBy: "another runner uses your runner token for this project."},
 		}
 	}})
 	if code := c.Run([]string{"status"}); code != 0 {
@@ -151,7 +151,7 @@ func TestStatusPrintsEachProject(t *testing.T) {
 		t.Errorf("last line %q, want %q", got[4], want)
 	}
 	// Decision 2026-12-05-one-active-runner: standing by, and why.
-	if want := "OPS: standing by, last poll 2026-11-06 14:30:00, another runner uses this project's runner token."; got[3] != want {
+	if want := "OPS: standing by, last poll 2026-11-06 14:30:00, another runner uses your runner token for this project."; got[3] != want {
 		t.Errorf("line %q, want %q", got[3], want)
 	}
 	if !strings.Contains(got[0], "4.5.6") {

@@ -24,6 +24,8 @@ The runner's domain terms, as code, issues and decisions use them.
 
 **Failed update** (of an agent CLI): a CLI whose release the runner could not read, or read and could not make live; it keeps its live version while the others go on. Two in a row are reported to Cinderline, for a CLI that is ready (decision 2026-12-22-cli-updates-per-vendor).
 
+**Runner token**: what a runner proves itself with to Cinderline for one project. It belongs to one person in that project, who makes it on the project's Runners page, and the runner that holds it works on that person's issues only; a new one ends that person's old one, never a colleague's (decision 2026-12-24-runner-per-person).
+
 **Runner instance**: one running process of the runner, named by the random id it makes at start (decision 2026-12-05-one-active-runner).
 
 **Active instance**: the runner instance Cinderline serves for a runner token; every other one gets `423` while it is online (decision 2026-12-05-one-active-runner).

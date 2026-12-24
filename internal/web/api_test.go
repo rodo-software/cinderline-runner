@@ -133,9 +133,9 @@ func TestAPIStatusCarriesTheUpdateSentence(t *testing.T) {
 func TestAPIStatusCarriesStandingBy(t *testing.T) {
 	dir := t.TempDir()
 	tok := token(t, dir)
-	st := localapi.Status{Version: "1.2.3", Projects: []localapi.ProjectStatus{{Project: "CSR", StandingBy: "another runner uses this project's runner token."}}}
+	st := localapi.Status{Version: "1.2.3", Projects: []localapi.ProjectStatus{{Project: "CSR", StandingBy: "another runner uses your runner token for this project."}}}
 	got := doTo(t, Handler(dir, port, Handlers{Status: func() localapi.Status { return st }}), "GET", "/api/status", tok, nil).Body.String()
-	if !strings.Contains(got, `"standing_by":"another runner uses this project's runner token."`) {
+	if !strings.Contains(got, `"standing_by":"another runner uses your runner token for this project."`) {
 		t.Errorf("body %s", got)
 	}
 	for _, page := range []string{"app.js", "overview.js", "project.js", "setup.js", "projects.js"} {

@@ -87,6 +87,13 @@ paths:
         runs to stop; offers a job to an idle runner, and a Project Manager
         job to a free manager slot; and, when asked, says what to do with held
         sessions and which Review branches to keep current.
+
+        All of it is about the issues of one person, the one the runner token
+        names (decision 2026-12-23-runner-per-person): a project has one runner per
+        person, and an issue runs only on its person's. The answer never names
+        another person's issue, credential or sign-in, and what the poll
+        reports about one is ignored. A held one is answered `drop`, as after
+        its person handed it over. A token that names nobody yet gets no work.
       parameters:
         - $ref: '#/components/parameters/RunnerVersion'
         - $ref: '#/components/parameters/RunnerInstance'
@@ -179,8 +186,11 @@ paths:
         '409':
           description: |
             The first request could not claim the issue: it is not in To do,
-            it or its project is archived, or the project's runners are
-            paused. The runner drops the job.
+            it or its project is archived, the project's runners are
+            paused, or its person has as many runs as an admin lets them
+            have at once (decision 2026-12-24-parallel-runs-per-person). Or, on any request, the issue is another person's than
+            the runner token's (decision 2026-12-23-runner-per-person). The runner
+            drops the job.
           headers:
             Cinderline-Api-Version:
               $ref: '#/components/headers/ApiVersion'
@@ -419,7 +429,7 @@ components:
     runnerToken:
       type: http
       scheme: bearer
-      description: A Sanctum personal access token of the project's runner user with the `runner` ability.
+      description: A Sanctum personal access token of the project's runner user with the `runner` ability. Each person who pairs a runner has their own, so it names the project and the person whose issues the runner works on (decision 2026-12-23-runner-per-person).
     setupCode:
       type: http
       scheme: bearer
@@ -1415,7 +1425,7 @@ components:
         poll_after:
           type: integer
           description: >-
-            Seconds until the next poll. Shorter while either holds (decision 2026-12-09-poll-intervals-and-fast-poll): a run works on one of the project's Project Manager conversations, or a person is at them, the "New" form, the Ask or an audit dialog open, or a conversation that is not Done, Cancelled or archived open in the issue panel. Also shorter while the project has a pending sign-in (decision 2026-12-22-connection-sign-in; sent from CL-1076 on).
+            Seconds until the next poll. Shorter while either holds (decision 2026-12-09-poll-intervals-and-fast-poll): a run works on one of the runner's person's Project Manager conversations, or a person is at the project's, the "New" form, the Ask or an audit dialog open, or a conversation that is not Done, Cancelled or archived open in the issue panel. Also shorter while that person has a pending sign-in (decision 2026-12-22-connection-sign-in; sent from CL-1076 on).
         review_after:
           type: integer
           description: Seconds between the times the runner brings the Review branches up to date and sends `review`.
@@ -1546,7 +1556,7 @@ components:
           description: |
             An offer, only to a poll with `idle`, and never while the project
             is archived or its runners are paused: the first of the top 20
-            To do issues, in board order, that waits for nothing, has an
+            To do issues of the runner's person, in board order, that waits for nothing, has an
             active team, and whose team's agent clients are all `ready` in the
             report, with every OpenCode agent's model provider (its model
             before the first `/`) in `model_providers`, and every agent's model
@@ -1587,14 +1597,17 @@ components:
             $ref: '#/components/schemas/Job'
           description: |
             Only when the poll had `max_parallel`; `job` is then null. Empty
-            unless the poll had `idle`. A project's To do column is one queue
+            unless the poll had `idle`. A person's To do issues in a project are one queue
             (decision 2026-11-30-one-queue): the first issues of it that are
             not among the `running` ones, each chosen as `job` is, in board
             order, at most `max_parallel` minus the `running` issues (the
             Project Manager's left out when the poll had `manager_idle`), and
             at most the project's own cap on parallel team runs minus the
-            `running` team issues (the Project Manager's never counted;
-            decision 2026-11-30-project-max-parallel). A question holds only
+            `running` team issues, so per person (the Project Manager's never counted;
+            decision 2026-11-30-project-max-parallel), and never more than an
+            admin's limit on the person's runs in the whole workspace leaves
+            (decision 2026-12-24-parallel-runs-per-person; it holds back `job`
+            too). A question holds only
             its own issue, never the other slots. Run
             each in its own slot as a `job`. A poll without
             `manager_idle` gets a Project Manager issue here first, in a slot
@@ -3135,7 +3148,7 @@ components:
         | `repository_refused` | none | The runner refused the repository: it must be an https address without a user name or password. |
         | `forge_refused` | none | The runner refused the forge: the repository cannot be on it. |
         | `runner_token_refused` | none | The runner token was refused when the runner checked it. Try again. |
-        | `runner_token_in_use` | none | Another runner that is online uses this project's runner token. |
+        | `runner_token_in_use` | none | Another runner that is online uses this project's runner token, the same person's. |
         | `storage_failed` | none | The runner could not store the project's tokens. |
         | `unknown_kind` | none | The runner does not know how to add a project through a setup window. Update it. |
 

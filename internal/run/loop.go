@@ -479,9 +479,9 @@ func (l *loop) standBy() time.Duration {
 // standingBy is why a project stands by, one text for both causes, which
 // the app cannot tell apart either.
 func standingBy(project string) string {
-	return "another runner uses this project's runner token, or this runner's previous process was stopped less than two minutes ago. " +
+	return "another runner uses your runner token for this project, or this runner's previous process was stopped less than two minutes ago. " +
 		"This runner takes over by itself once the other has been offline for two minutes. " +
-		"To move the project here at once, create a new runner token in Cinderline and set it with `" + name.Name + " key set runner-token --project " + project + "`."
+		"To move your runner here at once, create a new runner token on the project's Runners page in Cinderline and set it with `" + name.Name + " key set runner-token --project " + project + "`: that stops your other runner, not your colleagues' runners."
 }
 
 // failed shows a failed poll in the status and returns the wait before the
