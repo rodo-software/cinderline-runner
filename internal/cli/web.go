@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/localapi"
@@ -79,22 +80,38 @@ func webLine(cfg *config.Config) string {
 	return "Web page: http://" + cfg.WebAddr() + ", open it with: " + name.Name + " web"
 }
 
+// webWait is how long openWeb waits for a starting daemon to say where it
+// serves the page; a variable so tests are quick.
+var webWait = 5 * time.Second
+
 // openWeb prints the page's URL with its token, and opens it in the browser
-// when open, if the page is on and the daemon that serves it runs.
+// when open, if the page is on and the daemon says it serves it. addr, the
+// config's, may be another program's, which must not get the token (CLR-605).
 func (c *CLI) openWeb(on bool, addr string, open bool) int {
 	if !on {
 		return c.fail(fmt.Errorf("the web page is off; turn it on with `%s web on`", name.Name))
 	}
-	if _, err := c.daemon().Status(context.Background()); errors.Is(err, localapi.ErrNotRunning) {
+	st, err := c.daemon().Status(context.Background())
+	for end := time.Now().Add(webWait); err == nil && st.WebAddr == nil && time.Now().Before(end); {
+		time.Sleep(20 * time.Millisecond)
+		st, err = c.daemon().Status(context.Background())
+	}
+	if errors.Is(err, localapi.ErrNotRunning) {
 		return c.fail(fmt.Errorf("%s is not running, so there is no web page; start it with `%s run` or `%s service install`", name.Name, name.Name, name.Name))
 	} else if err != nil {
 		return c.fail(err)
+	}
+	if st.WebAddr == nil {
+		return c.fail(fmt.Errorf("the running %s does not say whether it serves the web page: it is still starting or older than this command; see `%s logs`, or restart it", name.Name, name.Name))
+	}
+	if *st.WebAddr == "" {
+		return c.fail(fmt.Errorf("%s does not serve its web page: %s is taken by another program; free that port and run `%s web on`, or move the page with `%s web port N`", name.Name, addr, name.Name, name.Name))
 	}
 	tok, err := web.Token(c.Paths.State)
 	if err != nil {
 		return c.fail(err)
 	}
-	url := "http://" + addr + "/?token=" + tok
+	url := "http://" + *st.WebAddr + "/?token=" + tok
 	fmt.Fprintln(c.Stdout, url)
 	if !open {
 		return 0

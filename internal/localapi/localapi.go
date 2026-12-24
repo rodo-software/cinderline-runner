@@ -151,6 +151,10 @@ type Status struct {
 	// Setup is the runner's setup window while it holds a setup code that
 	// has not ended; nil: none (decision 2026-12-21-setup-window).
 	Setup *SetupWindow `json:"setup,omitempty"`
+	// WebAddr is where the daemon serves the web page now, "" while it does
+	// not: the page is off or its port is taken. Nil: the daemon starts and
+	// has not tried yet, or it is older than this field (CLR-605).
+	WebAddr *string `json:"web_addr,omitempty"`
 }
 
 // SetupWindow is the runner's setup window as the daemon last asked the app
@@ -208,6 +212,7 @@ type Handlers struct {
 	AutoUpdate func() bool         // nil: on
 	Update     func() string       // nil: no update known
 	Setup      func() *SetupWindow // nil, or nil returned: no setup window
+	WebAddr    func() *string      // as Status.WebAddr; nil: not known
 	Reload     func() error
 	Stop       func()
 	// Drain makes the daemon finish its runs in flight, take no new work, and exit.
@@ -241,6 +246,9 @@ func (h Handlers) Snapshot() Status {
 	st.UpdateSentence = updateSentence(st.Release, st.AutoUpdate, st.Update)
 	if h.Setup != nil {
 		st.Setup = h.Setup()
+	}
+	if h.WebAddr != nil {
+		st.WebAddr = h.WebAddr()
 	}
 	return st
 }

@@ -234,11 +234,11 @@ The page is served by the running runner itself, so there is no page while it is
 - `cinderline web on` turns it on and `cinderline web off` turns it off, and a running runner takes the change at once.
 - `cinderline web port N` moves it to port N (1024 to 65535, default 7420).
 - `cinderline add` and `cinderline status` end with a line giving its address, or saying it is off.
-- `cinderline web` prints the page's address with its token, `http://127.0.0.1:7420/?token=…`, and opens it in your browser. `cinderline web --no-open` only prints it.
+- `cinderline web` prints the page's address with its token, `http://127.0.0.1:7420/?token=…`, and opens it in your browser. `cinderline web --no-open` only prints it. While the runner does not serve the page, it does neither and says why.
 - The token signs your browser in. After that, the browser uses a cookie that lasts until you close it; then run `cinderline web` again. Treat the URL with the token like a password.
 - `cinderline web --new-token` replaces the token, after which every open page must be opened again with `cinderline web`.
 
-If the port is taken when the runner starts, the log says so once and the runner goes on without the page. A page that is to move to a taken port stays where it is: Settings refuses the port, and after `cinderline web port N` the log says so. The runner tries the port again at every change to its config, and at `cinderline web on`.
+If the port is taken when the runner starts, the log says so once and the runner goes on without the page. A page that is to move to a taken port stays where it is: Settings refuses the port, and after `cinderline web port N` the log says so. The runner tries the port again at every change to its config, and at `cinderline web on`. While the page is not served, `cinderline web` fails and names the port, so the program that holds it never gets the token.
 
 The page listens on `127.0.0.1` only, so it can be reached only from the machine the runner runs on. There is no setting to open it to the network. To use it from another computer, forward the port over SSH. On that computer, run this, where `host` is the machine the runner runs on:
 

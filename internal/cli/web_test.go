@@ -7,9 +7,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/config"
+	"github.com/rodo-software/cinderline-runner/internal/localapi"
 	"github.com/rodo-software/cinderline-runner/internal/web"
 )
 
@@ -99,11 +102,70 @@ func TestWebOpenRefused(t *testing.T) {
 	}
 }
 
+// serveWebAt is a daemon that says it serves its page at addr: "" for not at
+// all, nil for not known yet or an older daemon.
+func serveWebAt(t *testing.T, c *CLI, addr func() *string) {
+	t.Helper()
+	serve(t, c, localapi.Handlers{Status: func() []localapi.ProjectStatus { return nil }, WebAddr: addr})
+}
+
+// CLR-605: whoever holds the page's port must not get the token, so web
+// neither prints nor opens the URL unless the daemon says it serves the page.
+func TestWebOpenRefusedWhenNotServed(t *testing.T) {
+	old := webWait
+	webWait = 50 * time.Millisecond
+	t.Cleanup(func() { webWait = old })
+	for _, tc := range []struct {
+		name string
+		addr *string
+		want []string
+	}{
+		{"port taken", new(""), []string{"127.0.0.1:8080", "taken", "web port N"}},
+		{"an older daemon", nil, []string{"does not say", "logs"}},
+	} {
+		for _, args := range [][]string{{"web"}, {"web", "--no-open"}} {
+			t.Run(tc.name+" "+strings.Join(args, " "), func(t *testing.T) {
+				c, out, errb, opened := webCLI(t, true)
+				serveWebAt(t, c, func() *string { return tc.addr })
+				tok, err := web.Token(c.Paths.State)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if code := c.Run(args); code != 1 || out.Len() != 0 || len(*opened) != 0 || strings.Contains(errb.String(), tok) {
+					t.Errorf("code %d, stdout %q, stderr %q, opened %q; want 1 and the token nowhere", code, out, errb, *opened)
+				}
+				for _, w := range tc.want {
+					if !strings.Contains(errb.String(), w) {
+						t.Errorf("stderr %q lacks %q", errb, w)
+					}
+				}
+			})
+		}
+	}
+}
+
+// CLR-605: the daemon answers status before it has tried the port, and the
+// macOS install line runs web right after status; web waits for the answer,
+// and opens the address the daemon serves, not the config's.
+func TestWebOpenWaitsForAStartingDaemon(t *testing.T) {
+	c, _, errb, opened := webCLI(t, true)
+	var asked atomic.Int32
+	serveWebAt(t, c, func() *string {
+		if asked.Add(1) < 3 {
+			return nil
+		}
+		return new("127.0.0.1:9090")
+	})
+	if code := c.Run([]string{"web"}); code != 0 || len(*opened) != 1 || !strings.HasPrefix((*opened)[0], "http://127.0.0.1:9090/?token=") {
+		t.Errorf("code %d, stderr %q, opened %q; want the page on 9090 opened", code, errb, *opened)
+	}
+}
+
 // CLR-272: web prints the URL with the token and opens it; --no-open only
 // prints it; a failing opener still exits 0.
 func TestWebOpen(t *testing.T) {
 	c, out, errb, opened := webCLI(t, true)
-	serveFakeRunner(t, c, "", false)
+	serveWebAt(t, c, func() *string { return new("127.0.0.1:8080") })
 	tok, err := web.Token(c.Paths.State)
 	if err != nil {
 		t.Fatal(err)

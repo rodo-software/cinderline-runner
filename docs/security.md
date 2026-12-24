@@ -113,7 +113,7 @@ The runner serves a web page that shows its runs and changes its config and secr
 ### The token and the cookie
 
 - The token is 32 random bytes, written as hex in the file `web-token` in the state folder, which only your user can read (`0600`). It is made the first time it is needed. `cinderline web --new-token` replaces it. The page reads the file on every request, so a replaced token shuts out every open page at once.
-- `cinderline web` prints the page's URL with the token (`http://127.0.0.1:7420/?token=…`) and opens it. With the right token, the page sets a cookie and redirects to `/`, so the token leaves the address bar. The cookie is `HttpOnly`, so scripts cannot read it, and `SameSite=Strict`, so other sites cannot send it. It lasts until the browser is closed. Tokens are compared in constant time.
+- `cinderline web` prints the page's URL with the token (`http://127.0.0.1:7420/?token=…`) and opens it, but only when the running runner says it serves the page there: another program that took the port, such as another user's, does not get the token. With the right token, the page sets a cookie and redirects to `/`, so the token leaves the address bar. The cookie is `HttpOnly`, so scripts cannot read it, and `SameSite=Strict`, so other sites cannot send it. It lasts until the browser is closed. Tokens are compared in constant time.
 - Every other request needs that cookie. Without it, or with a wrong token, the answer is `401`, with a line that says to run `cinderline web`.
 - The URL with the token is a password: it can stay in the terminal's scrollback and in the browser's history. Anyone who has it and can reach the port gets in. Replace the token with `--new-token` if it leaked.
 

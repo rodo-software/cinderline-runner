@@ -135,6 +135,7 @@ type daemon struct {
 	docker   localapi.Docker          // Docker's state as last checked
 	whyNot   error                    // why Docker is not fine, with its code; nil while it is or before the first check
 	update   string                   // as localapi.Status.Update; written by startUpdate and the update's goroutine
+	served   *string                  // as localapi.Status.WebAddr
 
 	// Only Run's goroutine uses these.
 	ctx        context.Context
@@ -275,7 +276,12 @@ func Run(ctx context.Context, o Options) (err error) {
 			return d.update
 		},
 		Setup: setup.status,
-		Stop:  stop,
+		WebAddr: func() *string {
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			return d.served
+		},
+		Stop: stop,
 		// A later drain wins, as a plain stop does (decision 2026-11-28-update-restart point 3):
 		// even once an update's restart drain has begun, the runner stays stopped, and the
 		// reports no longer say restarting, for it is not restarting (CLR-464).
@@ -517,6 +523,10 @@ func (d *daemon) apply(cfg *config.Config) {
 		sub.SetLimits(*fiveHour, *week)
 	}
 	d.serveWeb(cfg)
+	served := d.webAddr // where it listens, not where the config asks: `web` sends the token there (CLR-605)
+	d.mu.Lock()
+	d.served = &served
+	d.mu.Unlock()
 	d.cfg = cfg
 	d.startTools()
 	projects := make([]localapi.ProjectStatus, len(cfg.Projects))

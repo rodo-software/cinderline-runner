@@ -12,6 +12,7 @@ import (
 	"github.com/zalando/go-keyring"
 
 	"github.com/rodo-software/cinderline-runner/internal/config"
+	"github.com/rodo-software/cinderline-runner/internal/localapi"
 )
 
 // freePort is a port on 127.0.0.1 nothing listens on just now.
@@ -40,6 +41,19 @@ func serves(port int) bool {
 	}
 	resp.Body.Close()
 	return resp.StatusCode == http.StatusUnauthorized
+}
+
+// webAddr is where the daemon's status says it serves the page.
+func webAddr(t *testing.T, c localapi.Client) string {
+	t.Helper()
+	s, err := c.Status(ctxT(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.WebAddr == nil {
+		return "not known"
+	}
+	return *s.WebAddr
 }
 
 // CLR-313: web unset serves the page too, as on is the default.
@@ -124,7 +138,9 @@ func TestWebPortTakenDoesNotStopTheDaemon(t *testing.T) {
 	if err := c.Reload(ctxT(t)); err != nil {
 		t.Fatal(err)
 	}
-	status(t, c)
+	if got := webAddr(t, c); got != "" { // CLR-605
+		t.Errorf("status says the page is at %q, but the port is another program's", got)
+	}
 	raw, _ := os.ReadFile(p.Log)
 	addr := `"addr":"127.0.0.1:` + strconv.Itoa(port) + `"`
 	if n := strings.Count(string(raw), `"level":"ERROR","msg":"web page not served",`+addr); n != 1 {
@@ -137,7 +153,8 @@ func TestWebReloadMovesThePort(t *testing.T) {
 	p, first, second := paths(t), freePort(t), freePort(t)
 	writeWeb(t, p, "on", first)
 	c, _ := start(t, p)
-	waitFor(t, "the page on the first port", func() bool { return serves(first) })
+	at := func(port int) string { return "127.0.0.1:" + strconv.Itoa(port) }
+	waitFor(t, "the page on the first port", func() bool { return serves(first) && webAddr(t, c) == at(first) })
 
 	writeWeb(t, p, "on", second)
 	if err := c.Reload(ctxT(t)); err != nil {
@@ -149,6 +166,9 @@ func TestWebReloadMovesThePort(t *testing.T) {
 	if serves(first) {
 		t.Error("the page still answers on the old port")
 	}
+	if got := webAddr(t, c); got != at(second) {
+		t.Errorf("status says the page is at %q, want %q", got, at(second))
+	}
 
 	writeWeb(t, p, "off", second)
 	if err := c.Reload(ctxT(t)); err != nil {
@@ -156,6 +176,9 @@ func TestWebReloadMovesThePort(t *testing.T) {
 	}
 	if serves(second) {
 		t.Error("web off, but the page still answers")
+	}
+	if got := webAddr(t, c); got != "" {
+		t.Errorf("web off, but status says the page is at %q", got)
 	}
 }
 
@@ -187,6 +210,9 @@ func TestWebStaysWhenTheNewPortIsTaken(t *testing.T) {
 		}
 		if !serves(first) {
 			t.Fatal("the new port is taken, and the page no longer answers on the old one")
+		}
+		if got, want := webAddr(t, c), "127.0.0.1:"+strconv.Itoa(first); got != want { // CLR-605: `web` sends the token there
+			t.Fatalf("status says the page is at %q, want the old %q", got, want)
 		}
 	}
 	raw, _ := os.ReadFile(p.Log)
