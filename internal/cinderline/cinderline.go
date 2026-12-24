@@ -72,10 +72,23 @@ type APIError struct {
 
 func (e *APIError) Error() string { return fmt.Sprintf("status %d: %s", e.StatusCode, e.Message) }
 
+// unreadableError is a 200 whose JSON could not be read or decoded: the
+// connection dropped or stalled in mid-body, or a proxy answered with a page
+// of its own. It says nothing about whether the app took the request.
+type unreadableError struct{ err error }
+
+func (e *unreadableError) Error() string { return "decode response: " + e.err.Error() }
+func (e *unreadableError) Unwrap() error { return e.err }
+
 // Unavailable reports whether err means the app did not answer for now: no
-// answer, a timeout, a 5xx, 408 or 429, as during a deploy or under load.
-// Waiting may help; any other answer will not change by waiting.
+// answer, a timeout, a 200 that cannot be read, a 5xx, 408 or 429, as during
+// a deploy or under load. Waiting may help; any other answer will not change
+// by waiting.
 func Unavailable(err error) bool {
+	var unreadable *unreadableError
+	if errors.As(err, &unreadable) {
+		return true
+	}
 	var api *APIError
 	if errors.As(err, &api) {
 		return api.StatusCode >= 500 || api.StatusCode == http.StatusRequestTimeout || api.StatusCode == http.StatusTooManyRequests
@@ -143,7 +156,7 @@ type Client struct {
 	outMu  sync.Mutex
 	loaded bool
 	queued []Queued
-	failed error // the 500 the last replay stopped at, until a poll is answered
+	failed error // the counted failure the last replay stopped at, until a poll is answered
 }
 
 // New returns a client for the instance at baseURL, e.g. https://cinderline.example.com.
@@ -631,7 +644,7 @@ func (c *Client) send(req *http.Request, op string, out any) error {
 		if w, ok := out.(io.Writer); ok {
 			_, err = io.Copy(w, resp.Body)
 		} else if err = json.NewDecoder(resp.Body).Decode(out); err != nil {
-			err = fmt.Errorf("decode response: %w", err)
+			err = &unreadableError{err}
 		}
 		if err != nil {
 			return fmt.Errorf("%s: %w", op, err)

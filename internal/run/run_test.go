@@ -314,45 +314,54 @@ func TestAPanicIsAnUnaskedStop(t *testing.T) {
 }
 
 // When next stays unavailable the work is pushed, the session kept as
-// paused and the request queued with its id; a replay delivers it.
+// paused and the request queued with its id; a replay delivers it. A 200 with a
+// body cut off or a proxy's page is no answer either (CLR-599).
 func TestAnUnreachableNextPausesAndQueues(t *testing.T) {
-	f := newFixture(t)
-	f.cl.Runs = []client.RunReply{ok("sess-1", "Done.")}
-	down := true
-	app := &fakeApp{}
-	app.onNext = func(n int, ref string, req cinderline.NextRequest) reply {
-		if n > 0 && down {
-			return reply{503, `{"message":"deploying"}`}
-		}
-		return stepsOf(runNew)(n, ref, req)
-	}
-	c := app.client(t)
-	c.Outbox = filepath.Join(t.TempDir(), "outbox.json")
-	if started, err := f.p.run(context.Background(), c, proj, soloJob(), 0); !started || err != nil {
-		t.Fatalf("run = %v, %v", started, err)
-	}
-	reqs := app.requests()
-	if len(reqs) != 4 || reqs[1].ID != reqs[3].ID {
-		t.Fatalf("%d requests; want the first and three tries of the second with one id", len(reqs))
-	}
-	if n, _ := f.p.readNote("CSR-1"); n.Origin != "paused" || n.Session != "sess-1" {
-		t.Errorf("note = %+v; want the paused session", n)
-	}
-	if !slices.Contains(methods(f.ws), "Push") {
-		t.Errorf("workspace calls %v; want a push", methods(f.ws))
-	}
-	if q := c.Queued(); !slices.Equal(q, []string{"CSR-1"}) {
-		t.Fatalf("queued = %v", q)
-	}
-	if _, err := os.Stat(c.Outbox); err != nil {
-		t.Errorf("outbox file: %v", err)
-	}
-	app.mu.Lock()
-	down = false
-	app.mu.Unlock()
-	c.Replay(context.Background())
-	if reqs := app.requests(); reqs[len(reqs)-1].ID != reqs[1].ID || len(c.Queued()) != 0 {
-		t.Errorf("replay sent %+v, queued %v", reqs[len(reqs)-1], c.Queued())
+	for name, unanswered := range map[string]reply{
+		"503":  {503, `{"message":"deploying"}`},
+		"cut":  {200, `{"state":`},
+		"html": {200, "<html>Down for maintenance</html>"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.cl.Runs = []client.RunReply{ok("sess-1", "Done.")}
+			down := true
+			app := &fakeApp{}
+			app.onNext = func(n int, ref string, req cinderline.NextRequest) reply {
+				if n > 0 && down {
+					return unanswered
+				}
+				return stepsOf(runNew)(n, ref, req)
+			}
+			c := app.client(t)
+			c.Outbox = filepath.Join(t.TempDir(), "outbox.json")
+			if started, err := f.p.run(context.Background(), c, proj, soloJob(), 0); !started || err != nil {
+				t.Fatalf("run = %v, %v", started, err)
+			}
+			reqs := app.requests()
+			if len(reqs) != 4 || reqs[1].ID != reqs[3].ID {
+				t.Fatalf("%d requests; want the first and three tries of the second with one id", len(reqs))
+			}
+			if n, _ := f.p.readNote("CSR-1"); n.Origin != "paused" || n.Session != "sess-1" {
+				t.Errorf("note = %+v; want the paused session", n)
+			}
+			if !slices.Contains(methods(f.ws), "Push") {
+				t.Errorf("workspace calls %v; want a push", methods(f.ws))
+			}
+			if q := c.Queued(); !slices.Equal(q, []string{"CSR-1"}) {
+				t.Fatalf("queued = %v", q)
+			}
+			if _, err := os.Stat(c.Outbox); err != nil {
+				t.Errorf("outbox file: %v", err)
+			}
+			app.mu.Lock()
+			down = false
+			app.mu.Unlock()
+			c.Replay(context.Background())
+			if reqs := app.requests(); reqs[len(reqs)-1].ID != reqs[1].ID || len(c.Queued()) != 0 {
+				t.Errorf("replay sent %+v, queued %v", reqs[len(reqs)-1], c.Queued())
+			}
+		})
 	}
 }
 

@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 	"unicode/utf8"
 
@@ -760,6 +761,65 @@ func TestAQueuedRequestWaitsWhileAProxyAnswersForTheApp(t *testing.T) {
 		if len(c.queued) != 1 || c.queued[0].ServerErrors != 0 || len(s.bodies) != maxServerErrors+2 {
 			t.Errorf("after %d answers %d: outbox = %+v", len(s.bodies), status, c.queued)
 		}
+	}
+}
+
+// roundTrip is an http.RoundTripper that answers in memory.
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// stalled is a body that sends nothing more until its request ends.
+type stalled struct{ ctx context.Context }
+
+func (s stalled) Read([]byte) (int, error) {
+	<-s.ctx.Done()
+	return 0, s.ctx.Err()
+}
+
+// CLR-599: a 200 whose body is cut off, stalls past the timeout or is a
+// proxy's page is no refusal. Its queued request stays while the polls get the
+// same, and is dropped after maxServerErrors of them once the polls are answered.
+func TestAnUnreadableAnswerIsNoRefusal(t *testing.T) {
+	for name, body := range map[string]func(context.Context) io.Reader{
+		"cut": func(context.Context) io.Reader {
+			return io.MultiReader(strings.NewReader(`{"state":`), iotest.ErrReader(io.ErrUnexpectedEOF))
+		},
+		"stalled": func(ctx context.Context) io.Reader {
+			return io.MultiReader(strings.NewReader(`{"state":`), stalled{ctx})
+		},
+		"html": func(context.Context) io.Reader { return strings.NewReader("<html>Down for maintenance</html>") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			pollsAnswered := false
+			c := New("http://app.test", "t", "1")
+			c.Log, c.Timeout = slog.New(slog.DiscardHandler), 10*time.Millisecond
+			c.HTTP.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+				b := body(r.Context())
+				if pollsAnswered && strings.HasSuffix(r.URL.Path, "/poll") {
+					b = strings.NewReader(`{}`)
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(b), Request: r}, nil
+			})
+			if _, err := c.Next(context.Background(), "CSR-a", NextRequest{}); !Unavailable(err) || UploadRetryable(err) {
+				t.Errorf("err %v: unavailable %v, upload retryable %v; want true, false", err, Unavailable(err), UploadRetryable(err))
+			}
+			c.Queue("CSR-a", NextRequest{ID: "a"})
+			replayAndPoll(c)
+			if len(c.queued) != 1 || c.queued[0].ServerErrors != 0 {
+				t.Fatalf("outbox while no request is answered = %+v; want it kept, not counted", c.queued)
+			}
+			pollsAnswered = true
+			for i := range maxServerErrors {
+				if len(c.queued) != 1 || c.queued[0].ServerErrors != i {
+					t.Fatalf("outbox after %d unreadable answers = %+v", i, c.queued)
+				}
+				replayAndPoll(c)
+			}
+			if len(c.queued) != 0 {
+				t.Errorf("outbox after %d unreadable answers = %+v; want it dropped", maxServerErrors, c.queued)
+			}
+		})
 	}
 }
 

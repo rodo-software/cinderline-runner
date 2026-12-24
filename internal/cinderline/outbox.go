@@ -16,16 +16,17 @@ import (
 type Queued struct {
 	Ref     string      `json:"ref"`
 	Request NextRequest `json:"request"`
-	// ServerErrors counts the replays the app answered with a 500 while it
-	// answered the poll after them.
+	// ServerErrors counts the replays the app answered with a 500, or with a
+	// 200 that cannot be read, while it answered the poll after them.
 	ServerErrors int `json:"server_errors,omitempty"`
 }
 
-// maxServerErrors is how many 500 answers drop a queued request: one the
-// app fails on every time must not block the outbox for good. Only a 500
-// followed by an answered poll counts: an app that fails on every request,
-// as with its database down, no answer at all, or a proxy's or maintenance
-// page's 502, 503 or 504 never drops one, so a long outage loses no report.
+// maxServerErrors is how many answers of a 500, or of a 200 that cannot be
+// read, drop a queued request: one the app fails on every time must not block
+// the outbox for good. Only one followed by an answered poll counts: an app
+// that fails on every request, as with its database down, no answer at all,
+// or a proxy's or maintenance page's 502, 503 or 504 never drops one, so a
+// long outage loses no report.
 const maxServerErrors = 10
 
 // Queue keeps r for ref in the outbox, also across a restart. The file is a
@@ -54,8 +55,8 @@ func (c *Client) Queued() []string {
 
 // Replay sends the outbox's requests in order. The first that is Undelivered
 // stops the replay: it and the later ones wait for the next. One the app
-// refuses for good is dropped and logged; one it answers with a 500 is
-// counted, and dropped in the end, by countFailed.
+// refuses for good is dropped and logged; one it answers with a 500 or with a
+// 200 that cannot be read is counted, and dropped in the end, by countFailed.
 func (c *Client) Replay(ctx context.Context) {
 	c.outMu.Lock()
 	defer c.outMu.Unlock() // one replay at a time; Queue waits for it
@@ -71,11 +72,12 @@ func (c *Client) Replay(ctx context.Context) {
 		q := c.queued[0]
 		_, err := c.Next(ctx, q.Ref, q.Request)
 		var api *APIError
+		var unreadable *unreadableError
 		switch {
 		case err == nil:
 			c.Log.Info("queued report delivered", "issue", q.Ref)
 		case Undelivered(err) || ctx.Err() != nil:
-			if errors.As(err, &api) && api.StatusCode == http.StatusInternalServerError {
+			if errors.As(err, &unreadable) || errors.As(err, &api) && api.StatusCode == http.StatusInternalServerError {
 				c.failed = err
 			}
 			return
@@ -87,7 +89,7 @@ func (c *Client) Replay(ctx context.Context) {
 	}
 }
 
-// countFailed counts the 500 the last replay stopped at, once a poll was
+// countFailed counts the failure the last replay stopped at, once a poll was
 // answered after it: the app fails on that request, not on every one. The
 // maxServerErrors-th drops the request, which is still the first: only
 // Replay and this remove any.
