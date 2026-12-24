@@ -154,7 +154,8 @@
     $("runner-keys").replaceChildren(...keys.map(keyForm));
     $("runner-signins").replaceChildren(...signIns.map(signInLine));
 
-    const here = el("a", "", location.protocol + "//" + location.hostname + ":" + portOf(cfg.web_addr) + "/");
+    // Not web_addr: a taken port leaves the page where it was (CLR-606).
+    const here = el("a", "", location.origin + "/");
     here.href = here.textContent;
     $("web-now").replaceChildren(...around(t("This page is at {address}."), here));
 
@@ -227,7 +228,7 @@
     .then((r) => r && r.json()).then((w) => {
       if (!w) return;
       const p = portOf(w.web_addr);
-      if (p === portOf(cfg.web_addr)) return load();
+      if (p === location.port) return load();
       leave();
       unlisten();
       const a = el("a", "", location.protocol + "//" + location.hostname + ":" + p + location.pathname);

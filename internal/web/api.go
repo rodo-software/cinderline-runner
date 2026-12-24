@@ -1,11 +1,13 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -23,8 +25,9 @@ import (
 // maxBody is the largest JSON body a write route reads.
 const maxBody = 64 << 10
 
-// configRoutes adds the config's read route and its write routes to mux.
-func configRoutes(mux *http.ServeMux, h *Handlers) {
+// configRoutes adds the config's read route and its write routes to mux, of
+// the page on port.
+func configRoutes(mux *http.ServeMux, port int, h *Handlers) {
 	mux.HandleFunc("GET /api/config", func(w http.ResponseWriter, r *http.Request) {
 		cfg, err := manage.Load(h.Paths)
 		if err != nil {
@@ -139,6 +142,20 @@ func configRoutes(mux *http.ServeMux, h *Handlers) {
 		defer manage.Writes.Unlock()
 		if h.refusedStopping(w) {
 			return
+		}
+		// The answer says where the page moved before the daemon moves it, so
+		// a port the page cannot have is refused here (CLR-606). SetWeb refuses
+		// one out of range.
+		if b.Port != nil {
+			next := config.Config{WebPort: *b.Port}
+			if next.Validate() == nil && cmp.Or(*b.Port, config.DefaultWebPort) != port {
+				ln, err := net.Listen("tcp", next.WebAddr())
+				if err != nil {
+					h.writeError(w, portTaken(next.WebAddr()))
+					return
+				}
+				ln.Close()
+			}
 		}
 		if err := manage.SetWeb(h.Paths, b.On, b.Port); err != nil {
 			h.writeError(w, err)
@@ -528,6 +545,11 @@ func writeRouteThen[B any](mux *http.ServeMux, pattern string, h *Handlers, chan
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
+}
+
+// portTaken refuses to move the page to addr.
+func portTaken(addr string) error {
+	return manage.Refused{Err: fmt.Errorf("the web page cannot move to %s, another program may use that port: nothing was changed", addr)}
 }
 
 // errStopping refuses a change while the daemon stops.

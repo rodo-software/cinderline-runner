@@ -238,7 +238,7 @@ The page is served by the running runner itself, so there is no page while it is
 - The token signs your browser in. After that, the browser uses a cookie that lasts until you close it; then run `cinderline web` again. Treat the URL with the token like a password.
 - `cinderline web --new-token` replaces the token, after which every open page must be opened again with `cinderline web`.
 
-If the port is taken, the log says so once and the runner goes on without the page.
+If the port is taken when the runner starts, the log says so once and the runner goes on without the page. A page that is to move to a taken port stays where it is: Settings refuses the port, and after `cinderline web port N` the log says so. The runner tries the port again at every change to its config, and at `cinderline web on`.
 
 The page listens on `127.0.0.1` only, so it can be reached only from the machine the runner runs on. There is no setting to open it to the network. To use it from another computer, forward the port over SSH. On that computer, run this, where `host` is the machine the runner runs on:
 

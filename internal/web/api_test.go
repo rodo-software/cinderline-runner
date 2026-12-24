@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -1576,6 +1577,12 @@ func TestAPITranscriptMaxSize(t *testing.T) {
 // CLR-297: the web route answers the page's new place in full even when
 // the reload closes the connection it came on, as moving the page does.
 func TestAPIWebMovesThePage(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0") // a free port: the route refuses a taken one
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr, free := ln.Addr().String(), ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
 	dir := t.TempDir()
 	paths := config.Paths{Dir: dir, File: filepath.Join(dir, "config.json"), State: dir}
 	var srv *httptest.Server
@@ -1608,19 +1615,19 @@ func TestAPIWebMovesThePage(t *testing.T) {
 		}
 		return resp.StatusCode, strings.TrimSpace(string(b))
 	}
-	if code, body := putWeb(`{"on": true, "port": 8080}`); code != http.StatusOK || body != `{"web_addr":"127.0.0.1:8080","web_on":true}` {
-		t.Errorf("PUT on 8080 = %d %s", code, body)
+	if code, body := putWeb(fmt.Sprintf(`{"on": true, "port": %d}`, free)); code != http.StatusOK || body != `{"web_addr":"`+addr+`","web_on":true}` {
+		t.Errorf("PUT on a free port = %d %s", code, body)
 	}
 	<-reloaded
-	if code, body := putWeb(`{"on": false}`); code != http.StatusOK || body != `{"web_addr":"127.0.0.1:8080","web_on":false}` {
+	if code, body := putWeb(`{"on": false}`); code != http.StatusOK || body != `{"web_addr":"`+addr+`","web_on":false}` {
 		t.Errorf("PUT off = %d %s", code, body)
 	}
 	<-reloaded
 	if code, body := putWeb(`{"port": 80}`); code != http.StatusBadRequest || !strings.Contains(body, "1024 to 65535") {
 		t.Errorf("PUT port 80 = %d %s, want 400 with the range", code, body)
 	}
-	if cfg, err := config.Load(paths.File); err != nil || cfg.Web != "off" || cfg.WebPort != 8080 || reloads != 2 {
-		t.Errorf("config %+v, %v, %d reloads; want off at 8080 after 2", cfg, err, reloads)
+	if cfg, err := config.Load(paths.File); err != nil || cfg.Web != "off" || cfg.WebPort != free || reloads != 2 {
+		t.Errorf("config %+v, %v, %d reloads; want off at %d after 2", cfg, err, reloads, free)
 	}
 }
 

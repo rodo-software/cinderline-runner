@@ -186,7 +186,7 @@ func Handler(stateDir string, port int, h Handlers) http.Handler {
 		}
 	})
 	runRoutes(mux, &h)
-	configRoutes(mux, &h)
+	configRoutes(mux, port, &h)
 	daemonRoutes(mux, &h)
 	setupRoutes(mux, &h)
 	// The debug MCP server has its own token and no cookie (decision

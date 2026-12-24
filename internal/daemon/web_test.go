@@ -120,7 +120,7 @@ func TestWebPortTakenDoesNotStopTheDaemon(t *testing.T) {
 	p, port := paths(t), taken.Addr().(*net.TCPAddr).Port
 	writeWeb(t, p, "", port) // the default, on (CLR-313)
 	c, _ := start(t, p)
-	// An unchanged config does not try the port again, so it is logged once.
+	// A reload tries the port again, but its failure is logged once.
 	if err := c.Reload(ctxT(t)); err != nil {
 		t.Fatal(err)
 	}
@@ -157,6 +157,121 @@ func TestWebReloadMovesThePort(t *testing.T) {
 	if serves(second) {
 		t.Error("web off, but the page still answers")
 	}
+}
+
+// takePort listens on a free port of 127.0.0.1, as another program would.
+func takePort(t *testing.T) (net.Listener, int) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	return ln, ln.Addr().(*net.TCPAddr).Port
+}
+
+// CLR-606: a page moved to a taken port stays where it is, and moves at the
+// next reload once the port is free, with the config unchanged.
+func TestWebStaysWhenTheNewPortIsTaken(t *testing.T) {
+	keyring.MockInit()
+	p, first := paths(t), freePort(t)
+	taken, second := takePort(t)
+	writeWeb(t, p, "on", first)
+	c, _ := start(t, p)
+	waitFor(t, "the page on the first port", func() bool { return serves(first) })
+
+	writeWeb(t, p, "on", second)
+	for range 2 {
+		if err := c.Reload(ctxT(t)); err != nil {
+			t.Fatal(err)
+		}
+		if !serves(first) {
+			t.Fatal("the new port is taken, and the page no longer answers on the old one")
+		}
+	}
+	raw, _ := os.ReadFile(p.Log)
+	if n := strings.Count(string(raw), `"msg":"web page not served"`); n != 1 {
+		t.Errorf("got %d errors about the taken port, want 1:\n%s", n, raw)
+	}
+
+	taken.Close()
+	if err := c.Reload(ctxT(t)); err != nil {
+		t.Fatal(err)
+	}
+	if !serves(second) {
+		t.Error("the port is free again, and the page is not on it after a reload")
+	}
+	if serves(first) {
+		t.Error("the page still answers on the old port")
+	}
+}
+
+// CLR-606: a page that found its port taken at the start is served by a
+// reload once the port is free.
+func TestWebIsServedOnceItsPortIsFree(t *testing.T) {
+	keyring.MockInit()
+	p := paths(t)
+	taken, port := takePort(t)
+	writeWeb(t, p, "on", port)
+	c, _ := start(t, p)
+	status(t, c)
+	taken.Close()
+	if err := c.Reload(ctxT(t)); err != nil {
+		t.Fatal(err)
+	}
+	if !serves(port) {
+		t.Error("the port is free again, and the page is not on it after a reload")
+	}
+}
+
+// CLR-606: agents reach a provider on the runner's own machine, so a page
+// that cannot move does not stay on the port of one (CLR-273).
+func TestWebDoesNotStayOnAProvidersPort(t *testing.T) {
+	keyring.MockInit()
+	p, first := paths(t), freePort(t)
+	_, second := takePort(t)
+	writeWeb(t, p, "on", first)
+	c, _ := start(t, p)
+	waitFor(t, "the page on the first port", func() bool { return serves(first) })
+
+	cfg := &config.Config{Web: "on", WebPort: second, Providers: []config.Provider{{Name: "lan", BaseURL: "http://localhost:" + strconv.Itoa(first) + "/v1"}}}
+	if err := cfg.Save(p.File); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Reload(ctxT(t)); err != nil {
+		t.Fatal(err)
+	}
+	if serves(first) {
+		t.Error("the page still answers on a port that is now a provider's")
+	}
+}
+
+// CLR-606: Settings refuses a taken port, and moves the page to a free one.
+func TestSettingsMovesThePageOnlyToAFreePort(t *testing.T) {
+	keyring.MockInit()
+	p, first := paths(t), freePort(t)
+	taken, second := takePort(t)
+	writeWeb(t, p, "on", first)
+	start(t, p)
+	waitFor(t, "the page on the first port", func() bool { return serves(first) })
+	move := func() (int, string) {
+		code, body, err := askPage(p, first, "PUT", "/api/settings/web", `{"port": `+strconv.Itoa(second)+`}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return code, body
+	}
+	if code, body := move(); code != http.StatusBadRequest || !strings.Contains(body, "nothing was changed") {
+		t.Errorf("PUT a taken port = %d %s, want 400", code, body)
+	}
+	if cfg, err := config.Load(p.File); err != nil || cfg.WebPort != first || !serves(first) {
+		t.Errorf("after the refusal: config %+v, %v; want the page still on %d", cfg, err, first)
+	}
+	taken.Close()
+	if code, body := move(); code != http.StatusOK {
+		t.Errorf("PUT a free port = %d %s, want 200", code, body)
+	}
+	waitFor(t, "the page on the new port", func() bool { return serves(second) })
 }
 
 // CLR-520: a rename on the page asks the app with the instance id of the

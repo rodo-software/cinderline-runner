@@ -17,7 +17,7 @@ This replaces the line "The runner serves no local web page" of 2026-11-11-runne
 - It listens on `127.0.0.1` only, default port 7420. No LAN or remote option.
 - Config, runner-wide: `web` (`"on"`, `"off"` or absent for the default) and `web_port`. The default is on; `web off` turns it off.
 - `cinderline web` opens the page in the browser; `cinderline web on|off`, `cinderline web port N` and `cinderline web --new-token` change it.
-- A port that is taken is logged once at Error; the daemon runs on without the page.
+- A port that is taken is logged once at Error; the daemon runs on without the page. Since CLR-606 a page that was to move to it stays on its old port, and every reload tries again.
 - Nothing about the page goes to Cinderline: no poll field, no change to the OpenAPI contract.
 
 ## Access

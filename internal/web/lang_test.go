@@ -294,7 +294,7 @@ func TestRealSentencesAreTranslated(t *testing.T) {
 		errs = append(errs, c.Validate())
 	}
 	_, err := manage.CheckInstanceURL("http://cinderline.example.com")
-	errs = append(errs, err, manage.ErrTokenInUse, manage.CheckSetupHours(2), errUpdateRuns, errNoPolicy, errStopping)
+	errs = append(errs, err, manage.ErrTokenInUse, manage.CheckSetupHours(2), errUpdateRuns, errNoPolicy, errStopping, portTaken("127.0.0.1:8080"))
 	_, err = manage.Entry(&config.Config{}, "https://cinderline.example.com", cinderline.Project{Key: "A:b"})
 	errs = append(errs, err)
 	for _, words := range stepWords {

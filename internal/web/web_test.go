@@ -801,6 +801,20 @@ func TestSettingsLeavesItsAddress(t *testing.T) {
 	}
 }
 
+// CLR-606: a page that could not move is not where the config says, so
+// Settings takes its address from the browser's.
+func TestSettingsShowsTheAddressItIsServedOn(t *testing.T) {
+	js, err := fs.ReadFile(static, "settings.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{`el("a", "", location.origin + "/")`, `if (p === location.port) return load();`} {
+		if !strings.Contains(string(js), s) {
+			t.Errorf("settings.js has no %s", s)
+		}
+	}
+}
+
 // CLR-535: the daemon filters the runs by project, so a project whose runs
 // are older than the newest 500 of all still shows them, and the select has
 // every project of the config.

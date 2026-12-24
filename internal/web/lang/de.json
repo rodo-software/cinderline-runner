@@ -115,6 +115,7 @@
     "transcript_days must be 0 to %d": "transcript_days muss zwischen 0 und %d liegen",
     "two extra repositories are named %s": "zwei zusätzliche Repositorys heißen %s",
     "two providers are named %s": "zwei Modellanbieter heißen %s",
+    "the web page cannot move to %s, another program may use that port: nothing was changed": "die Webseite kann nicht auf %s umziehen, vielleicht verwendet ein anderes Programm diesen Port: es wurde nichts geändert",
     "type the project's key to confirm": "tippe zur Bestätigung das Kürzel des Projekts ein",
     "unknown client %q; use claude, opencode, codex, gemini or vibe": "unbekannter Client %q; verwende claude, opencode, codex, gemini oder vibe",
     "unknown key %q; use %s, %s, claude, opencode, codex, gemini or vibe": "unbekannter Schlüssel %q; verwende %s, %s, claude, opencode, codex, gemini oder vibe",

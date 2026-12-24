@@ -115,6 +115,7 @@
     "transcript_days must be 0 to %d": "transcript_days moet 0 tot %d zijn",
     "two extra repositories are named %s": "twee extra repository's heten %s",
     "two providers are named %s": "twee providers heten %s",
+    "the web page cannot move to %s, another program may use that port: nothing was changed": "de webpagina kan niet verhuizen naar %s, misschien gebruikt een ander programma die poort: er is niets gewijzigd",
     "type the project's key to confirm": "typ de code van het project om te bevestigen",
     "unknown client %q; use claude, opencode, codex, gemini or vibe": "onbekende client %q; gebruik claude, opencode, codex, gemini of vibe",
     "unknown key %q; use %s, %s, claude, opencode, codex, gemini or vibe": "onbekende sleutel %q; gebruik %s, %s, claude, opencode, codex, gemini of vibe",

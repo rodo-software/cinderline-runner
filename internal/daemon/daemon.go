@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -149,7 +150,8 @@ type daemon struct {
 	turns      *run.ProviderTurns           // the turns in flight on each provider, over every project and config, one for the process
 	subs       map[string]*run.Subscription // by client, the subscription windows seen and their limits, one each for the process
 	web        *http.Server                 // serves the local web page; nil while it does not
-	webAddr    string                       // the address the config asks the page on, "" for off
+	webAddr    string                       // the address web listens on, "" while it is nil
+	webTaken   string                       // the address the config asks the page on that could not be had, "" for none; logged once
 	transcript *transcript.Store            // every project's transcripts
 	dockerOK   bool                         // Docker is fine: agent CLI updates may run
 	releases   *releases                    // the runner's latest release, one check for the process
@@ -638,27 +640,39 @@ func (d *daemon) dockerState() (fine bool, why error) {
 }
 
 // serveWeb serves the local web page where cfg asks, moving it when that
-// changed. A taken port is logged and the daemon runs on without the page
-// (decision 2026-11-26-local-web-page).
+// changed. A taken port is logged once and the daemon runs on without the
+// page (decision 2026-11-26-local-web-page), or with it where it was
+// (CLR-606); every reload tries the port again.
 func (d *daemon) serveWeb(cfg *config.Config) {
 	addr := ""
 	if cfg.WebOn() {
 		addr = cfg.WebAddr()
 	}
 	if addr == d.webAddr {
+		d.webTaken = ""
 		return
 	}
-	d.webAddr = addr
+	var ln net.Listener
+	if addr != "" {
+		var err error
+		if ln, err = net.Listen("tcp", addr); err != nil {
+			// Not on a port cfg gives to a provider: agents reach it there (CLR-273).
+			if d.web != nil && !mayServeOn(*cfg, d.webAddr) {
+				d.web.Close()
+				d.web, d.webAddr, d.webTaken = nil, "", "" // logged again: the page is gone now
+			}
+			if addr != d.webTaken {
+				d.webTaken = addr
+				d.log.Error("web page not served", "addr", addr, "still_served", d.webAddr, "err", err)
+			}
+			return
+		}
+	}
 	if d.web != nil {
 		d.web.Close()
-		d.web = nil
 	}
+	d.web, d.webAddr, d.webTaken = nil, addr, ""
 	if addr == "" {
-		return
-	}
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		d.log.Error("web page not served", "addr", addr, "err", err)
 		return
 	}
 	d.web = &http.Server{Handler: web.Handler(d.o.Paths.State, ln.Addr().(*net.TCPAddr).Port, web.Handlers{Status: d.snapshot, Follow: d.follow,
@@ -667,6 +681,13 @@ func (d *daemon) serveWeb(cfg *config.Config) {
 		Stop: d.stop, Drain: d.drain, Stopping: d.stopping, WhenEnded: d.whenEnded, SetupChanged: d.setupChanged, Update: func() bool { return d.startUpdate("") }, ServiceInstalled: manage.ServiceInstalled})}
 	go d.web.Serve(ln)
 	d.log.Info("web page served", "url", "http://"+addr+"/")
+}
+
+// mayServeOn says whether cfg would be valid with the page on addr.
+func mayServeOn(cfg config.Config, addr string) bool {
+	_, port, _ := net.SplitHostPort(addr)
+	cfg.WebPort, _ = strconv.Atoi(port)
+	return cfg.Validate() == nil
 }
 
 // stats measures the containers of the run of issue of the project with
