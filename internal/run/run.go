@@ -36,10 +36,10 @@ var nextWaits = []time.Duration{2 * time.Second, 8 * time.Second}
 // errStopped is the cause of a turn the poll's stop ended.
 var errStopped = errors.New("stopped by Cinderline")
 
-// removeCloneLimit bounds what a manager run removes at its end, so a stop
-// ends also while Docker hangs (CLR-581); it comes on top of the turn's own
-// cleanup, so it is shorter. A variable so tests need not wait.
-var removeCloneLimit = 30 * time.Second
+// removeLimit bounds all that a run removes at its end, so a stop ends also
+// while Docker hangs (CLR-581); it comes on top of the turn's own cleanup, so
+// it is shorter. A variable so tests need not wait.
+var removeLimit = 30 * time.Second
 
 // job is a run's fixed facts for its steps.
 type job struct {
@@ -270,19 +270,25 @@ func (p *Project) run(ctx context.Context, c *cinderline.Client, proj cinderline
 	started = true // claimed: the app follows the run from here
 	req := cinderline.NextRequest{ID: rand.Text(), State: &state, Sessions: []cinderline.Session{},
 		Last: &cinderline.LastStep{Step: "prepare", Issue: ref, Outcome: "prepared"}}
+	var j *job
+	defer func() { // also after a plain stop or a failed prepare
+		clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), removeLimit)
+		defer cancel()
+		// A manager run never commits or pushes: its clone is only read.
+		if j != nil && j.manager {
+			p.removeClone(clean, j)
+		}
+		if p.removeExtras != nil && (len(p.Config.ExtraRepositories) > 0 || len(proj.LinkedProjects) > 0) {
+			if err := p.removeExtras(clean, ref); err != nil {
+				log.Warn("the run's extra and linked repositories not removed; the runner's next start does", "err", err)
+			}
+		}
+	}()
 	j, cf, h, err := p.prepareRun(ctx, c, proj, jb, slot, fg, base, prep.Out)
 	if err != nil {
 		req.Workspace = runWorkspace(p.issueBranch(ref), base, nil, nil, nil, nil)
 		req.Workspace.SetupSeconds = ptr(seconds(now().Sub(began)))
 		return p.notPrepared(ctx, c, ref, jb, req, prep, err)
-	}
-	// A manager run never commits or pushes: its clone is only read.
-	if j.manager {
-		defer func() {
-			clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), removeCloneLimit) // also after a plain stop
-			defer cancel()
-			p.removeClone(clean, j)
-		}()
 	}
 	j.library, j.librarySkills, j.ws.LibrarySkills = p.writeLibrarySkills(ctx, c, j.ref, jb.LibrarySkills, j.skills)
 	defer p.dropLibrarySkills(j.ref)

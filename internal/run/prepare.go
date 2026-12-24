@@ -35,7 +35,7 @@ func baseBranch(ctx context.Context, proj cinderline.Project, fg forge.Forge) (s
 	return b, nil
 }
 
-// extraRepositories fetches the project's extra repositories and returns
+// extraRepositories fetches the project's extra repositories for run ref and returns
 // those the run can read, and a note for each one that failed: the run
 // goes on without it.
 func (p *Project) extraRepositories(ctx context.Context, ref string) (ok []config.ExtraRepository, notes []wsNote) {
@@ -52,7 +52,7 @@ func (p *Project) extraRepositories(ctx context.Context, ref string) (ok []confi
 		}
 		repos = append(repos, workspace.Extra{Name: r.Name(), URL: r.URL, Ref: r.Ref, Token: token})
 	}
-	maps.Copy(failed, p.fetchExtras(ctx, workspace.ExtraPath, repos))
+	maps.Copy(failed, p.fetchExtras(ctx, ref, workspace.ExtraPath, repos))
 	for _, r := range p.Config.ExtraRepositories {
 		if err := failed[r.Name()]; err != nil {
 			p.Log.Warn("extra repository not fetched", "project", p.Config.Key, "issue", ref, "repository", r.URL, "err", err)
@@ -76,8 +76,7 @@ type Linked struct {
 // added on this runner: each one's own repository at its base branch and
 // its extra repositories, each with the token stored for its URL. A linked
 // project not added here, or a repository that fails, gets a note and the
-// run goes on without it. The linked volume is filled even without links,
-// so a removed link's code is gone.
+// run goes on without it.
 func (p *Project) linkedProjects(ctx context.Context, ref string, linked []cinderline.LinkedProject) (links []Linked, notes []wsNote) {
 	if p.fetchExtras == nil {
 		return nil, nil
@@ -131,7 +130,7 @@ func (p *Project) linkedProjects(ctx context.Context, ref string, linked []cinde
 			repos = append(repos, workspace.Extra{Name: folder, URL: r.URL, Ref: r.Ref, Token: token})
 		}
 	}
-	maps.Copy(failed, p.fetchExtras(ctx, workspace.LinkedPath, repos))
+	maps.Copy(failed, p.fetchExtras(ctx, ref, workspace.LinkedPath, repos))
 	for i := range links {
 		links[i].Paths = slices.DeleteFunc(links[i].Paths, func(folder string) bool {
 			err := failed[folder]
@@ -273,6 +272,16 @@ func (p *Project) prepareRun(ctx context.Context, c *cinderline.Client, proj cin
 	// Fetched on every run, so a resume and a follow-up read fresh code too.
 	links, more := p.linkedProjects(ctx, ref, proj.LinkedProjects)
 	notes = append(notes, more...)
+	if mount != nil {
+		// Every agent container gets the tools mount's flags; the run's own
+		// copies ride along, only one this run fetched something into.
+		if len(extras) > 0 {
+			mount.Args = append(mount.Args, workspace.ExtraMount(p.Config.ID(), ref, workspace.ExtraPath)...)
+		}
+		if slices.ContainsFunc(links, func(l Linked) bool { return len(l.Paths) > 0 }) {
+			mount.Args = append(mount.Args, workspace.ExtraMount(p.Config.ID(), ref, workspace.LinkedPath)...)
+		}
+	}
 	var skills []cinderline.SkillState
 	// Every turn of the run gets the packages, so a strict provider of any agent of the team refuses them (CLR-446).
 	j.skills, skills = p.skillPackages(ctx, c, ref, jb.Skills, p.hostPolicy(team.Agents...))

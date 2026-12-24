@@ -143,7 +143,7 @@ func TestFetchExtrasRetriesTransientError(t *testing.T) {
 		}
 		return "", nil
 	}
-	failed := FetchExtras(context.Background(), x, slog.New(slog.DiscardHandler), "CSR", ExtraPath, []Extra{{Name: "lib", URL: "https://h/o/r", Token: "t"}})
+	failed := FetchExtras(context.Background(), x, slog.New(slog.DiscardHandler), "CSR", "CSR-1", ExtraPath, []Extra{{Name: "lib", URL: "https://h/o/r", Token: "t"}})
 	if len(failed) != 0 || fetches != 2 {
 		t.Errorf("failed = %v after %d fetches, want none after 2", failed, fetches)
 	}

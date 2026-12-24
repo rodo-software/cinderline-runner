@@ -59,7 +59,7 @@ func TestEveryWorkspaceNoteHasItsCode(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.code, func(t *testing.T) {
 			f := newFixture(t)
-			f.p.fetchExtras = func(context.Context, string, []workspace.Extra) map[string]error { return nil }
+			f.p.fetchExtras = func(context.Context, string, string, []workspace.Extra) map[string]error { return nil }
 			pr := proj
 			tt.setup(f, &pr)
 			app := &fakeApp{onNext: stepsOf()}
@@ -89,7 +89,7 @@ func TestLinkedProjectWithoutRepository(t *testing.T) {
 	}
 	f.p.Others = []config.Project{l}
 	var fetched []workspace.Extra
-	f.p.fetchExtras = func(_ context.Context, _ string, repos []workspace.Extra) map[string]error {
+	f.p.fetchExtras = func(_ context.Context, _, _ string, repos []workspace.Extra) map[string]error {
 		fetched = repos
 		return nil
 	}

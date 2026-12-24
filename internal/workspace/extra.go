@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 )
 
@@ -34,76 +35,67 @@ type Extra struct {
 	Name, URL, Ref, Token string
 }
 
-// ExtraMount is the docker run flags that mount the volume of path
-// (ExtraPath or LinkedPath) read-only.
-func ExtraMount(project, path string) []string {
-	return []string{"-v", volumeOf(project, path) + ":" + path + ":ro"}
+// ExtraMount is the docker run flags that mount the volume run ref has for
+// path (ExtraPath or LinkedPath) read-only.
+func ExtraMount(project, ref, path string) []string {
+	return []string{"-v", extraVolume(project, ref, path) + ":" + path + ":ro"}
 }
 
-// volumeOf is the volume mounted at path: cinderline-<KEY>-extra or -linked.
-func volumeOf(project, path string) string { return Volume(project, strings.TrimPrefix(path, "/")) }
-
-// pruneExtraScript, run in the mount, removes every entry in the top two
-// levels that is not a folder named in its arguments, inside one, or above
-// one: repositories and links that are gone.
-const pruneExtraScript = `for d in * .[!.]* */* */.[!.]*; do
-  [ -e "$d" ] || continue
-  keep=
-  for n in "$@"; do
-    case "$d" in "$n"|"$n"/*) keep=1 ;; esac
-    case "$n" in "$d"/*) keep=1 ;; esac
-  done
-  [ -n "$keep" ] || rm -rf -- "$d"
-done`
+// extraVolume is the volume of run ref mounted at path:
+// cinderline-<KEY>-extra-<REF> or -linked-<REF> (decision
+// 2026-12-24-extra-copy-per-run). The environment's Cleanup finds it by that name.
+func extraVolume(project, ref, path string) string {
+	return Volume(project, strings.TrimPrefix(path, "/")+"-"+ref)
+}
 
 // fetchExtraScript fetches $3 (a branch or tag, or HEAD for the default
 // branch) of URL $2 into folder $1 of the mount and checks it out. A failure
-// removes the folder, so a run never reads a stale copy. The URL is given on
-// every fetch, never stored as a remote, and the FETCH_HEAD that names it is
-// removed: an agent never gets a forge's URL (CL decision
-// 2026-11-25-forge-off-limits-for-agents).
+// removes the folder, so a retry starts anew and a run never reads half a
+// copy. The URL is given on the fetch, never stored as a remote, and the
+// FETCH_HEAD that names it is removed: an agent never gets a forge's URL (CL
+// decision 2026-11-25-forge-off-limits-for-agents).
 const fetchExtraScript = `d=$PWD/$1
-{ [ -d "$d/.git" ] || { mkdir -p "$d" && git init --quiet "$d"; }; } &&
+mkdir -p "$d" && git init --quiet "$d" &&
   git -C "$d" fetch --quiet --depth 1 --no-tags "$2" "$3" &&
-  git -C "$d" checkout --quiet --force --detach FETCH_HEAD &&
-  rm -f -- "$d/.git/FETCH_HEAD" &&
-  git -C "$d" clean --quiet -ffdx ||
+  git -C "$d" checkout --quiet --detach FETCH_HEAD &&
+  rm -f -- "$d/.git/FETCH_HEAD" ||
   { rm -rf -- "$d"; exit 1; }`
 
-// FetchExtras brings the project's volume of path (ExtraPath or LinkedPath)
-// up to repos, each in its own throwaway helper container that gets only
+// FetchExtras fetches repos into a new volume of run ref for path (ExtraPath
+// or LinkedPath), each in its own throwaway helper container that gets only
 // that repository's token. It returns the error of each repository that
-// failed, by name; a failure to prepare the volume fails them all. Retries
-// are logged to log.
-func FetchExtras(ctx context.Context, x Exec, log *slog.Logger, project, path string, repos []Extra) map[string]error {
-	fail := func(err error) map[string]error {
-		m := map[string]error{}
-		for _, r := range repos {
-			m[r.Name] = err
-		}
-		return m
-	}
-	labels := Labels(project, "")
-	mount := []string{"-v", volumeOf(project, path) + ":" + path, "-w", path}
-	if _, err := x(ctx, nil, append(append([]string{"docker", "volume", "create"}, labels...), volumeOf(project, path))...); err != nil {
-		return fail(err)
-	}
-	argv := append([]string{"docker", "run", "--rm"}, labels...)
-	argv = append(append(argv, "--network", "none"), mount...)
-	argv = append(argv, "--entrypoint", "sh", GitImage, "-c", pruneExtraScript, "sh")
-	for _, r := range repos {
-		argv = append(argv, r.Name)
-	}
-	if _, err := x(ctx, nil, argv...); err != nil {
-		return fail(err)
-	}
+// failed, by name; a failure to make the volume fails them all, also when
+// one that an earlier run of ref left cannot be removed: mount it only when
+// a repository was fetched. Without repos it makes none. Retries are logged
+// to log. RemoveExtras removes the volume.
+func FetchExtras(ctx context.Context, x Exec, log *slog.Logger, project, ref, path string, repos []Extra) map[string]error {
 	failed := map[string]error{}
+	if len(repos) == 0 {
+		return failed
+	}
+	labels, vol := Labels(project, ""), extraVolume(project, ref, path)
+	for _, argv := range [][]string{{"docker", "volume", "rm", "--force", vol}, slices.Concat([]string{"docker", "volume", "create"}, labels, []string{vol})} {
+		if _, err := x(ctx, nil, argv...); err != nil {
+			for _, r := range repos {
+				failed[r.Name] = err
+			}
+			return failed
+		}
+	}
+	mount := []string{"-v", vol + ":" + path, "-w", path}
 	for _, r := range repos {
 		if err := withToken(ctx, x, log, project, labels, mount, r.Token, fetchExtraScript, r.Name, r.URL, cmp.Or(r.Ref, "HEAD")); err != nil {
 			failed[r.Name] = err
 		}
 	}
 	return failed
+}
+
+// RemoveExtras removes the volumes FetchExtras made for run ref; one that is
+// not there is no error.
+func RemoveExtras(ctx context.Context, x Exec, project, ref string) error {
+	_, err := x(ctx, nil, "docker", "volume", "rm", "--force", extraVolume(project, ref, ExtraPath), extraVolume(project, ref, LinkedPath))
+	return err
 }
 
 // LsRemote checks that token can read ref (empty: the default branch) of the

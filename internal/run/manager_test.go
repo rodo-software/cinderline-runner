@@ -319,9 +319,9 @@ func (hangingDrop) Drop(ctx context.Context, _ string) error {
 // CLR-581: what a manager run removes at its end has a limit, so a stop
 // ends while Docker hangs.
 func TestAManagerRunEndsWhileDockerHangs(t *testing.T) {
-	old := removeCloneLimit
-	t.Cleanup(func() { removeCloneLimit = old })
-	removeCloneLimit = 50 * time.Millisecond
+	old := removeLimit
+	t.Cleanup(func() { removeLimit = old })
+	removeLimit = 50 * time.Millisecond
 	f := newFixture(t)
 	f.p.Env = hangingDrop{f.env}
 	f.ws.Prepares = []workspace.PrepareReply{{Dir: "/runs/CSR-2"}}

@@ -20,7 +20,7 @@ func TestFetchExtras(t *testing.T) {
 		}
 		return "", nil
 	}
-	failed := FetchExtras(context.Background(), x, slog.New(slog.DiscardHandler), "CSR", ExtraPath, []Extra{
+	failed := FetchExtras(context.Background(), x, slog.New(slog.DiscardHandler), "CSR", "CSR-1", ExtraPath, []Extra{
 		{Name: "lib", URL: "https://git.example.com/o/lib", Ref: "v1.0", Token: "tok-lib"},
 		{Name: "bad", URL: "https://git.example.com/o/bad", Token: "tok-bad"},
 	})
@@ -28,14 +28,12 @@ func TestFetchExtras(t *testing.T) {
 		t.Fatalf("failed = %v, want only bad", failed)
 	}
 	if len(calls) != 4 {
-		t.Fatalf("%d calls, want volume create, prune and two fetches: %q", len(calls), calls)
+		t.Fatalf("%d calls, want volume rm, volume create and two fetches: %q", len(calls), calls)
 	}
-	if got := strings.Join(calls[0].Argv, " "); got != "docker volume create --label cinderline.project=CSR cinderline-CSR-extra" {
-		t.Errorf("volume: %s", got)
-	}
-	prune := calls[1]
-	if !slices.Contains(prune.Argv, "none") || len(prune.Env) != 0 || !slices.Equal(prune.Argv[len(prune.Argv)-2:], []string{"lib", "bad"}) {
-		t.Errorf("prune: %q %q", prune.Env, prune.Argv)
+	for i, want := range []string{"docker volume rm --force cinderline-CSR-extra-CSR-1", "docker volume create --label cinderline.project=CSR cinderline-CSR-extra-CSR-1"} {
+		if got := strings.Join(calls[i].Argv, " "); got != want {
+			t.Errorf("call %d: %s, want %s", i, got, want)
+		}
 	}
 	for i, want := range []struct{ token, url, ref string }{{"tok-lib", "https://git.example.com/o/lib", "v1.0"}, {"tok-bad", "https://git.example.com/o/bad", "HEAD"}} {
 		c := calls[2+i]
@@ -45,7 +43,7 @@ func TestFetchExtras(t *testing.T) {
 		if strings.Contains(strings.Join(c.Argv, " "), "tok-") {
 			t.Errorf("fetch %d has a token in argv: %q", i, c.Argv)
 		}
-		if !slices.Equal(c.Argv[len(c.Argv)-2:], []string{want.url, want.ref}) || !slices.Contains(c.Argv, "cinderline-CSR-extra:"+ExtraPath) {
+		if !slices.Equal(c.Argv[len(c.Argv)-2:], []string{want.url, want.ref}) || !slices.Contains(c.Argv, "cinderline-CSR-extra-CSR-1:"+ExtraPath) {
 			t.Errorf("fetch %d argv %q", i, c.Argv)
 		}
 	}
@@ -53,7 +51,7 @@ func TestFetchExtras(t *testing.T) {
 
 func TestFetchExtrasVolumeFailureFailsAll(t *testing.T) {
 	x := func(context.Context, []string, ...string) (string, error) { return "", errors.New("no docker") }
-	failed := FetchExtras(context.Background(), x, slog.New(slog.DiscardHandler), "CSR", ExtraPath, []Extra{{Name: "a"}, {Name: "b"}})
+	failed := FetchExtras(context.Background(), x, slog.New(slog.DiscardHandler), "CSR", "CSR-1", ExtraPath, []Extra{{Name: "a"}, {Name: "b"}})
 	if len(failed) != 2 {
 		t.Fatalf("failed = %v", failed)
 	}
@@ -82,10 +80,10 @@ func TestLsRemote(t *testing.T) {
 }
 
 func TestExtraMountIsReadOnly(t *testing.T) {
-	if got := strings.Join(ExtraMount("CSR", ExtraPath), " "); got != "-v cinderline-CSR-extra:/extra:ro" {
+	if got := strings.Join(ExtraMount("CSR", "CSR-1", ExtraPath), " "); got != "-v cinderline-CSR-extra-CSR-1:/extra:ro" {
 		t.Errorf("ExtraMount = %q", got)
 	}
-	if got := strings.Join(ExtraMount("CSR", LinkedPath), " "); got != "-v cinderline-CSR-linked:/linked:ro" {
+	if got := strings.Join(ExtraMount("CSR", "CSR-1", LinkedPath), " "); got != "-v cinderline-CSR-linked-CSR-1:/linked:ro" {
 		t.Errorf("ExtraMount = %q", got)
 	}
 }
@@ -112,5 +110,30 @@ func TestFetchSkill(t *testing.T) {
 	}
 	if script := argv[len(argv)-4]; strings.Contains(script, "git.example.com") || !strings.Contains(script, `[ "$head" = "$2" ]`) {
 		t.Errorf("script %s", script)
+	}
+}
+
+// Without a repository to fetch, no volume is made.
+func TestFetchExtrasWithoutRepositories(t *testing.T) {
+	x := func(_ context.Context, _ []string, argv ...string) (string, error) {
+		t.Errorf("ran %q", argv)
+		return "", nil
+	}
+	if failed := FetchExtras(context.Background(), x, slog.New(slog.DiscardHandler), "CSR", "CSR-1", LinkedPath, nil); len(failed) != 0 {
+		t.Errorf("failed = %v", failed)
+	}
+}
+
+func TestRemoveExtras(t *testing.T) {
+	var calls []string
+	x := func(_ context.Context, _ []string, argv ...string) (string, error) {
+		calls = append(calls, strings.Join(argv, " "))
+		return "", nil
+	}
+	if err := RemoveExtras(context.Background(), x, "CSR", "CSR-1"); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"docker volume rm --force cinderline-CSR-extra-CSR-1 cinderline-CSR-linked-CSR-1"}; !slices.Equal(calls, want) {
+		t.Errorf("calls %q, want %q", calls, want)
 	}
 }

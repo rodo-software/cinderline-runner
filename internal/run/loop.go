@@ -335,7 +335,7 @@ func (l *loop) poll() (wait time.Duration) {
 		// with the active one, whose containers carry the same labels.
 		// Only hygiene, so a failure only logs.
 		if err := p.Env.Cleanup(l.ctx); err != nil && l.ctx.Err() == nil {
-			p.Log.Warn("stale containers and networks not removed", "project", p.Config.Key, "err", err)
+			p.Log.Warn("stale containers, networks and copies of repositories not removed", "project", p.Config.Key, "err", err)
 		}
 		l.cleaned = true
 	}

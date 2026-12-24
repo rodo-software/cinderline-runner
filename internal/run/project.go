@@ -312,7 +312,8 @@ type Project struct {
 	serverKeys    map[serverID]string
 	deleteSession func(ctx context.Context, ref, session string) error                                                                      // a session's files on the state volume
 	prepare       func(ctx context.Context, compose *environment.Compose, onLine func(string)) (memory int64, mount tools.Mount, err error) // the environment and the run's tools mount; memory and onLine as environment.Docker.AgentImage
-	fetchExtras   func(ctx context.Context, path string, repos []workspace.Extra) map[string]error
+	fetchExtras   func(ctx context.Context, ref, path string, repos []workspace.Extra) map[string]error
+	removeExtras  func(ctx context.Context, ref string) error
 	fillSkill     func(ctx context.Context, url, commit, path string, downloads []cinderline.SkillDownload) (volume string, contents tools.SkillContents, err error) // a skill package's shared volume, as tools.Skills.Fill
 	fillBundle    func(ctx context.Context, sha256 string, unpack func(dir string) error) (volume string, contents tools.SkillContents, err error)                   // a bundled skill package's shared volume, as tools.Skills.FillBundle
 	tidySkills    func(ctx context.Context)                                                                                                                          // removes the skill package volumes unused for long, as tools.Skills.Tidy
@@ -374,7 +375,7 @@ type shared struct {
 
 	detectMu sync.Mutex    // one detection at a time
 	detected chan struct{} // closed by the first detection, so the loop polls at once; nil in tests
-	prepMu   sync.Mutex    // one run prepares at a time: every slot's run shares the environment, the bare repository and the extra volumes
+	prepMu   sync.Mutex    // one run prepares at a time: every slot's run shares the environment and the bare repository
 
 	mu        sync.Mutex
 	clients   []cinderline.ReportClient           // the last detection; nil before the first
@@ -530,19 +531,15 @@ func NewProject(ctx context.Context, cfg config.Project, providers []config.Prov
 		if err != nil {
 			return 0, tools.Mount{}, err
 		}
-		// Every agent container gets the tools mount's flags; the extra and
-		// linked repositories ride along. Links can change between runs, so
-		// the linked volume is always mounted; every run fills it first.
-		if len(cfg.ExtraRepositories) > 0 {
-			mount.Args = append(mount.Args, workspace.ExtraMount(cfg.ID(), workspace.ExtraPath)...)
-		}
-		mount.Args = append(mount.Args, workspace.ExtraMount(cfg.ID(), workspace.LinkedPath)...)
 		// Attachments are a bind per run, added by the client when a turn has
 		// them: the runner downloads to the host.
 		return memory, mount, nil
 	}
-	p.fetchExtras = func(ctx context.Context, path string, repos []workspace.Extra) map[string]error {
-		return workspace.FetchExtras(ctx, exec, log, cfg.ID(), path, repos)
+	p.fetchExtras = func(ctx context.Context, ref, path string, repos []workspace.Extra) map[string]error {
+		return workspace.FetchExtras(ctx, exec, log, cfg.ID(), ref, path, repos)
+	}
+	p.removeExtras = func(ctx context.Context, ref string) error {
+		return workspace.RemoveExtras(ctx, exec, cfg.ID(), ref)
 	}
 	skills := &tools.Skills{State: state, Exec: exec, Log: log, Project: cfg.ID()}
 	p.fillSkill, p.fillBundle, p.tidySkills = skills.Fill, skills.FillBundle, skills.Tidy

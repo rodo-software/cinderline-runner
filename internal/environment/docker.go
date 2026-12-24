@@ -696,7 +696,9 @@ func (d *Docker) down(ctx context.Context, issue string) error {
 
 // Cleanup removes the project's containers and networks a previous process
 // left, so Docker's address pools do not run out (review item 9). It runs
-// in recovery at start, when none of them is in use. Volumes stay: they hold
+// in recovery at start, when none of them is in use. The runs' copies of the
+// extra and linked repositories go too, with the volumes all runs shared
+// before decision 2026-12-24-extra-copy-per-run. Other volumes stay: they hold
 // the clones of paused runs and the issues' compose volumes, which Drop
 // removes (decision 2026-12-09-compose-volumes-per-issue).
 func (d *Docker) Cleanup(ctx context.Context) error {
@@ -704,6 +706,9 @@ func (d *Docker) Cleanup(ctx context.Context) error {
 	return errors.Join(
 		d.remove(ctx, append([]string{"docker", "ps", "--all", "--quiet"}, filter...), "docker", "rm", "--force", "--volumes"),
 		d.remove(ctx, append([]string{"docker", "network", "ls", "--quiet"}, filter...), "docker", "network", "rm"),
+		// Docker matches a part of the name, and either of the two.
+		d.remove(ctx, append([]string{"docker", "volume", "ls", "--quiet", "--filter", "name=" + workspace.Volume(d.Project, "extra"),
+			"--filter", "name=" + workspace.Volume(d.Project, "linked")}, filter...), "docker", "volume", "rm", "--force"),
 	)
 }
 

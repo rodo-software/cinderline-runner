@@ -244,8 +244,11 @@ func TestDownRemovesAllEvenAfterAFailure(t *testing.T) {
 	}
 }
 
-func TestCleanupRemovesStaleContainersAndNetworks(t *testing.T) {
-	d, calls := scripted([]string{"c1\nc2\n", "", "n1\n", ""}, nil)
+// The containers go first: a volume one still uses cannot be removed. The
+// copies of the extra and linked repositories are the runs' own and the ones
+// all runs shared before CLR-587.
+func TestCleanupRemovesWhatAnEarlierProcessLeft(t *testing.T) {
+	d, calls := scripted([]string{"c1\nc2\n", "", "n1\n", "", "cinderline-CSR-extra\ncinderline-CSR-linked-CSR-31\n", ""}, nil)
 	if err := d.Cleanup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -254,13 +257,15 @@ func TestCleanupRemovesStaleContainersAndNetworks(t *testing.T) {
 		{nil, []string{"docker", "rm", "--force", "--volumes", "c1", "c2"}},
 		{nil, []string{"docker", "network", "ls", "--quiet", "--filter", "label=cinderline.project=CSR"}},
 		{nil, []string{"docker", "network", "rm", "n1"}},
+		{nil, []string{"docker", "volume", "ls", "--quiet", "--filter", "name=cinderline-CSR-extra", "--filter", "name=cinderline-CSR-linked", "--filter", "label=cinderline.project=CSR"}},
+		{nil, []string{"docker", "volume", "rm", "--force", "cinderline-CSR-extra", "cinderline-CSR-linked-CSR-31"}},
 	}
 	if !reflect.DeepEqual(*calls, want) {
 		t.Errorf("calls =\n%q\nwant\n%q", *calls, want)
 	}
 }
 
-// Volumes are left alone: they hold the clones of paused runs and
+// Other volumes are left alone: they hold the clones of paused runs and
 // sessions, and the issues' compose volumes, which Drop removes (decision
 // 2026-12-09-compose-volumes-per-issue).
 func TestCleanupWithNothingStale(t *testing.T) {
@@ -268,8 +273,8 @@ func TestCleanupWithNothingStale(t *testing.T) {
 	if err := d.Cleanup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(*calls) != 2 {
-		t.Errorf("calls = %q, want only the two lists", *calls)
+	if len(*calls) != 3 {
+		t.Errorf("calls = %q, want only the three lists", *calls)
 	}
 }
 
@@ -297,8 +302,8 @@ func TestCleanupReportsAFailedList(t *testing.T) {
 	if err := d.Cleanup(context.Background()); !errors.Is(err, boom) {
 		t.Errorf("Cleanup = %v, want boom", err)
 	}
-	if len(*calls) != 2 {
-		t.Errorf("calls = %q, want the networks still listed", *calls)
+	if len(*calls) != 3 {
+		t.Errorf("calls = %q, want the networks and volumes still listed", *calls)
 	}
 }
 
