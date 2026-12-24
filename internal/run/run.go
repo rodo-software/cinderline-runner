@@ -344,7 +344,7 @@ func (p *Project) notPrepared(ctx context.Context, c *cinderline.Client, ref str
 	}
 	ans, nerr := p.next(ctx, c, ref, req)
 	switch {
-	case cinderline.Unavailable(nerr) || cinderline.AnotherInstance(nerr):
+	case cinderline.Undelivered(nerr):
 		log.Warn("prepare's report not delivered, queued", "err", nerr)
 		c.Queue(ref, req)
 	case nerr != nil:
@@ -373,11 +373,11 @@ func (p *Project) steps(ctx context.Context, c *cinderline.Client, j *job, cf *c
 			// No turn ran yet, so the sessions are kept as they were and nothing is pushed.
 			log.Warn("the prepare's report not delivered, run ended", "err", err)
 			p.keepResumed(j, h)
-			if cinderline.Unavailable(err) || cinderline.AnotherInstance(err) {
+			if cinderline.Undelivered(err) {
 				c.Queue(j.ref, req)
 			}
 			return true, nil
-		case cinderline.Unavailable(err) || cinderline.AnotherInstance(err):
+		case cinderline.Undelivered(err):
 			log.Warn("next step not reached, run paused and its report queued", "err", err)
 			p.pause(ctx, j, h)
 			c.Queue(j.ref, req)

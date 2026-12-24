@@ -113,6 +113,15 @@ func AnotherInstance(err error) bool {
 	return errors.As(err, &api) && api.StatusCode == http.StatusLocked
 }
 
+// Undelivered reports whether err means the app did not take a request it may
+// take later, unchanged: it did not answer, another instance of the runner is
+// active, or it needs a newer runner first. A run's report is then kept in
+// the outbox.
+func Undelivered(err error) bool {
+	var upgrade *UpgradeRequiredError
+	return Unavailable(err) || AnotherInstance(err) || errors.As(err, &upgrade)
+}
+
 // Client talks to one instance with one runner token. Set its fields before
 // first use; after that it is safe for concurrent use.
 type Client struct {
@@ -134,6 +143,7 @@ type Client struct {
 	outMu  sync.Mutex
 	loaded bool
 	queued []Queued
+	failed error // the 500 the last replay stopped at, until a poll is answered
 }
 
 // New returns a client for the instance at baseURL, e.g. https://cinderline.example.com.
@@ -231,6 +241,9 @@ func (c *Client) Poll(ctx context.Context, r PollRequest) (PollAnswer, error) {
 	r.Diverged = diverged(r.Diverged)
 	var out PollAnswer
 	err := c.call(ctx, "poll", "POST", "/poll", r, &out)
+	if err == nil {
+		c.countFailed()
+	}
 	return out, err
 }
 

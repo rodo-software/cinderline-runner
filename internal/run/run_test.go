@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -352,6 +353,57 @@ func TestAnUnreachableNextPausesAndQueues(t *testing.T) {
 	c.Replay(context.Background())
 	if reqs := app.requests(); reqs[len(reqs)-1].ID != reqs[1].ID || len(c.Queued()) != 0 {
 		t.Errorf("replay sent %+v, queued %v", reqs[len(reqs)-1], c.Queued())
+	}
+}
+
+// CLR-584: a report answered 426, the app asking for a newer runner, is
+// queued without a retry, whichever step it reports; the replay after the
+// update delivers it unchanged.
+func TestAReportRefusedForAnUpgradeIsQueued(t *testing.T) {
+	for _, tc := range []struct {
+		step, outcome string
+		prepareErr    error
+	}{
+		{step: "publish", outcome: "published"},
+		{step: "prepare", outcome: "prepared"},
+		{step: "prepare", outcome: "failed", prepareErr: errors.New("disk full")},
+	} {
+		t.Run(tc.step+" "+tc.outcome, func(t *testing.T) {
+			f := newFixture(t)
+			f.cl.Runs = []client.RunReply{ok("sess-1", "Done.")}
+			f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{Number: 4, URL: "https://git.example/o/r/pulls/4"}}}
+			if tc.prepareErr != nil {
+				f.ws.Prepares = []workspace.PrepareReply{{Err: tc.prepareErr}}
+			}
+			old := true // the runner is below the app's minimum version from the case's report on
+			app := &fakeApp{}
+			app.onNext = func(n int, ref string, req cinderline.NextRequest) reply {
+				if old && req.Last != nil && req.Last.Step == tc.step {
+					return reply{426, `{"message":"too old","minimum_runner_version":"9.9.9"}`}
+				}
+				return stepsOf(runNew, `{"kind":"publish"}`)(n, ref, req)
+			}
+			c := app.client(t)
+			if started, err := f.p.run(context.Background(), c, proj, soloJob(), 0); !started || err != nil {
+				t.Fatalf("run = %v, %v", started, err)
+			}
+			reqs := app.requests()
+			last := reqs[len(reqs)-1]
+			if last.Last == nil || last.Last.Step != tc.step || last.Last.Outcome != tc.outcome {
+				t.Fatalf("last report = %+v; want %s %s", last.Last, tc.step, tc.outcome)
+			}
+			if q := c.Queued(); !slices.Equal(q, []string{"CSR-1"}) {
+				t.Fatalf("queued = %v; want the report", q)
+			}
+			app.mu.Lock()
+			old = false
+			app.mu.Unlock()
+			c.Replay(context.Background())
+			after := app.requests()
+			if len(after) != len(reqs)+1 || !reflect.DeepEqual(after[len(after)-1], last) || len(c.Queued()) != 0 {
+				t.Errorf("replay sent %+v, queued %v; want %+v once", after[len(reqs):], c.Queued(), last)
+			}
+		})
 	}
 }
 

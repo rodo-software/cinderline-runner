@@ -654,26 +654,55 @@ func TestOutbox(t *testing.T) {
 	}
 }
 
-// A request the app answers with a 500 every time is dropped after
-// maxServerErrors replays, its count kept across a restart; the ones after
-// it are then sent.
+// A request the app answers with a 500 every time, while it answers the poll
+// after it, is dropped after maxServerErrors of them, its count kept across a
+// restart; the ones after it are then sent.
 func TestAQueuedRequestTheAppFailsOnIsDroppedInTheEnd(t *testing.T) {
-	s := &server{status: append(slices.Repeat([]int{500}, maxServerErrors), 200), body: `{}`}
+	s := &server{status: append(slices.Repeat([]int{500, 200}, maxServerErrors), 200), body: `{}`}
 	c := s.client(t)
 	c.Outbox = filepath.Join(t.TempDir(), "outbox.json")
 	c.Queue("CSR-a", NextRequest{ID: "a"})
 	c.Queue("CSR-b", NextRequest{ID: "b"})
 	for range maxServerErrors - 1 {
-		c.Replay(context.Background())
+		replayAndPoll(c)
 	}
 	again := New("", "", "")
 	again.HTTP, again.Log, again.base, again.Outbox = c.HTTP, c.Log, c.base, c.Outbox
 	if again.load(); len(again.queued) != 2 || again.queued[0].ServerErrors != maxServerErrors-1 {
 		t.Fatalf("outbox after %d failed replays = %+v", maxServerErrors-1, again.queued)
 	}
+	replayAndPoll(again)
+	if q := again.Queued(); strings.Join(q, ",") != "CSR-b" {
+		t.Fatalf("queued %v after %d failed replays; want a dropped", q, maxServerErrors)
+	}
 	again.Replay(context.Background())
-	if q := again.Queued(); len(q) != 0 || len(s.bodies) != maxServerErrors+1 {
-		t.Errorf("queued %v after %d requests; want a dropped and b delivered", q, len(s.bodies))
+	if q := again.Queued(); len(q) != 0 || len(s.bodies) != 2*maxServerErrors+1 {
+		t.Errorf("queued %v after %d requests; want b delivered", q, len(s.bodies))
+	}
+}
+
+// replayAndPoll does what the project's loop does at each poll.
+func replayAndPoll(c *Client) {
+	c.Replay(context.Background())
+	_, _ = c.Poll(context.Background(), PollRequest{})
+}
+
+// CLR-584: an app that answers every request with a 500, as with its database
+// down, drops none; nor does an answered poll count a 500 of an earlier replay.
+func TestAQueuedRequestWaitsWhileTheAppFailsOnEveryRequest(t *testing.T) {
+	outage := 2 * (maxServerErrors + 2)
+	s := &server{status: append(slices.Repeat([]int{500}, outage), 503, 200), body: `{}`}
+	c := s.client(t)
+	c.Queue("CSR-a", NextRequest{ID: "a"})
+	for range outage/2 + 1 { // the last replay gets the 503, its poll the 200
+		replayAndPoll(c)
+	}
+	if len(c.queued) != 1 || c.queued[0].ServerErrors != 0 || len(s.bodies) != outage+2 {
+		t.Fatalf("outbox after %d requests = %+v", len(s.bodies), c.queued)
+	}
+	c.Replay(context.Background())
+	if q := c.Queued(); len(q) != 0 {
+		t.Errorf("queued %v; want it delivered once the app is back", q)
 	}
 }
 
