@@ -654,6 +654,19 @@ func TestOutbox(t *testing.T) {
 	}
 }
 
+// The outbox file holds no secret.
+func TestQueueRedactsTheFile(t *testing.T) {
+	redact.Add("x", "sk-audit-0123456789abcdef")
+	f := filepath.Join(t.TempDir(), "o.json")
+	c := &Client{Outbox: f, Log: slog.New(slog.DiscardHandler)}
+	tail := "key sk-audit-0123456789abcdef"
+	c.Queue("CSR-1", NextRequest{Last: &LastStep{Tail: &tail}})
+	b, _ := os.ReadFile(f)
+	if len(b) == 0 || strings.Contains(string(b), "sk-audit") {
+		t.Errorf("%s", b)
+	}
+}
+
 // A request the app answers with a 500 every time, while it answers the poll
 // after it, is dropped after maxServerErrors of them, its count kept across a
 // restart; the ones after it are then sent.

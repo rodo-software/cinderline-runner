@@ -525,6 +525,18 @@ func TestDockerSaveBranchesSavesTheIssuesBranchWhenNotCheckedOut(t *testing.T) {
 	}
 }
 
+// Only the issue's own branch is its caller's to push: work on another
+// branch the agent left checked out is saved.
+func TestDockerSaveBranchesOfACheckedOutSideBranch(t *testing.T) {
+	w := newGitWorld(t)
+	repoGit(t, w.clone, "checkout", "--quiet", "-b", "exp/two")
+	head := commitFiles(t, w.clone, map[string]string{"b": "b"})
+	got, err := w.d.SaveBranches(context.Background(), w.dir)
+	if err != nil || !slices.Equal(got, []string{"refs/kept/CSR-1/exp/two/" + head}) {
+		t.Errorf("%q %v", got, err)
+	}
+}
+
 // A half-made clone (CLR-492) has nothing to save and is no error, so it
 // does not block its issue.
 func TestDockerSaveBranchesOfAHalfMadeClone(t *testing.T) {

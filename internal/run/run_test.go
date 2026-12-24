@@ -955,6 +955,16 @@ func TestStepAttachments(t *testing.T) {
 	}
 }
 
+// A file of another issue's tree is refused before any download: without
+// that check the empty client panics.
+func TestStepAttachmentsOutsideTheTree(t *testing.T) {
+	f := newFixture(t)
+	err := f.p.stepAttachments(context.Background(), &cinderline.Client{}, "CSR-1", []cinderline.StepAttachment{{ID: 1, Issue: "CSR-2", Name: "a.txt"}})
+	if err == nil || !strings.Contains(err.Error(), "outside CSR-1") {
+		t.Errorf("err = %v", err)
+	}
+}
+
 func TestFileName(t *testing.T) {
 	for in, want := range map[string]string{"a.pdf": "a.pdf", "../etc": ".._etc", "..": "attachment-3", "a`b": "a_b", " x ": "x"} {
 		if got := fileName(3, in); got != want {

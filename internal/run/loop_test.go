@@ -285,10 +285,16 @@ func TestARunThatDoesNotStartIsReported(t *testing.T) {
 	f := newFixture(t)
 	delete(f.p.Clients, "claude")
 	app := &fakeApp{}
-	polls := runLoop(t, f, app, nil, nil, stopAt(2, answer(t, proj, jobJSON)))
-	errs := polls[2].Report.Errors
-	if len(errs) != 1 || errs[0].Kind != cinderline.KindNotStarted || errs[0].Issue != "CSR-1" || polls[2].Idle {
-		t.Errorf("report errors %+v, idle %v", errs, polls[2].Idle)
+	polls := runLoop(t, f, app, nil, nil, func(n int, req cinderline.PollRequest, stop func()) reply {
+		if n >= 2 && len(req.Report.Errors) > 0 { // polls may go out before the run has ended
+			stop()
+		}
+		return answer(t, proj, jobJSON)
+	})
+	last := polls[len(polls)-1]
+	errs := last.Report.Errors
+	if len(errs) != 1 || errs[0].Kind != cinderline.KindNotStarted || errs[0].Issue != "CSR-1" || last.Idle {
+		t.Errorf("report errors %+v, idle %v", errs, last.Idle)
 	}
 	if len(app.requests()) != 0 {
 		t.Error("a run that did not start called next")
@@ -761,8 +767,13 @@ func TestDockerDownTakesNoWork(t *testing.T) {
 	}
 	work := `"held":[],"review":[{"ref":"CSR-7","title":"T","merge":false}],` + jobJSON
 	dockerErr := []cinderline.ReportError{{Kind: cinderline.KindDocker, Message: why.Error(), MessageCode: "docker_desktop_not_running"}}
-	polls := runLoop(t, f, &fakeApp{}, nil, nil, func(n int, req cinderline.PollRequest, stop func()) reply {
-		switch n {
+	var polls []cinderline.PollRequest // without those sent before poll 1's run has ended
+	runLoop(t, f, &fakeApp{}, nil, nil, func(_ int, req cinderline.PollRequest, stop func()) reply {
+		if len(polls) == 2 && len(req.Report.Errors) == 0 {
+			return answer(t, proj, "")
+		}
+		polls = append(polls, req)
+		switch len(polls) - 1 {
 		case 0: // down
 			if cleaned() {
 				t.Error("cleaned up while Docker was down")

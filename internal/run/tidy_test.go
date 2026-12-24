@@ -101,6 +101,39 @@ func TestTidy(t *testing.T) {
 	}
 }
 
+// tidyRemoves is what a tidy removes of two kept sessions, CSR-10's the older.
+func tidyRemoves(t *testing.T, keep time.Duration, free []workspace.FreeReply) []string {
+	t.Helper()
+	f := newFixture(t)
+	p := f.p
+	p.KeepFor, p.MinFree = keep, 100
+	p.deleteSession = func(context.Context, string, string) error { return nil }
+	writeNote(t, p, "CSR-9", Note{Dir: "/runs/CSR-9", Session: "s9", Client: "claude", Origin: "kept"}, time.Now().Add(-1*time.Hour))
+	writeNote(t, p, "CSR-10", Note{Dir: "/runs/CSR-10", Session: "s10", Client: "claude", Origin: "kept"}, time.Now().Add(-2*time.Hour))
+	f.ws.Removes = fill(5, error(nil))
+	f.ws.Frees = free
+	p.tidy(context.Background(), proj, []string{"CSR-9", "CSR-10"}, []cinderline.HeldItem{{Ref: "CSR-9", Session: "expire"}, {Ref: "CSR-10", Session: "expire"}}, nil)
+	var got []string
+	for _, c := range calls(f.ws, "Remove") {
+		got = append(got, c.Args[0].(string))
+	}
+	return got
+}
+
+// With keep_sessions_for off, no session goes because of its age.
+func TestTidyKeepOff(t *testing.T) {
+	if got := tidyRemoves(t, 0, []workspace.FreeReply{{Bytes: 200}}); len(got) != 0 {
+		t.Errorf("keep_sessions_for off removed %v", got)
+	}
+}
+
+// On a full disk the oldest session goes first, whatever the answer's order.
+func TestTidyDiskOldestFirst(t *testing.T) {
+	if got := tidyRemoves(t, 0, []workspace.FreeReply{{Bytes: 50}, {Bytes: 200}}); !slices.Equal(got, []string{"/runs/CSR-10"}) {
+		t.Errorf("removed %v", got)
+	}
+}
+
 // An issue's compose volumes go with its clone (decision
 // 2026-12-09-compose-volumes-per-issue). While they cannot be removed, the
 // clone and the note stay for the next tidy, so no volume is left behind

@@ -124,7 +124,8 @@ func TestAStoppedWaitIsNoLongerReported(t *testing.T) {
 				phase = 3 // the next poll is built after the wait ended
 			}
 		case 3:
-			if after = append(after, req); len(after) == 3 {
+			// The run leaves running once its turn's report is sent, which may be after the third poll.
+			if after = append(after, req); len(after) >= 3 && len(req.Running) == 0 {
 				stop()
 			}
 		}
