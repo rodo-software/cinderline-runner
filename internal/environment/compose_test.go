@@ -148,6 +148,71 @@ func TestComposeCheckAccepts(t *testing.T) {
 	}
 }
 
+// CLR-580: a context that names no path of the machine passes, with a
+// Dockerfile inside it.
+func TestComposeCheckAcceptsRemoteContexts(t *testing.T) {
+	for _, c := range []string{
+		"https://github.com/x/y.git#main:sub", "http://example.com/x.tar.gz", "git://example.com/x.git",
+		"ssh://git@example.com/x.git", "docker-image://alpine:3.22",
+	} {
+		t.Run(c, func(t *testing.T) {
+			cfg := goodConfig()
+			b := cfg.Services["agent"].Build
+			b.Context, b.Dockerfile, b.AdditionalContexts = c, "docker/Dockerfile", map[string]string{"x": c, "y": "service:base"}
+			if err := cfg.check(src, "agent"); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+// CLR-580: each of these is or becomes a path of the machine, as the build
+// context and as an additional one.
+func TestComposeCheckRefusesContexts(t *testing.T) {
+	for _, c := range []string{
+		"C://Users/me/.ssh", "oci-layout:///home/me/layout", "cwd:///home/me", "file:///home/me",
+		"docker-image://../../../home/me", "service:/../../../home/me", "https://../../../home/me",
+		// Inside the repository as written, outside once buildx evaluates it.
+		src + `/$${"../../me"}`, src + `/%{if true}../../me%{endif}`, `docker-image://$${"x"}`,
+	} {
+		t.Run(c, func(t *testing.T) {
+			want := "service agent builds from " + c + " outside the repository"
+			for name, edit := range map[string]func(*composeBuild){
+				"context":             func(b *composeBuild) { b.Context = c },
+				"additional_contexts": func(b *composeBuild) { b.AdditionalContexts = map[string]string{"x": c} },
+			} {
+				cfg := goodConfig()
+				edit(cfg.Services["agent"].Build)
+				if err := cfg.check(src, "agent"); err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("%s: check = %v, want %q", name, err, want)
+				}
+			}
+		})
+	}
+}
+
+// CLR-580: buildx reads an absolute Dockerfile from the machine's disk, for
+// a remote context too.
+func TestComposeCheckRefusesDockerfiles(t *testing.T) {
+	for _, c := range []string{src, "https://github.com/x/y.git", "docker-image://alpine"} {
+		for _, f := range []string{
+			"/home/me/.netrc", "../../../home/me/.netrc", "cwd:///home/me/.netrc",
+			// The second loses its ${ when the path is cleaned.
+			`$${"/home/me/.netrc"}`, `$${"/../home/me/.netrc"}`,
+		} {
+			t.Run(c+" "+f, func(t *testing.T) {
+				cfg := goodConfig()
+				b := cfg.Services["agent"].Build
+				b.Context, b.Dockerfile = c, f
+				want := "service agent builds with dockerfile " + f + " outside the repository"
+				if err := cfg.check(src, "agent"); err == nil || err.Error() != want {
+					t.Errorf("check = %v, want %q", err, want)
+				}
+			})
+		}
+	}
+}
+
 // Decision 2026-11-08-m6-environments point 1 and the follow-ups of CSR-52:
 // each one is refused, with the service named.
 func TestComposeCheckRefuses(t *testing.T) {

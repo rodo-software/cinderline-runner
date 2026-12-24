@@ -394,7 +394,7 @@ A file is refused, with the reason in a progress line on the issue, when:
 - a service's name or image starts with `-`;
 - a volume is external or sets anything (`driver`, `driver_opts`, `name`, `labels`), or a network is external;
 - a secret or config comes from the environment;
-- a build context, Dockerfile, `env_file`, secret or config file lies outside the repository. Symlinks in the repository are left out of the copy compose reads.
+- a build context, Dockerfile, `env_file`, secret or config file lies outside the repository. A build context may also start with `https://`, `http://`, `git://`, `ssh://`, `docker-image://` or `service:`, without `..` in it; other schemes such as `oci-layout://` are refused, and so are `${` and `%{` left in a build path after compose filled in its variables. Symlinks in the repository are left out of the copy compose reads.
 
 ### A project's own toolchain
 

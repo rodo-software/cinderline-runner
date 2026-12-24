@@ -346,6 +346,23 @@ var (
 	buildKeys = []string{"additional_contexts", "args", "context", "dockerfile", "dockerfile_inline", "target"}
 )
 
+// remoteContexts start a build context that names no path of the machine.
+// Every other one is checked as a path: buildx opens oci-layout:// and
+// cwd:// as local folders, and Windows opens C://.
+var remoteContexts = []string{"https://", "http://", "git://", "ssh://", "docker-image://", "service:"}
+
+// remoteContext tells whether c names no path of the machine. With .. in it,
+// buildx or Windows can clean it to a local path.
+func remoteContext(c string) bool {
+	return !strings.Contains(c, "..") && slices.ContainsFunc(remoteContexts, func(p string) bool { return strings.HasPrefix(c, p) })
+}
+
+// buildTemplate tells whether buildx would evaluate path as a template, to
+// another path than the one checked.
+func buildTemplate(path string) bool {
+	return strings.Contains(path, "${") || strings.Contains(path, "%{")
+}
+
 func (s *composeService) UnmarshalJSON(b []byte) error {
 	type plain composeService
 	s.keys = objectKeys(b)
@@ -437,16 +454,20 @@ func (cfg composeConfig) check(src, agent string) error {
 				ctxs = append(ctxs, c)
 			}
 			for _, c := range ctxs {
-				// Remote and image contexts name no host path.
-				if c != "" && !strings.Contains(c, "://") && !strings.HasPrefix(c, "service:") && outside(c) {
+				if c != "" && (buildTemplate(c) || !remoteContext(c) && outside(c)) {
 					bad("service %s builds from %s outside the repository", n, c)
 				}
 			}
 			if f := s.Build.Dockerfile; f != "" {
 				if !filepath.IsAbs(f) {
-					f = filepath.Join(s.Build.Context, f)
+					base := s.Build.Context
+					if remoteContext(base) {
+						base = src // stands in for the remote root, which f may not leave either
+					}
+					f = filepath.Join(base, f)
 				}
-				if !strings.Contains(s.Build.Context, "://") && outside(f) {
+				// buildx reads an absolute or cwd:// Dockerfile from the machine's disk, whatever the context is.
+				if buildTemplate(s.Build.Dockerfile) || strings.HasPrefix(s.Build.Dockerfile, "cwd://") || outside(f) {
 					bad("service %s builds with dockerfile %s outside the repository", n, s.Build.Dockerfile)
 				}
 			}
