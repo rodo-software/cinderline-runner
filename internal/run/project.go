@@ -320,6 +320,9 @@ type Project struct {
 	detect        func(ctx context.Context) (clients []cinderline.ReportClient, openRouter bool)
 	listModels    func(ctx context.Context, clients []string) map[string][]string                // each client's models; none for one that failed
 	checkTools    func(ctx context.Context, v tools.Versions, listed []string) ([]string, error) // as checkTools, in the default image
+	// codexWindows are the usage windows of cl, a Codex client on a sign-in,
+	// asked for now; nil: Codex gave no answer.
+	codexWindows func(ctx context.Context, cl client.Client) (*client.Windows, error)
 	// listTools is listModels with v's CLIs.
 	listTools func(ctx context.Context, v tools.Versions, clients []string) (map[string][]string, error)
 	// accounts are, by client, the subscription sign-in of the project's
@@ -598,6 +601,16 @@ func NewProject(ctx context.Context, cfg config.Project, providers []config.Prov
 		wg.Wait()
 		return got
 	}
+	p.codexWindows = func(ctx context.Context, cl client.Client) (*client.Windows, error) {
+		image, mount, err := toolsMount(ctx, nil)
+		if err != nil {
+			return nil, err
+		}
+		on := cl.(*client.CLI) // NewProject builds no other
+		c := client.CLI{Name: on.Name, Project: on.Project, Env: on.Env, Exec: on.Exec, RunnerLogin: on.RunnerLogin, BaseURL: on.BaseURL, Tools: mount}
+		_, w, err := c.Models(ctx, image, cfg.MemoryLimit())
+		return w, err
+	}
 	p.listModels = func(ctx context.Context, names []string) map[string][]string {
 		image, mount, err := toolsMount(ctx, nil)
 		if err != nil {
@@ -608,11 +621,9 @@ func NewProject(ctx context.Context, cfg config.Project, providers []config.Prov
 		// A Codex sign-in that its default credential is not: asked for its
 		// windows only, so the limits hold it back (decision
 		// 2026-12-14-key-and-sign-in-at-once).
-		a, ok := p.accesses["codex"][cinderline.AccessSignin]
-		if cl, isCLI := a.cl.(*client.CLI); ok && isCLI && a.account != p.accounts["codex"] && slices.Contains(names, "codex") {
-			c := client.CLI{Name: cl.Name, Project: cl.Project, Env: cl.Env, Exec: cl.Exec, RunnerLogin: cl.RunnerLogin, BaseURL: cl.BaseURL, Tools: mount}
+		if a, ok := p.accesses["codex"][cinderline.AccessSignin]; ok && a.account != p.accounts["codex"] && slices.Contains(names, "codex") {
 			started := time.Now()
-			if _, w, err := c.Models(ctx, image, cfg.MemoryLimit()); err != nil {
+			if w, err := p.codexWindows(ctx, a.cl); err != nil {
 				p.Log.Info("windows of the codex sign-in not read", "project", cfg.Key, "err", err)
 			} else {
 				p.sawWindows("codex", a.account, w, started)

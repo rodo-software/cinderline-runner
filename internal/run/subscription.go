@@ -24,7 +24,8 @@ func WindowsFile(client string) string { return client + "-windows.json" }
 // Subscription is what the runner last saw of each sign-in's 5-hour and
 // weekly windows of one client, and the runner-wide limits at which no run
 // with an agent of that client starts: Claude's from its turns (CLR-362),
-// Codex's from its model lists (decision 2026-12-08-codex-usage-limits). It
+// Codex's from its model lists (decision 2026-12-08-codex-usage-limits) and
+// after a failed turn (decision 2026-12-24-codex-limit-hold). It
 // also keeps the limit holds, which need no such limit (decision
 // 2026-12-24-limit-hold).
 // It is a cache on disk, like the session notes: lost, starts are not held
@@ -184,7 +185,7 @@ func (s *Subscription) saw(account, label string, w *client.Windows, started tim
 	})
 }
 
-// hitLimit sets the limit hold of account for the limit (RateLimit.Limit) a
+// hitLimit sets the limit hold of account for the limit (LastStep.Limit) a
 // turn that started at started hit, until resets, and reports whether it is
 // stored: only for the 5-hour and weekly limits, with a reset to come.
 func (s *Subscription) hitLimit(account, label, limit string, resets, started time.Time) bool {

@@ -3,6 +3,7 @@
 - **Status:** Accepted; built in CLR-363
 - **Date:** 2026-12-08
 - **Source:** Willem on CLR-363, after its research: "I want to implement option A, simply get the usage stats from the API." The setting shape is CLR-362's (decision 2026-12-05-claude-usage-limits), as the issue asked.
+- **Extended by:** [2026-12-24-codex-limit-hold](2026-12-24-codex-limit-hold.md): the windows are also read after a failed turn, and a full one holds the sign-in without a percentage.
 
 ## Decision
 

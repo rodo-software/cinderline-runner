@@ -965,6 +965,9 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 		last.Outcome, last.MemoryLimit = "out_of_memory", &oom.Limit
 	default:
 		last.Outcome = "failed"
+		if step.Kind == "run" && agent.Client == "codex" && on.place != "" && sub != nil {
+			p.codexLimit(ctx, last, on, started)
+		}
 	}
 	p.Log.Warn("turn ended", "project", p.Config.Key, "issue", issue, "outcome", last.Outcome, "err", err)
 	setError(last, err)
@@ -973,6 +976,48 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 		last.Tail = ptr(res.Tail)
 	}
 	return last, nil
+}
+
+// windowsLimit bounds the read of a failed Codex turn's windows, which its
+// report waits for; a variable so tests are quick.
+var windowsLimit = time.Minute
+
+// codexLimit makes last, the run step of a Codex turn on the sign-in on that
+// started at started and failed, a usage_limit when that sign-in's windows,
+// read again, have a full one; Codex's error text is not read for it
+// (decision 2026-12-24-codex-limit-hold). When no hold is set last stays
+// failed, also when the sign-in changed during the turn: the app's retry
+// then runs on the new one.
+func (p *Project) codexLimit(ctx context.Context, last *cinderline.LastStep, on onAccess, started time.Time) {
+	log := p.Log.With("project", p.Config.Key, "issue", last.Issue, "sign_in", on.account)
+	ctx, cancel := context.WithTimeout(ctx, windowsLimit)
+	defer cancel()
+	w, err := p.codexWindows(ctx, on.cl)
+	if err != nil || w == nil {
+		log.Warn("codex windows not read after a failed turn", "err", err)
+		return
+	}
+	p.sawWindows("codex", on.account, w, started)
+	var limit string
+	var resets time.Time // of the full window that resets last
+	for _, l := range []struct {
+		name   string
+		window *client.Window
+	}{{"session", w.FiveHour}, {"week", w.SevenDay}} {
+		if l.window == nil {
+			continue
+		}
+		log.Info("codex window after a failed turn", "limit", l.name, "percent", l.window.Utilization*100, "resets_at", l.window.ResetsAt)
+		if l.window.Utilization >= 1 && l.window.ResetsAt.After(resets) {
+			limit, resets = l.name, l.window.ResetsAt
+		}
+	}
+	sub, label := p.subscription("codex", on.account)
+	if !sub.hitLimit(on.account, label, limit, resets, started) {
+		return
+	}
+	last.Outcome, last.Limit, last.Held = "usage_limit", &limit, true
+	last.ResetsAt = ptr(resets.UTC().Format(time.RFC3339))
 }
 
 // accessName is access as an error names it.

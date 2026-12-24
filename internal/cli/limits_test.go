@@ -81,9 +81,16 @@ func testLimits(t *testing.T, client string) {
 	}
 }
 
-// Decision 2026-12-24-limit-hold: claude-limits names each sign-in held at
-// its limit and until when, not one whose limit has reset.
+// Decisions 2026-12-24-limit-hold and 2026-12-24-codex-limit-hold:
+// claude-limits and codex-limits name each sign-in held at its limit and
+// until when, not one whose limit has reset.
 func TestLimitsShowsLimitHolds(t *testing.T) {
+	for client, label := range map[string]string{"claude": "Claude", "codex": "Codex"} {
+		t.Run(client, func(t *testing.T) { testLimitsShowsLimitHolds(t, client, label) })
+	}
+}
+
+func testLimitsShowsLimitHolds(t *testing.T, client, label string) {
 	c, out, _ := newCLI(t, "")
 	saveConfig(t, c)
 	reset := time.Now().Add(time.Hour)
@@ -91,15 +98,15 @@ func TestLimitsShowsLimitHolds(t *testing.T) {
 		"runner":      {Label: "runner", LimitHolds: map[string]run.LimitHold{"five_hour": {ResetsAt: reset}, "seven_day": {ResetsAt: time.Now().Add(-time.Hour)}}},
 		"project WEB": {Label: "WEB", LimitHolds: map[string]run.LimitHold{"seven_day": {ResetsAt: reset}}},
 	})
-	if err := config.WriteFile(filepath.Join(c.Paths.State, run.WindowsFile("claude")), b); err != nil {
+	if err := config.WriteFile(filepath.Join(c.Paths.State, run.WindowsFile(client)), b); err != nil {
 		t.Fatal(err)
 	}
-	if code := c.Run([]string{"claude-limits"}); code != 0 {
+	if code := c.Run([]string{client + "-limits"}); code != 0 {
 		t.Fatalf("code %d", code)
 	}
 	until := reset.Local().Format(time.DateTime)
-	want := "The sign-in of project WEB is held at its weekly limit: no new Claude runs on it until " + until +
-		"\nThe runner's sign-in is held at its 5-hour limit: no new Claude runs on it until " + until + "\n"
+	want := "The sign-in of project WEB is held at its weekly limit: no new " + label + " runs on it until " + until +
+		"\nThe runner's sign-in is held at its 5-hour limit: no new " + label + " runs on it until " + until + "\n"
 	if !strings.HasSuffix(out.String(), want) || strings.Count(out.String(), "held at") != 2 {
 		t.Errorf("stdout %q, want it to end with %q", out.String(), want)
 	}

@@ -3,6 +3,7 @@
 - **Status:** Accepted; the app's side built in CL-618
 - **Date:** 2026-12-07
 - **Source:** CLR-387, the runner's side of CL-618 (the `usage_limit` outcome names the kind of limit). The list of kinds is the app's; this record is the runner's mapping to it, which Anthropic does not document.
+- **Changed by:** [2026-12-24-codex-limit-hold](2026-12-24-codex-limit-hold.md): Codex sends `session` or `week`, from its windows.
 
 ## Decision
 

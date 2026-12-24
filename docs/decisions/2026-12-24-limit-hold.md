@@ -4,6 +4,7 @@
 - **Date:** 2026-12-24
 - **Source:** Willem's answers on the app's CL-1155 (1A: every ticket on the subscription waits; 3A: without a reset time the ticket is blocked), and CLR-591, the runner's side of CL-1177 (app decision 2026-12-24-limit-hold-in-pending).
 - **Extends:** [2026-12-05-claude-usage-limits](2026-12-05-claude-usage-limits.md), whose percentage limits work as before.
+- **Extended by:** [2026-12-24-codex-limit-hold](2026-12-24-codex-limit-hold.md), the same for Codex.
 
 ## Decision
 

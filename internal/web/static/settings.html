@@ -110,7 +110,7 @@
   <p class="hint" id="claude-hint">1 to 100 each. Empty: no limit.</p>
 
   <h3>Codex subscription limits</h3>
-  <p class="muted">No new run with a Codex agent starts once a ChatGPT subscription's window is used this far. The runner reads the windows from Codex every 10 minutes. Runs already going carry on. An API key is never held back.</p>
+  <p class="muted">No new run with a Codex agent starts once a ChatGPT subscription's window is used this far. After a run hits the subscription's own limit, none starts until it resets, whatever is set here. The runner reads the windows from Codex every 10 minutes. Runs already going carry on. An API key is never held back.</p>
   <div id="codex-seen"></div>
   <form class="row" id="codex" novalidate>
     <label>Stop at % of the 5-hour limit <input type="text" inputmode="numeric" size="6" name="five_hour" autocomplete="off" aria-describedby="codex-hint"></label>
