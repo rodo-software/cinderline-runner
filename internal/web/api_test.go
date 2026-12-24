@@ -1713,17 +1713,25 @@ func projectHandler(t *testing.T, u string, draining *atomic.Bool) (h http.Handl
 		return localapi.Status{}
 	}
 	h = Handler(dir, port, Handlers{Paths: paths, Reload: func() error { *reloads++; return nil }, Status: status, Tick: time.Millisecond,
-		Secrets: sec, Exec: d.exec, Log: slog.New(slog.NewTextHandler(&logged, nil)), Version: "test", Instance: instanceID})
+		Secrets: sec, Exec: d.exec, Log: slog.New(slog.NewTextHandler(d, nil)), Version: "test", Instance: instanceID})
 	return h, token(t, dir), paths, reloads, d
 }
 
 // instanceID is the runner instance id of projectHandler's daemon.
 const instanceID = "k3J9x0Qa2LmZ"
 
-// recorder is a docker that records its calls and lists one volume.
+// recorder is a docker that records its calls and lists one volume, and the
+// daemon's log.
 type recorder struct {
 	mu    sync.Mutex
 	calls []string
+	log   bytes.Buffer
+}
+
+func (d *recorder) Write(b []byte) (int, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.log.Write(b)
 }
 
 func (d *recorder) exec(_ context.Context, _ []string, argv ...string) (string, error) {
@@ -1736,17 +1744,24 @@ func (d *recorder) exec(_ context.Context, _ []string, argv ...string) (string, 
 	return "", nil
 }
 
-// dropped waits until the session notes of WEB at u are gone, then answers docker's calls.
+// dropped waits for the last log line of dropWhenEnded's goroutine, so nothing
+// deletes WEB's secrets at u any more, checks that its session notes are gone,
+// and answers docker's calls.
 func dropped(t *testing.T, paths config.Paths, u string, d *recorder) []string {
 	t.Helper()
-	notes := run.PausedDir(paths.State, config.Project{LocalID: "WEB", URL: u, Workspace: "default", Key: "WEB"})
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
-		if _, err := os.Stat(notes); errors.Is(err, os.ErrNotExist) {
-			break
-		}
+	ended := func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return strings.Contains(d.log.String(), "removed the project's stored secrets")
+	}
+	for deadline := time.Now().Add(5 * time.Second); !ended(); time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatal("WEB's session notes were not removed")
+			t.Fatal("the removal of WEB's secrets, volumes and notes did not end")
 		}
+	}
+	notes := run.PausedDir(paths.State, config.Project{LocalID: "WEB", URL: u, Workspace: "default", Key: "WEB"})
+	if _, err := os.Stat(notes); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("WEB's session notes: %v, want them removed", err)
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -1862,6 +1877,9 @@ func TestAPIRenameProject(t *testing.T) {
 	if err != nil || len(cfg.Projects) != 1 || cfg.Projects[0].Key != "NEW" || cfg.Projects[0].ID() != "NEW" {
 		t.Fatalf("config %+v, %v; want NEW with ID NEW", cfg, err)
 	}
+	if calls := dropped(t, paths, cfg.Projects[0].URL, d); !slices.Contains(calls, "docker volume rm --force cinderline-WEB-repo") {
+		t.Errorf("docker calls %q, want WEB's volume removed", calls)
+	}
 	sec := secrets.New(paths.State)
 	for _, k := range []secrets.Kind{secrets.RunnerToken, secrets.GitToken} {
 		if v, _, err := sec.Get(cfg.Projects[0], k); v != runnerToken {
@@ -1870,9 +1888,6 @@ func TestAPIRenameProject(t *testing.T) {
 		if _, _, err := sec.Get(config.Project{LocalID: "WEB", URL: cfg.Projects[0].URL, Workspace: "default"}, k); !errors.Is(err, secrets.ErrNotFound) {
 			t.Errorf("%s of WEB: %v, want moved away", k, err)
 		}
-	}
-	if calls := dropped(t, paths, cfg.Projects[0].URL, d); !slices.Contains(calls, "docker volume rm --force cinderline-WEB-repo") {
-		t.Errorf("docker calls %q, want WEB's volume removed", calls)
 	}
 
 	if w := send(t, h, "POST", tok, "/api/projects/NEW/rename", `{"confirm": "NEW"}`); w.Code != http.StatusNoContent || *reloads != 1 {

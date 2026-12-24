@@ -175,10 +175,13 @@
     const none = any ? "" : t("Nothing is set up yet. You can continue, but the runner cannot run an agent until one tool has a key or a sign-in.");
     if ($("models-none").textContent !== none) $("models-none").replaceChildren(...none ? [el("p", "muted", none)] : []);
   };
-  // The keys are read on opening, after a save and when a sign-in changed
-  // (a runner's login deletes that client's key), not on every ask: reading
-  // them reads the keychain.
-  const loadKeys = () => getJSON("/api/keys").then((k) => { keys = k; draw(); }, () => {});
+  // The keys are read on opening, after a save, when a sign-in changed and
+  // again after a failure, not on every ask: reading them reads the keychain.
+  let keysFailed = false;
+  const loadKeys = () => {
+    keysFailed = false;
+    return getJSON("/api/keys").then((k) => { loaded(); keys = k; draw(); }, (e) => { keysFailed = true; failed(e); });
+  };
   let asking = false, seen = "";
   const askSignIns = () => {
     if (asking) return;
@@ -196,11 +199,14 @@
     loadKeys();
     askSignIns();
   }, () => {});
-  // Every few seconds while step 2 is shown, so a sign-in in Terminal shows
-  // without a reload.
+  // Every few seconds: the sign-ins while step 2 is shown, so one in Terminal
+  // shows without a reload, and on any step the keys after a failure, as Done
+  // needs them too.
   const models = $("h-models").closest("section");
   setInterval(() => {
-    if (!models.hidden && document.visibilityState === "visible") askSignIns();
+    if (document.visibilityState !== "visible") return;
+    if (keysFailed) loadKeys();
+    if (!models.hidden) askSignIns();
   }, 4000);
 
   // Step 3, Done: what is set up and what is still missing, each with where

@@ -606,7 +606,9 @@ func TestSetupModelsStep(t *testing.T) {
 			t.Errorf("setup.js has no sign-in steps for %s", c)
 		}
 	}
-	for _, s := range []string{`copyable(name + " login " + c)`, `getJSON("/api/signins")`, `getJSON("/api/keys")`, `setInterval(`} {
+	for _, s := range []string{`copyable(name + " login " + c)`, `getJSON("/api/signins")`, `getJSON("/api/keys")`, `setInterval(`,
+		// CLR-585: a failed read of the keys is shown and asked again.
+		`(e) => { keysFailed = true; failed(e); }`, `if (keysFailed) loadKeys();`} {
 		if !strings.Contains(string(js), s) {
 			t.Errorf("setup.js has no %s", s)
 		}
