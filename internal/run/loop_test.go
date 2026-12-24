@@ -688,6 +688,48 @@ func TestHousekeepingSkipsTheIssuesInFlight(t *testing.T) {
 	}
 }
 
+// CLR-595: an empty review list starts no upkeep pass, whose end would poll
+// again at once; the list is still asked for again after review_after.
+func TestAnEmptyReviewListCausesNoExtraPoll(t *testing.T) {
+	const wait = 200 * time.Millisecond
+	old := waitFor
+	t.Cleanup(func() { waitFor = old })
+	waitFor = func(time.Duration) time.Duration { return wait }
+	r := answer(t, proj, `"review":[]`)
+	r.body = strings.Replace(r.body, `"review_after":300`, `"review_after":1`, 1)
+	var at, asked []time.Time
+	runLoop(t, newFixture(t), &fakeApp{}, nil, nil, func(_ int, req cinderline.PollRequest, stop func()) reply {
+		at = append(at, time.Now())
+		if req.Review != nil {
+			asked = append(asked, time.Now())
+		}
+		if len(asked) == 2 {
+			stop()
+		}
+		return r
+	})
+	for i := 1; i < len(at); i++ {
+		if gap := at[i].Sub(at[i-1]); gap < wait {
+			t.Errorf("poll %d came %v after the one before, want at least %v", i, gap, wait)
+		}
+	}
+	if gap := asked[1].Sub(asked[0]); gap < time.Second {
+		t.Errorf("review sent again after %v, want review_after, 1s", gap)
+	}
+}
+
+// The end of an upkeep pass with items polls at once: a job the pass held
+// back need not wait for poll_after.
+func TestAnUpkeepPassWithItemsPollsAtOnce(t *testing.T) {
+	f := newFixture(t)
+	f.ws.Behinds = []workspace.BehindReply{{}}
+	f.fg.MergeStates = []forge.MergeStateReply{{}}
+	old := waitFor
+	t.Cleanup(func() { waitFor = old })
+	waitFor = func(time.Duration) time.Duration { return time.Hour }
+	runLoop(t, f, &fakeApp{}, nil, nil, stopAt(1, answer(t, proj, `"review":[{"ref":"CSR-7","title":"T","merge":false}]`)))
+}
+
 // The first detection's result brings the next poll forward, so a job need
 // not wait a whole interval after a start.
 func TestTheFirstDetectionPollsAtOnce(t *testing.T) {

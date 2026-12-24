@@ -379,7 +379,7 @@ func (l *loop) poll() (wait time.Duration) {
 	}
 	if review {
 		l.facts = nil // delivered
-		if ans.Review != nil && !l.draining {
+		if len(ans.Review) > 0 && !l.draining {
 			l.startUpkeep(proj, ans.Review)
 		} else {
 			l.lastUpkeep = time.Now()
