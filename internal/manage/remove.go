@@ -198,6 +198,13 @@ func Busy(ctx context.Context, paths config.Paths, x workspace.Exec, st localapi
 	return nil
 }
 
+// Leftovers names what the runner keeps of p outside config.json and where,
+// for a warning that DropLocal did not remove it.
+func Leftovers(state string, p config.Project) string {
+	return fmt.Sprintf("its volumes, listed with `docker volume ls --filter label=%s`; its secrets, the entries of `%s` in the keychain or in secrets.json in %s that end in `%s %s`; its session notes, %s; its outbox, %s; and its runs' files, the folders `%s` in attachments, agent-outbox and library-skills in %s",
+		workspace.ProjectLabel(p.ID()), name.Name, state, p.ID(), p.URL, run.PausedDir(state, p), run.OutboxFile(state, p), p.ID(), state)
+}
+
 // DropLocal removes what p's ID names outside config.json: its Docker
 // containers, networks and volumes (the clones and the clients' sign-ins,
 // decision 2026-11-11-audit-fixes), its runs' attachments, outbox and
@@ -205,33 +212,36 @@ func Busy(ctx context.Context, paths config.Paths, x workspace.Exec, st localapi
 // (CLR-566) unless a project in config.json still has the ID, and its
 // secrets, its session notes and its outbox unless a project there still
 // has both p's URL and its ID (CLR-468): a project removed and added again
-// keeps what its runs left there, and the secrets it may hold itself. Its
-// runs hold them: call it once p's loop has ended. It only warns.
+// keeps what its runs left there, and the secrets it may hold itself. With a
+// config.json that cannot be read it removes nothing, as p may be in it
+// again (CLR-604). Its runs hold them: call it once p's loop has ended. It
+// only warns.
 func DropLocal(ctx context.Context, paths config.Paths, sec *secrets.Secrets, x workspace.Exec, p config.Project, warn func(error)) {
-	keepNotes := false
-	var keepSecrets []secrets.Kind
+	cfg, err := Load(paths)
+	if err != nil {
+		warn(fmt.Errorf("nothing %s left on this machine is removed, as config.json cannot be read to see whether the project was added again: %w; once it can be read, and only if no project in it has the id `%s`, remove by hand %s", p.Key, err, p.ID(), Leftovers(paths.State, p)))
+		return
+	}
 	// These names carry only the ID, so a namesake on another instance still uses them.
-	if cfg, err := Load(paths); err != nil {
-		warn(err)
-	} else {
-		if !slices.ContainsFunc(cfg.Projects, func(q config.Project) bool { return q.ID() == p.ID() }) {
-			label := "label=" + workspace.ProjectLabel(p.ID())
-			if err := RemoveLabelled(ctx, x, label); err != nil {
-				warn(fmt.Errorf("%s's Docker volumes, with its clones and sign-ins, are not all removed; list them with `docker volume ls --filter %s`: %w", p.Key, label, err))
-			}
-			if err := run.DropFiles(paths.State, p); err != nil {
+	if !slices.ContainsFunc(cfg.Projects, func(q config.Project) bool { return q.ID() == p.ID() }) {
+		label := "label=" + workspace.ProjectLabel(p.ID())
+		if err := RemoveLabelled(ctx, x, label); err != nil {
+			warn(fmt.Errorf("%s's Docker volumes, with its clones and sign-ins, are not all removed; list them with `docker volume ls --filter %s`: %w", p.Key, label, err))
+		}
+		if err := run.DropFiles(paths.State, p); err != nil {
+			warn(err)
+		}
+		for _, client := range config.LimitClients {
+			if err := run.ForgetWindows(paths.State, client, p); err != nil {
 				warn(err)
 			}
-			for _, client := range config.LimitClients {
-				if err := run.ForgetWindows(paths.State, client, p); err != nil {
-					warn(err)
-				}
-			}
 		}
-		// A project added again at the same URL keeps the notes and outbox its old runs left (CLR-468).
-		if i := slices.IndexFunc(cfg.Projects, func(q config.Project) bool { return q.URL == p.URL && q.ID() == p.ID() }); i >= 0 {
-			keepNotes, keepSecrets = true, secrets.Kinds(cfg.Projects[i])
-		}
+	}
+	keepNotes := false
+	var keepSecrets []secrets.Kind
+	// A project added again at the same URL keeps the notes and outbox its old runs left (CLR-468).
+	if i := slices.IndexFunc(cfg.Projects, func(q config.Project) bool { return q.URL == p.URL && q.ID() == p.ID() }); i >= 0 {
+		keepNotes, keepSecrets = true, secrets.Kinds(cfg.Projects[i])
 	}
 	for _, k := range secrets.Kinds(p) {
 		if slices.Contains(keepSecrets, k) {

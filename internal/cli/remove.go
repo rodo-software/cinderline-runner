@@ -12,8 +12,6 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/localapi"
 	"github.com/rodo-software/cinderline-runner/internal/manage"
-	"github.com/rodo-software/cinderline-runner/internal/name"
-	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
 // remove deletes a project's config entry, makes a running runner drop it,
@@ -68,8 +66,8 @@ func (c *CLI) waitProject(p config.Project) bool {
 	case errors.Is(err, localapi.ErrNotRunning): // no daemon, no loop
 		return true
 	case err != nil:
-		fmt.Fprintf(c.Stdout, "Warning: stopped waiting (%v): %s still finishes its runs, and its stored secrets, Docker volumes, session notes and outbox are kept; once they have ended, remove its volumes, listed with `docker volume ls --filter label=%s`, and its secrets, the entries of `%s` in the keychain or in secrets.json in %s that end in `%s %s`.\n",
-			err, p.Key, workspace.ProjectLabel(p.ID()), name.Name, c.Paths.State, p.ID(), p.URL)
+		fmt.Fprintf(c.Stdout, "Warning: stopped waiting (%v): %s still finishes its runs, and its stored secrets, Docker volumes, session notes and outbox are kept; once they have ended, remove %s.\n",
+			err, p.Key, manage.Leftovers(c.Paths.State, p))
 		return false
 	}
 	if _, err := c.daemon().Status(ctx); errors.Is(err, localapi.ErrNotRunning) {

@@ -1858,6 +1858,35 @@ func TestAPIRemoveProject(t *testing.T) {
 	}
 }
 
+// CLR-604: when config.json cannot be read once the loop has ended, the log
+// says the project's data stays, and not that it was removed.
+func TestAPIRemoveProjectUnreadableConfig(t *testing.T) {
+	var draining atomic.Bool
+	draining.Store(true)
+	ended := make(chan struct{})
+	h, tok, paths, _, d := projectHandler(t, "https://a.example.com", &draining, func(hs *Handlers) {
+		whenEnded := hs.WhenEnded
+		hs.WhenEnded = func(id string, do func()) { whenEnded(id, func() { do(); close(ended) }) }
+	})
+	if w := send(t, h, "DELETE", tok, "/api/projects/WEB", `{"confirm": "WEB"}`); w.Code != http.StatusNoContent {
+		t.Fatalf("DELETE = %d %s, want 204", w.Code, w.Body)
+	}
+	if err := os.WriteFile(paths.File, []byte(`{`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	draining.Store(false)
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the clean-up did not end")
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if log := d.log.String(); !strings.Contains(log, "not all removed") || strings.Contains(log, "removed the project's stored secrets") {
+		t.Errorf("log %s\nwant the warning, and no line that says all was removed", log)
+	}
+}
+
 // CLR-589: while the daemon stops, every change is refused with a 503 in the
 // page's language before anything is saved, and reading works; the same
 // requests work once it runs again.

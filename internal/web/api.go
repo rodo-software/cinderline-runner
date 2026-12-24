@@ -560,7 +560,11 @@ func (h *Handlers) dropWhenEnded(p config.Project) {
 	h.WhenEnded(p.ID(), func() {
 		manage.Writes.Lock() // so no write adds a project with p's ID meanwhile
 		defer manage.Writes.Unlock()
-		manage.DropLocal(context.Background(), h.Paths, h.Secrets, h.Exec, p, h.warn(p.Key))
+		warn, removed := h.warn(p.Key), true
+		manage.DropLocal(context.Background(), h.Paths, h.Secrets, h.Exec, p, func(err error) { removed = false; warn(err) })
+		if !removed {
+			return // the warnings say what stays
+		}
 		h.Log.Info("removed the project's stored secrets, Docker volumes, session notes and outbox", "project", p.Key)
 	})
 }

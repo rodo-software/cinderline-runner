@@ -217,6 +217,55 @@ func TestDropLocal(t *testing.T) {
 	}
 }
 
+// CLR-604: with a config.json that cannot be read, DropLocal cannot tell
+// whether the project was added again: it removes nothing, and its one
+// warning says so and where everything is.
+func TestDropLocalUnreadableConfig(t *testing.T) {
+	p, sec := addSetup(t, web)
+	withSecrets(t, sec, web)
+	notes, outbox := run.PausedDir(p.State, web), run.OutboxFile(p.State, web)
+	files := []string{filepath.Join(notes, "WEB-1.json"), outbox}
+	for _, dir := range []string{"attachments", "agent-outbox", "library-skills"} {
+		files = append(files, filepath.Join(p.State, dir, "WEB", "WEB-1", "f"))
+	}
+	for _, f := range files {
+		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte(`{}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(p.File, []byte(`{"version": 1,`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	d := &docker{}
+	var warnings []string
+	DropLocal(context.Background(), p, sec, d.exec, web, func(err error) { warnings = append(warnings, err.Error()) })
+	if len(warnings) != 1 {
+		t.Fatalf("warnings %q, want one", warnings)
+	}
+	for _, want := range []string{p.File, "nothing", "id `WEB`", "label=cinderline.project=WEB", "`WEB " + web.URL + "`", notes, outbox, "attachments, agent-outbox and library-skills"} {
+		if !strings.Contains(warnings[0], want) {
+			t.Errorf("warning %q, want %q in it", warnings[0], want)
+		}
+	}
+	for _, k := range []secrets.Kind{secrets.RunnerToken, secrets.GitToken} {
+		if stored(t, sec, web, k) == "" {
+			t.Errorf("%s was deleted", k)
+		}
+	}
+	for _, f := range files {
+		if _, err := os.Stat(f); err != nil {
+			t.Errorf("%s is gone: %v", f, err)
+		}
+	}
+	if len(d.calls) != 0 {
+		t.Errorf("docker calls %q, want none", d.calls)
+	}
+}
+
 // CLR-302: RenameProject gives the project the key its instance gives it
 // now and the ID with it, and moves its secrets; it refuses another
 // new_key than the instance's and a project with a run in flight, and says
