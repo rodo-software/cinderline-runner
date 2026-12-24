@@ -44,13 +44,19 @@ func recorder(fail map[int]error) (*Docker, *[]execCall) {
 }
 
 // atBranch is the answer to a push's look at the clone's HEAD (Docker.tip)
-// that lets it go on: the branch's commit, tip; "" for any other command.
+// and at the ref it fetched (Docker.fetchFromClone) that lets it go on: the
+// branch's commit, tip; "" for any other command.
 func atBranch(argv []string) string {
-	if slices.Contains(argv, "--points-at") {
+	switch {
+	case slices.Contains(argv, "--points-at"):
 		return tip + "\n"
+	case slices.Contains(argv, fetchedFormat):
+		return tip + ":" + argv[len(argv)-1] + "\n"
 	}
 	return ""
 }
+
+const fetchedFormat = "--format=%(objectname):%(refname)"
 
 const tip = "7e1d2c3b4a5968778695a4b3c2d1e0f123456789"
 
@@ -117,6 +123,9 @@ func TestDockerPush(t *testing.T) {
 		{nil, helperArgv(issueLabels, noTokenEnv, cloneMounts,
 			"-c", "safe.directory=/runs/CSR-29", "-C", "/repo", "fetch", "--quiet", "--no-tags",
 			"/runs/CSR-29", "+"+tip+":refs/push/cinderline/CSR-29")},
+		// git may skip the ref and exit 0, so it is read back (CLR-602).
+		{nil, helperArgv(issueLabels, noTokenEnv, repoMount,
+			"-C", "/repo", "for-each-ref", fetchedFormat, "refs/push/cinderline/CSR-29")},
 		// The scan: every commit no other remote branch has, with what it adds.
 		{nil, helperArgv(issueLabels, noTokenEnv, repoMount,
 			"-C", "/repo", "log", "-p", "--text", "--no-color", "--no-textconv", "--no-ext-diff", "--diff-merges=remerge", "--pretty=medium", "--no-decorate",
@@ -141,14 +150,14 @@ func TestDockerPush(t *testing.T) {
 
 // CLR-579: the fetch of side branches mounts and names what a push's does.
 func TestDockerSaveBranchesMountsOnlyTheClone(t *testing.T) {
-	d, calls := scripted([]string{"  " + tip + " refs/heads/side\n", tip + "\n"}, nil)
 	kept := "refs/kept/CSR-29/side/" + tip
+	d, calls := scripted([]string{"  " + tip + " refs/heads/side\n", tip + "\n", "", tip + ":" + kept + "\n"}, nil)
 	if got, err := d.SaveBranches(context.Background(), "/runs/CSR-29"); err != nil || !slices.Equal(got, []string{kept}) {
 		t.Fatalf("SaveBranches = %q, %v", got, err)
 	}
 	want := execCall{nil, helperArgv(issueLabels, noTokenEnv, cloneMounts,
 		"-c", "safe.directory=/runs/CSR-29", "-C", "/repo", "fetch", "--quiet", "--no-tags", "/runs/CSR-29", tip+":"+kept)}
-	if got := (*calls)[len(*calls)-1]; !reflect.DeepEqual(got, want) {
+	if got := (*calls)[2]; !reflect.DeepEqual(got, want) {
 		t.Errorf("fetch =\n%q\nwant\n%q", got, want)
 	}
 }
@@ -293,7 +302,7 @@ func TestCommandErrorCommand(t *testing.T) {
 	want := []string{
 		"docker volume create", "docker run", "git fetch", // Fetch: init is a script
 		"docker volume create", "docker run", "git clone", "git rev-parse", "git checkout", // Prepare
-		"git for-each-ref", "git fetch", "git log", "git diff", "git push", "git update-ref", // Push
+		"git for-each-ref", "git fetch", "git for-each-ref", "git log", "git diff", "git push", "git update-ref", // Push
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("commands = %q, want %q", got, want)

@@ -551,3 +551,41 @@ func TestDockerSaveBranchesOfAHalfMadeClone(t *testing.T) {
 		}
 	}
 }
+
+// CLR-602: a clone whose .git/shallow names a commit the helper's clone
+// lacks: git fetch skips the ref and exits 0. The second push fails instead
+// of pushing the old head again, the clone stays stranded, and its branch is
+// not called saved.
+func TestDockerRefusesAFetchThatSkippedTheCommit(t *testing.T) {
+	ctx := context.Background()
+	w := newGitWorld(t)
+	pushed := commitFiles(t, w.clone, map[string]string{"a": "a"})
+	if _, err := w.d.Push(ctx, w.dir, w.branch, "main", ""); err != nil {
+		t.Fatal(err)
+	}
+	head := commitFiles(t, w.clone, map[string]string{"b": "b"})
+	if err := os.WriteFile(filepath.Join(w.clone, ".git", "shallow"), []byte(head+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := w.d.Push(ctx, w.dir, w.branch, "main", ""); err == nil || !strings.Contains(err.Error(), head) {
+		t.Errorf("Push = %v; want an error that names %s", err, head)
+	}
+	if got := w.forgeHead(t, w.branch); got != pushed {
+		t.Errorf("the forge is at %s, want %s", got, pushed)
+	}
+	if got := repoGit(t, w.clone, "rev-parse", "refs/remotes/origin/"+w.branch); got != pushed {
+		t.Errorf("the clone's origin/%s is at %s, want it left at %s", w.branch, got, pushed)
+	}
+	if s, err := w.d.Stranded(ctx); err != nil || !slices.Equal(s, []Clone{{Dir: w.clone, Branch: w.branch}}) {
+		t.Errorf("Stranded = %+v, %v; want the clone", s, err)
+	}
+
+	// A second branch that does arrive hides nothing.
+	repoGit(t, w.clone, "branch", "lost")
+	repoGit(t, w.clone, "checkout", "--quiet", "-b", "fine", pushed)
+	commitFiles(t, w.clone, map[string]string{"c": "c"})
+	if got, err := w.d.SaveBranches(ctx, w.dir); err == nil || !strings.Contains(err.Error(), head) {
+		t.Errorf("SaveBranches = %q, %v; want an error that names %s", got, err, head)
+	}
+}

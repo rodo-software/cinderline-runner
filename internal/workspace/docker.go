@@ -402,10 +402,32 @@ func (d *Docker) tip(ctx context.Context, dir, branch string, atHead bool) (stri
 // no other clone, and each spec's source is a commit hash read with the
 // clone's own mounts, never a ref name, which could be a link into the repo
 // volume, mounted here but not for an entry of a comparison.
+// A commit named in the clone's .git/shallow and missing here makes git skip
+// its ref and exit 0, so each target is read back: an error unless it holds
+// the commit asked for (CLR-602). The caller holds repoMu.
 func (d *Docker) fetchFromClone(ctx context.Context, labels []string, dir string, specs ...string) error {
 	// The clone belongs to the agent's UID, so git needs it named safe; only
 	// that exact path.
-	return d.helper(ctx, labels, false, dir, append([]string{"-c", "safe.directory=" + dir, "-C", RepoPath, "fetch", "--quiet", "--no-tags", dir}, specs...)...)
+	if err := d.helper(ctx, labels, false, dir, append([]string{"-c", "safe.directory=" + dir, "-C", RepoPath, "fetch", "--quiet", "--no-tags", dir}, specs...)...); err != nil {
+		return err
+	}
+	args := []string{"-C", RepoPath, "for-each-ref", "--format=%(objectname):%(refname)"}
+	for _, s := range specs {
+		_, to, _ := strings.Cut(s, ":")
+		args = append(args, to)
+	}
+	out, err := d.helperOutput(ctx, labels, false, "", args...)
+	if err != nil {
+		return err
+	}
+	got := strings.Fields(out)
+	for _, s := range specs {
+		if s = strings.TrimPrefix(s, "+"); !slices.Contains(got, s) {
+			commit, to, _ := strings.Cut(s, ":")
+			return fmt.Errorf("git fetched nothing to %s: commit %s of the issue's clone did not arrive, which happens when the clone's .git/shallow names a commit that was never pushed", to, commit)
+		}
+	}
+	return nil
 }
 
 // helper runs git with args in a throwaway helper container with the repo

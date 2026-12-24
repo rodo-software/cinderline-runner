@@ -136,8 +136,8 @@ func TestDockerPushStopsAtKnownSecret(t *testing.T) {
 	if !errors.Is(err, ErrSecret) {
 		t.Fatalf("Push = %v, want ErrSecret", err)
 	}
-	if len(*calls) != 3 {
-		t.Errorf("ran %d commands, want the look at HEAD, the fetch and the scan only: nothing pushed, the clone untouched", len(*calls))
+	if len(*calls) != 4 {
+		t.Errorf("ran %d commands, want the look at HEAD, the fetch, its check and the scan only: nothing pushed, the clone untouched", len(*calls))
 	}
 	if !hasKnown(found) || strings.Contains(err.Error(), knownToken) {
 		t.Errorf("found %+v, error %q: want the known secrets and no value", found, err)
@@ -156,7 +156,7 @@ func TestDockerPushWarnsAndPushes(t *testing.T) {
 	if want := []Secret{{Kind: "private key block", Commit: commitA}}; !reflect.DeepEqual(found, want) {
 		t.Errorf("found %+v, want %+v", found, want)
 	}
-	if len(*calls) != 6 {
-		t.Errorf("ran %d commands, want the look at HEAD, fetch, scan, CI files guard, push and update-ref", len(*calls))
+	if len(*calls) != 7 {
+		t.Errorf("ran %d commands, want the look at HEAD, fetch, its check, scan, CI files guard, push and update-ref", len(*calls))
 	}
 }
