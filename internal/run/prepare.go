@@ -540,17 +540,17 @@ func (p *Project) saveBranches(ctx context.Context, ref, dir string) error {
 	return nil
 }
 
-// catchUp merges the base into continued work before the first step. What
-// a paused turn left is committed first. It returns a conflict for the
-// run's first request; an error only logs: publish tries again.
+// catchUp merges the base into continued work before the first step
+// (mergeBase). What a paused turn left is committed first. It returns a
+// conflict for the run's first request; an error only logs: publish tries
+// again.
 func (p *Project) catchUp(ctx context.Context, j *job) *conflict {
 	log := p.Log.With("project", p.Config.Key, "issue", j.ref)
-	author := leadAuthor(j.team)
-	if _, err := p.Workspace.Commit(ctx, j.dir, author, j.ref+": "+j.title); err != nil {
+	if _, err := p.Workspace.Commit(ctx, j.dir, leadAuthor(j.team), j.ref+": "+j.title); err != nil {
 		log.Warn("base not merged in", "err", err)
 		return nil
 	}
-	cf, err := updateBranch(ctx, p.Workspace, j.ref, j.dir, j.base, author, j.isolate)
+	cf, err := p.mergeBase(ctx, j)
 	switch {
 	case err != nil:
 		log.Warn("base not merged in", "err", err)

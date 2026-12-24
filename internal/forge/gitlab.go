@@ -81,6 +81,7 @@ type gitlabMR struct {
 	SHA          string `json:"sha"` // the head
 	State        string `json:"state"`
 	SourceBranch string `json:"source_branch"`
+	TargetBranch string `json:"target_branch"`
 	// A merge request from a fork has its own source project; its branch
 	// can have the same name as the runner's (CLR-237).
 	SourceProjectID int `json:"source_project_id"`
@@ -89,6 +90,10 @@ type gitlabMR struct {
 
 // own reports whether mr comes from the project itself, not from a fork.
 func (mr gitlabMR) own() bool { return mr.SourceProjectID == mr.TargetProjectID }
+
+func (mr gitlabMR) pullRequest() PullRequest {
+	return PullRequest{Number: mr.IID, URL: mr.WebURL, Target: mr.TargetBranch}
+}
 
 func (g *GitLab) DefaultBranch(ctx context.Context) (string, error) {
 	var r struct {
@@ -105,7 +110,7 @@ func (g *GitLab) OpenPullRequest(ctx context.Context, in PullRequestInput) (Pull
 	}, &mr)
 	// GitLab answers 409 when the source branch already has an open merge request.
 	if status(err) == http.StatusConflict {
-		if found, ok, ferr := g.FindPullRequest(ctx, in.Branch); ferr == nil && ok {
+		if found, ok, ferr := g.FindPullRequest(ctx, in.Branch, in.Base); ferr == nil && ok {
 			found.AlreadyOpen = true
 			return found, nil
 		}
@@ -113,7 +118,7 @@ func (g *GitLab) OpenPullRequest(ctx context.Context, in PullRequestInput) (Pull
 	if err != nil {
 		return PullRequest{}, err
 	}
-	return PullRequest{Number: mr.IID, URL: mr.WebURL}, nil
+	return mr.pullRequest(), nil
 }
 
 // quickAction is the start of a line GitLab may run as a quick action, such
@@ -128,17 +133,17 @@ func (g *GitLab) SetBody(ctx context.Context, pr PullRequest, body string) error
 		map[string]string{"description": quickAction.ReplaceAllString(body, " /")}, nil)
 }
 
-func (g *GitLab) FindPullRequest(ctx context.Context, branch string) (PullRequest, bool, error) {
+func (g *GitLab) FindPullRequest(ctx context.Context, branch, base string) (PullRequest, bool, error) {
 	var mrs []gitlabMR
 	if err := g.do(ctx, http.MethodGet, g.project+"/merge_requests?state=opened&source_branch="+url.QueryEscape(branch), nil, &mrs); err != nil {
 		return PullRequest{}, false, err
 	}
-	for _, mr := range mrs {
-		if mr.SourceBranch == branch && mr.own() {
-			return PullRequest{Number: mr.IID, URL: mr.WebURL}, true, nil
-		}
+	mrs = slices.DeleteFunc(mrs, func(mr gitlabMR) bool { return mr.SourceBranch != branch || !mr.own() })
+	if len(mrs) == 0 {
+		return PullRequest{}, false, nil
 	}
-	return PullRequest{}, false, nil
+	into := slices.IndexFunc(mrs, func(mr gitlabMR) bool { return mr.TargetBranch == base })
+	return mrs[max(into, 0)].pullRequest(), true, nil
 }
 
 // RequestMerge asks GitLab to squash-merge the merge request and delete its
@@ -183,17 +188,17 @@ func (g *GitLab) CancelMerge(ctx context.Context, pr PullRequest) error {
 	return nil
 }
 
-func (g *GitLab) MergeState(ctx context.Context, branch string, _ bool) (PullState, error) {
+func (g *GitLab) MergeState(ctx context.Context, branch, base string, _ bool) (PullState, error) {
 	var mrs []gitlabMR
 	if err := g.do(ctx, http.MethodGet, g.project+"/merge_requests?source_branch="+url.QueryEscape(branch)+"&state=all", nil, &mrs); err != nil {
 		return PullState{}, err
 	}
-	// The newest of the project's own: GitLab lists by creation, newest first.
-	i := slices.IndexFunc(mrs, gitlabMR.own)
-	if i < 0 {
+	mrs = slices.DeleteFunc(mrs, func(mr gitlabMR) bool { return !mr.own() })
+	if len(mrs) == 0 {
 		return PullState{}, nil
 	}
-	mr := mrs[i]
+	into := slices.IndexFunc(mrs, func(mr gitlabMR) bool { return mr.State == "opened" && mr.TargetBranch == base })
+	mr := mrs[max(into, 0)] // else the newest of the project's own: GitLab lists by creation, newest first
 	switch mr.State {
 	case "merged":
 		return PullState{State: MergeMerged, Head: mr.SHA, URL: mr.WebURL}, nil
@@ -215,7 +220,7 @@ func (g *GitLab) MergeState(ctx context.Context, branch string, _ bool) (PullSta
 	if err := g.do(ctx, http.MethodGet, g.project+"/merge_requests/"+strconv.Itoa(mr.IID), nil, &one); err != nil {
 		return PullState{}, err
 	}
-	s := PullState{State: MergePending, Head: one.SHA, URL: mr.WebURL}
+	s := PullState{State: MergePending, Head: one.SHA, URL: mr.WebURL, Target: mr.TargetBranch}
 	p := one.HeadPipeline
 	if p != nil && gitlabRunning(p.Status) {
 		s.Running = true

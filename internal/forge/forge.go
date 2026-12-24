@@ -26,14 +26,15 @@ import (
 type Forge interface {
 	DefaultBranch(ctx context.Context) (string, error)
 	// OpenPullRequest opens a pull request for in.Branch, or returns the open
-	// one that already exists for it, unchanged and with AlreadyOpen.
+	// one FindPullRequest finds for it, unchanged and with AlreadyOpen.
 	OpenPullRequest(ctx context.Context, in PullRequestInput) (PullRequest, error)
 	// SetBody replaces the body of the open pull request pr and nothing else.
 	SetBody(ctx context.Context, pr PullRequest, body string) error
 	// FindPullRequest returns the open pull request of branch; found is
 	// false when none is open, so a pull request a person closed is not
-	// opened again.
-	FindPullRequest(ctx context.Context, branch string) (pr PullRequest, found bool, err error)
+	// opened again. A branch can have one open per target: the one into base
+	// goes first (decision 2026-12-24-pull-request-with-another-target).
+	FindPullRequest(ctx context.Context, branch, base string) (pr PullRequest, found bool, err error)
 	// RequestMerge asks the forge to merge pr once its checks pass, or merges
 	// it now when it can. ErrNoAutoMerge: the forge merges nothing by itself.
 	// now is true only when the runner, after ErrNoAutoMerge, saw the checks
@@ -44,13 +45,13 @@ type Forge interface {
 	// and nothing else: pr stays open. Nothing scheduled is success.
 	CancelMerge(ctx context.Context, pr PullRequest) error
 	// MergeState is where the newest pull request of branch stands, in any
-	// state; State "" when the branch has none. By branch: the runner keeps
-	// no pull request numbers (0091). merge is true only for a merge
-	// check: then GitHub also reads an open pull request's merge answer,
-	// one more request the upkeep does not pay (decision
-	// 2026-12-20-merge-check-findings); the other forges have it already
-	// and ignore it.
-	MergeState(ctx context.Context, branch string, merge bool) (PullState, error)
+	// state, but an open one into base goes first; State "" when the branch
+	// has none. By branch: the runner keeps no pull request numbers (0091).
+	// merge is true only for a merge check: then GitHub also reads an open
+	// pull request's merge answer, one more request the upkeep does not pay
+	// (decision 2026-12-20-merge-check-findings); the other forges have it
+	// already and ignore it.
+	MergeState(ctx context.Context, branch, base string, merge bool) (PullState, error)
 	// CheckLog is the end of the log of a check MergeState named, at most
 	// logBytes; "" and no error, or a *NoLog saying why, when the forge has
 	// no log of it the runner can read. The runner reads it through Log.
@@ -81,6 +82,7 @@ type PullRequestInput struct {
 type PullRequest struct {
 	Number int
 	URL    string
+	Target string // the branch it merges into; "" when the forge names none
 	// AlreadyOpen: OpenPullRequest found it instead of opening it, so it does
 	// not have the body it was given. FindPullRequest leaves it false.
 	AlreadyOpen bool
@@ -101,6 +103,9 @@ type PullState struct {
 	State MergeState
 	Head  string // its head commit; Bitbucket names it by a short hash
 	URL   string // the pull request's page
+	// With MergePending or MergeFailed: the branch it merges into; "" when
+	// the forge names none.
+	Target string
 	// With MergeFailed: Running says a check of the head has not finished,
 	// and Failed are the head's failed checks, without their logs.
 	Running bool

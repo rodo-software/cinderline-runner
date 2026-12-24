@@ -123,7 +123,7 @@ func TestIntegrationOneIssueToForgejo(t *testing.T) {
 		t.Errorf("the agent's spec names the forge %s: %s", env.forge, s)
 	}
 
-	pr, found, err := fg.FindPullRequest(ctx, branch)
+	pr, found, err := fg.FindPullRequest(ctx, branch, "main")
 	if err != nil || !found {
 		t.Fatalf("FindPullRequest = %+v, %v, %v; want the run's pull request", pr, found, err)
 	}
@@ -229,7 +229,7 @@ func TestIntegrationEmptyRepository(t *testing.T) {
 		if on := commits(branch); on[len(on)-1].SHA != initial {
 			t.Errorf("%s starts at %s, not on the initial commit %s", branch, on[len(on)-1].SHA, initial)
 		}
-		if _, found, err := w.fg.FindPullRequest(ctx, branch); !found || err != nil {
+		if _, found, err := w.fg.FindPullRequest(ctx, branch, "main"); !found || err != nil {
 			t.Errorf("FindPullRequest(%s) = %v, %v; want the run's pull request", branch, found, err)
 		}
 	}

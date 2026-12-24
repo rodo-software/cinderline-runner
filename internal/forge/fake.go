@@ -50,6 +50,7 @@ type MergeStateReply struct {
 	State           MergeState
 	Head            string
 	URL             string
+	Target          string
 	Running         bool
 	Failed          []Check
 	Unscheduled     string
@@ -130,10 +131,10 @@ func (f *Fake) SetBody(_ context.Context, pr PullRequest, body string) error {
 	return err
 }
 
-func (f *Fake) FindPullRequest(_ context.Context, branch string) (PullRequest, bool, error) {
+func (f *Fake) FindPullRequest(_ context.Context, branch, base string) (PullRequest, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.record("FindPullRequest", branch)
+	f.record("FindPullRequest", branch, base)
 	if len(f.Finds) == 0 {
 		return PullRequest{}, false, fmt.Errorf("%w for FindPullRequest", ErrNotScripted)
 	}
@@ -166,16 +167,16 @@ func (f *Fake) CancelMerge(_ context.Context, pr PullRequest) error {
 	return err
 }
 
-func (f *Fake) MergeState(_ context.Context, branch string, merge bool) (PullState, error) {
+func (f *Fake) MergeState(_ context.Context, branch, base string, merge bool) (PullState, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.record("MergeState", branch, merge)
+	f.record("MergeState", branch, base, merge)
 	if len(f.MergeStates) == 0 {
 		return PullState{}, fmt.Errorf("%w for MergeState", ErrNotScripted)
 	}
 	r := f.MergeStates[0]
 	f.MergeStates = f.MergeStates[1:]
-	return PullState{State: r.State, Head: r.Head, URL: r.URL, Running: r.Running, Failed: r.Failed, Unscheduled: r.Unscheduled, UnscheduledCode: r.UnscheduledCode,
+	return PullState{State: r.State, Head: r.Head, URL: r.URL, Target: r.Target, Running: r.Running, Failed: r.Failed, Unscheduled: r.Unscheduled, UnscheduledCode: r.UnscheduledCode,
 		Conflict: r.Conflict, Unmergeable: r.Unmergeable, MergeStatus: r.MergeStatus}, r.Err
 }
 

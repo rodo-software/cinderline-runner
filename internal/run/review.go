@@ -31,8 +31,9 @@ var pullRequestState = map[forge.MergeState]string{
 }
 
 // upkeep keeps the Review branches the app listed current, one pass, and
-// returns what it found for the next poll. Per item it pushes a stranded
-// clone first, and opens the pull request when there is none, also when no
+// returns what it found for the next poll. An item whose open pull request
+// targets another branch than the base is only reported (findOther). Per
+// other item it pushes a stranded clone first, and opens the pull request when there is none, also when no
 // clone was stranded but the forge has the branch (CLR-462); merges the
 // base into a branch that is behind and pushes it, or records the files
 // and their reason when that merge conflicts (aborted, nothing pushed);
@@ -110,7 +111,7 @@ func (p *Project) keepCurrent(ctx context.Context, fg forge.Forge, base string, 
 	fact := cinderline.ReviewFact{Ref: it.Ref, Conflicts: []string{}}
 	// shortcut: one forge request per Review issue and pass, no cache of
 	// pull requests that stay the same; keep one if a forge's rate limit bites.
-	pull, err := fg.MergeState(ctx, branch, false)
+	pull, err := fg.MergeState(ctx, branch, base, false)
 	if err != nil {
 		level := slog.LevelWarn
 		if forge.Permanent(err) {
@@ -127,6 +128,16 @@ func (p *Project) keepCurrent(ctx context.Context, fg forge.Forge, base string, 
 	fact.PullRequestURL = pull.URL
 	state, pushed := pull.State, false
 	open := state == forge.MergePending || state == forge.MergeFailed
+	if open && otherTarget(pull.Target, base) {
+		pr, other, err := p.findOther(ctx, fg, it.Ref, base)
+		if err != nil || !other { // !other: changed since the read above
+			log.Warn("pull request with another target not read again, the next pass does", "err", err)
+			return fact, false
+		}
+		fact.PullRequest = unsettled(state)
+		fact.Reason, fact.ReasonCode, fact.ReasonValues = baseChanged(pr.Target, base)
+		return fact, true
+	}
 	if ch := it.DivergedChoice; ch != nil && p.divergedOf(it.Ref) != nil {
 		// A person's choice for the diverged branch (app decision
 		// 2026-12-02-diverged-branch-choices) replaces the stranded push.
@@ -236,11 +247,11 @@ func (p *Project) keepCurrent(ctx context.Context, fg forge.Forge, base string, 
 // mergeable, the merge stays owed to a later pass (CLR-552).
 func (p *Project) requestReviewMerge(ctx context.Context, fg forge.Forge, it cinderline.ReviewItem, branch, base string, fact *cinderline.ReviewFact) (pushed bool) {
 	log := p.Log.With("project", p.Config.Key, "issue", it.Ref)
-	pr, found, err := fg.FindPullRequest(ctx, branch)
+	pr, found, err := fg.FindPullRequest(ctx, branch, base)
 	if err != nil {
 		log.Warn("merge not asked for", "err", err)
 	}
-	if err != nil || !found {
+	if err != nil || !found || otherTarget(pr.Target, base) { // the next pass reports another target
 		return false
 	}
 	log = log.With("pull_request", pr.URL)
@@ -327,8 +338,9 @@ func (p *Project) updateReviewBranch(ctx context.Context, it cinderline.ReviewIt
 // pull request opened, no base merged, no merge asked for and no logs read
 // (app decision 2026-12-10-check-merge-status). An open or failed one also
 // says, from MergeState's answer only, whether a check still runs, the
-// failed checks by name and what the forge says about merging it. A ref
-// whose state cannot be read is logged and answered unknown with the reason
+// failed checks by name and what the forge says about merging it, or that
+// it targets another branch than the base: a conflict with that branch
+// would have an agent merge the base in. A ref whose state cannot be read is logged and answered unknown with the reason
 // (app decision 2026-12-20-merge-check-notes); one that is no issue ref,
 // and every ref once ctx is done, is left out: the runner is stopping.
 func (p *Project) mergeChecks(ctx context.Context, proj cinderline.Project, refs []string) []cinderline.MergeCheckFact {
@@ -349,8 +361,13 @@ func (p *Project) mergeChecks(ctx context.Context, proj cinderline.Project, refs
 		}
 		return facts
 	}
+	base, baseErr := baseBranch(ctx, proj, fg)
 	for _, ref := range refs {
-		pull, err := fg.MergeState(ctx, name.Name+"/"+ref, true)
+		var pull forge.PullState
+		err := baseErr
+		if err == nil {
+			pull, err = fg.MergeState(ctx, name.Name+"/"+ref, base, true)
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				break
@@ -369,6 +386,9 @@ func (p *Project) mergeChecks(ctx context.Context, proj cinderline.Project, refs
 				}
 			}
 			fact.Reason, fact.ReasonCode, fact.ReasonValues = mergeReason(pull)
+			if otherTarget(pull.Target, base) {
+				fact.Reason, fact.ReasonCode, fact.ReasonValues = baseChanged(pull.Target, base)
+			}
 		}
 		facts = append(facts, fact)
 	}
@@ -483,7 +503,7 @@ func (p *Project) cancelMerges(ctx context.Context, proj cinderline.Project, ref
 		var pr forge.PullRequest
 		found, err := false, forgeErr
 		if err == nil {
-			pr, found, err = fg.FindPullRequest(limited, name.Name+"/"+ref)
+			pr, found, err = fg.FindPullRequest(limited, name.Name+"/"+ref, proj.BaseBranch)
 		}
 		if err == nil && found {
 			err = fg.CancelMerge(limited, pr)

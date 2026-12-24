@@ -107,7 +107,7 @@ func (p *Project) tidy(ctx context.Context, proj cinderline.Project, asked []str
 			p.Log.Warn("stranded branch not pushed: the forge is not known", "project", p.Config.Key, "issue", ref)
 			continue
 		}
-		state, err := fg.MergeState(ctx, c.Branch, false)
+		state, err := fg.MergeState(ctx, c.Branch, base(), false)
 		if err != nil {
 			p.Log.Warn("pull request not checked, stranded branch not pushed", "project", p.Config.Key, "issue", ref, "err", err)
 			continue

@@ -63,6 +63,13 @@ type forgejoPull struct {
 		SHA   string `json:"sha"`
 		Label string `json:"label"`
 	} `json:"head"`
+	Base struct {
+		Ref string `json:"ref"`
+	} `json:"base"`
+}
+
+func (p forgejoPull) pullRequest() PullRequest {
+	return PullRequest{Number: p.Number, URL: p.HTMLURL, Target: p.Base.Ref}
 }
 
 func (f *Forgejo) DefaultBranch(ctx context.Context) (string, error) {
@@ -80,7 +87,7 @@ func (f *Forgejo) OpenPullRequest(ctx context.Context, in PullRequestInput) (Pul
 	}, &pr)
 	// Forgejo answers 409 when the branch already has an open pull request.
 	if status(err) == http.StatusConflict {
-		if found, ok, ferr := f.FindPullRequest(ctx, in.Branch); ferr == nil && ok {
+		if found, ok, ferr := f.FindPullRequest(ctx, in.Branch, in.Base); ferr == nil && ok {
 			found.AlreadyOpen = true
 			return found, nil
 		}
@@ -88,16 +95,16 @@ func (f *Forgejo) OpenPullRequest(ctx context.Context, in PullRequestInput) (Pul
 	if err != nil {
 		return PullRequest{}, err
 	}
-	return PullRequest{Number: pr.Number, URL: pr.HTMLURL}, nil
+	return pr.pullRequest(), nil
 }
 
 func (f *Forgejo) SetBody(ctx context.Context, pr PullRequest, body string) error {
 	return f.do(ctx, http.MethodPatch, f.repo+"/pulls/"+strconv.Itoa(pr.Number), map[string]string{"body": body}, nil)
 }
 
-func (f *Forgejo) FindPullRequest(ctx context.Context, branch string) (PullRequest, bool, error) {
-	pr, err := f.find(ctx, "?state=open&sort=recentupdate&limit="+strconv.Itoa(forgejoPageSize), branch, false)
-	return PullRequest{Number: pr.Number, URL: pr.HTMLURL}, pr.Head.Label != "", err
+func (f *Forgejo) FindPullRequest(ctx context.Context, branch, base string) (PullRequest, bool, error) {
+	pr, err := f.find(ctx, "?state=open&sort=recentupdate&limit="+strconv.Itoa(forgejoPageSize), branch, base, false)
+	return pr.pullRequest(), pr.Head.Label != "", err
 }
 
 // RequestMerge asks Forgejo to squash-merge the pull request and delete
@@ -150,10 +157,10 @@ func (f *Forgejo) CancelMerge(ctx context.Context, pr PullRequest) error {
 // last update, so a closed older one someone commented on would otherwise
 // hide the newer open one (CLR-239). Only when none is open does it read
 // the list in any state, and take the newest there (CLR-512).
-func (f *Forgejo) MergeState(ctx context.Context, branch string, _ bool) (PullState, error) {
-	pr, err := f.find(ctx, "?state=open&sort=recentupdate&limit="+strconv.Itoa(forgejoPageSize), branch, false)
+func (f *Forgejo) MergeState(ctx context.Context, branch, base string, _ bool) (PullState, error) {
+	pr, err := f.find(ctx, "?state=open&sort=recentupdate&limit="+strconv.Itoa(forgejoPageSize), branch, base, false)
 	if err == nil && pr.Head.Label == "" {
-		pr, err = f.find(ctx, "?state=all&sort=recentupdate&limit="+strconv.Itoa(forgejoPageSize), branch, true)
+		pr, err = f.find(ctx, "?state=all&sort=recentupdate&limit="+strconv.Itoa(forgejoPageSize), branch, base, true)
 	}
 	switch {
 	case err != nil:
@@ -180,7 +187,7 @@ func (f *Forgejo) MergeState(ctx context.Context, branch string, _ bool) (PullSt
 	if err := f.do(ctx, http.MethodGet, f.repo+"/commits/"+url.PathEscape(pr.Head.SHA)+"/status", nil, &status); err != nil {
 		return PullState{}, err
 	}
-	s := PullState{State: MergePending, Head: pr.Head.SHA, URL: pr.HTMLURL, Unmergeable: pr.Mergeable != nil && !*pr.Mergeable}
+	s := PullState{State: MergePending, Head: pr.Head.SHA, URL: pr.HTMLURL, Target: pr.Base.Ref, Unmergeable: pr.Mergeable != nil && !*pr.Mergeable}
 	for _, st := range status.Statuses {
 		switch st.Status {
 		case "pending":
@@ -283,8 +290,9 @@ const (
 	forgejoPages    = 3
 )
 
-// find is the first pull request of branch in the list query names, or with
-// newest the one with the highest number on all the pages it may read,
+// find is the pull request of branch into base in the list query names, else
+// its first one, or with newest the one with the highest number, whatever
+// its target, on all the pages it may read,
 // matched by head.label, which survives branch deletion (decision
 // 2026-11-07-publish-resilience), or the zero pull request (empty Head.Label).
 // Forgejo's and Gitea's GET pulls/{base}/{head} returns any one of the pull
@@ -295,7 +303,7 @@ const (
 // requests only, as this runs per Review issue every review_after; a pull
 // request of the branch updated before 150 others is not found. Use the
 // list's head filter once Gitea has one.
-func (f *Forgejo) find(ctx context.Context, query, branch string, newest bool) (forgejoPull, error) {
+func (f *Forgejo) find(ctx context.Context, query, branch, base string, newest bool) (forgejoPull, error) {
 	var found forgejoPull
 	for page := 1; page <= forgejoPages; page++ {
 		u := f.repo + "/pulls" + query + "&page=" + strconv.Itoa(page)
@@ -307,10 +315,10 @@ func (f *Forgejo) find(ctx context.Context, query, branch string, newest bool) (
 			if pr.Head.Label != branch {
 				continue
 			}
-			if !newest {
+			if !newest && pr.Base.Ref == base {
 				return pr, nil
 			}
-			if found.Head.Label == "" || pr.Number > found.Number {
+			if found.Head.Label == "" || newest && pr.Number > found.Number {
 				found = pr
 			}
 		}

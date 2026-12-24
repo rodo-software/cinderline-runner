@@ -273,7 +273,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	keyring.MockInit()
 	state := t.TempDir()
-	f := &fixture{ws: okWorkspace(), fg: &forge.Fake{}, cl: &client.Fake{}, env: &environment.Fake{}}
+	f := &fixture{ws: okWorkspace(), fg: &forge.Fake{Finds: fill(20, forge.FindReply{})}, cl: &client.Fake{}, env: &environment.Fake{}}
 	f.p = &Project{
 		Config: cfg, Secrets: secrets.New(state), State: state, Env: f.env, Log: discard(),
 		Clients:   map[string]client.Client{"claude": f.cl},

@@ -76,7 +76,7 @@ func TestUnscheduledPerForge(t *testing.T) {
 		{"running", []reply{ghPull(`null`), running, none}, "", text.Coded{}},
 	} {
 		g, _ := recorded(t, "https://github.com/willem/cinderline.git", tt.replies...)
-		s, err := g.MergeState(ctx, "cinderline/EMBER-1", false)
+		s, err := g.MergeState(ctx, "cinderline/EMBER-1", "main", false)
 		if err != nil || s.Unscheduled != tt.want || !reflect.DeepEqual(s.UnscheduledCode, tt.code) {
 			t.Errorf("GitHub %s: Unscheduled = %q %+v, %v; want %q %+v", tt.name, s.Unscheduled, s.UnscheduledCode, err, tt.want, tt.code)
 		}
@@ -100,7 +100,7 @@ func TestUnscheduledPerForge(t *testing.T) {
 		{"failed", []reply{mr, one(`"head_pipeline":null,"merge_when_pipeline_succeeds":false`), {200, `[{"name":"jenkins","status":"failed"}]`}}, "", text.Coded{}},
 	} {
 		g, _ := recordedGitLab(t, "https://gitlab.com/group/sub/repo.git", tt.replies...)
-		s, err := g.MergeState(ctx, "cinderline/EMBER-1", false)
+		s, err := g.MergeState(ctx, "cinderline/EMBER-1", "main", false)
 		if err != nil || s.Unscheduled != tt.want || !reflect.DeepEqual(s.UnscheduledCode, tt.code) {
 			t.Errorf("GitLab %s: Unscheduled = %q %+v, %v; want %q %+v", tt.name, s.Unscheduled, s.UnscheduledCode, err, tt.want, tt.code)
 		}
@@ -110,7 +110,7 @@ func TestUnscheduledPerForge(t *testing.T) {
 	f, _, _ := recordedForgejo(t, "https://git.rodo.nl/willem/cinderline.git",
 		reply{200, `[{"number":7,"state":"open","head":{"ref":"cinderline/EMBER-1","sha":"abc","label":"cinderline/EMBER-1"}}]`},
 		reply{200, `{"state":"success","statuses":[]}`})
-	if s, err := f.MergeState(ctx, "cinderline/EMBER-1", false); err != nil || s.State != MergePending || s.Unscheduled != "" {
+	if s, err := f.MergeState(ctx, "cinderline/EMBER-1", "main", false); err != nil || s.State != MergePending || s.Unscheduled != "" {
 		t.Errorf("Forgejo: MergeState = %+v, %v; want pending without Unscheduled", s, err)
 	}
 }
@@ -118,7 +118,7 @@ func TestUnscheduledPerForge(t *testing.T) {
 // The fake passes Unscheduled through.
 func TestFakeUnscheduled(t *testing.T) {
 	f := &Fake{MergeStates: []MergeStateReply{{State: MergePending, Unscheduled: "dropped"}}}
-	if s, _ := f.MergeState(context.Background(), "b", false); s.Unscheduled != "dropped" {
+	if s, _ := f.MergeState(context.Background(), "b", "main", false); s.Unscheduled != "dropped" {
 		t.Errorf("Unscheduled = %q", s.Unscheduled)
 	}
 }

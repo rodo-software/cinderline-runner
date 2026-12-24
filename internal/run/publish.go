@@ -37,8 +37,10 @@ const (
 // request the forge already merged with the clone's head, whose files are
 // all in the base, is reported as published and merged, without a base
 // merge or push (CLR-393, CLR-425). With resolve_conflicts a conflicting
-// base merge is reported as a merge step first. The base merge, push and pull request are tried publishAttempts
-// times. A stop from the poll at any time during the step lets the push and
+// base merge is reported as a merge step first. A branch whose open pull
+// request targets another branch than the base is only pushed, and the
+// reason says so (findOther). The base merge, push and pull request are
+// tried publishAttempts times. A stop from the poll at any time during the step lets the push and
 // the pull request finish. Before the merge is asked for, it then is not
 // asked for and merge stays null; once asked, it is not waited for and
 // merge is pending: asked, not seen yet (decisions of 2026-11-17).
@@ -75,7 +77,7 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 		return last, nil
 	}
 	if step.ResolveConflicts && !step.PushOnly {
-		cf, err := updateBranch(ctx, p.Workspace, j.ref, j.dir, j.base, author, j.isolate)
+		cf, err := p.mergeBase(ctx, j)
 		if err != nil {
 			log.Warn("base not merged in, publish tries again", "err", err)
 		}
@@ -145,6 +147,13 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 		return last, nil
 	}
 	last.PullRequest, last.Conflicts = &pr.URL, conflicts
+	if otherTarget(pr.Target, j.base) {
+		if step.Merge {
+			last.Merge = ptr("failed")
+		}
+		last.Reason, last.ReasonCode, last.ReasonValues = baseChanged(pr.Target, j.base)
+		return last, nil
+	}
 	if step.Description != "" && pr.AlreadyOpen {
 		// Over a person's own edits, and never failing the publish (decision
 		// 2026-12-22-open-pull-request-descriptions).
@@ -199,7 +208,7 @@ func (p *Project) publishStep(ctx context.Context, j *job, step cinderline.Step,
 	}
 	log.Info("waiting for the merge", "pull_request", pr.URL)
 	merged := lap(&j.clock.mergeWait)
-	state, refused, err := p.awaitMerge(sctx, j.fg, j.branch, deref(last.Commit), deadline, direct)
+	state, refused, err := p.awaitMerge(sctx, j.fg, j.branch, j.base, deref(last.Commit), deadline, direct)
 	merged()
 	if stopped(sctx) {
 		log.Info("stopped during the publish, merge not waited for", "pull_request", pr.URL)
@@ -302,7 +311,7 @@ func (p *Project) mergedPullRequest(ctx context.Context, j *job) (url, head stri
 	if err != nil {
 		return "", ""
 	}
-	s, err := j.fg.MergeState(ctx, j.branch, false)
+	s, err := j.fg.MergeState(ctx, j.branch, j.base, false)
 	if err != nil {
 		p.Log.Warn("merge status not read before the publish", "project", p.Config.Key, "issue", j.ref, "err", err)
 		return "", ""
@@ -334,7 +343,8 @@ func (p *Project) sinceStart(ctx context.Context, j *job) (bool, *workspace.Diff
 
 // attempt is one try of the publish: the base merge, the check whether the
 // branch's files differ from the base's, the push and the pull request;
-// with push_only the push only. An unchanged branch goes back to the head
+// with push_only, or for a pull request with another target (findOther),
+// the push only. An unchanged branch goes back to the head
 // from before the base merge: the merge commit it just made is in no remote
 // branch, and the next tidy would push the branch back to the forge
 // (decision 2026-12-17-unchanged-publish-unstrands).
@@ -342,6 +352,14 @@ func (p *Project) attempt(ctx context.Context, j *job, title string, step cinder
 	if step.PushOnly {
 		found, err = p.push(ctx, j.dir, j.branch, j.base, j.ciAllowed)
 		return nil, false, pr, found, err
+	}
+	// Before OpenPullRequest too: a forge takes one pull request per target,
+	// so it would open a second one.
+	pr, other, lookup := p.findOther(ctx, j.fg, j.ref, j.base)
+	if other || lookup != nil {
+		// Not known counts as another: the work is pushed, without the base.
+		found, err = p.push(ctx, j.dir, j.branch, j.base, j.ciAllowed)
+		return nil, false, pr, found, cmp.Or(err, lookup)
 	}
 	var head string
 	if head, err = p.Workspace.Head(ctx, j.dir); err != nil {
@@ -384,14 +402,14 @@ func (p *Project) attempt(ctx context.Context, j *job, title string, step cinder
 // unprotectedWait, so CI has started, and asks the forge to merge direct
 // once head is pending with no check running or failed and nothing
 // scheduled. refused is the forge's refusal of that merge, not tried again.
-func (p *Project) awaitMerge(ctx context.Context, fg forge.Forge, branch, head string, deadline time.Time, direct *forge.PullRequest) (state forge.PullState, refused, err error) {
+func (p *Project) awaitMerge(ctx context.Context, fg forge.Forge, branch, base, head string, deadline time.Time, direct *forge.PullRequest) (state forge.PullState, refused, err error) {
 	if direct != nil {
 		if err := sleep(ctx, unprotectedWait); err != nil {
 			return forge.PullState{}, nil, err
 		}
 	}
 	for {
-		state, err := fg.MergeState(ctx, branch, false)
+		state, err := fg.MergeState(ctx, branch, base, false)
 		failed := err == nil && state.State == forge.MergeFailed && sameCommit(state.Head, head)
 		switch {
 		case ctx.Err() != nil:

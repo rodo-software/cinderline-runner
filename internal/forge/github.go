@@ -72,6 +72,13 @@ type githubPull struct {
 		Ref string `json:"ref"`
 		SHA string `json:"sha"`
 	} `json:"head"`
+	Base struct {
+		Ref string `json:"ref"`
+	} `json:"base"`
+}
+
+func (p githubPull) pullRequest() PullRequest {
+	return PullRequest{Number: p.Number, URL: p.HTMLURL, Target: p.Base.Ref}
 }
 
 func (g *GitHub) DefaultBranch(ctx context.Context) (string, error) {
@@ -89,7 +96,7 @@ func (g *GitHub) OpenPullRequest(ctx context.Context, in PullRequestInput) (Pull
 	}, &pr)
 	// GitHub answers 422 when the branch already has an open pull request; other 422s, such as no commits, find none.
 	if status(err) == http.StatusUnprocessableEntity {
-		if found, ok, ferr := g.FindPullRequest(ctx, in.Branch); ferr == nil && ok {
+		if found, ok, ferr := g.FindPullRequest(ctx, in.Branch, in.Base); ferr == nil && ok {
 			found.AlreadyOpen = true
 			return found, nil
 		}
@@ -97,24 +104,24 @@ func (g *GitHub) OpenPullRequest(ctx context.Context, in PullRequestInput) (Pull
 	if err != nil {
 		return PullRequest{}, err
 	}
-	return PullRequest{Number: pr.Number, URL: pr.HTMLURL}, nil
+	return pr.pullRequest(), nil
 }
 
 func (g *GitHub) SetBody(ctx context.Context, pr PullRequest, body string) error {
 	return g.do(ctx, http.MethodPatch, g.repo+"/pulls/"+strconv.Itoa(pr.Number), map[string]string{"body": body}, nil)
 }
 
-func (g *GitHub) FindPullRequest(ctx context.Context, branch string) (PullRequest, bool, error) {
+func (g *GitHub) FindPullRequest(ctx context.Context, branch, base string) (PullRequest, bool, error) {
 	var prs []githubPull
 	if err := g.do(ctx, http.MethodGet, g.pulls("open", branch), nil, &prs); err != nil {
 		return PullRequest{}, false, err
 	}
-	for _, pr := range prs {
-		if pr.Head.Ref == branch {
-			return PullRequest{Number: pr.Number, URL: pr.HTMLURL}, true, nil
-		}
+	prs = slices.DeleteFunc(prs, func(pr githubPull) bool { return pr.Head.Ref != branch })
+	if len(prs) == 0 {
+		return PullRequest{}, false, nil
 	}
-	return PullRequest{}, false, nil
+	into := slices.IndexFunc(prs, func(pr githubPull) bool { return pr.Base.Ref == base })
+	return prs[max(into, 0)].pullRequest(), true, nil
 }
 
 // RequestMerge enables auto-merge over GraphQL, so GitHub merges once checks
@@ -220,7 +227,7 @@ func (g *GitHub) mergeMethod(ctx context.Context) (string, error) {
 	return "squash", nil
 }
 
-func (g *GitHub) MergeState(ctx context.Context, branch string, merge bool) (PullState, error) {
+func (g *GitHub) MergeState(ctx context.Context, branch, base string, merge bool) (PullState, error) {
 	var prs []githubPull
 	if err := g.do(ctx, http.MethodGet, g.pulls("all", branch), nil, &prs); err != nil {
 		return PullState{}, err
@@ -228,14 +235,15 @@ func (g *GitHub) MergeState(ctx context.Context, branch string, merge bool) (Pul
 	if len(prs) == 0 {
 		return PullState{}, nil
 	}
-	pr := prs[0] // the newest: GitHub lists by creation, newest first
+	into := slices.IndexFunc(prs, func(pr githubPull) bool { return pr.State == "open" && pr.Base.Ref == base })
+	pr := prs[max(into, 0)] // else the newest: GitHub lists by creation, newest first
 	switch {
 	case pr.MergedAt != "":
 		return PullState{State: MergeMerged, Head: pr.Head.SHA, URL: pr.HTMLURL}, nil
 	case pr.State == "closed":
 		return PullState{State: MergeClosed, Head: pr.Head.SHA, URL: pr.HTMLURL}, nil
 	}
-	s := PullState{State: MergePending, Head: pr.Head.SHA, URL: pr.HTMLURL}
+	s := PullState{State: MergePending, Head: pr.Head.SHA, URL: pr.HTMLURL, Target: pr.Base.Ref}
 	if merge {
 		// Only the single pull request carries GitHub's merge answer, not the list.
 		var one struct {

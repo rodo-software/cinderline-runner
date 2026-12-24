@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -64,6 +65,9 @@ type bitbucketPull struct {
 	// A pull request from a fork has its own source repository; its branch
 	// can have the same name as the runner's (CLR-237).
 	Destination struct {
+		Branch struct {
+			Name string `json:"name"`
+		} `json:"branch"`
 		Repository bitbucketRepository `json:"repository"`
 	} `json:"destination"`
 	Links struct {
@@ -78,7 +82,7 @@ type bitbucketRepository struct {
 }
 
 func (p bitbucketPull) pullRequest() PullRequest {
-	return PullRequest{Number: p.ID, URL: p.Links.HTML.Href}
+	return PullRequest{Number: p.ID, URL: p.Links.HTML.Href, Target: p.Destination.Branch.Name}
 }
 
 func (b *Bitbucket) DefaultBranch(ctx context.Context) (string, error) {
@@ -102,7 +106,7 @@ func (b *Bitbucket) OpenPullRequest(ctx context.Context, in PullRequestInput) (P
 	}, &pr)
 	// Bitbucket answers a duplicate with a plain 400, so any 400 looks for the open one before failing.
 	if status(err) == http.StatusBadRequest {
-		if found, ok, ferr := b.FindPullRequest(ctx, in.Branch); ferr == nil && ok {
+		if found, ok, ferr := b.FindPullRequest(ctx, in.Branch, in.Base); ferr == nil && ok {
 			found.AlreadyOpen = true
 			return found, nil
 		}
@@ -133,8 +137,8 @@ func (b *Bitbucket) SetBody(ctx context.Context, pr PullRequest, body string) er
 	return b.do(ctx, http.MethodPut, u, p, nil)
 }
 
-func (b *Bitbucket) FindPullRequest(ctx context.Context, branch string) (PullRequest, bool, error) {
-	pr, err := b.find(ctx, "?state=OPEN&q="+sourceBranch(branch), branch)
+func (b *Bitbucket) FindPullRequest(ctx context.Context, branch, base string) (PullRequest, bool, error) {
+	pr, err := b.find(ctx, "?state=OPEN&q="+sourceBranch(branch), branch, base)
 	return pr.pullRequest(), pr.Source.Branch.Name != "", err
 }
 
@@ -148,8 +152,8 @@ func (b *Bitbucket) RequestMerge(context.Context, PullRequest, bool) error {
 // CancelMerge does nothing: RequestMerge never schedules a merge.
 func (b *Bitbucket) CancelMerge(context.Context, PullRequest) error { return nil }
 
-func (b *Bitbucket) MergeState(ctx context.Context, branch string, _ bool) (PullState, error) {
-	pr, err := b.find(ctx, "?q="+sourceBranch(branch)+"&state=OPEN&state=MERGED&state=DECLINED&state=SUPERSEDED&sort=-created_on", branch)
+func (b *Bitbucket) MergeState(ctx context.Context, branch, base string, _ bool) (PullState, error) {
+	pr, err := b.find(ctx, "?q="+sourceBranch(branch)+"&state=OPEN&state=MERGED&state=DECLINED&state=SUPERSEDED&sort=-created_on", branch, base)
 	head := pr.Source.Commit.Hash // short: Bitbucket names the first 12 characters
 	switch {
 	case err != nil:
@@ -174,7 +178,7 @@ func (b *Bitbucket) MergeState(ctx context.Context, branch string, _ bool) (Pull
 	}
 	// shortcut: 100 build statuses to a page, at most 10 pages.
 	u := b.repo + "/commit/" + url.PathEscape(head) + "/statuses?pagelen=100"
-	s := PullState{State: MergePending, Head: head, URL: pr.pullRequest().URL}
+	s := PullState{State: MergePending, Head: head, URL: pr.pullRequest().URL, Target: pr.Destination.Branch.Name}
 	for n := 1; u != "" && n <= 10; n++ {
 		var p page
 		if err := b.do(ctx, http.MethodGet, u, nil, &p); err != nil {
@@ -256,22 +260,25 @@ func sourceBranch(branch string) string {
 	return url.QueryEscape(`source.branch.name="` + branch + `"`)
 }
 
-// find is the first pull request of branch on the first page of the list
-// query names, matched by source branch and coming from the repository
-// itself, not a fork, or the zero pull request (empty Source.Branch.Name).
-func (b *Bitbucket) find(ctx context.Context, query, branch string) (bitbucketPull, error) {
+// find is the open pull request of branch into base, else its first one, on
+// the first page of the list query names, matched by source branch and
+// coming from the repository itself, not a fork, or the zero pull request
+// (empty Source.Branch.Name).
+func (b *Bitbucket) find(ctx context.Context, query, branch, base string) (bitbucketPull, error) {
 	var page struct {
 		Values []bitbucketPull `json:"values"`
 	}
 	if err := b.do(ctx, http.MethodGet, b.repo+"/pullrequests"+query, nil, &page); err != nil {
 		return bitbucketPull{}, err
 	}
-	for _, pr := range page.Values {
-		if pr.Source.Branch.Name == branch && pr.Source.Repository.FullName == pr.Destination.Repository.FullName {
-			return pr, nil
-		}
+	prs := slices.DeleteFunc(page.Values, func(pr bitbucketPull) bool {
+		return pr.Source.Branch.Name != branch || pr.Source.Repository.FullName != pr.Destination.Repository.FullName
+	})
+	if len(prs) == 0 {
+		return bitbucketPull{}, nil
 	}
-	return bitbucketPull{}, nil
+	into := slices.IndexFunc(prs, func(pr bitbucketPull) bool { return pr.State == "OPEN" && pr.Destination.Branch.Name == base })
+	return prs[max(into, 0)], nil
 }
 
 // do sends one API request with in as its JSON body, when not nil, and

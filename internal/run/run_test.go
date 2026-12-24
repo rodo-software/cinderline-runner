@@ -1080,9 +1080,9 @@ type stopWhileWaiting struct {
 	stop func()
 }
 
-func (s stopWhileWaiting) MergeState(ctx context.Context, branch string, merge bool) (forge.PullState, error) {
+func (s stopWhileWaiting) MergeState(ctx context.Context, branch, base string, merge bool) (forge.PullState, error) {
 	s.stop()
-	return s.Fake.MergeState(ctx, branch, merge)
+	return s.Fake.MergeState(ctx, branch, base, merge)
 }
 
 // Willem's decision of 2026-11-17: a stop while the runner waits for a

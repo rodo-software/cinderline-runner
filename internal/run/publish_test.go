@@ -50,9 +50,9 @@ type slowMerge struct {
 	each time.Duration
 }
 
-func (s slowMerge) MergeState(ctx context.Context, branch string, merge bool) (forge.PullState, error) {
+func (s slowMerge) MergeState(ctx context.Context, branch, base string, merge bool) (forge.PullState, error) {
 	s.clk.add(s.each)
-	return s.Fake.MergeState(ctx, branch, merge)
+	return s.Fake.MergeState(ctx, branch, base, merge)
 }
 
 // CLR-465: the merge wait counts the clock, not only its own sleeps: a
@@ -327,8 +327,8 @@ func TestAPublishWithTheBasesFilesIsUnchanged(t *testing.T) {
 			t.Errorf("reset to %v; want the head from before the base merge", c.Args[1])
 		}
 	}
-	if got := mergeCalls(f.fg); len(f.fg.Calls()) != 1 || !slices.Equal(got, []string{"MergeState"}) {
-		t.Errorf("forge calls %v; want the first look only", f.fg.Calls())
+	if got := forgeMethods(f.fg); !slices.Equal(got, []string{"FindPullRequest", "MergeState", "FindPullRequest"}) {
+		t.Errorf("forge calls %v; want the first look, and the target read before each base merge, only", got)
 	}
 }
 
@@ -357,8 +357,8 @@ func TestAPullRequestMergedDuringTheRunIsPublished(t *testing.T) {
 		if slices.Contains(got, "Push") || !slices.Equal(got[len(got)-3:], []string{"Commit", "Head", "InBase"}) {
 			t.Errorf("%s: workspace calls %q; want the publish's commit, head and base comparison, no base merge or push", tc.step, got)
 		}
-		if got := f.fg.Calls(); len(got) != 1 || got[0].Method != "MergeState" {
-			t.Errorf("%s: forge calls %v; want the first look only", tc.step, got)
+		if got := forgeMethods(f.fg); !slices.Equal(got, []string{"FindPullRequest", "MergeState"}) {
+			t.Errorf("%s: forge calls %v; want the first look only, after the run's start read the target", tc.step, got)
 		}
 	}
 }
@@ -494,9 +494,9 @@ func TestAnOpenPullRequestGetsTheStepsDescription(t *testing.T) {
 					t.Errorf("SetBody of %+v = %q, want %q", c.Args[0], c.Args[1], want)
 				}
 			}
-			want := []string{"MergeState", "OpenPullRequest", "SetBody", "RequestMerge", "MergeState"}
+			want := []string{"FindPullRequest", "MergeState", "FindPullRequest", "OpenPullRequest", "SetBody", "RequestMerge", "MergeState"}
 			if !tc.set {
-				want = slices.Delete(want, 2, 3)
+				want = slices.Delete(want, 4, 5)
 			}
 			if !slices.Equal(got, want) {
 				t.Errorf("forge calls %q, want %q", got, want)

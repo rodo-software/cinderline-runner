@@ -39,7 +39,7 @@ func TestAMergeCheckOnlyReadsThePullRequest(t *testing.T) {
 			t.Errorf("forge call %s; a check only reads the merge state", c.Method)
 			continue
 		}
-		if c.Args[1] != true {
+		if c.Args[2] != true {
 			t.Errorf("MergeState %v; a check asks for the forge's merge answer", c.Args)
 		}
 		branches = append(branches, c.Args[0].(string))

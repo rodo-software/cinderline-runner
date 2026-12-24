@@ -31,10 +31,10 @@ func TestCancelMergesOnlyCancelsTheSchedule(t *testing.T) {
 		t.Errorf("done = %v, want CSR-1 and CSR-2", done)
 	}
 	want := []forge.Call{
-		{Method: "FindPullRequest", Args: []any{"cinderline/CSR-1"}}, {Method: "CancelMerge", Args: []any{pr1}},
-		{Method: "FindPullRequest", Args: []any{"cinderline/CSR-2"}},
-		{Method: "FindPullRequest", Args: []any{"cinderline/CSR-3"}}, {Method: "CancelMerge", Args: []any{pr3}},
-		{Method: "FindPullRequest", Args: []any{"cinderline/CSR-4"}},
+		{Method: "FindPullRequest", Args: []any{"cinderline/CSR-1", "main"}}, {Method: "CancelMerge", Args: []any{pr1}},
+		{Method: "FindPullRequest", Args: []any{"cinderline/CSR-2", "main"}},
+		{Method: "FindPullRequest", Args: []any{"cinderline/CSR-3", "main"}}, {Method: "CancelMerge", Args: []any{pr3}},
+		{Method: "FindPullRequest", Args: []any{"cinderline/CSR-4", "main"}},
 	}
 	if got := f.fg.Calls(); !reflect.DeepEqual(got, want) {
 		t.Errorf("forge calls %v, want %v", got, want)
@@ -167,8 +167,8 @@ func TestNoMergeIsCancelledWhileDraining(t *testing.T) {
 // hungForge answers FindPullRequest only once its context ends.
 type hungForge struct{ *forge.Fake }
 
-func (h hungForge) FindPullRequest(ctx context.Context, branch string) (forge.PullRequest, bool, error) {
-	h.Fake.FindPullRequest(ctx, branch) // recorded
+func (h hungForge) FindPullRequest(ctx context.Context, branch, base string) (forge.PullRequest, bool, error) {
+	h.Fake.FindPullRequest(ctx, branch, base) // recorded
 	<-ctx.Done()
 	return forge.PullRequest{}, false, ctx.Err()
 }
