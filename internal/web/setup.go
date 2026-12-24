@@ -33,6 +33,9 @@ func setupRoutes(mux *http.ServeMux, h *Handlers) {
 			h.writeError(w, err)
 			return
 		}
+		if h.refusedStopping(w) {
+			return
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), setupTimeout)
 		defer cancel()
 		setupWrites.Lock()
@@ -49,6 +52,9 @@ func setupRoutes(mux *http.ServeMux, h *Handlers) {
 	// told is false when the app could not be told: it shows the window until
 	// its end or until an admin closes it there, and nothing comes through.
 	mux.HandleFunc("DELETE /api/setup-code", func(w http.ResponseWriter, r *http.Request) {
+		if h.refusedStopping(w) {
+			return
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), setupTimeout)
 		defer cancel()
 		setupWrites.Lock()

@@ -24,6 +24,8 @@ var (
 	ErrHeld = errors.New("another " + name.Name + " is running and holds the socket")
 	// ErrNotRunning means no daemon answers on the socket.
 	ErrNotRunning = errors.New(name.Name + " is not running")
+	// ErrStopping answers a reload that arrives while the daemon stops.
+	ErrStopping = errors.New("stopping")
 )
 
 // Listen takes the socket at path. A socket file that answers a dial is held

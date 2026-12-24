@@ -49,9 +49,6 @@ type Options struct {
 	Exec    workspace.Exec // runs the Docker check's commands and removes old images; nil: workspace.RunCommand
 }
 
-// errStopping answers a reload that arrives while the daemon stops.
-var errStopping = errors.New("stopping")
-
 // ErrRestart is Run's answer once the drain of an update from the page has
 // ended: the caller runs the new binary in its place (decision
 // 2026-11-28-update-restart).
@@ -104,6 +101,10 @@ var idleEvery = time.Second
 // leaveTimeout bounds the leaving poll, so a stop never hangs on it; a variable so tests are quick.
 var leaveTimeout = 5 * time.Second
 
+// cleanUpTimeout bounds how long a stop waits for the clean-up of removed and
+// renamed projects, so a Docker that hangs never holds it for good; a variable so tests are quick.
+var cleanUpTimeout = 30 * time.Second
+
 // slot is one project's loop. It holds the project ID's Docker names until it ends.
 type slot struct {
 	id    string
@@ -113,6 +114,7 @@ type slot struct {
 	token string              // c's runner token
 	git   string              // proj's git token
 	drain chan struct{}       // closed: take no new work, end once nothing is in flight
+	gone  chan struct{}       // closed by end: the loop has ended
 	stale bool                // drain is closed
 	// blind: proj has unbuilt clients, whose credentials could not be read or
 	// checked, or lacks the current config, as a secret could not be read.
@@ -166,6 +168,12 @@ type daemon struct {
 	setupChanged func()
 	// stop and drain end the daemon, at once or once its runs have finished, for the CLI and the page alike.
 	stop, drain func()
+	// stopping says a stop or drain, also an update's, has begun: no reload is taken any more.
+	stopping func() bool
+	// loopsEnded is closed once a stop has ended every loop, and cleanUps are
+	// the clean-ups whenEnded started, which the stop waits for (finishCleanUps).
+	loopsEnded chan struct{}
+	cleanUps   sync.WaitGroup
 	// restart drains the daemon, after which Run returns ErrRestart, for an update.
 	restart func()
 	// updating says the drain is for an update: the page's, the automatic
@@ -218,7 +226,7 @@ func Run(ctx context.Context, o Options) (err error) {
 	f, isFile := o.Verbose.(*os.File)
 	log := logger(lf, o.Verbose, isFile && term.IsTerminal(int(f.Fd())))
 	d := &daemon{ctx: ctx, log: log, o: o, slots: map[string]*slot{}, ended: make(chan *slot), stopModels: func() {}, stopTools: func() {}, budget: run.NewBudget(dockerMemory), failures: &tools.Failures{}, turns: &run.ProviderTurns{Out: &run.ServerOut{}},
-		docker: localapi.Docker{State: "checking"}, instance: rand.Text(), restarted: make(chan struct{})}
+		docker: localapi.Docker{State: "checking"}, instance: rand.Text(), restarted: make(chan struct{}), loopsEnded: make(chan struct{})}
 	d.transcript = &transcript.Store{Dir: filepath.Join(o.Paths.State, "transcripts"), Log: log}
 	d.subs = map[string]*run.Subscription{}
 	for _, client := range config.LimitClients {
@@ -285,21 +293,30 @@ func Run(ctx context.Context, o Options) (err error) {
 			select {
 			case reloads <- reply:
 			case <-ctx.Done():
-				return errStopping
+				return localapi.ErrStopping
 			case <-drain:
-				return errStopping
+				return localapi.ErrStopping
 			}
 			select {
 			case err := <-reply:
 				return err
 			case <-ctx.Done():
-				return errStopping
+				return localapi.ErrStopping
 			case <-drain:
-				return errStopping
+				return localapi.ErrStopping
 			}
 		},
 	}
 	d.snapshot, d.follow, d.reload, d.stop, d.drain = api.Snapshot, api.Follow, api.Reload, api.Stop, api.Drain
+	d.stopping = func() bool {
+		select {
+		case <-ctx.Done():
+		case <-drain:
+		default:
+			return false
+		}
+		return true
+	}
 	// A restart asked for once a drain has begun (stop --drain, update's own
 	// drain) does nothing: the process ends as that drain asked, also when an
 	// automatic install was under way (CLR-371).
@@ -313,6 +330,8 @@ func Run(ctx context.Context, o Options) (err error) {
 	srv := &http.Server{Handler: localapi.Handler(api)}
 	go srv.Serve(ln)
 	defer srv.Close() // closes the listener, which removes the socket file
+	// Before the socket closes, so no next start runs beside the clean-ups.
+	defer d.finishCleanUps()
 	var leaving sync.WaitGroup
 	defer leaving.Wait() // before the socket closes, so a stopped runner has said it left
 
@@ -417,7 +436,7 @@ func Run(ctx context.Context, o Options) (err error) {
 			}
 		case reply := <-reloads:
 			if done == nil || drained == nil {
-				reply <- errStopping
+				reply <- localapi.ErrStopping
 				continue
 			}
 			log.Info("reloading")
@@ -645,7 +664,7 @@ func (d *daemon) serveWeb(cfg *config.Config) {
 	d.web = &http.Server{Handler: web.Handler(d.o.Paths.State, ln.Addr().(*net.TCPAddr).Port, web.Handlers{Status: d.snapshot, Follow: d.follow,
 		Transcripts: *d.transcript, Config: d.shown.Load, Stats: d.stats, Paths: d.o.Paths, Reload: d.reload, Subscriptions: d.subs,
 		Secrets: secrets.New(d.o.Paths.State), Exec: webExec, Log: d.log, Version: d.o.Version, Instance: d.instance,
-		Stop: d.stop, Drain: d.drain, SetupChanged: d.setupChanged, Update: func() bool { return d.startUpdate("") }, ServiceInstalled: manage.ServiceInstalled})}
+		Stop: d.stop, Drain: d.drain, Stopping: d.stopping, WhenEnded: d.whenEnded, SetupChanged: d.setupChanged, Update: func() bool { return d.startUpdate("") }, ServiceInstalled: manage.ServiceInstalled})}
 	go d.web.Serve(ln)
 	d.log.Info("web page served", "url", "http://"+addr+"/")
 }
@@ -732,7 +751,7 @@ func (d *daemon) start(p config.Project) (*run.Project, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &slot{id: p.ID(), proj: proj, env: env, c: c, token: token, git: git, drain: make(chan struct{}), blind: len(proj.Unbuilt) > 0}
+	s := &slot{id: p.ID(), proj: proj, env: env, c: c, token: token, git: git, drain: make(chan struct{}), gone: make(chan struct{}), blind: len(proj.Unbuilt) > 0}
 	d.mu.Lock()
 	d.slots[s.id] = s
 	d.mu.Unlock()
@@ -953,7 +972,52 @@ func (d *daemon) end(s *slot) {
 	if d.slots[s.id] == s {
 		delete(d.slots, s.id)
 	}
+	close(s.gone)
 	d.log.Info("project stopped", "project", s.proj.Config.Key)
+}
+
+// whenEnded runs do in the background once the loop of the project with id,
+// which a change just took out of the config, has ended. The caller holds
+// manage.Writes, as finishCleanUps counts on. During a stop it waits for
+// every loop: that change may have come too late for a reload, so the loop is
+// not marked as draining, or may even start once more.
+func (d *daemon) whenEnded(id string, do func()) {
+	var ended chan struct{} // nil: no loop to wait for
+	d.mu.Lock()
+	if s := d.slots[id]; d.stopping() {
+		ended = d.loopsEnded
+	} else if s != nil && s.stale { // one that does not drain is another project's with the same ID
+		ended = s.gone
+	}
+	d.mu.Unlock()
+	d.cleanUps.Go(func() {
+		if ended != nil {
+			<-ended
+		}
+		do()
+	})
+}
+
+// finishCleanUps waits, at the end of a stop, for the clean-ups of removed
+// and renamed projects, for cleanUpTimeout at most: no later start knows of
+// them (decision 2026-12-24-page-refuses-while-stopping).
+func (d *daemon) finishCleanUps() {
+	close(d.loopsEnded)
+	done := make(chan struct{})
+	go func() {
+		// A write that passed the page's check before the stop began holds
+		// Writes until its clean-up is in cleanUps; each later one is refused.
+		manage.Writes.Lock()
+		//lint:ignore SA2001 taken only to wait for that write
+		manage.Writes.Unlock()
+		d.cleanUps.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(cleanUpTimeout):
+		d.log.Warn("stopping before the clean-up of a removed or renamed project has finished", "waited", cleanUpTimeout)
+	}
 }
 
 // status lists the config's projects in order, with their loops' facts for

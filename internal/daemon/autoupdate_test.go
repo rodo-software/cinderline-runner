@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"strconv"
@@ -341,21 +342,32 @@ func postUpdate(t *testing.T, p config.Paths, port int) int {
 // postPage posts body to path of the page on port and returns the status.
 func postPage(t *testing.T, p config.Paths, port int, path, body string) int {
 	t.Helper()
-	origin := "http://127.0.0.1:" + strconv.Itoa(port)
-	var resp *http.Response
+	var code int
 	waitFor(t, "the page", func() bool {
-		tok, err := web.Token(p.State)
-		if err != nil {
-			return false
-		}
-		req, _ := http.NewRequest("POST", origin+path, strings.NewReader(body))
-		req.Header.Set("Origin", origin)
-		req.AddCookie(&http.Cookie{Name: name.Name, Value: tok})
-		resp, err = http.DefaultClient.Do(req)
+		var err error
+		code, _, err = askPage(p, port, "POST", path, body)
 		return err == nil
 	})
-	resp.Body.Close()
-	return resp.StatusCode
+	return code
+}
+
+// askPage sends one request to the page on port and returns its status and body.
+func askPage(p config.Paths, port int, method, path, body string) (int, string, error) {
+	tok, err := web.Token(p.State)
+	if err != nil {
+		return 0, "", err
+	}
+	origin := "http://127.0.0.1:" + strconv.Itoa(port)
+	req, _ := http.NewRequest(method, origin+path, strings.NewReader(body))
+	req.Header.Set("Origin", origin)
+	req.AddCookie(&http.Cookie{Name: name.Name, Value: tok})
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, "", err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b), err
 }
 
 // An install that brings no new version, as when GitHub's latest is not

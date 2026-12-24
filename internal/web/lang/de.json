@@ -104,6 +104,7 @@
     "the instance rejected this runner token": "die Instanz hat dieses Runner-Token abgelehnt",
     "the key %s needs a project": "der Schlüssel %s braucht ein Projekt",
     "the key of a provider belongs to no project, not %s": "der Schlüssel eines Modellanbieters gehört zu keinem Projekt, nicht zu %s",
+    "the runner is stopping: nothing was changed; try again once it runs again": "der Runner wird gerade gestoppt: es wurde nichts geändert; versuche es erneut, sobald er wieder läuft",
     "the subscription windows last seen were not forgotten: %w": "die zuletzt gesehenen Abo-Fenster wurden nicht vergessen: %w",
     "this runner already has a provider %s; remove it first": "dieser Runner hat bereits einen Modellanbieter %s; entferne ihn zuerst",
     "this runner has no provider %s": "dieser Runner hat keinen Modellanbieter %s",

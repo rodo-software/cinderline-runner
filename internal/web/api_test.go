@@ -29,6 +29,7 @@ import (
 
 	"github.com/zalando/go-keyring"
 
+	"github.com/rodo-software/cinderline-runner/internal/ca"
 	"github.com/rodo-software/cinderline-runner/internal/client"
 	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/localapi"
@@ -1683,7 +1684,8 @@ func TestAPIProjectSettings(t *testing.T) {
 // projectHandler is configHandler for remove and rename: project WEB at
 // instance u has both tokens and a session note, the daemon's status says
 // WEB's loop drains while draining is set, and docker records its calls.
-func projectHandler(t *testing.T, u string, draining *atomic.Bool) (h http.Handler, tok string, paths config.Paths, reloads *int, d *recorder) {
+// Each of more changes the handlers.
+func projectHandler(t *testing.T, u string, draining *atomic.Bool, more ...func(*Handlers)) (h http.Handler, tok string, paths config.Paths, reloads *int, d *recorder) {
 	t.Helper()
 	dir := t.TempDir()
 	paths = config.Paths{Dir: dir, File: filepath.Join(dir, "config.json"), State: dir}
@@ -1712,8 +1714,23 @@ func projectHandler(t *testing.T, u string, draining *atomic.Bool) (h http.Handl
 		}
 		return localapi.Status{}
 	}
-	h = Handler(dir, port, Handlers{Paths: paths, Reload: func() error { *reloads++; return nil }, Status: status, Tick: time.Millisecond,
-		Secrets: sec, Exec: d.exec, Log: slog.New(slog.NewTextHandler(d, nil)), Version: "test", Instance: instanceID})
+	whenEnded := func(id string, do func()) {
+		if id != "WEB" {
+			t.Errorf("waits for the loop of %q, want WEB", id)
+		}
+		go func() {
+			for draining.Load() {
+				time.Sleep(time.Millisecond)
+			}
+			do()
+		}()
+	}
+	hs := Handlers{Paths: paths, Reload: func() error { *reloads++; return nil }, Status: status, WhenEnded: whenEnded,
+		Secrets: sec, Exec: d.exec, Log: slog.New(slog.NewTextHandler(d, nil)), Version: "test", Instance: instanceID}
+	for _, f := range more {
+		f(&hs)
+	}
+	h = Handler(dir, port, hs)
 	return h, token(t, dir), paths, reloads, d
 }
 
@@ -1839,6 +1856,81 @@ func TestAPIRemoveProject(t *testing.T) {
 			t.Errorf("%s: %v, want deleted", k, err)
 		}
 	}
+}
+
+// CLR-589: while the daemon stops, every change is refused with a 503 in the
+// page's language before anything is saved, and reading works; the same
+// requests work once it runs again.
+func TestAPIRefusesChangesWhileStopping(t *testing.T) {
+	var stopping atomic.Bool
+	stopping.Store(true)
+	h, tok, paths, reloads, d := projectHandler(t, addInstance(t), new(atomic.Bool), func(hs *Handlers) {
+		hs.Stopping = stopping.Load
+		hs.Config = func() *config.Config { return &config.Config{WebLanguage: "nl"} }
+	})
+	cfg, err := config.Load(paths.File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	web := cfg.Projects[0]
+	// saved is everything the requests below would change.
+	saved := func() string {
+		c, err := os.ReadFile(paths.File)
+		if err != nil {
+			t.Fatal(err)
+		}
+		authority, err := ca.Ensure(ca.Dir(paths.State), time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := string(c) + authority.Cert.SerialNumber.String()
+		for _, k := range secrets.Kinds(web) {
+			v, _, _ := secrets.New(paths.State).Get(web, k)
+			out += v + "\n"
+		}
+		sc, ok, err := manage.StoredSetupCode(secrets.New(paths.State), time.Now())
+		return out + fmt.Sprint(sc, ok, err)
+	}
+	before := saved()
+	changes := []struct {
+		method, path, body string
+		code               int // once it runs again
+	}{
+		{"PUT", "/api/settings/host-policy", `{"policy": "strict"}`, http.StatusNoContent},
+		{"PUT", "/api/settings/web", `{"port": 8080}`, http.StatusOK},
+		{"PUT", "/api/projects/WEB/keys/claude", `{"value": "sk-ant-api03-0123456789"}`, http.StatusNoContent},
+		{"POST", "/api/daemon/rotate-ca", ``, http.StatusNoContent},
+		{"POST", "/api/setup-code", `{"url": "` + web.URL + `", "hours": 1}`, http.StatusOK},
+		{"DELETE", "/api/setup-code", ``, http.StatusOK},
+		{"POST", "/api/projects/WEB/rename", `{"confirm": "WEB", "new_key": "NEW"}`, http.StatusNoContent},
+		{"DELETE", "/api/projects/WEB", `{"confirm": "WEB"}`, http.StatusNoContent},
+	}
+	for _, c := range changes {
+		if w := send(t, h, c.method, tok, c.path, c.body); w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "er is niets gewijzigd") {
+			t.Errorf("%s %s while stopping = %d %s, want 503 in Dutch", c.method, c.path, w.Code, w.Body)
+		}
+	}
+	if after := saved(); after != before || *reloads != 0 {
+		t.Errorf("%d reloads, and the refused changes left\n%s\nwant\n%s", *reloads, after, before)
+	}
+	for _, path := range []string{"/", "/api/config", "/api/status", "/api/projects/WEB/keys"} {
+		if w := send(t, h, "GET", tok, path, ""); w.Code != http.StatusOK {
+			t.Errorf("GET %s while stopping = %d %s, want 200", path, w.Code, w.Body)
+		}
+	}
+	d.mu.Lock()
+	if len(d.calls) != 0 {
+		t.Errorf("docker calls %q, want none", d.calls)
+	}
+	d.mu.Unlock()
+
+	stopping.Store(false)
+	for _, c := range changes[:len(changes)-1] { // the rename leaves no WEB to remove
+		if w := send(t, h, c.method, tok, c.path, c.body); w.Code != c.code {
+			t.Errorf("%s %s once it runs again = %d %s, want %d", c.method, c.path, w.Code, w.Body, c.code)
+		}
+	}
+	dropped(t, paths, web.URL, d)
 }
 
 // CLR-302: POST /api/projects/{key}/rename gives the project the key its

@@ -60,6 +60,13 @@ type Handlers struct {
 	// Stop and Drain are the local API's (localapi.Handlers.Stop, Drain).
 	Stop  func()
 	Drain func()
+	// Stopping says the daemon stops, or drains to stop or to update, and so
+	// takes no reload any more: every change is refused; nil: never.
+	Stopping func() bool
+	// WhenEnded runs do in the background once the loop of the project with
+	// id, just taken out of the config, has ended, also when the daemon stops
+	// meanwhile. Call it with manage.Writes held.
+	WhenEnded func(id string, do func())
 	// Update starts the daemon's update, which installs the latest release
 	// and restarts the daemon with it (decision 2026-11-28-update-restart);
 	// false: an update runs already, the button's or the daemon's own.

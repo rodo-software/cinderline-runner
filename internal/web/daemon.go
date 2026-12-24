@@ -25,6 +25,9 @@ func daemonRoutes(mux *http.ServeMux, h *Handlers) {
 	})
 	// No reload: each container takes the CA as it is when it starts.
 	mux.HandleFunc("POST /api/daemon/rotate-ca", func(w http.ResponseWriter, r *http.Request) {
+		if h.refusedStopping(w) {
+			return
+		}
 		a, err := manage.RotateCA(h.Paths)
 		if err != nil {
 			h.writeError(w, err)

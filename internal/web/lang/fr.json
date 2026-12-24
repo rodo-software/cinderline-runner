@@ -104,6 +104,7 @@
     "the instance rejected this runner token": "l'instance a refusé ce jeton de runner",
     "the key %s needs a project": "la clé %s nécessite un projet",
     "the key of a provider belongs to no project, not %s": "la clé d'un fournisseur n'appartient à aucun projet, pas à %s",
+    "the runner is stopping: nothing was changed; try again once it runs again": "le runner est en cours d'arrêt : rien n'a été modifié ; réessayez une fois qu'il fonctionne à nouveau",
     "the subscription windows last seen were not forgotten: %w": "les dernières fenêtres d'abonnement vues n'ont pas été oubliées : %w",
     "this runner already has a provider %s; remove it first": "ce runner a déjà un fournisseur %s ; retirez-le d'abord",
     "this runner has no provider %s": "ce runner n'a pas de fournisseur %s",

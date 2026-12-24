@@ -8,9 +8,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
-	"slices"
 	"strconv"
-	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/client"
 	"github.com/rodo-software/cinderline-runner/internal/config"
@@ -139,6 +137,9 @@ func configRoutes(mux *http.ServeMux, h *Handlers) {
 		}
 		manage.Writes.Lock()
 		defer manage.Writes.Unlock()
+		if h.refusedStopping(w) {
+			return
+		}
 		if err := manage.SetWeb(h.Paths, b.On, b.Port); err != nil {
 			h.writeError(w, err)
 			return
@@ -489,7 +490,8 @@ func withTokens(cfg *config.Config, sec *secrets.Secrets) (configJSON, error) {
 
 // writeRoute adds a write route to mux: it reads a body of type B, calls
 // change with the request and it under manage.Writes, then reloads the daemon, and
-// answers 204, or the first error.
+// answers 204, or the first error. While the daemon stops it refuses the
+// request before change (decision 2026-12-24-page-refuses-while-stopping).
 func writeRoute[B any](mux *http.ServeMux, pattern string, h *Handlers, change func(*http.Request, B) error) {
 	writeRouteThen(mux, pattern, h, func(r *http.Request, b B) (func(), error) { return nil, change(r, b) })
 }
@@ -505,11 +507,17 @@ func writeRouteThen[B any](mux *http.ServeMux, pattern string, h *Handlers, chan
 		}
 		manage.Writes.Lock()
 		defer manage.Writes.Unlock()
+		if h.refusedStopping(w) {
+			return
+		}
 		then, err := change(r, b)
 		if errors.Is(err, errUnchanged) {
 			err = nil
 		} else if err == nil {
 			err = h.Reload()
+			if errors.Is(err, localapi.ErrStopping) {
+				err = nil // a stop began after the check: the change is saved, and the next start takes it
+			}
 			if err == nil && then != nil {
 				then()
 			}
@@ -522,6 +530,19 @@ func writeRouteThen[B any](mux *http.ServeMux, pattern string, h *Handlers, chan
 	})
 }
 
+// errStopping refuses a change while the daemon stops.
+var errStopping = errors.New("the runner is stopping: nothing was changed; try again once it runs again")
+
+// refusedStopping answers a change with errStopping and says true while the
+// daemon stops.
+func (h *Handlers) refusedStopping(w http.ResponseWriter) bool {
+	if h.Stopping == nil || !h.Stopping() {
+		return false
+	}
+	h.writeError(w, errStopping)
+	return true
+}
+
 // warn logs what fails once a change to project is saved.
 func (h *Handlers) warn(project string) func(error) {
 	return func(err error) { h.Log.Warn("not all removed", "project", project, "err", err) }
@@ -530,20 +551,18 @@ func (h *Handlers) warn(project string) func(error) {
 // dropWhenEnded removes p's secrets, Docker volumes, session notes and outbox
 // (manage.DropLocal) once the daemon's loop of p has ended, as `remove`
 // does after its wait, in the background: the request does not wait for
-// runs that may take hours (decision 2026-11-28-web-remove-project). When
-// the daemon stops first they stay; the log line says how to find them.
+// runs that may take hours (decision 2026-11-28-web-remove-project). A stop
+// waits for it a short time; when it is cut off they stay, and the log line
+// says how to find them.
 func (h *Handlers) dropWhenEnded(p config.Project) {
-	h.Log.Info("removing the project's stored secrets, Docker volumes, session notes and outbox once its runs have ended; if the runner stops first, list its volumes with docker volume ls --filter",
+	h.Log.Info("removing the project's stored secrets, Docker volumes, session notes and outbox once its runs have ended; if this does not finish, list its volumes with docker volume ls --filter",
 		"project", p.Key, "filter", "label="+workspace.ProjectLabel(p.ID()))
-	go func() {
-		for slices.ContainsFunc(h.Status().Projects, func(s localapi.ProjectStatus) bool { return s.Project == p.Label() && s.Draining }) {
-			time.Sleep(h.Tick)
-		}
+	h.WhenEnded(p.ID(), func() {
 		manage.Writes.Lock() // so no write adds a project with p's ID meanwhile
 		defer manage.Writes.Unlock()
 		manage.DropLocal(context.Background(), h.Paths, h.Secrets, h.Exec, p, h.warn(p.Key))
 		h.Log.Info("removed the project's stored secrets, Docker volumes, session notes and outbox", "project", p.Key)
-	}()
+	})
 }
 
 // readBody decodes the request's one JSON value, of at most maxBody bytes
@@ -578,7 +597,8 @@ func readBody(w http.ResponseWriter, r *http.Request, v any) error {
 
 // writeError answers err as {"error": "..."}, in the page's language where
 // it has the sentence, with "field" for a manage.Field: 400 for a refused
-// value, 404 for a project the config does not have, 500 for anything else.
+// value, 404 for a project the config does not have, 503 while the daemon
+// stops, 500 for anything else.
 // A refusal wins: a route that names its project in the body answers 400.
 func (h *Handlers) writeError(w http.ResponseWriter, err error) {
 	code := http.StatusInternalServerError
@@ -587,6 +607,8 @@ func (h *Handlers) writeError(w http.ResponseWriter, err error) {
 		code = http.StatusBadRequest
 	case errors.As(err, new(manage.NotFound)):
 		code = http.StatusNotFound
+	case errors.Is(err, errStopping):
+		code = http.StatusServiceUnavailable
 	}
 	body := map[string]string{"error": translate(h.language(nil), err.Error())}
 	if f := new(manage.Field); errors.As(err, f) {

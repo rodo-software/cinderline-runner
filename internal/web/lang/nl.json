@@ -104,6 +104,7 @@
     "the instance rejected this runner token": "de instance weigerde deze runnertoken",
     "the key %s needs a project": "de sleutel %s heeft een project nodig",
     "the key of a provider belongs to no project, not %s": "de sleutel van een provider hoort bij geen enkel project, ook niet bij %s",
+    "the runner is stopping: nothing was changed; try again once it runs again": "de runner is aan het stoppen: er is niets gewijzigd; probeer het opnieuw zodra hij weer draait",
     "the subscription windows last seen were not forgotten: %w": "de laatst geziene abonnementsvensters zijn niet vergeten: %w",
     "this runner already has a provider %s; remove it first": "deze runner heeft al een provider %s; verwijder die eerst",
     "this runner has no provider %s": "deze runner heeft geen provider %s",
