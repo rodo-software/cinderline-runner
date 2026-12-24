@@ -229,8 +229,9 @@ func (l *loop) storeSignIn(it cinderline.McpServerSignInItem, v secrets.SignIn) 
 	return nil
 }
 
-// storedSignIn is err, what storing v for c gave, or nil when v is held all
-// the same: then only an older copy could not be removed.
+// storedSignIn is err, what storing v for c gave, or nil when v is the one
+// served all the same. An older copy left in the fallback file is served
+// before v, so then err stays (CLR-601).
 func (p *Project) storedSignIn(c config.Connection, v secrets.SignIn, err error) error {
 	if err == nil {
 		return nil

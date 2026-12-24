@@ -152,7 +152,7 @@ A new decision gets its own dated record next to this file, `YYYY-MM-DD-topic.md
 
 ## Secrets and redaction
 
-- Secrets are in the OS keychain; when the keychain fails, a 0600 file in the state folder. (2026-11-05-go-keyring)
+- Secrets are in the OS keychain; when the keychain fails, a 0600 file in the state folder. A read takes the file's value first: it was stored while the keychain failed, so it is newer than what the keychain may still hold. A store that reaches the keychain removes the file's copy, and is an error when it cannot. (2026-11-05-go-keyring; CLR-601)
 - A read that finds the secret in neither place says "not found" only when the keychain does not hold it or the machine has none, the same line as for a delete below; any other keychain error is returned as itself, as the secret may be there. (2026-12-22-keychain-delete-errors; CLR-564)
 - A delete the keychain refuses is reported, as the secret may still be there. Only a secret it does not hold, and a machine without a keychain (Linux without a D-Bus session or a Secret Service on it), are no error. A connection whose credential or sign-in could not be deleted stays in the project's `connections`, and each poll's answer tries again. (2026-12-22-keychain-delete-errors)
 - No secret enters an agent container except the one model credential the turn needs and its scoped token. (AGENTS.md)

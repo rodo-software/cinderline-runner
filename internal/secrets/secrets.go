@@ -230,18 +230,20 @@ func label(k Kind) string {
 }
 
 func (s *Secrets) get(p config.Project, k Kind) (string, Store, error) {
-	v, kerr := keyring.Get(name.Name, entry(p, k))
-	if kerr == nil {
-		return v, Keychain, nil
-	}
+	// The file first: Set writes there only when the keychain fails, which may
+	// leave an older value in the keychain (CLR-601).
 	mu.Lock()
 	m, err := s.readFile()
 	mu.Unlock()
-	if err != nil {
-		return "", "", err
-	}
 	if v, ok := m[entry(p, k)]; ok {
 		return v, File, nil
+	}
+	v, kerr := keyring.Get(name.Name, entry(p, k))
+	if kerr == nil {
+		return v, Keychain, nil // also when the file cannot be read: one bad file must not take every secret away
+	}
+	if err != nil {
+		return "", "", err
 	}
 	if !notHeld(kerr) {
 		return "", "", fmt.Errorf("reading %s of project %s at %s from the keychain: %w", k, p.Key, p.URL, kerr)
@@ -249,7 +251,9 @@ func (s *Secrets) get(p config.Project, k Kind) (string, Store, error) {
 	return "", "", fmt.Errorf("%s of project %s at %s: %w", k, p.Key, p.URL, ErrNotFound)
 }
 
-// Set stores the secret in the keychain, or in the fallback file when the keychain fails.
+// Set stores the secret in the keychain, or in the fallback file when the
+// keychain fails. Keychain with an error means it is stored there, but the
+// file may still hold an older copy, which Get then returns.
 func (s *Secrets) Set(p config.Project, k Kind, value string) (Store, error) {
 	if value == "" {
 		return "", fmt.Errorf("%s of project %s at %s: empty value", k, p.Key, p.URL)
@@ -263,9 +267,9 @@ func (s *Secrets) Set(p config.Project, k Kind, value string) (Store, error) {
 	mu.Lock()
 	defer mu.Unlock()
 	if kerr == nil {
-		// Remove an older file copy so a later keychain failure cannot surface a stale value.
+		// Remove an older file copy: Get would return it.
 		if err := s.updateFile(func(m map[string]string) bool { _, ok := m[e]; delete(m, e); return ok }); err != nil {
-			return Keychain, fmt.Errorf("stored %s in the keychain but could not remove its old copy from %s: %w", k, s.file, err)
+			return Keychain, fmt.Errorf("stored %s in the keychain but could not remove its old copy from %s, which is read first: %w", k, s.file, err)
 		}
 		return Keychain, nil
 	}

@@ -229,6 +229,30 @@ func TestFileSecretFoundAfterKeychainRecovers(t *testing.T) {
 	}
 }
 
+// CLR-601: a value stored while the keychain failed is newer than the one the
+// keychain still holds, so it wins once the keychain is back.
+func TestFileWinsOverAnOlderKeychainValue(t *testing.T) {
+	keyring.MockInitWithError(errors.New("locked"))
+	s := New(t.TempDir())
+	if store, err := s.Set(projectA, GitToken, "new"); err != nil || store != File {
+		t.Fatalf("Set = %q, %v", store, err)
+	}
+	keyring.MockInit()
+	if err := keyring.Set(name.Name, entry(projectA, GitToken), "old"); err != nil {
+		t.Fatal(err)
+	}
+	if v, store, err := s.Get(projectA, GitToken); err != nil || v != "new" || store != File {
+		t.Errorf("Get = %q, %q, %v, want the file's", v, store, err)
+	}
+	// A file that cannot be read does not take the keychain's secrets away.
+	if err := os.WriteFile(s.file, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if v, store, err := s.Get(projectA, GitToken); err != nil || v != "old" || store != Keychain {
+		t.Errorf("Get with an unreadable file = %q, %q, %v, want the keychain's", v, store, err)
+	}
+}
+
 func TestFileModes(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows has no Unix modes")

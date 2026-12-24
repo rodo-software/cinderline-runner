@@ -797,6 +797,35 @@ func TestSignInStoredWithAnError(t *testing.T) {
 	}
 }
 
+// CLR-601: an older copy that stays in the fallback file is the one served,
+// so a sign-in or a renewal that could not remove it is not reported as stored.
+func TestSignInBehindAnOlderCopy(t *testing.T) {
+	f := newFixture(t)
+	c := config.Connection{Name: "crm", URL: "https://crm.example/mcp"}
+	old, next := secrets.SignIn{AccessToken: "old-access-0123456789"}, secrets.SignIn{AccessToken: "new-access-0123456789"}
+	keyring.MockInitWithError(errors.New("locked"))
+	if err := f.p.Secrets.SetSignIn(f.p.Config, c, old); err != nil {
+		t.Fatal(err)
+	}
+	keyring.MockInit()
+	lock := filepath.Join(f.p.State, "secrets.json.lock")
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(lock, 0o700); err != nil { // the file can be read, not written
+		t.Fatal(err)
+	}
+	s := &pendingSignIn{item: cinderline.McpServerSignInItem{ID: "id-1", Name: c.Name, URL: c.URL}}
+	l := &loop{p: f.p, signIns: map[string]*pendingSignIn{"crm": s}}
+	l.foundSignIn(signInFound{of: s, signIn: next})
+	if want := []cinderline.McpServerSignIn{failedSignIn("id-1", codeRefused)}; !slices.Equal(l.signInAnswers, want) {
+		t.Errorf("answered %+v, want %+v", l.signInAnswers, want)
+	}
+	if err := f.p.storedSignIn(c, next, f.p.Secrets.ReplaceSignIn(f.p.Config, c, old, next)); err == nil || !strings.Contains(err.Error(), "could not remove its old copy") {
+		t.Errorf("a renewal = %v, want the error of the old copy", err)
+	}
+}
+
 func TestTokenEnds(t *testing.T) {
 	clk := useFakeClock(t)
 	f := newFakeSignIn(t)
