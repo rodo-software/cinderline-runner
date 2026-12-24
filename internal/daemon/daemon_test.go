@@ -320,6 +320,7 @@ func TestStatus(t *testing.T) {
 	setToken(t, p, withToken)
 	c, _ := start(t, p)
 	waitFor(t, "A to poll", func() bool { return status(t, c)["A"].Connected })
+	waitFor(t, "B's token error", func() bool { return status(t, c)["B"].LastError != "" }) // B's loop runs next to A's (CLR-614)
 	m := status(t, c)
 	if len(m) != 2 {
 		t.Fatalf("status lists %d projects, want 2: %+v", len(m), m)

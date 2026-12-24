@@ -128,7 +128,8 @@ func TestDefaultDockerfile(t *testing.T) {
 
 var issueLabels = []string{"--label", "cinderline.project=CSR", "--label", "cinderline.issue=CSR-31"}
 
-// CSR-63: the run's network is internal (no route out, no upstream DNS); the
+// CSR-63: the run's network is internal (no route out, no upstream DNS,
+// no address of the host: CLR-600); the
 // egress proxy sits on it and on the default bridge, hardened, with the
 // run's allowlist as its arguments.
 func TestUp(t *testing.T) {
@@ -137,7 +138,8 @@ func TestUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []execCall{
-		{nil, append(append([]string{"docker", "network", "create", "--internal"}, issueLabels...), "cinderline-CSR-CSR-31")},
+		{nil, append(append([]string{"docker", "network", "create", "--internal",
+			"--opt", "com.docker.network.bridge.inhibit_ipv4=true", "--ipv6=false"}, issueLabels...), "cinderline-CSR-CSR-31")},
 		{nil, append(append([]string{"docker", "run", "--detach"}, issueLabels...),
 			"--name", "cinderline-CSR-CSR-31-proxy", "--network", "cinderline-CSR-CSR-31", "--network-alias", "proxy",
 			"-e", "PROXY_NAME=cinderline",

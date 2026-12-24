@@ -616,9 +616,10 @@ func (d *Docker) network(issue string) string {
 	return name.Name + "-" + d.Project + "-" + issue
 }
 
-// up creates the issue's internal network, which has no route out and no
-// upstream DNS, starts the egress proxy on it as proxy, allowing allow, and
-// connects the proxy to the default bridge as its way out. hostGateway maps
+// up creates the issue's internal network, which has no route out, no
+// upstream DNS and no address of the host, starts the egress proxy on it as
+// proxy, allowing allow, and connects the proxy to the default bridge as its
+// way out. hostGateway maps
 // HostGateway to the runner's machine in the proxy, which reaches only the
 // ports allow lists on it. open lets it reach any public host (Spec.OpenHosts).
 // intermediate, if set, is the turn's
@@ -637,7 +638,11 @@ func (d *Docker) up(ctx context.Context, issue, proxyImage string, allow []strin
 	}
 	labels := workspace.Labels(d.Project, issue)
 	net := d.network(issue)
-	create := append(append([]string{"docker", "network", "create", "--internal"}, labels...), net)
+	// Without an address on the bridge the host cannot be reached around the
+	// proxy (CLR-600). Not gateway_mode_ipv4=isolated, which needs Engine 28.0;
+	// a daemon's default-network-opts can turn IPv6 on.
+	create := append(append([]string{"docker", "network", "create", "--internal",
+		"--opt", "com.docker.network.bridge.inhibit_ipv4=true", "--ipv6=false"}, labels...), net)
 	if _, err := d.exec(ctx, create...); err != nil {
 		// A turn whose removal failed left the network: without this every
 		// later turn of the issue fails until a restart. One more try, first

@@ -17,6 +17,7 @@ The agent runs a package's code: Claude Code hooks, a Gemini CLI extension's hoo
 - **The network, only through the run's egress proxy:** the client's provider, the project's Cinderline host, the package registries, the `allow_hosts` of config, and the hosts a person allowed for the issue (not on a strict runner).
   - These hosts accept data, so a package could send what it reads, including the credential and the token, to any of them.
   - It reaches nothing else: no forge and no host of its own.
+  - The machine itself has no address on the run's internal network, so a process that ignores the proxy settings cannot reach a server that listens on all the machine's addresses, such as SSH or a database (CLR-600). **Engine 26.0.0 and 26.0.1 stay open on IPv6:** they leave IPv6 on in every container (CVE-2024-32473), so a process can still reach a server that listens on `::` through the bridge's link-local address. Update to 26.0.2 or later. Docker Desktop 4.29 has such an engine too, but there the address belongs to Docker Desktop's virtual machine.
 
 It reaches nothing the agent cannot. No other secret enters the container: no forge token, no other client's key and no runner secret (AGENTS.md). The package's fetch ran outside the container, without a token.
 
