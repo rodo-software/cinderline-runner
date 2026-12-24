@@ -27,8 +27,8 @@ func TestSubscription(t *testing.T) {
 	s.saw("runner", "runner", &client.Windows{
 		FiveHour: &client.Window{Utilization: 0.29, ResetsAt: now.Add(time.Hour)},
 		SevenDay: &client.Window{Utilization: 0.9, ResetsAt: now.Add(-time.Minute)}, // reset passed: 0
-	})
-	s.saw("runner", "runner", nil) // a turn without an event changes nothing
+	}, now)
+	s.saw("runner", "runner", nil, now) // a turn without an event changes nothing
 
 	for _, tc := range []struct {
 		fiveHour, week int
@@ -54,8 +54,8 @@ func TestSubscription(t *testing.T) {
 		t.Error("a restart forgot what was seen")
 	}
 
-	again.saw("runner", "runner", &client.Windows{})
-	again.saw("project WEB", "WEB", &client.Windows{})
+	again.saw("runner", "runner", &client.Windows{}, now)
+	again.saw("project WEB", "WEB", &client.Windows{}, now)
 	if _, held := again.held("runner", now); held {
 		t.Error("held on windows that could not be read")
 	}
@@ -114,8 +114,8 @@ func TestTheReportHoldsAClientAtItsLimit(t *testing.T) {
 		f.p.accounts = map[string]string{held: "runner", other: "runner"}
 		reset := time.Now().Add(2 * time.Second).Truncate(time.Second) // 1 to 2 seconds away: with 1 it could pass before the first report
 		full := &client.Windows{FiveHour: &client.Window{Utilization: 0.82, ResetsAt: reset}}
-		f.p.sawWindows(held, full)
-		f.p.sawWindows(other, full) // seen, but no limit
+		f.p.sawWindows(held, "runner", full, time.Now())
+		f.p.sawWindows(other, "runner", full, time.Now()) // seen, but no limit
 		l := &loop{p: f.p, c: cinderline.New("http://x", "t", "0")}
 
 		for range 2 {
@@ -171,9 +171,9 @@ func TestForgetWindows(t *testing.T) {
 	s.SetLimits(0, 80)
 	now := time.Now()
 	full := &client.Windows{SevenDay: &client.Window{Utilization: 0.9, ResetsAt: now.Add(72 * time.Hour)}}
-	s.saw("runner", "runner", full)
-	s.saw("project WEB", "WEB", full)
-	codex.saw("runner", "runner", full)
+	s.saw("runner", "runner", full, now)
+	s.saw("project WEB", "WEB", full, now)
+	codex.saw("runner", "runner", full, now)
 
 	for _, p := range []config.Project{{}, testCfg} { // the runner's, then a project's without windows
 		if err := ForgetWindows(state, "claude", p); err != nil {
@@ -206,8 +206,8 @@ func TestWindowsThatCannotBeEncodedAreNotWritten(t *testing.T) {
 	s := NewSubscription(t.TempDir(), "codex", discard())
 	s.SetLimits(80, 0)
 	now := time.Now()
-	s.saw("runner", "runner", &client.Windows{FiveHour: &client.Window{Utilization: 0.9, ResetsAt: now.Add(time.Hour)}})
-	s.saw("project WEB", "WEB", &client.Windows{FiveHour: &client.Window{Utilization: 0.9, ResetsAt: time.UnixMilli(now.UnixMilli() * 1000)}})
+	s.saw("runner", "runner", &client.Windows{FiveHour: &client.Window{Utilization: 0.9, ResetsAt: now.Add(time.Hour)}}, now)
+	s.saw("project WEB", "WEB", &client.Windows{FiveHour: &client.Window{Utilization: 0.9, ResetsAt: time.UnixMilli(now.UnixMilli() * 1000)}}, now)
 	if _, held := s.held("runner", now); !held {
 		t.Error("the runner's windows were lost")
 	}

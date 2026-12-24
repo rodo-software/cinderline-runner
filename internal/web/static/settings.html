@@ -100,7 +100,7 @@
   <p class="hint" id="parallel-hint">1 to 10.</p>
 
   <h3>Claude subscription limits</h3>
-  <p class="muted">No new run with a Claude agent starts once a Claude subscription's window is used this far. Runs already going carry on. An API key is never held back.</p>
+  <p class="muted">No new run with a Claude agent starts once a Claude subscription's window is used this far. After a run hits the subscription's own limit, none starts until it resets, whatever is set here. Runs already going carry on. An API key is never held back.</p>
   <div id="claude-seen"></div>
   <form class="row" id="claude" novalidate>
     <label>Stop at % of the 5-hour limit <input type="text" inputmode="numeric" size="6" name="five_hour" autocomplete="off" aria-describedby="claude-hint"></label>

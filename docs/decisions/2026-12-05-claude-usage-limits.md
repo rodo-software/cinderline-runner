@@ -3,6 +3,7 @@
 - **Status:** Accepted; the app's side built in CL-604
 - **Date:** 2026-12-05
 - **Source:** Willem on CLR-362 (the limits, the settings, the cache), and on its question of 2026-12-05 (option C: the app skips the issues, not the runner).
+- **Extended by:** [2026-12-24-limit-hold](2026-12-24-limit-hold.md): a turn that hits the subscription's own limit holds the sign-in too, without a percentage.
 
 ## Decision
 

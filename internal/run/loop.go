@@ -624,7 +624,8 @@ func (l *loop) report() cinderline.Report {
 // subscription's window is at or over its limit, so the app offers no issue
 // with an agent of that client and runs the others (decisions
 // 2026-12-05-claude-usage-limits, option C, and
-// 2026-12-08-codex-usage-limits); runs already going carry on. A client
+// 2026-12-08-codex-usage-limits), or while a turn hit the subscription's
+// own limit (decision 2026-12-24-limit-hold); runs already going carry on. A client
 // with accesses has its ready sign-in held back the same way, and its key
 // never: its State stays the client's in the runner's own order, for an
 // app that reads no accesses (decision 2026-12-14-key-and-sign-in-at-once).

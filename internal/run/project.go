@@ -579,6 +579,7 @@ func NewProject(ctx context.Context, cfg config.Project, providers []config.Prov
 			// A new CLI with the mount, not a copy: a CLI holds locks.
 			c := client.CLI{Name: cl.Name, Project: cl.Project, Env: cl.Env, Exec: cl.Exec, Credential: cl.Credential, RunnerLogin: cl.RunnerLogin, BaseURL: cl.BaseURL, Vertex: cl.Vertex, Tools: mount}
 			wg.Go(func() {
+				started := time.Now()
 				ids, w, err := c.Models(ctx, image, cfg.MemoryLimit())
 				if err != nil {
 					if ctx.Err() == nil {
@@ -587,7 +588,7 @@ func NewProject(ctx context.Context, cfg config.Project, providers []config.Prov
 					return
 				}
 				if w != nil {
-					p.sawWindows(c.Name, w)
+					p.sawWindows(c.Name, p.accounts[c.Name], w, started)
 				}
 				mu.Lock()
 				got[c.Name] = ids
@@ -610,10 +611,11 @@ func NewProject(ctx context.Context, cfg config.Project, providers []config.Prov
 		a, ok := p.accesses["codex"][cinderline.AccessSignin]
 		if cl, isCLI := a.cl.(*client.CLI); ok && isCLI && a.account != p.accounts["codex"] && slices.Contains(names, "codex") {
 			c := client.CLI{Name: cl.Name, Project: cl.Project, Env: cl.Env, Exec: cl.Exec, RunnerLogin: cl.RunnerLogin, BaseURL: cl.BaseURL, Tools: mount}
+			started := time.Now()
 			if _, w, err := c.Models(ctx, image, cfg.MemoryLimit()); err != nil {
 				p.Log.Info("windows of the codex sign-in not read", "project", cfg.Key, "err", err)
 			} else {
-				p.sawWindowsOf("codex", a.account, w)
+				p.sawWindows("codex", a.account, w, started)
 			}
 		}
 		return got

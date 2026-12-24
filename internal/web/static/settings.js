@@ -74,22 +74,29 @@
     return el("div", "", el("p", "", label + " ", state, todo), copyable(name + " login " + s.client));
   };
 
+  // resetAt is when a window resets, with the day from 24 hours on.
+  const resetAt = (reset) => reset.toLocaleString(locale, reset - new Date() < 86400000
+    ? { hour: "2-digit", minute: "2-digit" } : { weekday: "short", hour: "2-digit", minute: "2-digit" });
   // windowLine is one window of a sign-in as last seen, such as "5 hours:
   // 26%, resets 14:30"; a passed reset counts as 0 (CLR-362).
   const windowLine = (label, w) => {
     if (!w) return t("{name}: unknown", { name: label });
     const reset = new Date(w.resets_at);
     if (reset <= new Date()) return t("{name}: 0%, reset", { name: label });
-    const soon = reset - new Date() < 86400000;
-    const at = reset.toLocaleString(locale, soon ? { hour: "2-digit", minute: "2-digit" } : { weekday: "short", hour: "2-digit", minute: "2-digit" });
-    return t("{name}: {n}%, resets {at}", { name: label, n: Math.round(w.utilization * 100), at });
+    return t("{name}: {n}%, resets {at}", { name: label, n: Math.round(w.utilization * 100), at: resetAt(reset) });
   };
+  // holdLines say until when a sign-in is held at the subscription's own
+  // limits (decision 2026-12-24-limit-hold).
+  const holdLines = (holds) => ["five_hour", "seven_day"].filter((w) => holds?.[w] && new Date(holds[w].resets_at) > new Date()).map((w) => {
+    const at = { at: resetAt(new Date(holds[w].resets_at)) };
+    return el("strong", "", " · " + (w === "five_hour" ? t("held at its 5-hour limit until {at}", at) : t("held at its weekly limit until {at}", at)));
+  });
   // seenLines is a line per sign-in with what was last seen of its windows,
   // or notYet when nothing was.
   const seenLines = (seen, notYet) => seen.length
     ? seen.map((s) => el("p", "", (s.label === "runner" ? t("Runner's sign-in") : s.label) + " · ",
       s.unknown ? t("unknown: the windows could not be read") : windowLine(t("5 hours"), s.five_hour) + " · " + windowLine(t("Week"), s.seven_day),
-      " · ", ...around(t("seen {when}"), when(s.at))))
+      ...holdLines(s.limit_holds), " · ", ...around(t("seen {when}"), when(s.at))))
     : [none(notYet)];
 
   let cfg, keys, signIns, name, last = "";

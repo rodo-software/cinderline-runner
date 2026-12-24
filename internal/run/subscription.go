@@ -24,7 +24,9 @@ func WindowsFile(client string) string { return client + "-windows.json" }
 // Subscription is what the runner last saw of each sign-in's 5-hour and
 // weekly windows of one client, and the runner-wide limits at which no run
 // with an agent of that client starts: Claude's from its turns (CLR-362),
-// Codex's from its model lists (decision 2026-12-08-codex-usage-limits).
+// Codex's from its model lists (decision 2026-12-08-codex-usage-limits). It
+// also keeps the limit holds, which need no such limit (decision
+// 2026-12-24-limit-hold).
 // It is a cache on disk, like the session notes: lost, starts are not held
 // back until the next sight. It is safe for concurrent use: every
 // project's runs report to it.
@@ -56,6 +58,30 @@ type Seen struct {
 	// is held back.
 	Unknown bool      `json:"unknown,omitempty"`
 	At      time.Time `json:"at"`
+	// LimitHolds are, by window (five_hour, seven_day), the subscription's
+	// own limits a turn hit (decision 2026-12-24-limit-hold).
+	LimitHolds map[string]LimitHold `json:"limit_holds,omitempty"`
+	// Forgotten is when the sign-in's credential last changed: a turn that
+	// started before says nothing about the new one.
+	Forgotten time.Time `json:"forgotten,omitzero"`
+}
+
+// LimitHold keeps new runs off a sign-in from SetAt, when a turn hit the
+// subscription's limit, until that limit resets.
+type LimitHold struct {
+	ResetsAt time.Time `json:"resets_at"`
+	SetAt    time.Time `json:"set_at"`
+}
+
+// AtLimit are the limit holds in force at now, each at 100% of 100%.
+func (e Seen) AtLimit(now time.Time) []Hold {
+	var holds []Hold
+	for _, w := range []string{"five_hour", "seven_day"} {
+		if l := e.LimitHolds[w]; now.Before(l.ResetsAt) {
+			holds = append(holds, Hold{w, client.Window{Utilization: 1, ResetsAt: l.ResetsAt}, 100})
+		}
+	}
+	return holds
 }
 
 // NewSubscription keeps what is seen of client's sign-ins in its
@@ -90,23 +116,20 @@ func (s *Subscription) seen() map[string]Seen {
 	return seen
 }
 
-// ForgetWindows forgets the windows last seen for p's own sign-in or token
-// of client, or with the zero p the runner's, in the state folder: a new
-// one, or none, may be another subscription (CLR-384). A file that cannot
-// be read holds nothing back, so it is left as it is.
-//
-// shortcut: a turn of a run started on the old key that ends after this
-// records the old subscription's windows again; stamp the forget and the
-// turn's start if a hold comes back after a key change.
+// ForgetWindows forgets the windows last seen and the limit holds of p's own
+// sign-in or token of client, or with the zero p the runner's, in the state
+// folder: a new one, or none, may be another subscription (CLR-384). A file
+// that cannot be read holds nothing back, so it is left as it is. It leaves
+// the time, so a turn still going on the old one brings nothing back.
 func ForgetWindows(state, client string, p config.Project) error {
 	file := filepath.Join(state, WindowsFile(client))
 	fileMu.Lock()
 	defer fileMu.Unlock()
 	seen, err := readSeen(file)
-	if _, ok := seen[signInSlot(p)]; !ok || err != nil {
+	if err != nil {
 		return nil
 	}
-	delete(seen, signInSlot(p))
+	seen[signInSlot(p)] = Seen{Forgotten: time.Now()}
 	b, _ := json.Marshal(seen)
 	return config.WriteFile(file, b)
 }
@@ -119,8 +142,32 @@ func (s *Subscription) SetLimits(fiveHour, week int) {
 	s.fiveHour, s.week = fiveHour, week
 }
 
-// saw records the windows seen of account, w nil being none.
-func (s *Subscription) saw(account, label string, w *client.Windows) {
+// change has f change what the file holds of account, for a turn or a list
+// that started at started, and reports whether that is written: not when f
+// says there is nothing to change, or the credential changed since started.
+func (s *Subscription) change(account, label string, started time.Time, f func(*Seen) bool) bool {
+	fileMu.Lock()
+	defer fileMu.Unlock()
+	seen := s.seen()
+	e := seen[account]
+	if started.Before(e.Forgotten) || !f(&e) {
+		return false
+	}
+	e.Label, e.At = label, time.Now()
+	seen[account] = e
+	b, err := json.Marshal(seen)
+	if err == nil { // else an empty file would replace every account's windows
+		err = config.WriteFile(s.file, b)
+	}
+	if err != nil {
+		s.log.Warn("subscription windows not written", "client", s.client, "err", err)
+	}
+	return err == nil
+}
+
+// saw records the windows seen of account by a turn or a list that started
+// at started, w nil being none.
+func (s *Subscription) saw(account, label string, w *client.Windows, started time.Time) {
 	if w == nil {
 		return
 	}
@@ -131,17 +178,37 @@ func (s *Subscription) saw(account, label string, w *client.Windows) {
 		s.log.Warn("the subscription windows could not be read, so no start is held back for them", "client", s.client, "label", label)
 	}
 	s.warned = s.warned || unknown
-	fileMu.Lock()
-	defer fileMu.Unlock()
-	seen := s.seen()
-	seen[account] = Seen{Label: label, Windows: *w, Unknown: unknown, At: time.Now()}
-	b, err := json.Marshal(seen)
-	if err == nil { // else an empty file would replace every account's windows
-		err = config.WriteFile(s.file, b)
+	s.change(account, label, started, func(e *Seen) bool {
+		e.Windows, e.Unknown = *w, unknown
+		return true
+	})
+}
+
+// hitLimit sets the limit hold of account for the limit (RateLimit.Limit) a
+// turn that started at started hit, until resets, and reports whether it is
+// stored: only for the 5-hour and weekly limits, with a reset to come.
+func (s *Subscription) hitLimit(account, label, limit string, resets, started time.Time) bool {
+	window, now := map[string]string{"session": "five_hour", "week": "seven_day"}[limit], time.Now()
+	if window == "" || !now.Before(resets) {
+		return false
 	}
-	if err != nil {
-		s.log.Warn("subscription windows not written", "client", s.client, "err", err)
-	}
+	return s.change(account, label, started, func(e *Seen) bool {
+		if e.LimitHolds == nil {
+			e.LimitHolds = map[string]LimitHold{}
+		}
+		e.LimitHolds[window] = LimitHold{ResetsAt: resets, SetAt: now}
+		return true
+	})
+}
+
+// served ends the limit holds of account set before started, the start of a
+// turn that finished: the subscription serves turns again.
+func (s *Subscription) served(account, label string, started time.Time) {
+	s.change(account, label, started, func(e *Seen) bool {
+		n := len(e.LimitHolds)
+		maps.DeleteFunc(e.LimitHolds, func(_ string, l LimitHold) bool { return l.SetAt.Before(started) })
+		return len(e.LimitHolds) < n
+	})
 }
 
 // Hold is a window at or over its limit.
@@ -151,45 +218,59 @@ type Hold struct {
 	Limit int // percent
 }
 
-// held is the first window of account at or over its limit at now, if
-// any; a window whose reset has passed counts as 0.
+// held is what holds account back at now, if anything: the first window at
+// or over its limit, or with a limit hold the one of all that resets last.
+// A window whose reset has passed counts as 0.
 func (s *Subscription) held(account string, now time.Time) (Hold, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	seen := s.seen()[account]
+	holds := seen.AtLimit(now) // first: of equal resets, the app wants 100% of 100%
+	limitHold := len(holds) > 0
 	// Compared as parsed: a utilization of 0.29 is 29/100.
 	for _, h := range []Hold{{"five_hour", deref(seen.FiveHour), s.fiveHour}, {"seven_day", deref(seen.SevenDay), s.week}} {
 		if h.Limit > 0 && now.Before(h.ResetsAt) && h.Utilization >= float64(h.Limit)/100 {
-			return h, true
+			holds = append(holds, h)
 		}
 	}
-	return Hold{}, false
+	switch {
+	case len(holds) == 0:
+		return Hold{}, false
+	case !limitHold:
+		return holds[0], true
+	}
+	return slices.MaxFunc(holds, func(a, b Hold) int { return a.ResetsAt.Compare(b.ResetsAt) }), true
 }
 
-// Status is the limits and what each sign-in's turns last saw, for the page.
+// Status is the limits and what each sign-in's turns last saw, for the page
+// and the CLI.
 func (s *Subscription) Status() (fiveHour, week int, seen []Seen) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	seen = slices.Collect(maps.Values(s.seen()))
+	all := s.seen()
+	maps.DeleteFunc(all, func(_ string, e Seen) bool { return e.Label == "" }) // forgotten
+	seen = slices.Collect(maps.Values(all))
 	slices.SortFunc(seen, func(a, b Seen) int { return strings.Compare(a.Label, b.Label) })
 	return s.fiveHour, s.week, seen
 }
 
-// sawWindows records the windows seen of the project's sign-in of name.
-func (p *Project) sawWindows(name string, w *client.Windows) {
-	p.sawWindowsOf(name, p.accounts[name], w)
+// subscription is what is kept of account, a sign-in of client name as
+// Project.accounts names it, and the account's label; nil: nothing, as for a
+// key (account "").
+func (p *Project) subscription(name, account string) (*Subscription, string) {
+	switch account {
+	case "":
+		return nil, ""
+	case "runner":
+		return p.Subscriptions[name], account
+	}
+	return p.Subscriptions[name], p.Config.Label()
 }
 
-// sawWindowsOf records the windows seen of account, a sign-in of name as
-// Project.accounts names it; "": none, as for a key.
-func (p *Project) sawWindowsOf(name, account string, w *client.Windows) {
-	s := p.Subscriptions[name]
-	if s == nil || account == "" {
-		return
+// sawWindows records the windows seen of account, a sign-in of client name,
+// by a turn or a list that started at started.
+func (p *Project) sawWindows(name, account string, w *client.Windows, started time.Time) {
+	if s, label := p.subscription(name, account); s != nil {
+		s.saw(account, label, w, started)
 	}
-	label := "runner"
-	if account != label {
-		label = p.Config.Label()
-	}
-	s.saw(account, label, w)
 }

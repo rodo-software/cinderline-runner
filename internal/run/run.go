@@ -832,6 +832,7 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 
 	// The wait for the provider is part of the step, so the poll's stop ends it too.
 	tctx, end := p.stoppable(ctx, j.ref)
+	started := time.Now()
 	res, err := func() (client.Result, error) {
 		if pr, ok := p.turnProvider(agent); ok && p.Turns != nil {
 			// The ask before the run's first turn: a server asked where the
@@ -881,7 +882,7 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 	}()
 	stopped := end()
 	if agent.Client == "claude" {
-		p.sawWindowsOf("claude", on.account, res.Windows)
+		p.sawWindows("claude", on.account, res.Windows, started)
 	}
 	j.clock.commandSeconds = res.CommandSeconds
 	for _, cm := range res.Commands {
@@ -913,10 +914,14 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 	if res.Report != "" {
 		last.Report = ptr(res.Report)
 	}
+	sub, label := p.subscription(agent.Client, on.account)
 	var oom *environment.OutOfMemoryError
 	switch {
 	case err == nil:
 		last.Outcome = "finished"
+		if sub != nil {
+			sub.served(on.account, label, started)
+		}
 		p.Log.Info("turn finished", "project", p.Config.Key, "issue", issue, "session", res.SessionID)
 		if last.Usage == nil {
 			// Every client reports usage on a finished turn: without it the app records no cost (CLR-399).
@@ -948,6 +953,9 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 		}
 		if l := res.RateLimit.Limit(); l != "" {
 			last.Limit = &l
+			// Stored before the outcome is sent: the app offers the issue
+			// again at the next poll that has the client ready (CL-1177).
+			last.Held = sub != nil && sub.hitLimit(on.account, label, l, res.ResetsAt, started)
 		}
 	case res.HitTurnLimit:
 		last.Outcome = "turn_limit"

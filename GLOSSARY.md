@@ -44,6 +44,8 @@ The runner's domain terms, as code, issues and decisions use them.
 
 **Access** (of a client): how a turn of Claude Code or Codex is paid for: its sign-in (`signin`, a subscription; a Claude `setup-token` token is one) or its API key (`key`). A client holds both at once; a step that names one runs on it, the project's own first, else the runner's, and a step that names none in the runner's own order (decision 2026-12-14-key-and-sign-in-at-once).
 
+**Limit hold**: the runner starts no new run on a Claude sign-in after a turn hit its 5-hour or weekly limit, until that limit resets, the credential changes or a turn started later finishes. It needs no percentage limit (decision 2026-12-24-limit-hold).
+
 **Entry** (of a comparison): one team's ticket in a comparison, which gives one prompt to several teams; its job carries a `start_commit` and its publish is `push_only`, so its branch holds only that team's work and nothing is merged (app decision 2026-12-13-agent-comparisons, decision 2026-12-15-comparison-entries).
 
 **Bare entry**: an entry whose agent gets the ticket as its whole prompt and nothing else of Cinderline: no token, no Cinderline MCP server, no skill packages, no connections. Its `run` steps carry `repository_instructions`, so it still reads the repository's own instruction files (app decision 2026-12-22-bare-entries, decision 2026-12-22-bare-entries).

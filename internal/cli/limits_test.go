@@ -1,10 +1,14 @@
 package cli
 
 import (
+	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/config"
+	"github.com/rodo-software/cinderline-runner/internal/run"
 )
 
 // CLR-362, decision 2026-12-08-codex-usage-limits: claude-limits and
@@ -74,5 +78,29 @@ func testLimits(t *testing.T, client string) {
 		if code := run(usage...); code != 2 {
 			t.Errorf("%q: code %d, want 2", usage, code)
 		}
+	}
+}
+
+// Decision 2026-12-24-limit-hold: claude-limits names each sign-in held at
+// its limit and until when, not one whose limit has reset.
+func TestLimitsShowsLimitHolds(t *testing.T) {
+	c, out, _ := newCLI(t, "")
+	saveConfig(t, c)
+	reset := time.Now().Add(time.Hour)
+	b, _ := json.Marshal(map[string]run.Seen{
+		"runner":      {Label: "runner", LimitHolds: map[string]run.LimitHold{"five_hour": {ResetsAt: reset}, "seven_day": {ResetsAt: time.Now().Add(-time.Hour)}}},
+		"project WEB": {Label: "WEB", LimitHolds: map[string]run.LimitHold{"seven_day": {ResetsAt: reset}}},
+	})
+	if err := config.WriteFile(filepath.Join(c.Paths.State, run.WindowsFile("claude")), b); err != nil {
+		t.Fatal(err)
+	}
+	if code := c.Run([]string{"claude-limits"}); code != 0 {
+		t.Fatalf("code %d", code)
+	}
+	until := reset.Local().Format(time.DateTime)
+	want := "The sign-in of project WEB is held at its weekly limit: no new Claude runs on it until " + until +
+		"\nThe runner's sign-in is held at its 5-hour limit: no new Claude runs on it until " + until + "\n"
+	if !strings.HasSuffix(out.String(), want) || strings.Count(out.String(), "held at") != 2 {
+		t.Errorf("stdout %q, want it to end with %q", out.String(), want)
 	}
 }

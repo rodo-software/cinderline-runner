@@ -2,9 +2,12 @@ package cli
 
 import (
 	"fmt"
+	"log/slog"
 	"strconv"
+	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/manage"
+	"github.com/rodo-software/cinderline-runner/internal/run"
 )
 
 const limitsUsage = "[5h|week N|off]"
@@ -16,7 +19,8 @@ func (c *CLI) codexLimits(args []string) int  { return c.limits("codex", "Codex"
 
 // limits shows the runner-wide subscription limits of client, or sets or
 // clears one, through manage as the page does, and reloads a running runner,
-// which takes them at once.
+// which takes them at once. It also says which sign-ins are held at the
+// subscription's own limit (decision 2026-12-24-limit-hold).
 func (c *CLI) limits(client, label string, args []string) int {
 	f := c.flags(client+"-limits", limitsUsage)
 	if err := f.Parse(args); err != nil {
@@ -51,6 +55,16 @@ func (c *CLI) limits(client, label string, args []string) int {
 		defer c.reload()
 	}
 	fmt.Fprintf(c.Stdout, "No new %s runs at %s of the 5-hour window and %s of the weekly window of a subscription\n", label, percent(fiveHour), percent(week))
+	_, _, seen := run.NewSubscription(c.Paths.State, client, slog.New(slog.DiscardHandler)).Status()
+	for _, s := range seen {
+		who := "The sign-in of project " + s.Label
+		if s.Label == "runner" {
+			who = "The runner's sign-in"
+		}
+		for _, h := range s.AtLimit(time.Now()) {
+			fmt.Fprintf(c.Stdout, "%s is held at its %s limit: no new %s runs on it until %s\n", who, map[string]string{"five_hour": "5-hour", "seven_day": "weekly"}[h.Name], label, when(h.ResetsAt))
+		}
+	}
 	return 0
 }
 

@@ -820,7 +820,8 @@ components:
                   `usage_held`: the client is installed and its credential works,
                   but the runner starts no new run with it, because its
                   subscription's use reached a limit the runner's person set
-                  (CL-604). The app offers no issue whose team has an agent on
+                  (CL-604), or the subscription's own limit until its reset
+                  (a limit hold, at 100 percent of 100, CL-1177). The app offers no issue whose team has an agent on
                   it, and offers the next ones; it still counts the client's
                   `models`. Runs already going, and their next steps, carry on.
               held:
@@ -857,9 +858,10 @@ components:
                   have. Left out or null: the client has `any` only, as before,
                   and the app reads `state` and `held`. With it, a lineup entry
                   that names `signin` or `key` runs only where that access is
-                  `ready`, and one of `any` where either is; `state` and `held`
-                  stay the client's in the runner's own order, for an older app.
-                  The runner's limit setting holds back the sign-in only, so
+                  `ready`, and one of `any` where either is, unless the
+                  client's own `state` is `usage_held` (CL-1177); `state` and
+                  `held` stay the client's in the runner's own order.
+                  A subscription limit holds back the sign-in only, so
                   `usage_held` and its `held` window are the sign-in's. Another
                   key than these two is `422`.
                 properties:
@@ -2351,7 +2353,7 @@ components:
 
         | `step` | `outcome` | Other facts |
         | --- | --- | --- |
-        | `run` | `finished`, `failed`, `turn_limit`, `time_limit`, `usage_limit` (the client's usage limit), `out_of_memory` (killed at the container's memory limit), `signed_out` (the client refused the turn's sign-in or key), `stopped` (the poll's `stop`), `idle` (the idle limit), `not_started` | `report`, `tail`, `error`, `usage`, `resets_at`, `limit`, `memory_limit`, `client`, `credential`, `changed` |
+        | `run` | `finished`, `failed`, `turn_limit`, `time_limit`, `usage_limit` (the client's usage limit), `out_of_memory` (killed at the container's memory limit), `signed_out` (the client refused the turn's sign-in or key), `stopped` (the poll's `stop`), `idle` (the idle limit), `not_started` | `report`, `tail`, `error`, `usage`, `resets_at`, `limit`, `held`, `memory_limit`, `client`, `credential`, `changed` |
         | `resolve` | as `run` except `usage_limit`, `out_of_memory` and `signed_out`, and `not_verified` (the runner undid a merge it could not verify) | `report`, `tail`, `error`, `usage` |
         | `check` | `passed`, `failed`, `out_of_memory` (killed at the container's memory limit), `not_started`, `stopped` (the poll's `stop` cancelled the check) | `tail`, `error`, `report` (the checked turn's), `memory_limit` |
         | `merge` | `conflict` | `conflicts`, `commits`, `merged` |
@@ -2376,6 +2378,18 @@ components:
         following up on finished work. Deploy app support before releasing a
         runner that sends this outcome (CL-269, CLR-209), or that sends
         `limit` (CL-618).
+
+        With `held` true, a `resets_at` and a `limit` of `session`, `week` or
+        `model_week`, the runner holds the limit back until its reset (a
+        **limit hold**, decision 2026-12-24-limit-hold-in-pending), and the
+        issue goes to To do instead of Blocked, at its place: `stop`, the
+        comment, the move, then `done` with session `paused`. It is offered
+        again once a poll reports the client `ready`, so store the hold before
+        sending the outcome, and report `usage_held` from the next poll on.
+        A `stop` that reports `secret` or `ci_files` ends as it does for any
+        ending. Deploy app support before releasing a runner that sends
+        `held` (CL-1177, CLR-591); an older app ignores it and blocks the
+        issue.
 
         A `run` with `signed_out` had its turn refused by the client's
         credential before the agent did any work: the sign-in expired and
@@ -2470,7 +2484,7 @@ components:
           type: [string, 'null']
           format: date-time
           maxLength: 40
-          description: 'With run outcome usage_limit: when the client says its limit resets, as an ISO-8601 timestamp with a timezone (Z or an explicit offset). Omitted or null when unknown. The app displays it explicitly in UTC; it never schedules an automatic pickup.'
+          description: 'With run outcome usage_limit: when the client says its limit resets, as an ISO-8601 timestamp with a timezone (Z or an explicit offset). Omitted or null when unknown. The app displays it explicitly in UTC and schedules nothing at that time: with `held` the issue waits in To do and a later poll offers it; without, a person moves it back.'
         limit:
           type: [string, 'null']
           enum: [session, week, model_week, credits, null]
@@ -2483,6 +2497,14 @@ components:
             change the agent's model or have credits turned on, and leaves out
             `resets_at`. Omitted or null when the runner does not know; the
             comment then names no limit. Another value is `422` (CL-618).
+        held:
+          type: boolean
+          description: |
+            With run outcome usage_limit: true when the runner starts no new
+            run on this limit until `resets_at`. The app then moves the issue
+            to To do instead of Blocked, when `resets_at` is there and `limit`
+            is `session`, `week` or `model_week`. Left out or false: Blocked
+            (CL-1177).
         memory_limit:
           type: [integer, 'null']
           minimum: 1

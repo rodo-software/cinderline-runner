@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "17ae53f3663c71f68e920704a2a18e90b145dfdf830a546d285c81434347123b"
+const contractSHA256 = "2c1cafdab19f2a77bcb0340fa8613dab6a5920f76b5c3e3a593f46c099cb126f"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -264,7 +264,7 @@ const (
 
 // ClientHeld is a subscription window at or over the runner's limit:
 // five_hour or seven_day, its use and the limit in percent, and its reset
-// (RFC 3339).
+// (RFC 3339). A limit hold is at 100 of 100 (decision 2026-12-24-limit-hold).
 type ClientHeld struct {
 	Window      string `json:"window"`
 	Utilization int    `json:"utilization"`
@@ -681,6 +681,7 @@ type LastStep struct {
 	Outcome     string  `json:"outcome"`
 	ResetsAt    *string `json:"resets_at,omitempty"`    // usage_limit only, UTC; nil when unknown
 	Limit       *string `json:"limit,omitempty"`        // usage_limit only: session, week, model_week or credits; nil when unknown (CL-618)
+	Held        bool    `json:"held,omitempty"`         // usage_limit only: no new run on this limit starts until ResetsAt (CL-1177)
 	MemoryLimit *int64  `json:"memory_limit,omitempty"` // out_of_memory only: the killed container's limit, in bytes
 	// Client is the agent client the turn ran in, with the outcome
 	// signed_out; nil otherwise (CLR-424, app decision
