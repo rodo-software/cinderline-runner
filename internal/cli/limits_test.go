@@ -83,7 +83,8 @@ func testLimits(t *testing.T, client string) {
 
 // Decisions 2026-12-24-limit-hold and 2026-12-24-codex-limit-hold:
 // claude-limits and codex-limits name each sign-in held at its limit and
-// until when, not one whose limit has reset.
+// until when, and each model held at its own (CLR-593), not one whose limit
+// has reset.
 func TestLimitsShowsLimitHolds(t *testing.T) {
 	for client, label := range map[string]string{"claude": "Claude", "codex": "Codex"} {
 		t.Run(client, func(t *testing.T) { testLimitsShowsLimitHolds(t, client, label) })
@@ -95,7 +96,8 @@ func testLimitsShowsLimitHolds(t *testing.T, client, label string) {
 	saveConfig(t, c)
 	reset := time.Now().Add(time.Hour)
 	b, _ := json.Marshal(map[string]run.Seen{
-		"runner":      {Label: "runner", LimitHolds: map[string]run.LimitHold{"five_hour": {ResetsAt: reset}, "seven_day": {ResetsAt: time.Now().Add(-time.Hour)}}},
+		"runner": {Label: "runner", LimitHolds: map[string]run.LimitHold{"five_hour": {ResetsAt: reset}, "seven_day": {ResetsAt: time.Now().Add(-time.Hour)}},
+			ModelHolds: map[string]run.LimitHold{"sonnet-5": {ResetsAt: reset}, "opus-5": {ResetsAt: reset}, "haiku-5": {ResetsAt: time.Now().Add(-time.Hour)}}},
 		"project WEB": {Label: "WEB", LimitHolds: map[string]run.LimitHold{"seven_day": {ResetsAt: reset}}},
 	})
 	if err := config.WriteFile(filepath.Join(c.Paths.State, run.WindowsFile(client)), b); err != nil {
@@ -106,8 +108,10 @@ func testLimitsShowsLimitHolds(t *testing.T, client, label string) {
 	}
 	until := reset.Local().Format(time.DateTime)
 	want := "The sign-in of project WEB is held at its weekly limit: no new " + label + " runs on it until " + until +
-		"\nThe runner's sign-in is held at its 5-hour limit: no new " + label + " runs on it until " + until + "\n"
-	if !strings.HasSuffix(out.String(), want) || strings.Count(out.String(), "held at") != 2 {
+		"\nThe runner's sign-in is held at its 5-hour limit: no new " + label + " runs on it until " + until +
+		"\nThe runner's sign-in is held at the weekly limit of opus-5: no new runs on that model until " + until +
+		"\nThe runner's sign-in is held at the weekly limit of sonnet-5: no new runs on that model until " + until + "\n"
+	if !strings.HasSuffix(out.String(), want) || strings.Count(out.String(), "held at") != 4 {
 		t.Errorf("stdout %q, want it to end with %q", out.String(), want)
 	}
 }

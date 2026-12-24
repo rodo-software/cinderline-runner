@@ -332,3 +332,6 @@ func codedAsIs(code string, values map[string]any, limit int) (string, map[strin
 // MaxMcpServers is the most connections of a project block, a report's
 // mcp_servers, its mcp_server_credentials_stored and its mcp_server_sign_ins.
 const MaxMcpServers = 20
+
+// MaxHeldModels is the most held_models of a client or its sign-in.
+const MaxHeldModels = 50

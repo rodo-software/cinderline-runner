@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/client"
 	"github.com/rodo-software/cinderline-runner/internal/config"
 )
@@ -62,13 +63,16 @@ type Seen struct {
 	// LimitHolds are, by window (five_hour, seven_day), the subscription's
 	// own limits a turn hit (decision 2026-12-24-limit-hold).
 	LimitHolds map[string]LimitHold `json:"limit_holds,omitempty"`
+	// ModelHolds are, by model, the models' own weekly limits a turn hit
+	// (the same decision, point 8): the sign-in's other models run.
+	ModelHolds map[string]LimitHold `json:"model_holds,omitempty"`
 	// Forgotten is when the sign-in's credential last changed: a turn that
 	// started before says nothing about the new one.
 	Forgotten time.Time `json:"forgotten,omitzero"`
 }
 
-// LimitHold keeps new runs off a sign-in from SetAt, when a turn hit the
-// subscription's limit, until that limit resets.
+// LimitHold keeps new runs off a sign-in, or off one model on it, from
+// SetAt, when a turn hit the subscription's limit, until that limit resets.
 type LimitHold struct {
 	ResetsAt time.Time `json:"resets_at"`
 	SetAt    time.Time `json:"set_at"`
@@ -83,6 +87,17 @@ func (e Seen) AtLimit(now time.Time) []Hold {
 		}
 	}
 	return holds
+}
+
+// HeldModels are the models with a limit hold in force at now, sorted.
+func (e Seen) HeldModels(now time.Time) []string {
+	var models []string
+	for _, m := range slices.Sorted(maps.Keys(e.ModelHolds)) {
+		if now.Before(e.ModelHolds[m].ResetsAt) {
+			models = append(models, m)
+		}
+	}
+	return models
 }
 
 // NewSubscription keeps what is seen of client's sign-ins in its
@@ -186,29 +201,37 @@ func (s *Subscription) saw(account, label string, w *client.Windows, started tim
 }
 
 // hitLimit sets the limit hold of account for the limit (LastStep.Limit) a
-// turn that started at started hit, until resets, and reports whether it is
-// stored: only for the 5-hour and weekly limits, with a reset to come.
-func (s *Subscription) hitLimit(account, label, limit string, resets, started time.Time) bool {
+// turn on model that started at started hit, until resets, and reports
+// whether it is stored: only for the 5-hour and weekly limits and, for that
+// model alone, a model's weekly limit, with a reset to come. A turn on the
+// client's default (model "") names no model to hold.
+func (s *Subscription) hitLimit(account, label, limit, model string, resets, started time.Time) bool {
 	window, now := map[string]string{"session": "five_hour", "week": "seven_day"}[limit], time.Now()
-	if window == "" || !now.Before(resets) {
+	if window == "" && (limit != "model_week" || model == "") || !now.Before(resets) {
 		return false
 	}
 	return s.change(account, label, started, func(e *Seen) bool {
-		if e.LimitHolds == nil {
-			e.LimitHolds = map[string]LimitHold{}
+		holds, key := &e.LimitHolds, window
+		if window == "" {
+			holds, key = &e.ModelHolds, model
 		}
-		e.LimitHolds[window] = LimitHold{ResetsAt: resets, SetAt: now}
+		if *holds == nil {
+			*holds = map[string]LimitHold{}
+		}
+		(*holds)[key] = LimitHold{ResetsAt: resets, SetAt: now}
 		return true
 	})
 }
 
 // served ends the limit holds of account set before started, the start of a
-// turn that finished: the subscription serves turns again.
-func (s *Subscription) served(account, label string, started time.Time) {
+// turn on model that finished: the subscription serves turns again. It says
+// nothing about another model's hold.
+func (s *Subscription) served(account, label, model string, started time.Time) {
 	s.change(account, label, started, func(e *Seen) bool {
-		n := len(e.LimitHolds)
+		n := len(e.LimitHolds) + len(e.ModelHolds)
 		maps.DeleteFunc(e.LimitHolds, func(_ string, l LimitHold) bool { return l.SetAt.Before(started) })
-		return len(e.LimitHolds) < n
+		maps.DeleteFunc(e.ModelHolds, func(m string, l LimitHold) bool { return m == model && l.SetAt.Before(started) })
+		return len(e.LimitHolds)+len(e.ModelHolds) < n
 	})
 }
 
@@ -241,6 +264,18 @@ func (s *Subscription) held(account string, now time.Time) (Hold, bool) {
 		return holds[0], true
 	}
 	return slices.MaxFunc(holds, func(a, b Hold) int { return a.ResetsAt.Compare(b.ResetsAt) }), true
+}
+
+// heldModels are the models of account held at now, as the report has them.
+func (s *Subscription) heldModels(account string, now time.Time) []cinderline.HeldModel {
+	seen := s.seen()[account]
+	var held []cinderline.HeldModel
+	for _, m := range seen.HeldModels(now) {
+		if len(held) < cinderline.MaxHeldModels {
+			held = append(held, cinderline.HeldModel{Model: m, ResetsAt: seen.ModelHolds[m].ResetsAt.UTC().Format(time.RFC3339)})
+		}
+	}
+	return held
 }
 
 // Status is the limits and what each sign-in's turns last saw, for the page

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -91,7 +92,7 @@ func TestNoLimitHold(t *testing.T) {
 		account string
 		turn    client.RunReply
 	}{
-		"a model's week":       {"runner", refusedTurn("seven_day_opus", soon)},
+		"a week, no model":     {"runner", refusedTurn("seven_day_opus", soon)},
 		"credits":              {"runner", refusedTurn("overage", soon)},
 		"no known kind":        {"runner", refusedTurn("new_limit", soon)},
 		"no event":             {"runner", unnamed},
@@ -130,7 +131,7 @@ func TestATurnThatFinishesEndsTheLimitHold(t *testing.T) {
 		{"at the limit again", refusedTurn("five_hour", reset), true},
 	} {
 		f := onSignIn(t, t.TempDir(), "runner")
-		if !f.p.Subscriptions["claude"].hitLimit("runner", "runner", "session", reset, time.Now()) {
+		if !f.p.Subscriptions["claude"].hitLimit("runner", "runner", "session", "", reset, time.Now()) {
 			t.Fatal("no hold set")
 		}
 		f.cl.Runs = []client.RunReply{tc.turn}
@@ -152,8 +153,8 @@ func TestALimitHoldLastsUntilItsReset(t *testing.T) {
 	before := time.Now()
 	reset := before.Add(time.Hour)
 	s := NewSubscription(t.TempDir(), "claude", discard())
-	s.hitLimit("runner", "runner", "session", reset, before)
-	s.served("runner", "runner", before)
+	s.hitLimit("runner", "runner", "session", "", reset, before)
+	s.served("runner", "runner", "", before)
 	s.saw("runner", "runner", &client.Windows{FiveHour: &client.Window{Utilization: 0.2, ResetsAt: reset}}, before)
 	if _, held := s.held("runner", reset.Add(-time.Second)); !held {
 		t.Error("the hold ended before its reset")
@@ -170,11 +171,11 @@ func TestANewCredentialEndsTheLimitHold(t *testing.T) {
 	s := NewSubscription(state, "claude", discard())
 	before := time.Now()
 	reset := before.Add(time.Hour)
-	s.hitLimit("runner", "runner", "week", reset, before)
+	s.hitLimit("runner", "runner", "week", "", reset, before)
 	if err := ForgetWindows(state, "claude", config.Project{}); err != nil {
 		t.Fatal(err)
 	}
-	if s.hitLimit("runner", "runner", "week", reset, before) {
+	if s.hitLimit("runner", "runner", "week", "", reset, before) {
 		t.Error("the old credential's turn says it holds the new one")
 	}
 	s.saw("runner", "runner", &client.Windows{}, before)
@@ -184,7 +185,7 @@ func TestANewCredentialEndsTheLimitHold(t *testing.T) {
 	if _, _, seen := s.Status(); len(seen) != 0 {
 		t.Errorf("seen of the new credential: %+v", seen)
 	}
-	if !s.hitLimit("runner", "runner", "week", reset, time.Now()) {
+	if !s.hitLimit("runner", "runner", "week", "", reset, time.Now()) {
 		t.Error("the new credential's own turn sets no hold")
 	}
 }
@@ -214,9 +215,155 @@ func TestALimitHoldBesideAPercentage(t *testing.T) {
 		s.saw("runner", "runner", &client.Windows{
 			FiveHour: &client.Window{Utilization: 0.9, ResetsAt: soon}, SevenDay: &client.Window{Utilization: 0.85, ResetsAt: late},
 		}, now)
-		s.hitLimit("runner", "runner", tc.hit, tc.reset, now)
+		s.hitLimit("runner", "runner", tc.hit, "", tc.reset, now)
 		if h, held := s.held("runner", now); !held || h.Name != tc.window || h.Limit != tc.limit {
 			t.Errorf("%s: %v %+v, want %s at %d", tc.name, held, h, tc.window, tc.limit)
 		}
+	}
+}
+
+// onModel is a run step on model, of the client's access; "" names none, so
+// the runner's own order.
+func onModel(model, access string) string {
+	on := "null"
+	if access != "" {
+		on = `"` + access + `"`
+	}
+	return strings.Replace(onEntry(on, false), `"model":"opus"`, `"model":"`+model+`"`, 1)
+}
+
+// CLR-593: a turn at its model's weekly limit holds that model alone, in
+// every project on the sign-in and in no other, stored before the outcome
+// says so and kept over a restart; the client and its sign-in stay ready.
+func TestATurnAtAModelsWeekHoldsThatModel(t *testing.T) {
+	state := t.TempDir()
+	f := onSignIn(t, state, "runner")
+	reset := time.Now().Add(time.Hour).Truncate(time.Second)
+	f.cl.Runs = []client.RunReply{refusedTurn("seven_day_opus", reset), refusedTurn("seven_day_sonnet", reset.Add(time.Hour))}
+	stored := false
+	steps := stepsOf(onModel("opus-5", ""), onModel("sonnet-5", "signin"), `{"kind":"done","session":"paused"}`)
+	app := &fakeApp{onNext: func(n int, ref string, req cinderline.NextRequest) reply {
+		if n == 1 {
+			stored = len(NewSubscription(state, "claude", discard()).heldModels("runner", time.Now())) == 1
+		}
+		return steps(n, ref, req)
+	}}
+	if _, err := f.run(t, app); err != nil {
+		t.Fatal(err)
+	}
+	for _, last := range app.lasts()[:2] {
+		if last.Outcome != "usage_limit" || !last.Held || deref(last.Limit) != "model_week" || !stored {
+			t.Errorf("last %+v, stored before it was sent %v", last, stored)
+		}
+	}
+	want := []cinderline.HeldModel{
+		{Model: "opus-5", ResetsAt: reset.UTC().Format(time.RFC3339)},
+		{Model: "sonnet-5", ResetsAt: reset.Add(time.Hour).UTC().Format(time.RFC3339)},
+	}
+	for _, p := range []*fixture{f, onSignIn(t, state, "runner")} {
+		c := p.reported()
+		if c.State != "ready" || c.Held != nil || !reflect.DeepEqual(c.HeldModels, want) ||
+			c.Accesses.Signin.State != "ready" || c.Accesses.Signin.Held != nil || !reflect.DeepEqual(c.Accesses.Signin.HeldModels, want) ||
+			c.Accesses.Key.State != "ready" || c.Accesses.Key.HeldModels != nil {
+			t.Errorf("client %+v, sign-in %+v, key %+v", c, c.Accesses.Signin, c.Accesses.Key)
+		}
+		if b, _ := json.Marshal(c); strings.Count(string(b), `"held_models":[{"model":"opus-5","resets_at":"`+want[0].ResetsAt+`"},`) != 2 {
+			t.Errorf("sent %s", b)
+		}
+		if p.p.clients[0].HeldModels != nil || p.p.clients[0].Accesses.Signin.HeldModels != nil {
+			t.Error("the hold changed the detected client")
+		}
+	}
+	if c := onSignIn(t, state, "project WEB").reported(); c.HeldModels != nil || c.Accesses.Signin.HeldModels != nil {
+		t.Errorf("another sign-in's models held: %+v, %+v", c, c.Accesses.Signin)
+	}
+	// A key first in the runner's own order: only the sign-in has them.
+	key := onSignIn(t, state, "runner")
+	key.p.accounts["claude"] = ""
+	if c := key.reported(); c.State != "ready" || c.HeldModels != nil || !reflect.DeepEqual(c.Accesses.Signin.HeldModels, want) {
+		t.Errorf("the key first: %+v, sign-in %+v", c, c.Accesses.Signin)
+	}
+}
+
+// Only a turn on the held model and sign-in that finishes ends its hold.
+func TestATurnOnTheModelEndsItsHold(t *testing.T) {
+	reset := time.Now().Add(time.Hour)
+	for _, tc := range []struct {
+		name, model, access string
+		turn                client.RunReply
+		held                bool
+	}{
+		{"finished on it", "opus-5", "signin", ok("s1", "Done."), false},
+		{"finished on another", "sonnet-5", "signin", ok("s1", "Done."), true},
+		{"finished on the key", "opus-5", "key", ok("s1", "Done."), true},
+		{"failed", "opus-5", "signin", client.RunReply{Err: errors.New("exit 1")}, true},
+	} {
+		f := onSignIn(t, t.TempDir(), "runner")
+		f.p.accesses["claude"][cinderline.AccessKey] = onAccess{cl: f.cl}
+		if !f.p.Subscriptions["claude"].hitLimit("runner", "runner", "model_week", "opus-5", reset, time.Now()) {
+			t.Fatal("no hold set")
+		}
+		f.cl.Runs = []client.RunReply{tc.turn}
+		if _, err := f.run(t, &fakeApp{onNext: stepsOf(onModel(tc.model, tc.access), `{"kind":"done","session":"paused"}`)}); err != nil {
+			t.Fatal(err)
+		}
+		if c := f.reported(); (len(c.HeldModels) == 1) != tc.held || (len(c.Accesses.Signin.HeldModels) == 1) != tc.held {
+			t.Errorf("%s: %+v, want held %v", tc.name, c, tc.held)
+		}
+	}
+}
+
+// A model's hold ends at its reset or with the credential, not by a turn
+// that started before it, and a key's turn sets none. Beside a weekly hold,
+// both are reported and a turn on another model ends the weekly one only.
+func TestAModelsHoldBesideTheOthers(t *testing.T) {
+	state := t.TempDir()
+	s := NewSubscription(state, "claude", discard())
+	before := time.Now()
+	reset := before.Add(time.Hour)
+	models := func(at time.Time) int { return len(s.heldModels("runner", at)) }
+	s.hitLimit("runner", "runner", "model_week", "opus-5", reset, before)
+	s.served("runner", "runner", "opus-5", before)
+	if models(before) != 1 || models(reset) != 0 {
+		t.Errorf("%d held before the reset and %d at it, want 1 and 0", models(before), models(reset))
+	}
+	if h, held := s.held("runner", before); held {
+		t.Errorf("a model's limit holds the sign-in: %+v", h)
+	}
+	s.hitLimit("runner", "runner", "week", "opus-5", reset, before)
+	f := onSignIn(t, state, "runner")
+	if c := f.reported(); c.State != "usage_held" || len(c.HeldModels) != 1 || c.Accesses.Signin.State != "usage_held" || len(c.Accesses.Signin.HeldModels) != 1 {
+		t.Errorf("both: %+v, sign-in %+v", c, c.Accesses.Signin)
+	}
+	s.served("runner", "runner", "sonnet-5", time.Now())
+	if _, held := s.held("runner", before); held || models(before) != 1 {
+		t.Errorf("after a turn on another model: week held %v, %d models", held, models(before))
+	}
+	if err := ForgetWindows(state, "claude", config.Project{}); err != nil {
+		t.Fatal(err)
+	}
+	if models(before) != 0 || s.hitLimit("runner", "runner", "model_week", "opus-5", reset, before) {
+		t.Error("held after the credential changed")
+	}
+
+	f = onSignIn(t, t.TempDir(), "")
+	f.cl.Runs = []client.RunReply{refusedTurn("seven_day_opus", reset)}
+	app := &fakeApp{onNext: stepsOf(onModel("opus-5", ""), `{"kind":"done","session":"paused"}`)}
+	if _, err := f.run(t, app); err != nil {
+		t.Fatal(err)
+	}
+	if last := app.lasts()[0]; last.Outcome != "usage_limit" || last.Held {
+		t.Errorf("an API key: %+v", last)
+	}
+}
+
+// The app refuses a report with more held models than its limit.
+func TestHeldModelsFitTheAppsLimit(t *testing.T) {
+	s, now := NewSubscription(t.TempDir(), "claude", discard()), time.Now()
+	for i := range cinderline.MaxHeldModels + 1 {
+		s.hitLimit("runner", "runner", "model_week", "m"+strconv.Itoa(i), now.Add(time.Hour), now)
+	}
+	if n := len(s.heldModels("runner", now)); n != cinderline.MaxHeldModels {
+		t.Errorf("%d held models", n)
 	}
 }

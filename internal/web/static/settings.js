@@ -86,17 +86,22 @@
     return t("{name}: {n}%, resets {at}", { name: label, n: Math.round(w.utilization * 100), at: resetAt(reset) });
   };
   // holdLines say until when a sign-in is held at the subscription's own
-  // limits (decision 2026-12-24-limit-hold).
-  const holdLines = (holds) => ["five_hour", "seven_day"].filter((w) => holds?.[w] && new Date(holds[w].resets_at) > new Date()).map((w) => {
-    const at = { at: resetAt(new Date(holds[w].resets_at)) };
-    return el("strong", "", " · " + (w === "five_hour" ? t("held at its 5-hour limit until {at}", at) : t("held at its weekly limit until {at}", at)));
-  });
+  // limits, then until when each model is at its own weekly limit (decision
+  // 2026-12-24-limit-hold).
+  const holdLines = (s) => {
+    const lines = (holds, keys, text) => keys.filter((k) => holds?.[k] && new Date(holds[k].resets_at) > new Date())
+      .map((k) => el("strong", "", " · " + text(k, resetAt(new Date(holds[k].resets_at)))));
+    return [
+      ...lines(s.limit_holds, ["five_hour", "seven_day"], (w, at) => w === "five_hour" ? t("held at its 5-hour limit until {at}", { at }) : t("held at its weekly limit until {at}", { at })),
+      ...lines(s.model_holds, Object.keys(s.model_holds || {}).sort(), (model, at) => t("{model} held at its weekly limit until {at}", { model, at })),
+    ];
+  };
   // seenLines is a line per sign-in with what was last seen of its windows,
   // or notYet when nothing was.
   const seenLines = (seen, notYet) => seen.length
     ? seen.map((s) => el("p", "", (s.label === "runner" ? t("Runner's sign-in") : s.label) + " · ",
       s.unknown ? t("unknown: the windows could not be read") : windowLine(t("5 hours"), s.five_hour) + " · " + windowLine(t("Week"), s.seven_day),
-      ...holdLines(s.limit_holds), " · ", ...around(t("seen {when}"), when(s.at))))
+      ...holdLines(s), " · ", ...around(t("seen {when}"), when(s.at))))
     : [none(notYet)];
 
   let cfg, keys, signIns, name, last = "";

@@ -920,7 +920,7 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 	case err == nil:
 		last.Outcome = "finished"
 		if sub != nil {
-			sub.served(on.account, label, started)
+			sub.served(on.account, label, turn.Model, started)
 		}
 		p.Log.Info("turn finished", "project", p.Config.Key, "issue", issue, "session", res.SessionID)
 		if last.Usage == nil {
@@ -954,8 +954,9 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 		if l := res.RateLimit.Limit(); l != "" {
 			last.Limit = &l
 			// Stored before the outcome is sent: the app offers the issue
-			// again at the next poll that has the client ready (CL-1177).
-			last.Held = sub != nil && sub.hitLimit(on.account, label, l, res.ResetsAt, started)
+			// again at the next poll that has the client ready and the
+			// model not held (CL-1177, CL-1179).
+			last.Held = sub != nil && sub.hitLimit(on.account, label, l, turn.Model, res.ResetsAt, started)
 		}
 	case res.HitTurnLimit:
 		last.Outcome = "turn_limit"
@@ -1013,7 +1014,7 @@ func (p *Project) codexLimit(ctx context.Context, last *cinderline.LastStep, on 
 		}
 	}
 	sub, label := p.subscription("codex", on.account)
-	if !sub.hitLimit(on.account, label, limit, resets, started) {
+	if !sub.hitLimit(on.account, label, limit, "", resets, started) {
 		return
 	}
 	last.Outcome, last.Limit, last.Held = "usage_limit", &limit, true

@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "2c1cafdab19f2a77bcb0340fa8613dab6a5920f76b5c3e3a593f46c099cb126f"
+const contractSHA256 = "4030db15c27c19184c6196923508381a6c206c1cce79741d5339fbc6f30cd735"
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.
@@ -235,9 +235,12 @@ type ReportClient struct {
 	// Held is the window that holds a usage_held client back; nil otherwise
 	// (CL-604).
 	Held *ClientHeld `json:"held,omitempty"`
+	// HeldModels are the models held at their own weekly limit, whatever
+	// State is; at most MaxHeldModels (CL-1179).
+	HeldModels []HeldModel `json:"held_models,omitempty"`
 	// Accesses are the client's sign-in and key, for a client that can run
 	// on either (CL-768); nil: the client has `any` only, as before, and
-	// State and Held stay the client's in the runner's own order.
+	// State, Held and HeldModels stay the client's in the runner's own order.
 	Accesses *ClientAccesses `json:"accesses,omitempty"`
 }
 
@@ -249,10 +252,19 @@ type ClientAccesses struct {
 }
 
 // AccessState is one access's state: ready, invalid_credential, or for
-// the sign-in usage_held with its Held window.
+// the sign-in usage_held with its Held window. HeldModels are the
+// sign-in's, as ReportClient's.
 type AccessState struct {
-	State string      `json:"state"`
-	Held  *ClientHeld `json:"held,omitempty"`
+	State      string      `json:"state"`
+	Held       *ClientHeld `json:"held,omitempty"`
+	HeldModels []HeldModel `json:"held_models,omitempty"`
+}
+
+// HeldModel is a model no new run starts on until its weekly limit resets
+// (RFC 3339).
+type HeldModel struct {
+	Model    string `json:"model"`
+	ResetsAt string `json:"resets_at"`
 }
 
 // The accesses a step's entry and a usage entry name (CL-768): the

@@ -109,6 +109,9 @@ type loop struct {
 	managerFirst bool            // the manager's slot is offered first at the next poll that has both free
 	held         map[string]bool // by client: the last report had it usage_held (CLR-362)
 
+	// heldModels are, by client, those of the last report (CLR-593).
+	heldModels map[string][]cinderline.HeldModel
+
 	connections []config.Connection // the last project block's (listed), config.json's before the first answer
 	stored      []string            // the hand-over ids the last answer stored, for the next report
 	handedOver  map[string]bool     // every hand-over id this process stored
@@ -629,11 +632,13 @@ func (l *loop) report() cinderline.Report {
 // with accesses has its ready sign-in held back the same way, and its key
 // never: its State stays the client's in the runner's own order, for an
 // app that reads no accesses (decision 2026-12-14-key-and-sign-in-at-once).
-// It logs once when a client's hold starts and once when it ends.
+// A model at its own weekly limit leaves the state as it is: the client and
+// its sign-in each name their held models. It logs once when a client's hold
+// starts and once when it ends, and when its held models change.
 func (l *loop) hold(clients []cinderline.ReportClient) {
 	p := l.p
 	if l.held == nil {
-		l.held = map[string]bool{}
+		l.held, l.heldModels = map[string]bool{}, map[string][]cinderline.HeldModel{}
 	}
 	now := time.Now()
 	heldOf := func(h Hold) *cinderline.ClientHeld {
@@ -643,20 +648,28 @@ func (l *loop) hold(clients []cinderline.ReportClient) {
 		i := slices.IndexFunc(clients, func(c cinderline.ReportClient) bool { return c.Name == name })
 		var h Hold
 		held := false
+		var models []cinderline.HeldModel
 		if account := p.accounts[name]; i >= 0 && clients[i].State == "ready" && account != "" {
 			h, held = s.held(account, now)
+			models = s.heldModels(account, now)
+			clients[i].HeldModels = models
 		}
 		if held {
 			clients[i].State, clients[i].Held = "usage_held", heldOf(h)
 		}
 		if account := p.accesses[name][cinderline.AccessSignin].account; i >= 0 && clients[i].Accesses != nil && clients[i].Accesses.Signin != nil && clients[i].Accesses.Signin.State == "ready" && account != "" {
+			signin := cinderline.AccessState{State: "ready", HeldModels: s.heldModels(account, now)}
 			if sh, ok := s.held(account, now); ok {
-				a := *clients[i].Accesses // a copy: the detection's is shared
-				a.Signin = &cinderline.AccessState{State: "usage_held", Held: heldOf(sh)}
-				clients[i].Accesses = &a
+				signin.State, signin.Held = "usage_held", heldOf(sh)
 				if !held {
 					h, held = sh, true
 				}
+			}
+			a := *clients[i].Accesses // a copy: the detection's is shared
+			a.Signin = &signin
+			clients[i].Accesses = &a
+			if models == nil {
+				models = signin.HeldModels
 			}
 		}
 		switch {
@@ -666,6 +679,10 @@ func (l *loop) hold(clients []cinderline.ReportClient) {
 			p.Log.Info("runs of a client start again: no subscription window is at its limit", "project", p.Config.Key, "client", name)
 		}
 		l.held[name] = held
+		if !slices.Equal(models, l.heldModels[name]) {
+			p.Log.Info("the models held at their own weekly limit changed", "project", p.Config.Key, "client", name, "held", models)
+		}
+		l.heldModels[name] = models
 	}
 }
 

@@ -847,6 +847,36 @@ components:
                     format: date-time
                     maxLength: 40
                     description: When the window resets (RFC 3339).
+              held_models:
+                type: array
+                maxItems: 50
+                description: |
+                  The models the runner starts no new run on, because each reached
+                  its own weekly limit, until its reset (CL-1179, decision
+                  2026-12-24-limit-hold-in-pending). Each model once. The `state`
+                  stays `ready`, so the client's other models run. As with `held`,
+                  this is the list in the runner's own order (the project's key,
+                  the project's sign-in, the runner's key, the runner's sign-in):
+                  empty when a key comes first. The app offers no entry of `any`
+                  on these models; one of `signin` goes by the sign-in's list,
+                  and one of `key` always runs. A held model still belongs in
+                  `models`. Left out or empty: no model is held. Deploy app
+                  support before releasing a runner that sends it (CLR-593); an
+                  older app ignores it.
+                items:
+                  type: object
+                  required: [model, resets_at]
+                  properties:
+                    model:
+                      type: string
+                      maxLength: 100
+                      pattern: '^[A-Za-z0-9._:/-]{1,100}$'
+                      description: The model's id, as a lineup entry names it.
+                    resets_at:
+                      type: string
+                      format: date-time
+                      maxLength: 40
+                      description: When the model's limit resets (RFC 3339, with a timezone).
               accesses:
                 type: [object, 'null']
                 additionalProperties: false
@@ -859,8 +889,9 @@ components:
                   and the app reads `state` and `held`. With it, a lineup entry
                   that names `signin` or `key` runs only where that access is
                   `ready`, and one of `any` where either is, unless the
-                  client's own `state` is `usage_held` (CL-1177); `state` and
-                  `held` stay the client's in the runner's own order.
+                  client's own `state` is `usage_held` (CL-1177); `state`,
+                  `held` and `held_models` stay the client's in the runner's
+                  own order.
                   A subscription limit holds back the sign-in only, so
                   `usage_held` and its `held` window are the sign-in's. Another
                   key than these two is `422`.
@@ -896,6 +927,26 @@ components:
                             format: date-time
                             maxLength: 40
                             description: When the window resets (RFC 3339).
+                      held_models:
+                        type: array
+                        maxItems: 50
+                        description: |
+                          The models held at their own weekly limit on this
+                          sign-in, as the client's `held_models`.
+                        items:
+                          type: object
+                          required: [model, resets_at]
+                          properties:
+                            model:
+                              type: string
+                              maxLength: 100
+                              pattern: '^[A-Za-z0-9._:/-]{1,100}$'
+                              description: The model's id, as a lineup entry names it.
+                            resets_at:
+                              type: string
+                              format: date-time
+                              maxLength: 40
+                              description: When the model's limit resets (RFC 3339, with a timezone).
                   key:
                     type: object
                     required: [state]
@@ -2384,8 +2435,10 @@ components:
         **limit hold**, decision 2026-12-24-limit-hold-in-pending), and the
         issue goes to To do instead of Blocked, at its place: `stop`, the
         comment, the move, then `done` with session `paused`. It is offered
-        again once a poll reports the client `ready`, so store the hold before
-        sending the outcome, and report `usage_held` from the next poll on.
+        again once a poll reports the client `ready` and the model not held, so
+        store the hold before sending the outcome, and report it from the next
+        poll on: `usage_held` for `session` and `week`, the model in
+        `held_models` for `model_week` (CL-1179).
         A `stop` that reports `secret` or `ci_files` ends as it does for any
         ending. Deploy app support before releasing a runner that sends
         `held` (CL-1177, CLR-591); an older app ignores it and blocks the
