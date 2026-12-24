@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-20
 - **Source:** Willem, Q5 of the app's feature "MCP jobs: connections, role-led runs and projects without a repository", decided in CL-863; the contract in CL-874 (app decision 2026-12-19-connections); built in CLR-477.
+- **Amended by:** app decision 2026-12-24-quiet-projects-poll-slowly (CLR-596), for the two minutes of point 1: the app forgets an unconfirmed hand-over after five.
 
 ## Decision
 

@@ -877,7 +877,7 @@ func (d *daemon) leave(s *slot) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(d.ctx), leaveTimeout)
 	defer cancel()
 	if err := leavePoll(s.c, ctx); err != nil {
-		d.log.Warn("leaving poll failed: the next start may stand by for up to two minutes", "project", key, "err", err)
+		d.log.Warn("leaving poll failed: the next start may stand by for up to two minutes (about four in a project where nothing happened for a while)", "project", key, "err", err)
 		return
 	}
 	d.log.Info("leaving poll sent: the runner token is free for the next start", "project", key)

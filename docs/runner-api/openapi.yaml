@@ -44,7 +44,8 @@ info:
     `Cinderline-Runner-Instance` on every request. A poll with a `report`
     makes it the token's active instance when the token has none, when it is
     already this one, or when the active one is not online (no poll for two
-    minutes). While the active instance is online, every other instance, and
+    minutes, on top of the quiet interval if `poll_after` last told it that
+    one). While the active instance is online, every other instance, and
     a request without the header, gets `423` and nothing is done: it stands
     by and polls again until it takes over. With no active instance, a
     request without the header is served and makes nothing active. A
@@ -650,7 +651,7 @@ components:
             Read only without `report`; next to one it is ignored. `true`
             from the token's active instance (its `Cinderline-Runner-Instance`)
             frees the token, so another instance takes it on its next poll
-            without the two-minute wait (decision
+            without waiting until it is offline (decision
             2026-12-05-one-active-runner). The runner sends it once as it
             stops cleanly. Nothing else is stored, blocked or offered, and the
             heartbeat stays as it was. From another instance, or without the
@@ -753,7 +754,7 @@ components:
             answer then has `merge_checks`. A ref whose state the runner could
             not read is answered as `unknown`, with its reason (decision
             2026-12-20-merge-check-notes); a ref left out gets no answer, and
-            the app ends its check after the minute as "could not be
+            the app ends its check after three minutes as "could not be
             determined, no runner answered". Left out, nothing is asked: a
             runner that predates it.
           items:
@@ -1483,7 +1484,7 @@ components:
         poll_after:
           type: integer
           description: >-
-            Seconds until the next poll. Shorter while either holds (decision 2026-12-09-poll-intervals-and-fast-poll): a run works on one of the runner's person's Project Manager conversations, or a person is at the project's, the "New" form, the Ask or an audit dialog open, or a conversation that is not Done, Cancelled or archived open in the issue panel. Also shorter while that person has a pending sign-in (decision 2026-12-22-connection-sign-in; sent from CL-1076 on).
+            Seconds until the next poll. Shorter while a person is at the project's Project Manager (decision 2026-12-09-poll-intervals-and-fast-poll): the "New" form, the Ask or an audit dialog open, or a conversation that is not Done, Cancelled or archived open in the issue panel. Also shorter while the runner's person has a pending sign-in (decision 2026-12-22-connection-sign-in; sent from CL-1076 on). Longer, the quiet interval (120 by default), on a poll with a `report` while the project is quiet (decision 2026-12-24-quiet-projects-poll-slowly): none of the above holds, `running` is empty, the answer offers no job, that person has no In progress issue in the project, and the project had no activity in the last 15 minutes. What is new then waits for the next poll. The app counts the runner as online for two minutes on top of the quiet interval it told it.
         review_after:
           type: integer
           description: Seconds between the times the runner brings the Review branches up to date and sends `review`.
@@ -1520,7 +1521,7 @@ components:
             a credential again replaces that connection's older pending value.
             The answer carries each one until `report.mcp_server_credentials_stored`
             names its id; the app then deletes the cache entry. An entry nobody
-            confirms expires after two minutes. Left out for every other instance.
+            confirms expires after five minutes. Left out for every other instance.
           items:
             type: object
             required: [id, name, url, header, value]
@@ -1718,7 +1719,7 @@ components:
             Only when the request had `merge_checks`, after its facts were
             applied (decision 2026-12-10-check-merge-status): the refs of the
             top-level issues whose pull request a person asked the runner to
-            read, oldest ask first, for about a minute after the ask. These
+            read, oldest ask first, for three minutes after the ask. These
             issues may be in any status but In progress, Blocked included: the
             runner only reads the state of the pull request of the issue's
             branch and reports it in the next poll's `merge_checks`, as

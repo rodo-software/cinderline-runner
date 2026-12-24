@@ -41,7 +41,7 @@ var ErrTokenRejected = errors.New("the instance rejected this runner token")
 // token, perhaps this machine's own, as the CLI sends no instance id
 // (decision 2026-12-05-one-active-runner); add asks the token again. A project
 // has a runner per person (decision 2026-12-24-runner-per-person).
-var ErrTokenInUse = errors.New("this runner token is in use by a runner that is online, and one runner token is for one runner: create a new runner token on the project's Runners page in " + name.Name + " to move your runner to this machine (that stops your other runner, not your colleagues' runners), or stop the other runner and try again after two minutes")
+var ErrTokenInUse = errors.New("this runner token is in use by a runner that is online, and one runner token is for one runner: create a new runner token on the project's Runners page in " + name.Name + " to move your runner to this machine (that stops your other runner, not your colleagues' runners), or stop the other runner and try again after two minutes (about four in a project where nothing happened for a while)")
 
 // CheckInstanceURL refuses a URL the runner token may not be sent to
 // (decision 2026-11-19-https-instance) and returns it without a trailing slash.

@@ -3,7 +3,7 @@
 - **Status:** Accepted; built in CLR-374, CLR-375 (point 7) and CLR-376 (point 8).
 - **Date:** 2026-12-05
 - **Source:** Willem on CL-614 (the feature *One active runner per runner token*). The runner's side of app decision 2026-12-05-one-active-runner (CL-615), whose contract is copied to [`docs/runner-api/openapi.yaml`](../runner-api/openapi.yaml).
-- **Amended by:** [2026-12-24-runner-per-person](2026-12-24-runner-per-person.md), for the texts of points 2 and 7: one runner token is for one runner, and a project has one per person.
+- **Amended by:** [2026-12-24-runner-per-person](2026-12-24-runner-per-person.md), for the texts of points 2 and 7: one runner token is for one runner, and a project has one per person; app decision 2026-12-24-quiet-projects-poll-slowly (CLR-596), for the two minutes: about four in a quiet project.
 
 ## Decision
 

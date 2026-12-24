@@ -118,7 +118,7 @@ func TestLeavingPollFailureOnlyLogs(t *testing.T) {
 		}
 		raw, _ := os.ReadFile(p.Log)
 		for _, key := range []string{"A", "B"} {
-			if !strings.Contains(string(raw), `"msg":"leaving poll failed: the next start may stand by for up to two minutes","project":"`+key+`"`) {
+			if !strings.Contains(string(raw), `"msg":"leaving poll failed: the next start may stand by for up to two minutes (about four in a project where nothing happened for a while)","project":"`+key+`"`) {
 				t.Errorf("answer %d: no failure logged for %s:\n%s", leave, key, raw)
 			}
 		}

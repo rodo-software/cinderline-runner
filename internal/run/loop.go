@@ -463,8 +463,9 @@ func (l *loop) renew() {
 // standBy is a poll refused with a 423: another instance of the runner is
 // active on the project's runner token. Nothing starts, and the next poll
 // waits the last poll_after, as the wait ends by itself once the other has
-// been offline for two minutes. It is shown and logged, once, but not
-// reported: the app takes no report from this instance.
+// been offline for two minutes, or about four in a quiet project (app
+// decision 2026-12-24-quiet-projects-poll-slowly). It is shown and logged,
+// once, but not reported: the app takes no report from this instance.
 func (l *loop) standBy() time.Duration {
 	p := l.p
 	why := standingBy(p.Config.Label())
@@ -482,8 +483,8 @@ func (l *loop) standBy() time.Duration {
 // standingBy is why a project stands by, one text for both causes, which
 // the app cannot tell apart either.
 func standingBy(project string) string {
-	return "another runner uses your runner token for this project, or this runner's previous process was stopped less than two minutes ago. " +
-		"This runner takes over by itself once the other has been offline for two minutes. " +
+	return "another runner uses your runner token for this project, or this runner's previous process was stopped less than two minutes ago (about four in a project where nothing happened for a while). " +
+		"This runner takes over by itself once the other has been offline for that long. " +
 		"To move your runner here at once, create a new runner token on the project's Runners page in Cinderline and set it with `" + name.Name + " key set runner-token --project " + project + "`: that stops your other runner, not your colleagues' runners."
 }
 

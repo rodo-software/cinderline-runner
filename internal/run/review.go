@@ -467,7 +467,8 @@ func unreadCheck(ref, sentence, code string, err error) cinderline.MergeCheckFac
 }
 
 // cancelMergesFor bounds one poll's cancelMerges, which the loop waits on:
-// a runner silent for two minutes counts as offline.
+// a runner silent for two minutes counts as offline, or for about four in a
+// quiet project.
 const cancelMergesFor = 30 * time.Second
 
 // cancelMerges cancels the merge scheduled on the open pull request of each
