@@ -1002,6 +1002,9 @@ func Identity(author string) []string {
 // with unresolved files is undone first: add would mark them as resolved,
 // conflict markers and all.
 func (d *Docker) Commit(ctx context.Context, dir, author, message string) (bool, error) {
+	if err := d.clearLocks(ctx, dir); err != nil {
+		return false, err
+	}
 	if err := d.undoUnresolved(ctx, dir); err != nil {
 		return false, err
 	}
@@ -1013,6 +1016,42 @@ func (d *Docker) Commit(ctx context.Context, dir, author, message string) (bool,
 	}
 	_, err := d.gitAs(ctx, dir, author, "commit", "--quiet", "--no-verify", "-m", message)
 	return err == nil, err
+}
+
+// locksScript removes git's lock files from the clone in the working
+// directory and prints them: the index's, HEAD's and the like in .git itself,
+// a ref's next to it. No ref's own name can end in .lock.
+const locksScript = `find .git -maxdepth 1 -type f -name '*.lock' -print -exec rm -f -- {} + &&
+find .git/refs -type f -name '*.lock' -print -exec rm -f -- {} +`
+
+// clearLocks removes the locks a git that was killed left in the clone, by a
+// stopped turn say: every later git that writes there would fail on them
+// (CLR-582). The runner has one run or pass at a time on an issue, but a turn's
+// container it could not remove may still run and hold a lock that is in use,
+// so while a running container of the issue mounts the runs volume the locks stay.
+func (d *Docker) clearLocks(ctx context.Context, dir string) error {
+	mounts, err := CloneMounts(d.Project, dir, true) // only the clone's folder
+	if err != nil {
+		return err
+	}
+	issue := path.Base(dir)
+	labels := d.labels(issue)
+	log := cmp.Or(d.Logger, slog.Default()).With("project", d.Project, "issue", issue)
+	running, err := d.Exec(ctx, nil, "docker", "ps", "--quiet", "--filter", "label="+labels[1], "--filter", "label="+labels[3], "--filter", "volume="+d.volume("runs"))
+	if err != nil {
+		return err
+	}
+	if ids := strings.Fields(running); len(ids) > 0 {
+		log.Warn("a container still runs on the clone, so git locks in it are left", "containers", ids)
+		return nil
+	}
+	argv := append([]string{"docker", "run", "--rm"}, labels...)
+	argv = append(append(argv, "--network", "none", "--user", AgentUser), mounts...)
+	out, err := d.Exec(ctx, nil, append(argv, "-w", dir, "--entrypoint", "sh", GitImage, "-c", locksScript)...)
+	if locks := strings.Fields(out); len(locks) > 0 {
+		log.Warn("git locks left in the clone removed", "locks", locks)
+	}
+	return err
 }
 
 // undoUnresolved aborts a merge in progress that has unmerged files, so the
@@ -1182,6 +1221,9 @@ func (d *Docker) ConflictMarkers(ctx context.Context, dir string, files []string
 func (d *Docker) Reset(ctx context.Context, dir, commit string) error {
 	if !hash.MatchString(commit) {
 		return fmt.Errorf("reset: %q is not a commit", commit)
+	}
+	if err := d.clearLocks(ctx, dir); err != nil { // the resolver may have been stopped
+		return err
 	}
 	if _, err := d.git(ctx, dir, "reset", "--quiet", "--hard", commit); err != nil {
 		return err

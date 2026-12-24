@@ -54,7 +54,7 @@ func newGitWorld(t *testing.T) *gitWorld {
 // a script's /runs path apply as they do in the container.
 func hostGit(t *testing.T, repo, runs string) Exec {
 	return func(ctx context.Context, _ []string, argv ...string) (string, error) {
-		if slices.Equal(argv[:3], []string{"docker", "volume", "create"}) {
+		if slices.Equal(argv[:3], []string{"docker", "volume", "create"}) || argv[1] == "ps" { // no container runs
 			return "", nil
 		}
 		i := slices.Index(argv, GitImage)

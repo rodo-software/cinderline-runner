@@ -49,3 +49,56 @@ func TestRealDockerGitWritesAnEmptyCloneFolder(t *testing.T) {
 		t.Errorf("fetched %q, %v; want %s", got, err, head)
 	}
 }
+
+// CLR-582: on real Docker, docker ps finds a container still on the clone by
+// its volume, so the lock it may hold stays; once it is gone the lock goes.
+func TestRealDockerLeavesTheLockOfARunningContainer(t *testing.T) {
+	if exec.Command("docker", "info").Run() != nil {
+		t.Skip("no Docker")
+	}
+	ctx := context.Background()
+	d := &Docker{Project: fmt.Sprintf("CLR582T%d", time.Now().UnixNano()), Exec: RunCommand}
+	agent := "cinderline-" + d.Project + "-CSR-1-agent"
+	t.Cleanup(func() {
+		_ = exec.Command("docker", "rm", "-f", agent).Run()
+		_ = exec.Command("docker", "volume", "rm", "-f", d.volume("runs"), d.volume("repo")).Run()
+	})
+	if err := d.runsVolume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	dir := RunsPath + "/CSR-1"
+	if err := d.emptyDir(ctx, dir, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.git(ctx, dir, "init", "--quiet"); err != nil {
+		t.Fatal(err)
+	}
+	mounts, err := CloneMounts(d.Project, dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	argv := append([]string{"docker", "run", "--detach", "--name", agent, "--user", AgentUser}, d.labels("CSR-1")...)
+	argv = append(append(argv, mounts...), "-w", dir, "--entrypoint", "sh", GitImage, "-c", ": > .git/index.lock; exec sleep 300")
+	if _, err := RunCommand(ctx, nil, argv...); err != nil {
+		t.Fatal(err)
+	}
+	locked := func() bool {
+		_, err := d.runsShell(ctx, "CSR-1", `test -e "$1/.git/index.lock"`, dir)
+		return err == nil
+	}
+	for i := 0; !locked(); i++ {
+		if i == 20 {
+			t.Fatal("the container made no lock")
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	if err := d.clearLocks(ctx, dir); err != nil || !locked() {
+		t.Fatalf("clearLocks = %v; want the lock of a running container left", err)
+	}
+	if err := d.run(ctx, nil, "docker", "rm", "-f", agent); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.clearLocks(ctx, dir); err != nil || locked() {
+		t.Fatalf("clearLocks = %v; want the leftover lock removed", err)
+	}
+}

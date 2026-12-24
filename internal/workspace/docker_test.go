@@ -608,6 +608,17 @@ func TestDockerRefreshClonesAfreshABrokenClone(t *testing.T) {
 	fresh(t, w)
 }
 
+// lockCalls are clearLocks' calls: it looks for a container still on the
+// clone, then removes the locks with only the clone's folder mounted.
+func lockCalls() []execCall {
+	return []execCall{
+		{nil, []string{"docker", "ps", "--quiet", "--filter", "label=cinderline.project=CSR", "--filter", "label=cinderline.issue=CSR-30", "--filter", "volume=cinderline-CSR-runs"}},
+		{nil, []string{"docker", "run", "--rm", "--label", "cinderline.project=CSR", "--label", "cinderline.issue=CSR-30", "--network", "none", "--user", "1000:1000",
+			"--mount", "type=volume,src=cinderline-CSR-runs,dst=" + dir + ",volume-subpath=CSR-30,volume-nocopy",
+			"-w", dir, "--entrypoint", "sh", GitImage, "-c", locksScript}},
+	}
+}
+
 func TestDockerCommit(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
@@ -619,16 +630,16 @@ func TestDockerCommit(t *testing.T) {
 		{"nothing to commit", nil, false, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			d, calls := scripted(nil, map[int]error{2: tt.staged})
+			d, calls := scripted(nil, map[int]error{4: tt.staged})
 			got, err := d.Commit(context.Background(), dir, "Solo / Coder", "CSR-30: -m a title")
 			if err != nil || got != tt.want {
 				t.Fatalf("Commit = %v, %v; want %v", got, err, tt.want)
 			}
-			want := []execCall{
-				{nil, agentArgv("diff", "-z", "--name-only", "--diff-filter=U")},
-				{nil, agentArgv("add", "--all")},
-				{nil, agentArgv("diff", "--cached", "--quiet")},
-			}
+			want := append(lockCalls(),
+				execCall{nil, agentArgv("diff", "-z", "--name-only", "--diff-filter=U")},
+				execCall{nil, agentArgv("add", "--all")},
+				execCall{nil, agentArgv("diff", "--cached", "--quiet")},
+			)
 			if tt.commits {
 				want = append(want, execCall{nil, asAuthor(agentArgv("commit", "--quiet", "--no-verify", "-m", "CSR-30: -m a title"))})
 			}
@@ -788,10 +799,10 @@ func TestDockerResetHeadLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	// reset --hard also ends a merge in progress.
-	checkCalls(t, *calls, []execCall{
-		{nil, agentArgv("reset", "--quiet", "--hard", sha)},
-		{nil, agentArgv("clean", "-fdq")},
-	})
+	checkCalls(t, *calls, append(lockCalls(),
+		execCall{nil, agentArgv("reset", "--quiet", "--hard", sha)},
+		execCall{nil, agentArgv("clean", "-fdq")},
+	))
 	if err := d.Reset(context.Background(), dir, "--hard"); err == nil {
 		t.Error("Reset accepted a commit that is not a hash")
 	}
