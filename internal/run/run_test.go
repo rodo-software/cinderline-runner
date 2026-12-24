@@ -365,6 +365,61 @@ func TestAnUnreachableNextPausesAndQueues(t *testing.T) {
 	}
 }
 
+// CLR-603: a run that pauses after its publish reported the merge does not push
+// the branch the forge deleted again, whether next stays unavailable or is
+// refused. Work committed after the merge, and a merge state that cannot be
+// read, are pushed as always.
+func TestAPauseAfterTheMergeDoesNotPushTheBranchAgain(t *testing.T) {
+	merged := forge.MergeStateReply{State: forge.MergeMerged, Head: "abc123", URL: "u"}
+	for name, tc := range map[string]struct {
+		status int
+		state  forge.MergeStateReply // the pause's own look
+		head   string                // the clone's after the pause's commit
+		inBase bool
+		push   bool
+	}{
+		"unavailable":          {status: 503, state: merged, head: "abc123", inBase: true},
+		"refused":              {status: 422, state: merged, head: "abc123", inBase: true},
+		"new work":             {status: 503, state: merged, head: "def456", push: true},
+		"new work on its head": {status: 503, state: merged, head: "abc123", push: true},
+		"state not read":       {status: 503, state: forge.MergeStateReply{Err: errors.New("forge down")}, head: "abc123", inBase: true, push: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.cl.Runs = []client.RunReply{ok("sess-1", "Done.")}
+			f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{URL: "u"}}}
+			f.fg.Merges = []error{nil}
+			f.fg.MergeStates = []forge.MergeStateReply{noPull, merged, tc.state}
+			var before int // the workspace calls up to the publish's report
+			app := &fakeApp{}
+			app.onNext = func(n int, ref string, req cinderline.NextRequest) reply {
+				if req.Last == nil || req.Last.Step != "publish" {
+					return stepsOf(runNew, `{"kind":"publish","merge":true}`)(n, ref, req)
+				}
+				if before == 0 {
+					if deref(req.Last.Merge) != "merged" {
+						t.Errorf("last = %s; want the publish merged", show(*req.Last))
+					}
+					before = len(f.ws.Calls())
+					f.ws.Heads = fill(5, workspace.HeadReply{Commit: tc.head})
+					f.ws.InBases = []workspace.BoolReply{{Yes: tc.inBase}}
+				}
+				return reply{tc.status, `{"message":"no"}`}
+			}
+			if started, err := f.p.run(context.Background(), app.client(t), proj, soloJob(), 0); !started || err != nil {
+				t.Fatalf("run = %v, %v", started, err)
+			}
+			got := methods(f.ws)[before:]
+			if before == 0 || len(got) == 0 || got[0] != "Commit" || slices.Contains(got, "Push") != tc.push {
+				t.Errorf("workspace calls after the publish %q; want a commit first, and a push: %v", got, tc.push)
+			}
+			if n, _ := f.p.readNote("CSR-1"); n.Origin != "paused" || n.Session != "sess-1" {
+				t.Errorf("note = %+v; want the paused session", n)
+			}
+		})
+	}
+}
+
 // CLR-584: a report answered 426, the app asking for a newer runner, is
 // queued without a retry, whichever step it reports; the replay after the
 // update delivers it unchanged.

@@ -417,7 +417,7 @@ func (p *Project) steps(ctx context.Context, c *cinderline.Client, j *job, cf *c
 		}
 		if err != nil {
 			log.Error("run stopped by the runner", "err", err)
-			stop := p.stop(ctx, j)
+			stop := p.stop(ctx, j, false)
 			setError(&stop, err)
 			// The whole step the app asked for, the failed one included.
 			stop.Time = &cinderline.StepTime{Seconds: seconds(now().Sub(j.clock.start))}
@@ -504,7 +504,7 @@ func (p *Project) step(ctx context.Context, c *cinderline.Client, j *job, h *hel
 	case "publish":
 		return p.publishStep(ctx, j, step, pending)
 	case "stop":
-		last := p.stop(ctx, j)
+		last := p.stop(ctx, j, false)
 		return &last, nil
 	}
 	return nil, malformed(c, step.Kind, "unknown kind or session "+step.Session)
@@ -595,10 +595,10 @@ func (p *Project) keepResumed(j *job, h *held) {
 	}
 }
 
-// pause ends a run the app does not follow: the work is pushed and the
-// sessions on the run's issue kept as paused.
+// pause ends a run the app does not follow: the work is pushed, unless its
+// pull request is merged, and the sessions on the run's issue kept as paused.
 func (p *Project) pause(ctx context.Context, j *job, h *held) {
-	if s := p.stop(ctx, j); s.Outcome != "pushed" && s.Error != nil { // nothing to push is no failure
+	if s := p.stop(ctx, j, true); s.Outcome != "pushed" && s.Error != nil { // nothing to push is no failure
 		p.Log.Warn("work not pushed", "project", p.Config.Key, "issue", j.ref, "err", deref(s.Error))
 	}
 	p.keepSessions(j, h, "paused")
@@ -609,8 +609,11 @@ func (p *Project) pause(ctx context.Context, j *job, h *held) {
 // outcome ci_files: nothing is pushed and the clone stays as it is. A manager run's clone is read-only: it is neither
 // committed nor pushed, and the stop reports not_pushed (CLR-194), as does
 // a run of a project without a repository, whose folder is no clone
-// (decision 2026-12-20-no-repository).
-func (p *Project) stop(ctx context.Context, j *job) cinderline.LastStep {
+// (decision 2026-12-20-no-repository). With skipMerged, a pause's, work
+// whose pull request is merged is not pushed, as that makes the branch the
+// forge deleted again (CLR-603). A stop the app hears of has no outcome for
+// that: its note says the work is on the branch or waits in the clone.
+func (p *Project) stop(ctx context.Context, j *job, skipMerged bool) cinderline.LastStep {
 	last := cinderline.LastStep{Step: "stop", Issue: j.ref}
 	if j.manager || !p.Config.HasRepository() {
 		last.Outcome = "not_pushed" // not even what its agent changed
@@ -618,6 +621,13 @@ func (p *Project) stop(ctx context.Context, j *job) cinderline.LastStep {
 	}
 	var found []workspace.Secret
 	_, err := p.Workspace.Commit(ctx, j.dir, leadAuthor(j.team), j.ref+": "+j.title)
+	if err == nil && skipMerged { // after the commit, so work since the merge is still pushed
+		if url, head := p.mergedPullRequest(ctx, j); url != "" {
+			p.Log.Info("pull request merged already, nothing to push", "project", p.Config.Key, "issue", j.ref, "pull_request", url)
+			last.Outcome, last.Commit = "not_pushed", &head
+			return last
+		}
+	}
 	if err == nil {
 		found, err = p.push(ctx, j.dir, j.branch, j.base, j.ciAllowed)
 	}

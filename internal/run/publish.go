@@ -302,10 +302,10 @@ func (p *Project) owes(ref string) bool {
 // mergedPullRequest is the page of the branch's newest pull request, and
 // the clone's head, when the forge merged that pull request with the
 // clone's head as its own and the base holds all of the clone's files; ""
-// when not, or when any of it cannot be read, which leaves the publish as
-// before. The forge's head alone proves nothing: Forgejo reports a merged
-// pull request's head as that of the live branch of its name, which the
-// push before the check made again with new work (CLR-425).
+// when not, or when any of it cannot be read, which leaves the publish, or
+// a pause's push, as before. The forge's head alone proves nothing: Forgejo
+// reports a merged pull request's head as that of the live branch of its
+// name, which the push before the check made again with new work (CLR-425).
 func (p *Project) mergedPullRequest(ctx context.Context, j *job) (url, head string) {
 	head, err := p.Workspace.Head(ctx, j.dir)
 	if err != nil {
@@ -313,7 +313,7 @@ func (p *Project) mergedPullRequest(ctx context.Context, j *job) (url, head stri
 	}
 	s, err := j.fg.MergeState(ctx, j.branch, j.base, false)
 	if err != nil {
-		p.Log.Warn("merge status not read before the publish", "project", p.Config.Key, "issue", j.ref, "err", err)
+		p.Log.Warn("merge status not read before the push", "project", p.Config.Key, "issue", j.ref, "err", err)
 		return "", ""
 	}
 	if s.State != forge.MergeMerged || s.Head == "" || !sameCommit(s.Head, head) {
@@ -321,7 +321,7 @@ func (p *Project) mergedPullRequest(ctx context.Context, j *job) (url, head stri
 	}
 	in, err := p.Workspace.InBase(ctx, j.dir, j.base)
 	if err != nil {
-		p.Log.Warn("base not compared before the publish", "project", p.Config.Key, "issue", j.ref, "err", err)
+		p.Log.Warn("base not compared before the push", "project", p.Config.Key, "issue", j.ref, "err", err)
 	}
 	if !in {
 		return "", ""
