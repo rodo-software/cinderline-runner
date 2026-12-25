@@ -317,9 +317,9 @@ type Project struct {
 	fillSkill     func(ctx context.Context, url, commit, path string, downloads []cinderline.SkillDownload) (volume string, contents tools.SkillContents, err error) // a skill package's shared volume, as tools.Skills.Fill
 	fillBundle    func(ctx context.Context, sha256 string, unpack func(dir string) error) (volume string, contents tools.SkillContents, err error)                   // a bundled skill package's shared volume, as tools.Skills.FillBundle
 	tidySkills    func(ctx context.Context)                                                                                                                          // removes the skill package volumes unused for long, as tools.Skills.Tidy
-	detect        func(ctx context.Context) (clients []cinderline.ReportClient, openRouter bool)
-	listModels    func(ctx context.Context, clients []string) map[string][]string                // each client's models; none for one that failed
-	checkTools    func(ctx context.Context, v tools.Versions, listed []string) ([]string, error) // as checkTools, in the default image
+	detect        func(ctx context.Context) (clients []cinderline.ReportClient, openRouter bool, err error)                                                          // err: it could not look at any client
+	listModels    func(ctx context.Context, clients []string) map[string][]string                                                                                    // each client's models; none for one that failed
+	checkTools    func(ctx context.Context, v tools.Versions, listed []string) ([]string, error)                                                                     // as checkTools, in the default image
 	// codexWindows are the usage windows of cl, a Codex client on a sign-in,
 	// asked for now; nil: Codex gave no answer.
 	codexWindows func(ctx context.Context, cl client.Client) (*client.Windows, error)
@@ -407,6 +407,7 @@ type shared struct {
 	renewing   sync.WaitGroup                 // the renewals in flight, which the loop waits for at its end
 
 	openRouter bool // the last detection found OpenCode's OpenRouter key usable; guarded by mu
+	undetected bool // the last detection could not look at the clients (RetryDetect); guarded by mu
 	// models are by client its last good list (decision 2026-11-24-model-lists); guarded by mu.
 	models map[string]modelList
 }
@@ -562,13 +563,13 @@ func NewProject(ctx context.Context, cfg config.Project, providers []config.Prov
 		}
 		return image, mount, nil
 	}
-	p.detect = func(ctx context.Context) ([]cinderline.ReportClient, bool) {
+	p.detect = func(ctx context.Context) ([]cinderline.ReportClient, bool, error) {
 		image, mount, err := toolsMount(ctx, nil)
 		if err != nil {
-			p.Log.Warn("detection failed", "project", cfg.Key, "err", err)
-			return allMissingBinary(), false
+			return nil, false, err
 		}
-		return detectClients(ctx, exec, cfg, len(providers) > 0, sec, image, mount, p.Log)
+		got, openRouter := detectClients(ctx, exec, cfg, len(providers) > 0, sec, image, mount, p.Log)
+		return got, openRouter, nil
 	}
 	// list asks the named clients of clis for their models with mount.
 	list := func(ctx context.Context, image string, mount tools.Mount, names []string) map[string][]string {
@@ -755,8 +756,9 @@ func (p *Project) ListModels(ctx context.Context) {
 }
 
 // Detect reruns client detection and keeps the result for the report.
-// While Docker is not fine it keeps the last result, as every client would
-// seem missing.
+// While Docker is not fine, or when the detection could not look, it keeps
+// the last result, as every client would seem missing. A first detection that
+// could not look does report them missing, so a start does not wait forever.
 func (p *Project) Detect(ctx context.Context) {
 	p = p.Current()
 	if p.detect == nil || !p.dockerFine() {
@@ -764,14 +766,34 @@ func (p *Project) Detect(ctx context.Context) {
 	}
 	p.detectMu.Lock()
 	defer p.detectMu.Unlock()
-	got, openRouter := p.detect(ctx)
+	got, openRouter, err := p.detect(ctx)
+	if err != nil {
+		p.Log.Warn("detection failed", "project", p.Config.Key, "err", err)
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.undetected = err != nil
+	if err != nil {
+		if p.clients != nil {
+			return
+		}
+		got = allMissingBinary()
+	}
 	if p.clients == nil && p.detected != nil {
 		close(p.detected)
 	}
 	p.clients = append([]cinderline.ReportClient{}, got...) // never nil: detection has a result
 	p.openRouter = openRouter
+}
+
+// RetryDetect detects again when the last detection could not look (CLR-609).
+func (p *Project) RetryDetect(ctx context.Context) {
+	p.mu.Lock()
+	again := p.undetected
+	p.mu.Unlock()
+	if again {
+		p.Detect(ctx)
+	}
 }
 
 // dockerFine says whether the runner's Docker is fine.

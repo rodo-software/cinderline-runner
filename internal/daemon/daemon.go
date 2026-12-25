@@ -792,7 +792,8 @@ func (d *daemon) start(p config.Project) (*run.Project, error) {
 		var wg sync.WaitGroup
 		wg.Go(func() {
 			// Each detection, and every ten minutes between, the clients
-			// list their models (decision 2026-11-24-model-lists).
+			// list their models (decision 2026-11-24-model-lists), after
+			// another detection if the last could not look.
 			detect, models := time.NewTicker(detectInterval), time.NewTicker(run.ModelsEvery)
 			defer detect.Stop()
 			defer models.Stop()
@@ -804,6 +805,7 @@ func (d *daemon) start(p config.Project) (*run.Project, error) {
 				case <-detect.C:
 					proj.Detect(detectCtx)
 				case <-models.C:
+					proj.RetryDetect(detectCtx)
 				}
 			}
 		})

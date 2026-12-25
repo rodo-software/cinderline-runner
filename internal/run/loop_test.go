@@ -568,8 +568,8 @@ func TestAPollRefusedWithA423StandsBy(t *testing.T) {
 func TestNotIdleBeforeDetection(t *testing.T) {
 	f := newFixture(t)
 	f.p.clients = nil
-	f.p.detect = func(context.Context) ([]cinderline.ReportClient, bool) {
-		return []cinderline.ReportClient{{Name: "claude", State: "ready"}}, false
+	f.p.detect = func(context.Context) ([]cinderline.ReportClient, bool, error) {
+		return []cinderline.ReportClient{{Name: "claude", State: "ready"}}, false, nil
 	}
 	polls := runLoop(t, f, &fakeApp{}, nil, nil, func(n int, _ cinderline.PollRequest, stop func()) reply {
 		switch n {
@@ -735,7 +735,7 @@ func TestAnUpkeepPassWithItemsPollsAtOnce(t *testing.T) {
 func TestTheFirstDetectionPollsAtOnce(t *testing.T) {
 	f := newFixture(t)
 	f.p.clients, f.p.detected = nil, make(chan struct{})
-	f.p.detect = func(context.Context) ([]cinderline.ReportClient, bool) { return nil, false }
+	f.p.detect = func(context.Context) ([]cinderline.ReportClient, bool, error) { return nil, false, nil }
 	old := waitFor
 	t.Cleanup(func() { waitFor = old })
 	waitFor = func(time.Duration) time.Duration { return time.Hour }
@@ -865,9 +865,9 @@ func TestDockerDownTakesNoWork(t *testing.T) {
 func TestNoDetectionWhileDockerIsDown(t *testing.T) {
 	f := newFixture(t)
 	n := 0
-	f.p.detect = func(context.Context) ([]cinderline.ReportClient, bool) {
+	f.p.detect = func(context.Context) ([]cinderline.ReportClient, bool, error) {
 		n++
-		return []cinderline.ReportClient{{Name: "claude", State: "ready"}}, false
+		return []cinderline.ReportClient{{Name: "claude", State: "ready"}}, false, nil
 	}
 	f.p.listModels = func(context.Context, []string) map[string][]string { n++; return nil }
 	f.p.Docker = func() (bool, error) { return false, nil }

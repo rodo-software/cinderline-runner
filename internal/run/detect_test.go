@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -560,14 +561,60 @@ func TestDetectMountOpenCodeEnvInKeyCheck(t *testing.T) {
 func TestDetectRefreshes(t *testing.T) {
 	p := &Project{shared: &shared{}}
 	n := 0
-	p.detect = func(context.Context) ([]cinderline.ReportClient, bool) {
+	p.detect = func(context.Context) ([]cinderline.ReportClient, bool, error) {
 		n++
-		return []cinderline.ReportClient{{Name: "claude", State: "ready"}}, true
+		return []cinderline.ReportClient{{Name: "claude", State: "ready"}}, true, nil
 	}
 	p.Detect(context.Background())
 	p.Detect(context.Background())
 	if n != 2 || len(p.clients) != 1 || !p.openRouter {
 		t.Errorf("detection ran %d times, kept %v; want 2 and the result", n, p.clients)
+	}
+}
+
+// A detection that could not look, as its image or tools mount failed, keeps
+// the last result, or without one reports every client missing; RetryDetect
+// looks again until a detection could, and only then (CLR-609).
+func TestADetectionThatCouldNotLook(t *testing.T) {
+	good := []cinderline.ReportClient{{Name: "claude", State: "ready"}}
+	var err error
+	n := 0
+	newProject := func() *Project {
+		p := &Project{shared: &shared{}, Log: slog.New(slog.DiscardHandler)}
+		p.detect = func(context.Context) ([]cinderline.ReportClient, bool, error) {
+			n++
+			if err != nil {
+				return nil, false, err
+			}
+			return good, true, nil
+		}
+		return p
+	}
+
+	p := newProject()
+	p.Detect(t.Context())
+	p.RetryDetect(t.Context())
+	if n != 1 {
+		t.Errorf("%d detections after a good one and its retry round, want 1", n)
+	}
+	err = errors.New("no tools mount")
+	p.Detect(t.Context())
+	if !reflect.DeepEqual(p.clients, good) || !p.openRouter {
+		t.Errorf("after a failed detection: %v, openrouter %v; want the last good result", p.clients, p.openRouter)
+	}
+
+	p = newProject()
+	p.Detect(t.Context())
+	if !reflect.DeepEqual(p.clients, allMissingBinary()) {
+		t.Errorf("a first detection that failed: %v; want every client missing", p.clients)
+	}
+	n = 0
+	p.RetryDetect(t.Context())
+	err = nil
+	p.RetryDetect(t.Context())
+	p.RetryDetect(t.Context())
+	if n != 2 || !reflect.DeepEqual(p.clients, good) || !p.openRouter {
+		t.Errorf("%d retries, kept %v, openrouter %v; want 2 and the good result", n, p.clients, p.openRouter)
 	}
 }
 

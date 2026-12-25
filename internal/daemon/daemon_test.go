@@ -625,6 +625,25 @@ func TestStopWhileProjectsStart(t *testing.T) {
 	}
 }
 
+// CLR-609: a detection that could not look, as here where every Docker command
+// fails, is tried again on the round of the model lists, not an hour later.
+func TestAFailedDetectionIsTriedAgainOnTheModelsRound(t *testing.T) {
+	keyring.MockInit()
+	old := run.ModelsEvery
+	t.Cleanup(func() { run.ModelsEvery = old })
+	run.ModelsEvery = 10 * time.Millisecond
+	a := newApp(t)
+	p := paths(t)
+	pa := project(a.url, "A")
+	writeConfig(t, p, pa)
+	setToken(t, p, pa)
+	start(t, p)
+	waitFor(t, "more detections than the start and Docker's first check make", func() bool {
+		raw, _ := os.ReadFile(p.Log)
+		return strings.Count(string(raw), `"msg":"detection failed"`) >= 5
+	})
+}
+
 func TestReload(t *testing.T) {
 	keyring.MockInit()
 	a := newApp(t)
