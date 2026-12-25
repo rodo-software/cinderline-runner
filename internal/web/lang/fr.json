@@ -499,7 +499,7 @@
     "The most disk all transcripts take, such as 512m or 2g; the oldest go first.": "L'espace disque maximal de toutes les transcriptions, par exemple 512m ou 2g ; les plus anciennes partent en premier.",
     "The page keeps the newest 5000 lines. The filter works in this page only.": "La page garde les 5000 lignes les plus récentes. Le filtre n'agit que sur cette page.",
     "The permissions it needs, per git host": "Les permissions nécessaires, par hébergeur git",
-    "The ref and the token are optional; the token is only needed for a private repository.": "La ref et le jeton sont facultatifs ; le jeton n'est nécessaire que pour un dépôt privé.",
+    "The ref is optional; the token is needed, even for a public repository.": "La ref est facultative ; le jeton est requis, même pour un dépôt public.",
     "The runner checks again every 10 seconds, and this step changes by itself once Docker is ready.": "Le runner revérifie toutes les 10 secondes, et cette étape change d'elle-même dès que Docker est prêt.",
     "The runner did not answer.": "Le runner n'a pas répondu.",
     "The runner does each piece of work inside Docker, a free app that keeps that work apart from the rest of your computer.": "Le runner effectue chaque tâche dans Docker, une application gratuite qui isole ce travail du reste de votre ordinateur.",

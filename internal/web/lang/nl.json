@@ -499,7 +499,7 @@
     "The most disk all transcripts take, such as 512m or 2g; the oldest go first.": "Hoeveel schijfruimte alle transcripts samen hoogstens innemen, zoals 512m of 2g; de oudste gaan eerst weg.",
     "The page keeps the newest 5000 lines. The filter works in this page only.": "De pagina bewaart de nieuwste 5000 regels. Het filter werkt alleen op deze pagina.",
     "The permissions it needs, per git host": "De rechten die hij nodig heeft, per git-host",
-    "The ref and the token are optional; the token is only needed for a private repository.": "De ref en de token zijn optioneel; de token is alleen nodig voor een privérepository.",
+    "The ref is optional; the token is needed, even for a public repository.": "De ref is optioneel; de token is nodig, ook voor een openbare repository.",
     "The runner checks again every 10 seconds, and this step changes by itself once Docker is ready.": "De runner controleert elke 10 seconden opnieuw, en deze stap verandert vanzelf zodra Docker gereed is.",
     "The runner did not answer.": "De runner gaf geen antwoord.",
     "The runner does each piece of work inside Docker, a free app that keeps that work apart from the rest of your computer.": "De runner doet elk stuk werk binnen Docker, een gratis app die dat werk gescheiden houdt van de rest van je computer.",
