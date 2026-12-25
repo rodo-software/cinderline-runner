@@ -35,7 +35,7 @@ type CLI struct {
 	startService  func(exe string) (bool, error)                 // nil means startService; update restarts the service with it
 	processGone   func(pid int) bool                             // nil means processGone; drainAndWait waits with it until the daemon's process has exited
 	tty           func(ctx context.Context, argv []string) error // nil means runOnTerminal; login runs the CLI's sign-in with it
-	open          func(url string) error                         // nil means openBrowser; web opens the page with it
+	open          func(file string) error                        // nil means openBrowser; web opens the page with it
 	pathsErr      error                                          // from config.DefaultPaths; only commands that need the paths fail on it
 	WindowsBuild  uint32                                         // OS build on Windows, 0 elsewhere; Main sets it
 	exe           string                                         // the binary update replaces; "" means os.Executable()

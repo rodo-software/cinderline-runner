@@ -11,10 +11,10 @@ func windowsBuild() uint32 {
 	return 0
 }
 
-// browser opens url in the default browser: open on macOS, xdg-open elsewhere.
-func browser(url string) *exec.Cmd {
+// browser opens file, an HTML file, in the default browser: open on macOS, xdg-open elsewhere.
+func browser(file string) *exec.Cmd {
 	if runtime.GOOS == "darwin" {
-		return exec.Command("open", url)
+		return exec.Command("open", file)
 	}
-	return exec.Command("xdg-open", url)
+	return exec.Command("xdg-open", file)
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"strconv"
 	"time"
 
@@ -116,17 +118,49 @@ func (c *CLI) openWeb(on bool, addr string, open bool) int {
 	if !open {
 		return 0
 	}
-	opener := c.open
-	if opener == nil {
-		opener = openBrowser
-	}
-	if err := opener(url); err != nil {
-		fmt.Fprintf(c.Stderr, "Could not open the browser (%v); open the URL above yourself\n", err)
+	if err := c.openPage(url); err != nil {
+		fmt.Fprintf(c.Stderr, "Could not open the page in the browser (%v); open the URL above yourself\n", err)
 	}
 	return 0 // the printed URL is enough
 }
 
-// openBrowser starts the default browser on url and does not wait for it.
-func openBrowser(url string) error {
-	return browser(url).Start()
+// openWait is how long openPage gives the browser to reach the page, a cold
+// start included; a variable so tests are quick.
+var openWait = 15 * time.Second
+
+// openPage opens url, which holds the token, in the browser through a file
+// only the user can read (web.NewOpenFile), and returns once the page removed
+// that file, so was reached, or removes it itself.
+func (c *CLI) openPage(url string) error {
+	file, err := web.NewOpenFile(c.Paths.State, url)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file)
+	opener := c.open
+	if opener == nil {
+		opener = openBrowser
+	}
+	done := make(chan error, 1)
+	go func() { done <- opener(file) }()
+	for end := time.Now().Add(openWait); time.Now().Before(end); {
+		if _, err := os.Stat(file); errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		select {
+		case err := <-done:
+			if err != nil {
+				return err
+			}
+			done = nil // the browser has the file, but may still be starting
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	return fmt.Errorf("it did not get there in %v; a Snap or Flatpak browser may not read %s", openWait, c.Paths.State)
+}
+
+// openBrowser opens file in the default browser. It may last as long as the
+// browser runs.
+func openBrowser(file string) error {
+	return browser(file).Run()
 }

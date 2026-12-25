@@ -234,7 +234,7 @@ The page is served by the running runner itself, so there is no page while it is
 - `cinderline web on` turns it on and `cinderline web off` turns it off, and a running runner takes the change at once.
 - `cinderline web port N` moves it to port N (1024 to 65535, default 7420).
 - `cinderline add` and `cinderline status` end with a line giving its address, or saying it is off.
-- `cinderline web` prints the page's address with its token, `http://127.0.0.1:7420/?token=…`, and opens it in your browser. `cinderline web --no-open` only prints it. While the runner does not serve the page, it does neither and says why.
+- `cinderline web` prints the page's address with its token, `http://127.0.0.1:7420/?token=…`, and opens it in your browser, through a private file so that other users of the machine do not see the token. A browser that may not read that file, such as a Snap or Flatpak one on Linux, does not open the page by itself: after 15 seconds the command says so, and you open the printed address yourself. `cinderline web --no-open` only prints it. While the runner does not serve the page, it does neither and says why.
 - The token signs your browser in. After that, the browser uses a cookie that lasts until you close it; then run `cinderline web` again. Treat the URL with the token like a password.
 - `cinderline web --new-token` replaces the token, after which every open page must be opened again with `cinderline web`.
 

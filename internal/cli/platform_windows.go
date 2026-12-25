@@ -3,7 +3,9 @@
 package cli
 
 import (
+	"net/url"
 	"os/exec"
+	"path/filepath"
 	"syscall"
 	"unsafe"
 )
@@ -28,7 +30,10 @@ func windowsBuild() uint32 {
 	return v.dwBuildNumber
 }
 
-// browser opens url in the default browser.
-func browser(url string) *exec.Cmd {
-	return exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+// browser opens file, an HTML file, in the default browser: as a file URL,
+// because rundll32 does not take its argument apart as other programs do and
+// the path may hold spaces.
+func browser(file string) *exec.Cmd {
+	u := url.URL{Scheme: "file", Path: "/" + filepath.ToSlash(file)}
+	return exec.Command("rundll32", "url.dll,FileProtocolHandler", u.String())
 }

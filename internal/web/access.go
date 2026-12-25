@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
@@ -90,6 +91,42 @@ func makeToken(stateDir, file string, replace bool) error {
 	return nil
 }
 
+// openFiles matches the names NewOpenFile makes in the state folder.
+const openFiles = "web-open-*.html"
+
+// NewOpenFile writes a file to stateDir that sends the browser on to url, the
+// page's address with its token, so that no program gets the token as an
+// argument, which other users of the machine can read (decision
+// 2026-12-25-web-opens-a-file). It removes any older one. guard removes the
+// file once the page was reached; the caller does when it never is.
+func NewOpenFile(stateDir, url string) (string, error) {
+	removeOpenFiles(stateDir)
+	f, err := os.CreateTemp(stateDir, openFiles) // made 0600
+	if err != nil {
+		return "", err
+	}
+	_, err = f.WriteString(goOn(url))
+	if err = errors.Join(err, f.Close()); err != nil {
+		os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
+}
+
+func removeOpenFiles(stateDir string) {
+	names, _ := fs.Glob(os.DirFS(stateDir), openFiles) // not filepath.Glob: stateDir may hold a [
+	for _, n := range names {
+		os.Remove(filepath.Join(stateDir, n))
+	}
+}
+
+// goOn is an HTML page that goes on to url at once, with a link for a browser
+// set to block that. url is the runner's own and needs no escaping.
+func goOn(url string) string {
+	return `<!doctype html><html lang="en"><meta charset="utf-8"><title>` + name.Name + `</title>` +
+		`<meta http-equiv="refresh" content="0;url=` + url + `"><a href="` + url + `">Open the page</a></html>` + "\n"
+}
+
 // guard lets only the user's own browser through to h (decision
 // 2026-11-26-local-web-page, section Access). It reads the token on every
 // request, so a replaced token file takes effect without a restart.
@@ -116,7 +153,16 @@ func guard(stateDir string, port int, h http.Handler) http.Handler {
 				return
 			}
 			http.SetCookie(w, &http.Cookie{Name: name.Name, Value: tok, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
-			http.Redirect(w, r, "/", http.StatusSeeOther)
+			removeOpenFiles(stateDir)
+			// A page that goes on to / itself, not a redirect: when a local file
+			// started the navigation, browsers count a redirect as coming from
+			// another site too and keep the Strict cookie back, a 401 (decision
+			// 2026-12-25-web-opens-a-file). No referrer: it would show the token
+			// to the page's scripts.
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Referrer-Policy", "no-referrer")
+			io.WriteString(w, goOn("/"))
 			return
 		}
 		if c, err := r.Cookie(name.Name); err != nil || !right(c.Value) {

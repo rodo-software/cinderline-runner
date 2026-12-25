@@ -374,7 +374,7 @@ func TestTokenRefusesAnEmptyFile(t *testing.T) {
 		t.Error("Token of an empty file: no error")
 	}
 	// An empty token must never match an empty ?token=.
-	if w := do(t, dir, "GET", "/?token=", "", nil); w.Code == http.StatusSeeOther {
+	if w := do(t, dir, "GET", "/?token=", "", nil); w.Code == http.StatusOK || len(w.Result().Cookies()) != 0 {
 		t.Error("an empty token file let an empty ?token= in")
 	}
 }
@@ -416,8 +416,13 @@ func TestRightTokenSetsTheCookie(t *testing.T) {
 	dir := t.TempDir()
 	tok := token(t, dir)
 	w := do(t, dir, "GET", "/?token="+tok, "", nil)
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/" {
-		t.Fatalf("right token: %d to %q, want 303 to /", w.Code, w.Header().Get("Location"))
+	// Not a redirect: after one that a local file started, browsers keep the
+	// Strict cookie back (decision 2026-12-25-web-opens-a-file).
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `<meta http-equiv="refresh" content="0;url=/">`) {
+		t.Fatalf("right token: %d, body %q, want 200 and a page that goes on to /", w.Code, w.Body)
+	}
+	if strings.Contains(w.Body.String(), tok) || w.Header().Get("Referrer-Policy") != "no-referrer" || w.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("body %q, header %v; want the token kept from the next page and the cache", w.Body, w.Header())
 	}
 	cs := w.Result().Cookies()
 	if len(cs) != 1 {
@@ -426,6 +431,42 @@ func TestRightTokenSetsTheCookie(t *testing.T) {
 	c := cs[0]
 	if c.Name != name.Name || c.Value != tok || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Path != "/" {
 		t.Errorf("cookie %+v, want %s=<token>, HttpOnly, SameSite=Strict, Path=/", c, name.Name)
+	}
+}
+
+// CLR-616: the file that opens the page is private and holds the address, and
+// is gone once the page was reached with the right token, or at the next one.
+func TestOpenFile(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "with [brackets]")
+	tok := token(t, dir)
+	url := "http://127.0.0.1:7420/?token=" + tok
+	first, err := NewOpenFile(dir, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(first); err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
+		t.Errorf("file %v, %v; want mode 0600", fi, err)
+	}
+	if b, err := os.ReadFile(first); err != nil || !strings.Contains(string(b), `content="0;url=`+url+`"`) {
+		t.Errorf("file %q, %v; want it to go on to %s", b, err, url)
+	}
+	second, err := NewOpenFile(dir, url)
+	if err != nil || second == first {
+		t.Fatalf("second file %q, %v; want a new name", second, err)
+	}
+	if _, err := os.Stat(first); !os.IsNotExist(err) {
+		t.Errorf("the first file is still there: %v", err)
+	}
+	do(t, dir, "GET", "/?token=nope", "", nil)
+	if _, err := os.Stat(second); err != nil {
+		t.Errorf("a wrong token removed the file: %v", err)
+	}
+	do(t, dir, "GET", "/?token="+tok, "", nil)
+	if _, err := os.Stat(second); !os.IsNotExist(err) {
+		t.Errorf("the file is still there after the page opened: %v", err)
+	}
+	if again := token(t, dir); again != tok {
+		t.Error("the token itself was lost")
 	}
 }
 

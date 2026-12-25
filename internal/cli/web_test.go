@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -66,9 +67,10 @@ func TestWebReloads(t *testing.T) {
 	}
 }
 
-// webCLI is a CLI whose opener records the URL it was given instead of
-// starting a browser.
-func webCLI(t *testing.T, on bool) (c *CLI, out, errb *bytes.Buffer, opened *[]string) {
+// webCLI is a CLI whose opener stands in for the browser and the page: it
+// records what the file it was given holds and removes it, as the page does
+// once it is reached.
+func webCLI(t *testing.T, on bool) (c *CLI, out, errb *bytes.Buffer, opened func() []string) {
 	t.Helper()
 	c, out, errb = daemonCLI(t, "")
 	cfg := &config.Config{WebPort: 8080}
@@ -78,8 +80,20 @@ func webCLI(t *testing.T, on bool) (c *CLI, out, errb *bytes.Buffer, opened *[]s
 	if err := cfg.Save(c.Paths.File); err != nil {
 		t.Fatal(err)
 	}
-	opened = new([]string)
-	c.open = func(url string) error { *opened = append(*opened, url); return nil }
+	var mu sync.Mutex
+	var pages []string
+	opened = func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return pages
+	}
+	c.open = func(file string) error {
+		b, err := os.ReadFile(file)
+		mu.Lock()
+		pages = append(pages, string(b))
+		mu.Unlock()
+		return errors.Join(err, os.Remove(file))
+	}
 	return c, out, errb, opened
 }
 
@@ -95,8 +109,8 @@ func TestWebOpenRefused(t *testing.T) {
 			if tc.serve {
 				serveFakeRunner(t, c, "", false)
 			}
-			if code := c.Run([]string{"web"}); code != 1 || !strings.Contains(errb.String(), tc.fix) || out.Len() != 0 || len(*opened) != 0 {
-				t.Errorf("code %d, stdout %q, stderr %q, opened %q; want 1, a hint with %q, nothing opened", code, out, errb, *opened, tc.fix)
+			if code := c.Run([]string{"web"}); code != 1 || !strings.Contains(errb.String(), tc.fix) || out.Len() != 0 || len(opened()) != 0 {
+				t.Errorf("code %d, stdout %q, stderr %q, opened %q; want 1, a hint with %q, nothing opened", code, out, errb, opened(), tc.fix)
 			}
 		})
 	}
@@ -131,8 +145,8 @@ func TestWebOpenRefusedWhenNotServed(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if code := c.Run(args); code != 1 || out.Len() != 0 || len(*opened) != 0 || strings.Contains(errb.String(), tok) {
-					t.Errorf("code %d, stdout %q, stderr %q, opened %q; want 1 and the token nowhere", code, out, errb, *opened)
+				if code := c.Run(args); code != 1 || out.Len() != 0 || len(opened()) != 0 || strings.Contains(errb.String(), tok) {
+					t.Errorf("code %d, stdout %q, stderr %q, opened %q; want 1 and the token nowhere", code, out, errb, opened())
 				}
 				for _, w := range tc.want {
 					if !strings.Contains(errb.String(), w) {
@@ -156,8 +170,8 @@ func TestWebOpenWaitsForAStartingDaemon(t *testing.T) {
 		}
 		return new("127.0.0.1:9090")
 	})
-	if code := c.Run([]string{"web"}); code != 0 || len(*opened) != 1 || !strings.HasPrefix((*opened)[0], "http://127.0.0.1:9090/?token=") {
-		t.Errorf("code %d, stderr %q, opened %q; want the page on 9090 opened", code, errb, *opened)
+	if code := c.Run([]string{"web"}); code != 0 || len(opened()) != 1 || !strings.Contains(opened()[0], "http://127.0.0.1:9090/?token=") {
+		t.Errorf("code %d, stderr %q, opened %q; want the page on 9090 opened", code, errb, opened())
 	}
 }
 
@@ -171,23 +185,66 @@ func TestWebOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	url := "http://127.0.0.1:8080/?token=" + tok
-	if code := c.Run([]string{"web"}); code != 0 || !strings.Contains(out.String(), url) || len(*opened) != 1 || (*opened)[0] != url {
-		t.Fatalf("code %d, stdout %q, stderr %q, opened %q; want %s printed and opened", code, out, errb, *opened, url)
+	if code := c.Run([]string{"web"}); code != 0 || !strings.Contains(out.String(), url) || len(opened()) != 1 || !strings.Contains(opened()[0], url) || errb.Len() != 0 {
+		t.Fatalf("code %d, stdout %q, stderr %q, opened %q; want %s printed and opened", code, out, errb, opened(), url)
 	}
 	out.Reset()
-	if code := c.Run([]string{"web", "--no-open"}); code != 0 || !strings.Contains(out.String(), url) || len(*opened) != 1 {
-		t.Errorf("--no-open: code %d, stdout %q, opened %q; want the URL printed, nothing opened", code, out, *opened)
+	if code := c.Run([]string{"web", "--no-open"}); code != 0 || !strings.Contains(out.String(), url) || len(opened()) != 1 {
+		t.Errorf("--no-open: code %d, stdout %q, opened %q; want the URL printed, nothing opened", code, out, opened())
 	}
 	c.open = func(string) error { return errors.New("no browser") }
 	out.Reset()
-	if code := c.Run([]string{"web"}); code != 0 || !strings.Contains(out.String(), url) {
-		t.Errorf("failing opener: code %d, stdout %q; want 0 and the URL", code, out)
+	if code := c.Run([]string{"web"}); code != 0 || !strings.Contains(out.String(), url) || !strings.Contains(errb.String(), "no browser") {
+		t.Errorf("failing opener: code %d, stdout %q, stderr %q; want 0, the URL and the reason", code, out, errb)
 	}
+	noOpenFile(t, c)
 	for _, bad := range [][]string{{"--no-open", "on"}, {"--new-token", "off"}, {"--new-token", "--no-open"}} {
 		if code := c.Run(append([]string{"web"}, bad...)); code != 2 {
 			t.Errorf("web %q: code %d, want 2", bad, code)
 		}
 	}
+}
+
+// noOpenFile fails t when a file that opens the page is left.
+func noOpenFile(t *testing.T, c *CLI) {
+	t.Helper()
+	if left, _ := filepath.Glob(filepath.Join(c.Paths.State, "*.html")); len(left) != 0 {
+		t.Errorf("left behind: %q", left)
+	}
+}
+
+// CLR-616: every user of the machine can read a program's arguments, so the
+// command that opens the browser gets a private file, never the token. A
+// browser that cannot read it, such as a Snap one, never reaches the page: the
+// file is removed all the same, and web says to use the printed URL.
+func TestWebOpenKeepsTheTokenOutOfTheArguments(t *testing.T) {
+	old := openWait
+	openWait = 100 * time.Millisecond
+	t.Cleanup(func() { openWait = old })
+	c, out, errb, _ := webCLI(t, true)
+	serveWebAt(t, c, func() *string { return new("127.0.0.1:8080") })
+	tok, err := web.Token(c.Paths.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var args []string
+	c.open = func(file string) error {
+		args = browser(file).Args
+		if fi, err := os.Stat(file); err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
+			t.Errorf("file %v, %v; want mode 0600", fi, err)
+		}
+		if b, err := os.ReadFile(file); err != nil || !strings.Contains(string(b), "http://127.0.0.1:8080/?token="+tok) {
+			t.Errorf("file %q, %v; want the page's address in it", b, err)
+		}
+		return nil
+	}
+	if code := c.Run([]string{"web"}); code != 0 || !strings.Contains(out.String(), tok) || !strings.Contains(errb.String(), "URL above") {
+		t.Errorf("code %d, stdout %q, stderr %q; want 0, the URL and a line that says to open it", code, out, errb)
+	}
+	if len(args) == 0 || strings.Contains(strings.Join(args, " "), tok) {
+		t.Errorf("the browser's command is %q; want one without the token", args)
+	}
+	noOpenFile(t, c)
 }
 
 // CLR-272: --new-token replaces the token file, mode 0600, and says open
@@ -198,8 +255,8 @@ func TestWebNewToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code := c.Run([]string{"web", "--new-token"}); code != 0 || !strings.Contains(out.String(), "again") || len(*opened) != 0 {
-		t.Fatalf("code %d, stdout %q, stderr %q, opened %q", code, out, errb, *opened)
+	if code := c.Run([]string{"web", "--new-token"}); code != 0 || !strings.Contains(out.String(), "again") || len(opened()) != 0 {
+		t.Fatalf("code %d, stdout %q, stderr %q, opened %q", code, out, errb, opened())
 	}
 	tok, err := web.Token(c.Paths.State)
 	if err != nil || tok == old {
