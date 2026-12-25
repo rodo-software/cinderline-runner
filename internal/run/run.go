@@ -831,7 +831,7 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 	// A failed emptying only logs: what stays is in a folder the agent made
 	// as another uid, and only files directly in the outbox are ever sent.
 	if step.Kind == "run" {
-		if err := p.resetOutbox(j.ref); err != nil {
+		if err := p.resetOutbox(ctx, j.ref); err != nil {
 			p.Log.Warn("outbox not emptied", "project", p.Config.Key, "issue", issue, "err", err)
 		}
 		turn.Outbox = outboxDir(p.State, p.Config, j.ref)

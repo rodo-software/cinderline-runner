@@ -11,6 +11,7 @@ import (
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/config"
+	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
 // attachmentsDir is the host folder the agent containers of the run on ref
@@ -33,14 +34,8 @@ func (p *Project) resetAttachments(ref string) error {
 
 // dropAttachments deletes ref's attachments and outbox folders, once its
 // run's clone is gone (CLR-194): a removed run's files must not linger.
-func (p *Project) dropAttachments(ref string) error {
-	var err error // the first one
-	for _, dir := range []string{attachmentsDir(p.State, p.Config, ref), outboxDir(p.State, p.Config, ref)} {
-		if rerr := os.RemoveAll(dir); err == nil {
-			err = rerr
-		}
-	}
-	return err
+func (p *Project) dropAttachments(ctx context.Context, ref string) error {
+	return errors.Join(os.RemoveAll(attachmentsDir(p.State, p.Config, ref)), p.removeOutbox(ctx, ref))
 }
 
 // DropFiles deletes the attachments, outbox and library skills folders of
@@ -66,11 +61,37 @@ func outboxDir(state string, p config.Project, ref string) string {
 	return filepath.Join(state, "agent-outbox", p.ID(), ref)
 }
 
+// removeOutbox deletes ref's outbox folder. What an agent put in a folder it
+// made there only the agent's user may delete, which on Linux need not be the
+// runner's: when the runner cannot, a container empties the outbox first.
+func (p *Project) removeOutbox(ctx context.Context, ref string) error {
+	dir := outboxDir(p.State, p.Config, ref)
+	err := os.RemoveAll(dir)
+	if err == nil || p.emptyOutbox == nil {
+		return err
+	}
+	if cerr := p.emptyOutbox(ctx, ref, dir); cerr != nil {
+		return errors.Join(err, cerr)
+	}
+	return os.RemoveAll(dir)
+}
+
+// emptyOutbox deletes all in dir, the outbox folder of ref's run, from a
+// container that runs as the agent's user. The chmod is for a folder whose
+// write or search bit the agent took away.
+func emptyOutbox(ctx context.Context, x workspace.Exec, project, ref, dir string) error {
+	argv := append([]string{"docker", "run", "--rm"}, workspace.Labels(project, ref)...)
+	_, err := x(ctx, nil, append(argv, "--network", "none", "--user", workspace.AgentUser, "-v", dir+":"+workspace.OutboxPath,
+		"--entrypoint", "sh", workspace.GitImage, "-c",
+		`find "$1" -mindepth 1 -type d -exec chmod u+rwx {} \;; find "$1" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +`, "sh", workspace.OutboxPath)...)
+	return err
+}
+
 // resetOutbox empties ref's outbox folder; it stays, so a bind mount never
 // makes it as root.
-func (p *Project) resetOutbox(ref string) error {
+func (p *Project) resetOutbox(ctx context.Context, ref string) error {
 	dir := outboxDir(p.State, p.Config, ref)
-	if err := os.RemoveAll(dir); err != nil {
+	if err := p.removeOutbox(ctx, ref); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil { // MkdirAll obeys the umask
@@ -125,7 +146,7 @@ func (p *Project) sendOutbox(ctx context.Context, c *cinderline.Client, ref, iss
 			log.Warn("outbox not attached", "err", err)
 		}
 	}
-	if err := p.resetOutbox(ref); err != nil {
+	if err := p.resetOutbox(ctx, ref); err != nil {
 		log.Warn("outbox not emptied", "err", err)
 	}
 }

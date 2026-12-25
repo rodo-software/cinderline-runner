@@ -189,7 +189,7 @@ func (p *Project) removeClone(ctx context.Context, j *job) {
 			p.forget(ctx, j.ref) // no note or clone is left for tidy to find the folder by
 		}
 	}
-	if err := p.dropAttachments(j.ref); err != nil {
+	if err := p.dropAttachments(ctx, j.ref); err != nil {
 		p.Log.Warn("manager attachments not removed", "project", p.Config.Key, "issue", j.ref, "err", err)
 	}
 	if err := p.Env.Drop(ctx, j.ref); err != nil {
@@ -199,7 +199,8 @@ func (p *Project) removeClone(ctx context.Context, j *job) {
 
 // remove deletes ref's clone, once its work is kept, its client session
 // files and its note, in that order, so a failure leaves the note for the
-// next tidy. why is logged; for a session pruned by the limits it replaces
+// next tidy; its attachments and outbox folders go too, but a failure there
+// only logs. why is logged; for a session pruned by the limits it replaces
 // the note, so the next run says why it starts fresh. base names what a
 // push of its unpushed work is guarded against, asked only when needed.
 func (p *Project) remove(ctx context.Context, ref string, n Note, why string, base func() string) {
@@ -223,10 +224,12 @@ func (p *Project) remove(ctx context.Context, ref string, n Note, why string, ba
 			return
 		}
 	}
-	// Each run has its own folder (CLR-194): a removed issue's must not linger.
-	if err := p.dropAttachments(ref); err != nil {
-		log.Warn("attachments not removed", "err", err)
-		return
+	// Each run has its own folders (CLR-194): a removed issue's must not linger.
+	// One that cannot be deleted does not keep the session and the note
+	// (CLR-610). No later tidy finds it then, so the log names it.
+	if err := p.dropAttachments(ctx, ref); err != nil {
+		log.Warn("attachments or outbox folder not removed and not tried again, delete what is left by hand",
+			"attachments", attachmentsDir(p.State, p.Config, ref), "outbox", outboxDir(p.State, p.Config, ref), "err", err)
 	}
 	if !p.forget(ctx, ref, n.sessions()...) {
 		return

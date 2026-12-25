@@ -1,8 +1,12 @@
 package run
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,6 +15,7 @@ import (
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/client"
+	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
 // runSub is a run step on a sub-issue, as a worker's.
@@ -274,5 +279,117 @@ func TestTidyDeletesAnIssuesOutbox(t *testing.T) {
 	f.p.tidy(context.Background(), proj, []string{"CSR-1"}, []cinderline.HeldItem{{Ref: "CSR-1", Session: "drop"}}, nil)
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Errorf("outbox folder kept: %v", err)
+	}
+}
+
+// blockOutbox makes CSR-1's outbox folder one no user can delete, root in CI
+// included: a file sits where its parent folder should be. It returns the file.
+func blockOutbox(t *testing.T, f *fixture) string {
+	t.Helper()
+	parent := filepath.Dir(outboxDir(f.p.State, cfg, "CSR-1"))
+	if err := os.MkdirAll(filepath.Dir(parent), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(parent, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return parent
+}
+
+// CLR-610: an outbox folder that cannot be deleted, not from the agent's
+// user either, keeps neither the session files nor the note, and the log
+// names it.
+func TestTidyGoesOnWithoutTheOutbox(t *testing.T) {
+	f := newFixture(t)
+	var log bytes.Buffer
+	f.p.Log = slog.New(slog.NewTextHandler(&log, nil))
+	f.ws.Removes = []error{nil}
+	blockOutbox(t, f)
+	var forgotten []string
+	f.p.deleteSession = func(_ context.Context, ref, _ string) error { forgotten = append(forgotten, ref); return nil }
+	f.p.emptyOutbox = func(context.Context, string, string) error { return errors.New("no docker") }
+	f.p.saveNote("CSR-1", Note{Dir: "/runs/CSR-1", Session: "s-1", Client: "claude", Origin: "kept"})
+
+	f.p.tidy(context.Background(), proj, []string{"CSR-1"}, []cinderline.HeldItem{{Ref: "CSR-1", Session: "drop"}}, nil)
+
+	if !slices.Equal(forgotten, []string{"CSR-1"}) {
+		t.Errorf("session files deleted of %v; want CSR-1", forgotten)
+	}
+	if _, ok := f.p.readNote("CSR-1"); ok {
+		t.Error("note kept")
+	}
+	if got := log.String(); !strings.Contains(got, outboxDir(f.p.State, cfg, "CSR-1")) || !strings.Contains(got, "no docker") {
+		t.Errorf("log does not name the folder and why it stayed: %s", got)
+	}
+}
+
+// CLR-610: an outbox the runner's user cannot delete is emptied as the
+// agent's user first, at the tidy and before a turn; one it can delete
+// starts no container.
+func TestTheOutboxIsEmptiedAsTheAgentsUser(t *testing.T) {
+	for name, do := range map[string]func(p *Project) error{
+		"tidy":  func(p *Project) error { return p.dropAttachments(context.Background(), "CSR-1") },
+		"reset": func(p *Project) error { return p.resetOutbox(context.Background(), "CSR-1") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			block := blockOutbox(t, f)
+			calls := 0
+			f.p.emptyOutbox = func(_ context.Context, ref, dir string) error {
+				calls++
+				if ref != "CSR-1" || dir != outboxDir(f.p.State, cfg, "CSR-1") {
+					t.Errorf("emptied %s of %s", dir, ref)
+				}
+				return os.Remove(block)
+			}
+			for range 2 { // the second time nothing is in the way
+				if err := do(f.p); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if calls != 1 {
+				t.Errorf("%d containers; want 1", calls)
+			}
+		})
+	}
+}
+
+// The container's script, run here with the folder as its argument: it
+// empties the folder, one the agent closed to itself included, keeps the
+// folder and does not follow a link out of it.
+func TestEmptyOutbox(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("needs sh")
+	}
+	dir, outside := t.TempDir(), t.TempDir()
+	if err := errors.Join(
+		os.WriteFile(filepath.Join(outside, "keep"), nil, 0o644),
+		os.Symlink(outside, filepath.Join(dir, "link")),
+		os.WriteFile(filepath.Join(dir, ".hidden"), nil, 0o644),
+		os.MkdirAll(filepath.Join(dir, "shots", "inner"), 0o755),
+		os.WriteFile(filepath.Join(dir, "shots", "inner", "a.png"), nil, 0o644),
+		os.Chmod(filepath.Join(dir, "shots", "inner"), 0),
+		os.Chmod(filepath.Join(dir, "shots"), 0),
+	); err != nil {
+		t.Fatal(err)
+	}
+	err := emptyOutbox(context.Background(), func(ctx context.Context, _ []string, argv ...string) (string, error) {
+		want := append(append([]string{"docker", "run", "--rm"}, workspace.Labels("CSR", "CSR-1")...),
+			"--network", "none", "--user", workspace.AgentUser, "-v", dir+":/outbox", "--entrypoint", "sh", workspace.GitImage)
+		if len(argv) < len(want) || !slices.Equal(argv[:len(want)], want) {
+			t.Fatalf("argv = %q; want it to start with %q", argv, want)
+		}
+		script := slices.Clone(argv[len(want):])
+		script[len(script)-1] = dir // for /outbox
+		return workspace.RunCommand(ctx, nil, append([]string{"sh"}, script...)...)
+	}, "CSR", "CSR-1", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+		t.Errorf("left %v, %v; want an empty folder", left, err)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "keep")); err != nil {
+		t.Errorf("a file outside the outbox: %v", err)
 	}
 }

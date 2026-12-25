@@ -311,6 +311,7 @@ type Project struct {
 	// (decision 2026-12-09-reload-in-place).
 	serverKeys    map[serverID]string
 	deleteSession func(ctx context.Context, ref, session string) error                                                                      // a session's files on the state volume
+	emptyOutbox   func(ctx context.Context, ref, dir string) error                                                                          // deletes all in ref's outbox folder dir as the agent's user
 	prepare       func(ctx context.Context, compose *environment.Compose, onLine func(string)) (memory int64, mount tools.Mount, err error) // the environment and the run's tools mount; memory and onLine as environment.Docker.AgentImage
 	fetchExtras   func(ctx context.Context, ref, path string, repos []workspace.Extra) map[string]error
 	removeExtras  func(ctx context.Context, ref string) error
@@ -549,6 +550,9 @@ func NewProject(ctx context.Context, cfg config.Project, providers []config.Prov
 	p.fillSkill, p.fillBundle, p.tidySkills = skills.Fill, skills.FillBundle, skills.Tidy
 	p.deleteSession = func(ctx context.Context, ref, session string) error {
 		return client.DeleteSession(ctx, exec, cfg.ID(), ref, session)
+	}
+	p.emptyOutbox = func(ctx context.Context, ref, dir string) error {
+		return emptyOutbox(ctx, exec, cfg.ID(), ref, dir)
 	}
 	// toolsMount is the default image and its tools mount, which detection
 	// and listing use, of v; nil: the live versions.
