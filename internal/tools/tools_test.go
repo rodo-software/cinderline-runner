@@ -19,7 +19,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
+	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
@@ -614,4 +617,52 @@ func TestMountRefusesTamperedDownload(t *testing.T) {
 			t.Fatal("volume filled from a tampered download")
 		}
 	}
+}
+
+// A server that sends half a file and then nothing ends the fill at
+// downloadTime, names the file and frees the volume's lock (CLR-611).
+func TestMountEndsStalledDownload(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Length", "12")
+			_, _ = w.Write([]byte("CLAUDE"))
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		}))
+		hc := srv.Client() // sets srv.URL
+		s, _ := Pinned().set("arm64", true)
+		s.ClaudeURL = srv.URL + "/claude"
+		f := &fakeDocker{answers: map[string]string{"docker version --format": "arm64\n", "docker run --rm": "musl\n"}}
+		exec := func(ctx context.Context, env []string, argv ...string) (string, error) {
+			out, err := f.exec(ctx, env, argv...)
+			if len(f.calls) == 3 {
+				return "", skillExit(1)
+			}
+			return out, err
+		}
+		state := t.TempDir()
+		tl := &Tools{State: state, Exec: exec, HTTP: hc, pins: func(string, bool) (set, error) { return s, nil }}
+		// Without a limit of its own the download would run into this one.
+		ctx, cancel := context.WithTimeout(context.Background(), 24*time.Hour)
+		defer cancel()
+		start := time.Now()
+		_, err := tl.Mount(ctx, "img")
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), s.ClaudeURL) {
+			t.Errorf("err %v, want the deadline and the file's URL", err)
+		}
+		if took := time.Since(start); took != downloadTime {
+			t.Errorf("ended after %v, want %v", took, downloadTime)
+		}
+		if len(f.calls) != 3 {
+			t.Errorf("volume touched: %q", f.calls)
+		}
+		if _, err := os.Stat(filepath.Join(state, "tools", s.volume())); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("staging kept: %v", err)
+		}
+		unlock, err := config.Lock(toolsLock(state, s.volume())) // hangs the test when still held
+		if err != nil {
+			t.Fatal(err)
+		}
+		unlock()
+	})
 }

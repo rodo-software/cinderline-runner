@@ -343,9 +343,16 @@ func (s set) volume() string {
 	return name.Name + "-tools-" + hex.EncodeToString(h[:6])
 }
 
+// downloadTime is how long one file of the tools volume may take, so a server
+// that stops sending does not hold the volume's lock forever. The largest,
+// Claude Code, is some 330 MB: that fits on a line of 1.5 Mbit/s.
+const downloadTime = 30 * time.Minute
+
 // Download fetches url into dst and keeps it only if it matches sum: a hex
-// SHA-256, or an npm integrity "sha512-<base64>".
+// SHA-256, or an npm integrity "sha512-<base64>". It fails after downloadTime.
 func Download(ctx context.Context, hc *http.Client, url, dst, sum string) error {
+	ctx, cancel := context.WithTimeout(ctx, downloadTime)
+	defer cancel()
 	return download(ctx, hc, url, dst, sum, 0)
 }
 
@@ -379,6 +386,9 @@ func download(ctx context.Context, hc *http.Client, url, dst, sum string, limit 
 		body = io.LimitReader(resp.Body, limit+1)
 	}
 	n, err := io.Copy(io.MultiWriter(f, h), body)
+	if err != nil {
+		err = fmt.Errorf("download %s: %w", url, err) // a deadline's own error names no file
+	}
 	if err == nil && limit > 0 && n > limit {
 		err = fmt.Errorf("download %s: larger than %d bytes, refused", url, limit)
 	}
