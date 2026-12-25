@@ -84,7 +84,7 @@ func FetchExtras(ctx context.Context, x Exec, log *slog.Logger, project, ref, pa
 	}
 	mount := []string{"-v", vol + ":" + path, "-w", path}
 	for _, r := range repos {
-		if err := withToken(ctx, x, log, project, labels, mount, r.Token, fetchExtraScript, r.Name, r.URL, cmp.Or(r.Ref, "HEAD")); err != nil {
+		if err := withToken(ctx, x, log, project, labels, mount, r.URL, r.Token, fetchExtraScript, r.Name, r.URL, cmp.Or(r.Ref, "HEAD")); err != nil {
 			failed[r.Name] = err
 		}
 	}
@@ -105,17 +105,19 @@ func LsRemote(ctx context.Context, x Exec, log *slog.Logger, project, url, ref, 
 	if ref != "" {
 		refs = []string{"refs/heads/" + ref, "refs/tags/" + ref}
 	}
-	return withToken(ctx, x, log, project, Labels(project, ""), nil, token,
+	return withToken(ctx, x, log, project, Labels(project, ""), nil, url, token,
 		`exec git ls-remote --quiet --exit-code "$@"`, append([]string{url}, refs...)...)
 }
 
 // withToken runs script with args as $1... in a throwaway git container
 // that gets token by name, so its value travels in the docker command's
-// environment, never in argv, and askpass answers git with it. It needs the
-// network, so a transient network error is retried.
-func withToken(ctx context.Context, x Exec, log *slog.Logger, project string, labels, mounts []string, token, script string, args ...string) error {
+// environment, never in argv, and askpass answers git with it, for the host
+// of repository only. It needs the network, so a transient network error is
+// retried.
+func withToken(ctx context.Context, x Exec, log *slog.Logger, project string, labels, mounts []string, repository, token, script string, args ...string) error {
 	argv := append([]string{"docker", "run", "--rm"}, labels...)
-	argv = append(argv, "-e", "GIT_TOKEN", "-e", "GIT_ASKPASS=/tmp/askpass", "-e", "GIT_TERMINAL_PROMPT=0")
+	argv = append(argv, tokenFlags(repository)...)
+	argv = append(argv, "-e", "GIT_TERMINAL_PROMPT=0")
 	argv = append(argv, mounts...)
 	argv = append(argv, "--entrypoint", "sh", GitImage, "-c", askpassScript, "sh", "sh", "-c", script, "sh")
 	argv = append(argv, args...)

@@ -83,7 +83,7 @@ func helperArgv(labels, env, mounts []string, git ...string) []string {
 var (
 	projectLabel = []string{"--label", "cinderline.project=CSR"}
 	issueLabels  = []string{"--label", "cinderline.project=CSR", "--label", "cinderline.issue=CSR-29"}
-	tokenEnv     = []string{"-e", "GIT_TOKEN", "-e", "GIT_ASKPASS=/tmp/askpass", "-e", "GIT_TERMINAL_PROMPT=0"}
+	tokenEnv     = []string{"-e", "GIT_TOKEN", "-e", "GIT_TOKEN_HOST=https://git.example.com", "-e", "GIT_ASKPASS=/tmp/askpass", "-e", "GIT_TERMINAL_PROMPT=0"}
 	noTokenEnv   = []string{"-e", "GIT_TERMINAL_PROMPT=0"}
 	repoMount    = []string{"-v", "cinderline-CSR-repo:/repo"}
 	// Only the clone's own folder of the runs volume (CLR-579).

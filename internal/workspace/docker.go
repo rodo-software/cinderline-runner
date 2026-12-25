@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -37,8 +38,38 @@ const (
 // askpassScript writes git's askpass into the throwaway container and then
 // runs its arguments. The askpass answers with the token from the container's
 // environment; Bitbucket needs the username x-token-auth, the other forges
-// take any (as today's askpass.sh).
-const askpassScript = `printf '%s\n' '#!/bin/sh' 'case "$1" in Username*) echo x-token-auth ;; *) echo "$GIT_TOKEN" ;; esac' > /tmp/askpass && chmod 700 /tmp/askpass && exec "$@"`
+// take any (as today's askpass.sh). It answers only when the address in git's
+// question, https://host:port or https://user@host:port, is the repository's
+// (GIT_TOKEN_HOST, see tokenFlags): git also asks for a host it was redirected
+// to (decision 2026-12-25-git-token-own-host).
+const askpassScript = `cat > /tmp/askpass <<'EOF' && chmod 700 /tmp/askpass && exec "$@"
+#!/bin/sh
+asker=${1#*\'}
+asker=${asker%\'*}
+host=${asker#*://}
+answer=x-token-auth
+case "$1" in Password*) answer="$GIT_TOKEN" host=${host#*@} ;; esac
+address=$(printf '%s' "${asker%%://*}://$host" | tr A-Z a-z)
+address=${address%:443}
+if [ "$address" != "$GIT_TOKEN_HOST" ]; then
+  printf '%s\n' "$GIT_TOKEN_HOST sent git to $address, which asks for the git token. The token goes only to the repository's own host, so it was not sent. If the repository has moved, change the repository's address in the runner to the new one." >&2
+  exit 1
+fi
+printf '%s\n' "$answer"
+EOF
+`
+
+// tokenFlags are the docker run flags of a container whose git signs in to
+// repository, with askpassScript: the token by name, so its value travels in
+// the docker command's environment, and the one address that gets it, written
+// as the askpass writes the one that asks: lower case, without the port 443.
+func tokenFlags(repository string) []string {
+	address := "" // of no repository: matches nothing
+	if u, err := url.Parse(repository); err == nil {
+		address = strings.TrimSuffix(strings.ToLower((&url.URL{Scheme: u.Scheme, Host: u.Host}).String()), ":443")
+	}
+	return []string{"-e", "GIT_TOKEN", "-e", "GIT_TOKEN_HOST=" + address, "-e", "GIT_ASKPASS=/tmp/askpass"}
+}
 
 // Exec runs argv with env added to the runner's environment and returns its
 // standard output. A command that ran and failed returns an error with an
@@ -457,7 +488,7 @@ func (d *Docker) helperOutput(ctx context.Context, labels []string, token bool, 
 	argv := append([]string{"docker", "run", "--rm"}, labels...)
 	var env []string
 	if token {
-		argv = append(argv, "-e", "GIT_TOKEN", "-e", "GIT_ASKPASS=/tmp/askpass")
+		argv = append(argv, tokenFlags(d.Repository)...)
 		env = []string{"GIT_TOKEN=" + d.Token}
 	}
 	argv = append(argv, "-e", "GIT_TERMINAL_PROMPT=0", "-v", d.volume("repo")+":"+RepoPath)

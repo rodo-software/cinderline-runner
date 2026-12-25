@@ -85,7 +85,7 @@ A setup code lets an admin of your Cinderline workspace add a project to this ru
 
 ### The git token
 
-`add` stores the git token without trying it. The first run is the first place a missing permission shows. The runner uses the token in two places. A throwaway git helper container uses it to clone, fetch and push `cinderline/<REF>` branches over HTTPS; pushes are never forced. The runner process uses it to call the forge's API. It never enters an agent container. Give it access to this one repository only, with the permissions below. Scope names were checked against each forge's documentation on 2026-11-10, GitHub's again on 2026-12-05; those marked *(not checked)* could not be confirmed there.
+`add` stores the git token without trying it. The first run is the first place a missing permission shows. The runner uses the token in two places. A throwaway git helper container uses it to clone, fetch and push `cinderline/<REF>` branches over HTTPS; pushes are never forced. The runner process uses it to call the forge's API. It never enters an agent container. Git gives it only to the repository's own scheme, host and port (decision 2026-12-25-git-token-own-host): when an old host name redirects to a new one, fetch and push fail and the error names the new host. Then set the project's `repository` in `config.json` to the new address and restart the runner, or, for an extra repository, remove it and add it again. Give it access to this one repository only, with the permissions below. Scope names were checked against each forge's documentation on 2026-11-10, GitHub's again on 2026-12-05; those marked *(not checked)* could not be confirmed there.
 
 **GitHub and GitHub Enterprise:** a fine-grained personal access token, limited to the repository:
 
