@@ -75,7 +75,8 @@ func helperArgv(labels, env, mounts []string, git ...string) []string {
 	argv = append(argv, labels...)
 	argv = append(argv, env...)
 	argv = append(argv, mounts...)
-	argv = append(argv, "--entrypoint", "sh", GitImage, "-c", askpassScript, "sh", "git")
+	argv = append(argv, "--entrypoint", "sh", GitImage, "-c", askpassScript, "sh", "git",
+		"-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false", "-c", "gc.pruneExpire=never")
 	return append(argv, git...)
 }
 

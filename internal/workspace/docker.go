@@ -241,7 +241,19 @@ func (d *Docker) heads(ctx context.Context) ([]string, error) {
 // initRepoScript makes the bare clone at $1 if missing and removes the
 // FETCH_HEAD an older runner's fetch left, which names the forge's URL: an
 // agent never gets it (CL decision 2026-11-25-forge-off-limits-for-agents).
-const initRepoScript = `git init --quiet --bare "$1" && rm -f -- "$1/FETCH_HEAD"`
+// It also removes the locks and temporary object files a killed git left
+// (CLR-612): on a left maintenance.lock git skips every later clean-up without
+// a word. Only after an hour, as a container that outlived its docker command
+// may still use them. No ref's name ends in .lock; one may start with tmp_.
+const initRepoScript = `git init --quiet --bare "$1" && rm -f -- "$1/FETCH_HEAD" &&
+{ find "$1" -type f -mmin +60 \( -name '*.lock' -o -path "$1/objects/*" -name 'tmp_*' \) -delete || true; }`
+
+// gcConfig is for every git command of the helper (CLR-612). A fetch may start
+// git's clean-up of the bare clone: it runs before git exits, as the container
+// ends with git and would kill one in the background. It never deletes an
+// object: the agents' clones borrow them (clone --shared), also those no ref
+// here names any more.
+var gcConfig = []string{"-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false", "-c", "gc.pruneExpire=never"}
 
 // Push fetches branch from the agent's clone at dir, the only one mounted,
 // read-only and without the token, into the helper's clone, scans the
@@ -453,7 +465,7 @@ func (d *Docker) helperOutput(ctx context.Context, labels []string, token bool, 
 		argv = append(argv, "--mount", cloneMount(d.Project, dir)+",readonly")
 	}
 	argv = append(argv, "--entrypoint", "sh", GitImage, "-c", askpassScript, "sh", "git")
-	argv = append(argv, args...)
+	argv = append(append(argv, gcConfig...), args...)
 	if !token {
 		return d.Exec(ctx, env, argv...)
 	}

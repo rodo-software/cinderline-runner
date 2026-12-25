@@ -276,7 +276,9 @@ func (d *Docker) Run(ctx context.Context, s Spec) (string, error) {
 	var idled atomic.Bool
 	if s.Idle > 0 {
 		stall := time.AfterFunc(s.Idle, func() {
-			idled.Store(true)
+			if idled.Swap(true) {
+				return // output that came as the limit passed set the timer again
+			}
 			if _, err := d.exec(context.WithoutCancel(ctx), "docker", "stop", agent); err != nil {
 				d.log().Warn("idle agent not stopped", "project", d.Project, "issue", s.Issue, "err", err)
 			}

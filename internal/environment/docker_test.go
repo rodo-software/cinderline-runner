@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	defaultimage "github.com/rodo-software/cinderline-runner/images/default"
@@ -1040,6 +1041,37 @@ func TestRunStopsWhenIdle(t *testing.T) {
 	}
 	if c := inspected(calls()); c != nil {
 		t.Errorf("read the memory state of a run the runner stopped: %q", c)
+	}
+}
+
+// CLR-612: output that arrives just as the Idle limit passes does not stop the
+// turn a second time. The bubble's clock makes the two meet; which goes first
+// is still a race, so it is tried many times.
+func TestRunStopsOnceWhenOutputMeetsTheIdleLimit(t *testing.T) {
+	const idle = time.Minute
+	for range 500 {
+		synctest.Test(t, func(t *testing.T) {
+			d, calls, _ := runner(nil, func(_ context.Context, out io.Writer) error {
+				time.Sleep(idle)
+				io.WriteString(out, "step\n")
+				time.Sleep(3 * idle)
+				return exitErr(137)
+			})
+			s := turn
+			s.Idle = idle
+			if _, err := d.Run(context.Background(), s); !errors.Is(err, ErrIdle) {
+				t.Fatalf("Run = %v; want ErrIdle", err)
+			}
+			n := 0
+			for _, c := range calls() {
+				if c.Argv[1] == "stop" {
+					n++
+				}
+			}
+			if n != 1 {
+				t.Fatalf("docker stop ran %d times, want 1", n)
+			}
+		})
 	}
 }
 
