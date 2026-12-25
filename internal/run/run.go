@@ -232,7 +232,7 @@ func (p *Project) run(ctx context.Context, c *cinderline.Client, proj cinderline
 	log := p.Log.With("project", p.Config.Key, "issue", ref)
 	var tr *transcript.Run
 	if p.Transcripts != nil {
-		tr = p.Transcripts.Begin(p.Config.Key, ref, began)
+		tr = p.Transcripts.Begin(p.Config.ID(), ref, began)
 		if p.DiscardTranscripts {
 			defer tr.Discard() // after steps, whose last step has ended
 		}

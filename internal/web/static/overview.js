@@ -77,7 +77,7 @@
     ]);
     const ids = new Set();
     const lis = runs.map(([ref, p, what]) => {
-      const r = live.get(p.key + "\n" + ref);
+      const r = live.get(p.id + "\n" + ref);
       const id = [p.project, ref, what, r ? runHref(r) : ""].join("\n");
       let x = items.get(id);
       if (!x) {

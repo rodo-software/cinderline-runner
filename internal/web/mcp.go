@@ -67,11 +67,11 @@ type debugTool struct {
 	call        func(h *Handlers, args json.RawMessage) (any, error)
 }
 
-const runArgs = `"project":{"type":"string","description":"The project's key, as list_issues gives it."},"issue":{"type":"string","description":"The issue's ref, such as CLR-12."},"run":{"type":"string","description":"The run, as list_issues gives it."}`
+const runArgs = `"project":{"type":"string","description":"The project, as list_issues gives it in project (not label)."},"issue":{"type":"string","description":"The issue's ref, such as CLR-12."},"run":{"type":"string","description":"The run, as list_issues gives it."}`
 
 var debugTools = []debugTool{
-	{"list_issues", `The issues the runner ran last, newest first, each with its runs, oldest first. Per issue: wall_seconds from its first run's start to its last run's end, run_seconds inside runs, and between_runs_seconds when no run of it was going. Per run: seconds, prepare_seconds (from the job taken to the end of its prepare step: the claim in Cinderline, fetching, cloning, the environment; left out for a run kept by an older runner), between_steps_seconds (reporting a step and waiting for Cinderline to name the next) and step_seconds per kind of step (run and resolve: agent turns; check: the project's check command; publish: push, pull request, and the wait for CI and the merge; stop).`,
-		json.RawMessage(`{"type":"object","properties":{"limit":{"type":"integer","description":"How many issues, 1 to 50. Default 10."},"project":{"type":"string","description":"Only this project's, by its key."}}}`),
+	{"list_issues", `The issues the runner ran last, newest first, each with its runs, oldest first. Per issue: project (its ID, which the other tools take), label (the project as a person knows it), wall_seconds from its first run's start to its last run's end, run_seconds inside runs, and between_runs_seconds when no run of it was going. Per run: seconds, prepare_seconds (from the job taken to the end of its prepare step: the claim in Cinderline, fetching, cloning, the environment; left out for a run kept by an older runner), between_steps_seconds (reporting a step and waiting for Cinderline to name the next) and step_seconds per kind of step (run and resolve: agent turns; check: the project's check command; publish: push, pull request, and the wait for CI and the merge; stop).`,
+		json.RawMessage(`{"type":"object","properties":{"limit":{"type":"integer","description":"How many issues, 1 to 50. Default 10."},"project":{"type":"string","description":"Only this project's, named as in project of this tool's answer."}}}`),
 		call(listIssues)},
 	{"get_run", `One run's steps in order, each with its agent, client, model (asked for), served_model (the model the turn's own output named; absent when it named none), start, end, seconds, outcome and error, and gap_seconds: the time since the step before ended. Step 1 is the run's prepare, from the job taken (the claim in Cinderline, fetching, cloning, the environment); a run kept by an older runner has none, and its gap before step 1 is the prepare. time is the runner's own split of the step, as it reported it to Cinderline: setup_seconds (the container and its services starting, attachments), wait_seconds (for a place on a model provider), merge_wait_seconds (publish: for CI and the forge to merge), command_seconds (an agent turn's time inside its tool calls, overlapping ones counted once) and commands (its tool calls of 30 seconds or more). What is left of an agent turn is the model's time. A step kept by an older runner has no time. A step without an end in a run that is not live is one the runner died in: its seconds are 0, not known.`,
 		json.RawMessage(`{"type":"object","properties":{` + runArgs + `},"required":["project","issue","run"]}`),
@@ -80,7 +80,7 @@ var debugTools = []debugTool{
 		json.RawMessage(`{"type":"object","properties":{` + runArgs + `,"step":{"type":"integer","description":"The step's number n, as get_run gives it."},"min_seconds":{"type":"number","description":"Only events of at least this many seconds. Default 0: all."},"offset":{"type":"integer","description":"Skip this many of the events that match. Default 0."},"limit":{"type":"integer","description":"At most this many events, 1 to 500. Default 100."}},"required":["project","issue","run","step"]}`),
 		call(getStep)},
 	{"get_log", `The runner's own log lines in a window of time, oldest first: what it did outside the agent's output, such as a run starting, each step Cinderline named, a turn waiting for its model provider, a publish tried again, the wait for a merge, a poll that failed or a run waiting for memory. With more lines than limit it gives the last ones and earlier, the number left out before them: ask again with to set to the first line's time. The log keeps about 40 MB.`,
-		json.RawMessage(`{"type":"object","properties":{"from":{"type":"string","description":"Only lines at or after this time (RFC 3339, such as 2026-12-04T22:29:11Z)."},"to":{"type":"string","description":"Only lines before this time (RFC 3339)."},"project":{"type":"string","description":"Only lines of this project, by its key."},"issue":{"type":"string","description":"Only lines of this issue and its sub-issues; leaves out the lines no issue is named on, such as polls."},"limit":{"type":"integer","description":"At most this many lines, 1 to 500. Default 100."}}}`),
+		json.RawMessage(`{"type":"object","properties":{"from":{"type":"string","description":"Only lines at or after this time (RFC 3339, such as 2026-12-04T22:29:11Z)."},"to":{"type":"string","description":"Only lines before this time (RFC 3339)."},"project":{"type":"string","description":"Only lines of this project, by its key or as list_issues gives it. Lines name a project by its key, so two projects with one key come together."},"issue":{"type":"string","description":"Only lines of this issue and its sub-issues; leaves out the lines no issue is named on, such as polls."},"limit":{"type":"integer","description":"At most this many lines, 1 to 500. Default 100."}}}`),
 		call(getLog)},
 }
 
@@ -274,6 +274,7 @@ func listIssues(h *Handlers, a struct {
 	}
 	type issue struct {
 		Project            string     `json:"project"`
+		Label              string     `json:"label"`
 		Issue              string     `json:"issue"`
 		IssueURL           string     `json:"issue_url,omitempty"`
 		Start              time.Time  `json:"start"`
@@ -308,7 +309,7 @@ func listIssues(h *Handlers, a struct {
 	out := []issue{} // [] rather than null when there are none
 	for _, k := range all[:min(len(all), a.Limit)] {
 		is := k.issue
-		is.IssueURL = issueURL(cfg, is.Project, is.Issue)
+		is.Label, is.IssueURL = label(cfg, is.Project), issueURL(cfg, is.Project, is.Issue)
 		for _, rn := range k.runs {
 			ri, steps, _ := h.Transcripts.Info(rn.Project, rn.Issue, rn.Run) // List gives run IDs only
 			r, _ := debugSteps(ri, steps, h.live(ri, inFlight), now)
@@ -339,14 +340,16 @@ func getRun(h *Handlers, a runArg) (any, error) {
 	if !ok || len(steps) == 0 { // Steps refuses a name that is not plain
 		return nil, fmt.Errorf("no run %s of %s in project %s: list_issues gives the runs kept", a.Run, a.Issue, a.Project)
 	}
+	cfg := h.Config()
 	r, out := debugSteps(ri, steps, h.live(ri, inFlight), time.Now())
 	return struct {
 		Project  string `json:"project"`
+		Label    string `json:"label"`
 		Issue    string `json:"issue"`
 		IssueURL string `json:"issue_url,omitempty"`
 		debugRun
 		Steps []debugStep `json:"steps"`
-	}{a.Project, a.Issue, issueURL(h.Config(), a.Project, a.Issue), r, out}, nil
+	}{a.Project, label(cfg, a.Project), a.Issue, issueURL(cfg, a.Project, a.Issue), r, out}, nil
 }
 
 // debugEvent is one event of a step for get_step: Event with its texts cut
@@ -527,6 +530,12 @@ func getLog(h *Handlers, a struct {
 			return nil, fmt.Errorf("%s must be a time such as 2026-12-04T22:29:11Z", v.name)
 		}
 	}
+	key := a.Project // most lines name the project by its key, a transcript's by its ID
+	if key != "" {
+		if p := projectOf(h.Config(), key); p != nil {
+			key = p.Key
+		}
+	}
 	lines := []json.RawMessage{} // [] rather than null when there are none
 	earlier := 0
 	// The rotated files, <log>.3 the oldest, then the log (the daemon's
@@ -559,7 +568,7 @@ func getLog(h *Handlers, a struct {
 			}
 			if json.Unmarshal(b, &l) != nil ||
 				l.Time.Before(from) || !to.IsZero() && !l.Time.Before(to) ||
-				a.Project != "" && l.Project != a.Project ||
+				a.Project != "" && l.Project != a.Project && l.Project != key ||
 				a.Issue != "" && l.Issue != a.Issue && !strings.HasPrefix(l.Issue, a.Issue+".") {
 				continue
 			}

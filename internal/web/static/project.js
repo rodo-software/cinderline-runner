@@ -85,7 +85,7 @@
     const runs = s ? runCount(s) : 0;
     $("lead").replaceChildren(s ? projectState(s, runs) : el("span", "status", t("Not started")),
       el("span", "", runs === 1 ? t("1 run in flight") : t("{n} runs in flight", { n: runs })));
-    $("runs-link").href = "/runs.html?" + new URLSearchParams({ project: p.key });
+    $("runs-link").href = "/runs.html?" + new URLSearchParams({ project: p.id });
 
     $("project").replaceChildren(kv([
       [t("Key"), p.key],

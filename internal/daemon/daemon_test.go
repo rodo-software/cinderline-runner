@@ -379,24 +379,25 @@ func TestSameKeyInTwoWorkspacesRuns(t *testing.T) {
 	waitFor(t, "both to poll", func() bool { m := status(t, c); return m["acme-A"].Connected && m["beta-A"].Connected })
 }
 
-// CLR-532: the status carries the key next to the label, for a project that
-// runs and for one that does not: transcripts name a project by its key.
-func TestStatusCarriesTheKeyNextToTheLabel(t *testing.T) {
+// CLR-532, CLR-617: the status carries the ID next to the label, for a project
+// that runs and for one that does not: transcripts name a project by its ID.
+func TestStatusCarriesTheIDNextToTheLabel(t *testing.T) {
 	keyring.MockInit()
 	a := newApp(t)
 	p := paths(t)
 	runs, noToken := project(a.url, "A"), project(a.url, "B")
 	runs.Workspace, noToken.Workspace = "acme", "acme"
+	runs.LocalID, noToken.LocalID = "old-A", "old-B" // the IDs of an older runner's entries
 	writeConfig(t, p, runs, noToken)
 	setToken(t, p, runs)
 	c, _ := start(t, p)
 	waitFor(t, "acme-A to poll", func() bool { return status(t, c)["acme-A"].Connected })
 	m := status(t, c)
-	if got := m["acme-A"].Key; got != "A" {
-		t.Errorf("key of acme-A = %q, want A", got)
+	if got := m["acme-A"].ID; got != "old-A" {
+		t.Errorf("ID of acme-A = %q, want old-A", got)
 	}
-	if got := m["acme-B"]; got.LastError == "" || got.Key != "B" {
-		t.Errorf("acme-B = %+v, want not started, with key B", got)
+	if got := m["acme-B"]; got.LastError == "" || got.ID != "old-B" {
+		t.Errorf("acme-B = %+v, want not started, with ID old-B", got)
 	}
 }
 
@@ -965,6 +966,67 @@ func TestSweepsTranscriptsAtStart(t *testing.T) {
 		b, _ := os.ReadFile(p.Log)
 		return strings.Contains(string(b), `"msg":"transcripts removed","runs":2,"by_age":2,"by_size":0`)
 	})
+}
+
+// CLR-617: of two projects with one key, the sweep removes only the history of
+// the one that keeps none. The history an older runner kept by key moves at
+// the first start to the one project with that key, and stays when two have it.
+func TestHistoryIsKeptByProjectID(t *testing.T) {
+	keyring.MockInit()
+	useFakeLoops(t)
+	p := paths(t)
+	zero, month := 0, 30
+	in := func(workspace, key string, days *int) config.Project {
+		pr := project("https://"+workspace+".example.com", key)
+		pr.Workspace, pr.TranscriptDays = workspace, days
+		return pr
+	}
+	writeConfig(t, p, in("acme", "CLR", &zero), in("beta", "CLR", &month), in("acme", "WEB", &month))
+	old := time.Now().Add(-5 * 24 * time.Hour)
+	run := func(project, issue string) string {
+		dir := filepath.Join(p.State, "transcripts", project, issue, old.UTC().Format("20060102T150405Z"))
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(dir, old, old); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	there := func(dir string) bool { _, err := os.Stat(dir); return err == nil }
+	acme, beta, shared, web := run("acme-CLR", "CLR-1"), run("beta-CLR", "CLR-1"), run("CLR", "CLR-1"), run("WEB", "WEB-1")
+	start(t, p)
+	waitFor(t, "acme's run to go", func() bool { return !there(acme) })
+	if !there(beta) {
+		t.Error("beta's run is gone, though beta keeps its runs 30 days")
+	}
+	if !there(shared) {
+		t.Error("the old folder CLR, which two projects may own, did not stay")
+	}
+	if moved := filepath.Join(p.State, "transcripts", "acme-WEB", "WEB-1", filepath.Base(web)); there(web) || !there(moved) {
+		t.Errorf("WEB's old run: under the key %v, under the ID %v; want it moved", there(web), there(moved))
+	}
+}
+
+// CLR-617: the containers of a run are those of the project with that ID, not
+// of another one with its key.
+func TestStatsAreOfTheProjectWithThatID(t *testing.T) {
+	d := &daemon{slots: map[string]*slot{}}
+	var asked []string
+	for _, id := range []string{"acme-CLR", "beta-CLR"} {
+		d.slots[id] = &slot{id: id, env: &environment.Docker{Project: id, Exec: func(context.Context, []string, ...string) (string, error) {
+			asked = append(asked, id)
+			return "", nil
+		}}}
+	}
+	for _, id := range []string{"beta-CLR", "acme-CLR", "CLR"} { // CLR: an old folder no project owns
+		if cs, err := d.stats(t.Context(), id, "CLR-1"); err != nil || cs == nil || len(cs) != 0 {
+			t.Errorf("stats of %s = %v, %v", id, cs, err)
+		}
+	}
+	if got := strings.Join(asked, " "); got != "beta-CLR acme-CLR" {
+		t.Errorf("asked the Docker of %s, want beta-CLR acme-CLR", got)
+	}
 }
 
 // dockerAs answers environment.CheckDocker's docker calls as a Docker in

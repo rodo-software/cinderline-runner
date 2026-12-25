@@ -174,3 +174,43 @@ func TestDiscard(t *testing.T) {
 }
 
 func discard() *slog.Logger { return slog.New(slog.DiscardHandler) }
+
+// CLR-617: history an older runner kept by key moves to its one owner's ID,
+// once; with several owners, or something in the ID's folder, it stays.
+func TestMoveOnce(t *testing.T) {
+	var log bytes.Buffer
+	s := &Store{Dir: filepath.Join(t.TempDir(), "transcripts"), Log: slog.New(slog.NewTextHandler(&log, nil))}
+	for _, p := range []string{"ONE", "TWO", "SAME", "FULL", "acme-FULL", "GONE"} {
+		put(t, s, p, p+"-1", now, 10, true, now)
+	}
+	ids := map[string]string{"ONE": "acme-ONE", "TWO": "", "SAME": "SAME", "FULL": "acme-FULL", "NONE": "acme-NONE", "..": "x", "GONE": "../out"}
+	s.MoveOnce(ids)
+	projects := func() string { return strings.Join(dirs(s.Dir), " ") }
+	const want = "FULL GONE SAME TWO acme-FULL acme-ONE"
+	if got := projects(); got != want {
+		t.Errorf("folders = %s, want %s", got, want)
+	}
+	if _, steps, ok := s.Info("acme-ONE", "ONE-1", now.Format(RunID)); !ok || len(steps) != 1 || !steps[0].Ended {
+		t.Errorf("moved run = %v, %+v", ok, steps)
+	}
+	if got := log.String(); strings.Count(got, "not moved") != 1 || !strings.Contains(got, "project=FULL") {
+		t.Errorf("log = %s, want only FULL's failed move", got)
+	}
+
+	// Later a folder named ONE is of a removed project whose ID it was.
+	put(t, s, "ONE", "ONE-2", now, 10, true, now)
+	ids["ONE"] = "beta-ONE"
+	s.MoveOnce(ids)
+	if got, want := projects(), "FULL GONE ONE SAME TWO acme-FULL acme-ONE"; got != want {
+		t.Errorf("folders after a second start = %s, want %s", got, want)
+	}
+}
+
+// A new install has no transcripts folder yet.
+func TestMoveOnceWithoutAFolder(t *testing.T) {
+	s := &Store{Dir: filepath.Join(t.TempDir(), "transcripts"), Log: discard()}
+	s.MoveOnce(map[string]string{"ONE": "acme-ONE"})
+	if fi, err := os.Stat(s.Dir); err != nil || fi.Mode().Perm() != 0o700 || !exists(filepath.Join(s.Dir, movedMark)) {
+		t.Errorf("folder %v, %v; want it 0700 with its mark", fi, err)
+	}
+}

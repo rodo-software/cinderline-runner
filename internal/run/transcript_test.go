@@ -84,6 +84,7 @@ func jsonOf(m map[string]any) string { b, _ := json.Marshal(m); return string(b)
 func TestARunLeavesOneTranscriptFilePerStep(t *testing.T) {
 	f := newFixture(t)
 	s := withTranscripts(t, f)
+	f.p.Config.LocalID = "acme-CSR" // the folder's name, as two workspaces can have a CSR (CLR-617)
 	f.cl.Runs = fill(1, ok("sess-1", "Done."))
 	f.env.Runs = []environment.RunReply{{Output: "ok"}}
 	f.fg.PullRequests = []forge.PullRequestReply{{PullRequest: forge.PullRequest{URL: "u"}}}
@@ -94,7 +95,7 @@ func TestARunLeavesOneTranscriptFilePerStep(t *testing.T) {
 	if started, err := f.p.run(context.Background(), app.client(t), proj, jb, 0); !started || err != nil {
 		t.Fatalf("run = %v, %v", started, err)
 	}
-	if r := runInfos(s); r[0].Project != "CSR" || r[0].Issue != "CSR-1" || !r[0].Ended {
+	if r := runInfos(s); r[0].Project != "acme-CSR" || r[0].Issue != "CSR-1" || !r[0].Ended {
 		t.Errorf("run = %+v", r)
 	}
 	names, lines := transcriptSteps(t, s)

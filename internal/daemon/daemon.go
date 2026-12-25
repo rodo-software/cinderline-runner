@@ -367,6 +367,7 @@ func Run(ctx context.Context, o Options) (err error) {
 		x = workspace.RunCommand
 	}
 	go d.watchDocker(ctx, x, dockerEvery, dockerStartWait, dockerOS, dockerFine)
+	d.transcript.MoveOnce(historyOwners(cfg.Projects)) // before a run or the page uses the folders
 	d.apply(cfg)
 	d.sweep()
 	sweep := time.NewTicker(sweepInterval)
@@ -465,13 +466,28 @@ func Run(ctx context.Context, o Options) (err error) {
 	}
 }
 
+// historyOwners gives each key of projects the ID of the one project that has
+// it, or "" when several do: whose history an older runner kept under that
+// key is not clear then.
+func historyOwners(projects []config.Project) map[string]string {
+	ids := map[string]string{}
+	for _, p := range projects {
+		if _, shared := ids[p.Key]; shared {
+			ids[p.Key] = ""
+		} else {
+			ids[p.Key] = p.ID()
+		}
+	}
+	return ids
+}
+
 // sweep removes the transcripts the config keeps no longer: by each
 // project's transcript_days, the runner-wide one for a project the config
 // no longer has, and by transcript_max_size.
 func (d *daemon) sweep() {
 	cfg := d.cfg
-	days := func(key string) int {
-		i := slices.IndexFunc(cfg.Projects, func(p config.Project) bool { return p.Key == key })
+	days := func(id string) int {
+		i := slices.IndexFunc(cfg.Projects, func(p config.Project) bool { return p.ID() == id })
 		if i < 0 {
 			return cfg.TranscriptDaysFor(config.Project{})
 		}
@@ -534,7 +550,7 @@ func (d *daemon) apply(cfg *config.Config) {
 	seen := map[string]bool{}
 	for i, p := range cfg.Projects {
 		ids[i] = p.ID()
-		projects[i] = localapi.ProjectStatus{Project: p.Label(), Key: p.Key, NoRepository: p.NoRepository} // the label: the ID is another name for an entry of an older runner
+		projects[i] = localapi.ProjectStatus{Project: p.Label(), ID: ids[i], NoRepository: p.NoRepository} // the label: the ID is another name for an entry of an older runner
 		// Volumes, containers and networks are named by the ID, so two
 		// projects with one ID would share them.
 		if seen[ids[i]] {
@@ -701,23 +717,15 @@ func mayServeOn(cfg config.Config, addr string) bool {
 }
 
 // stats measures the containers of the run of issue of the project with
-// key project, which transcripts name it by.
+// ID project, which transcripts name it by.
 func (d *daemon) stats(ctx context.Context, project, issue string) ([]environment.ContainerStats, error) {
 	d.mu.Lock()
-	var env *environment.Docker
-	// shortcut: the first loop with the key, while two workspaces' projects
-	// may share one; name runs by ID in the transcripts when that happens.
-	for _, s := range d.slots {
-		if s.proj.Config.Key == project {
-			env = s.env
-			break
-		}
-	}
+	s := d.slots[project]
 	d.mu.Unlock()
-	if env == nil {
+	if s == nil {
 		return []environment.ContainerStats{}, nil // the project does not run: none of its containers do
 	}
-	return env.Stats(ctx, issue)
+	return s.env.Stats(ctx, issue)
 }
 
 // fill starts every project of the config that does not run yet, also one

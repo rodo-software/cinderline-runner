@@ -813,15 +813,15 @@ func TestSetupCodeOffers(t *testing.T) {
 	}
 }
 
-// CLR-532: /api/runs names a project by its key, so the Overview finds a run
-// in flight by the status's key, not by its label.
-func TestOverviewFindsRunsByKey(t *testing.T) {
+// CLR-532, CLR-617: /api/runs names a project by its ID, so the Overview finds
+// a run in flight by the status's ID, not by its label.
+func TestOverviewFindsRunsByID(t *testing.T) {
 	js, err := fs.ReadFile(static, "overview.js")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(js), `live.get(p.key + "\n" + ref)`) {
-		t.Error("overview.js does not look a run in flight up by its project's key")
+	if !strings.Contains(string(js), `live.get(p.id + "\n" + ref)`) {
+		t.Error("overview.js does not look a run in flight up by its project's ID")
 	}
 }
 

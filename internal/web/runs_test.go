@@ -25,11 +25,11 @@ type stepOut struct {
 }
 
 type runOut struct {
-	Project, Issue, Run string
-	Start               time.Time
-	Live, Manager       bool
-	Outcome             string
-	IssueURL            string `json:"issue_url"`
+	Project, Label, Issue, Run string
+	Start                      time.Time
+	Live, Manager              bool
+	Outcome                    string
+	IssueURL                   string `json:"issue_url"`
 }
 
 var (
@@ -50,7 +50,7 @@ func runsHandler(t *testing.T) (dir, tok string, h http.Handler) {
 	r.Step("check", transcript.Start{}).End("failed", "go vet failed")
 	s.Begin("CLR", "CLR-12.1", t2).Step("run", transcript.Start{Agent: "pm", Manager: true})
 	s.Begin("WEB", "WEB-3", t3).Step("run", transcript.Start{}).End("ok", "")
-	cfg := &config.Config{Projects: []config.Project{{Key: "CLR", URL: "https://cl.example.com/"}}}
+	cfg := &config.Config{Projects: []config.Project{{Key: "CLR", Workspace: config.DefaultWorkspace, URL: "https://cl.example.com/"}}}
 	dir = t.TempDir()
 	return dir, token(t, dir), Handler(dir, port, Handlers{Transcripts: s, Config: func() *config.Config { return cfg }})
 }
@@ -86,9 +86,9 @@ func TestRunsNewestFirst(t *testing.T) {
 		t.Fatalf("got %d runs: %+v", len(got), got)
 	}
 	want := []runOut{
-		{Project: "WEB", Issue: "WEB-3", Run: "20261128T110000Z", Start: t3, Outcome: "ok"},
-		{Project: "CLR", Issue: "CLR-12.1", Run: "20261128T100000Z", Start: t2, Live: true, Manager: true, IssueURL: "https://cl.example.com/projects/CLR/issues/12.1"},
-		{Project: "CLR", Issue: "CLR-12", Run: "20261128T090000Z", Start: t1, Outcome: "failed", IssueURL: "https://cl.example.com/projects/CLR/issues/12"},
+		{Project: "WEB", Label: "WEB", Issue: "WEB-3", Run: "20261128T110000Z", Start: t3, Outcome: "ok"},
+		{Project: "CLR", Label: "CLR", Issue: "CLR-12.1", Run: "20261128T100000Z", Start: t2, Live: true, Manager: true, IssueURL: "https://cl.example.com/projects/CLR/issues/12.1"},
+		{Project: "CLR", Label: "CLR", Issue: "CLR-12", Run: "20261128T090000Z", Start: t1, Outcome: "failed", IssueURL: "https://cl.example.com/projects/CLR/issues/12"},
 	}
 	for i, n := range []int{1, 1, 2} {
 		if got[i].runOut != want[i] || got[i].Steps != n {
@@ -186,7 +186,7 @@ func TestRunWithItsSteps(t *testing.T) {
 		Steps []stepOut
 	}
 	getJSON(t, h, tok, "/api/runs/CLR/CLR-12/20261128T090000Z", &got)
-	want := runOut{Project: "CLR", Issue: "CLR-12", Run: "20261128T090000Z", Start: t1, Outcome: "failed", IssueURL: "https://cl.example.com/projects/CLR/issues/12"}
+	want := runOut{Project: "CLR", Label: "CLR", Issue: "CLR-12", Run: "20261128T090000Z", Start: t1, Outcome: "failed", IssueURL: "https://cl.example.com/projects/CLR/issues/12"}
 	if got.runOut != want || len(got.Steps) != 2 {
 		t.Fatalf("run = %+v, want %+v with 2 steps", got, want)
 	}
@@ -217,7 +217,7 @@ func TestRunIsLiveBetweenTwoSteps(t *testing.T) {
 		s.Begin("CLR", issue, t1).Step("prepare", transcript.Start{}).End("failed", "")
 		s.Begin("CLR", issue, t2).Step("prepare", transcript.Start{}).End("ok", "")
 	}
-	st := localapi.Status{Projects: []localapi.ProjectStatus{{Project: "acme-CLR", Issues: []string{"CLR-1"}, Manager: "CLR-2"}}}
+	st := localapi.Status{Projects: []localapi.ProjectStatus{{Project: "acme-CLR", ID: "CLR", Issues: []string{"CLR-1"}, Manager: "CLR-2"}}}
 	dir := t.TempDir()
 	tok, h := token(t, dir), Handler(dir, port, Handlers{Transcripts: s, Config: func() *config.Config { return &config.Config{} },
 		Status: func() localapi.Status { return st }})
@@ -259,7 +259,7 @@ func TestRunThatDiedIsNotLive(t *testing.T) {
 		s.Begin("CLR", issue, t1).Step("run", transcript.Start{})
 	}
 	s.Begin("CLR", "CLR-1", t2).Step("prepare", transcript.Start{})
-	st := localapi.Status{Projects: []localapi.ProjectStatus{{Project: "CLR", Issues: []string{"CLR-1"}}}}
+	st := localapi.Status{Projects: []localapi.ProjectStatus{{ID: "CLR", Issues: []string{"CLR-1"}}}}
 	dir := t.TempDir()
 	tok, h := token(t, dir), Handler(dir, port, Handlers{Transcripts: s, Config: func() *config.Config { return &config.Config{} },
 		Status: func() localapi.Status { return st }})
@@ -292,6 +292,69 @@ func TestRunThatDiedIsNotLive(t *testing.T) {
 	check("")
 }
 
+// CLR-617: two projects with one key: the page and the debug tools keep their
+// runs of one ref apart, each with its own label, link and state. An old
+// folder named by that key is of neither.
+func TestTwoProjectsWithOneKey(t *testing.T) {
+	s := transcript.Store{Dir: t.TempDir()}
+	for i, id := range []string{"CLR", "acme-CLR", "clr-old"} { // clr-old: beta's ID from an older runner
+		s.Begin(id, "CLR-1", t1.Add(time.Duration(i)*time.Hour)).Step("run", transcript.Start{})
+	}
+	cfg := &config.Config{Projects: []config.Project{{Key: "CLR", Workspace: "acme", URL: "https://a.example.com"},
+		{Key: "CLR", Workspace: "beta", LocalID: "clr-old", URL: "https://b.example.com"}}}
+	st := localapi.Status{Projects: []localapi.ProjectStatus{{Project: "acme-CLR", ID: "acme-CLR", Issues: []string{"CLR-1"}}, {Project: "beta-CLR", ID: "clr-old"}}}
+	dir := t.TempDir()
+	log := filepath.Join(dir, "log")
+	writeLines(t, log, `{"time":"`+at(0)+`","msg":"run started","project":"CLR"}`, `{"time":"`+at(1)+`","msg":"transcript not written","project":"acme-CLR"}`,
+		`{"time":"`+at(2)+`","msg":"poll failed","project":"WEB"}`)
+	tok, h := token(t, dir), Handler(dir, port, Handlers{Transcripts: s, Config: func() *config.Config { return cfg },
+		Status: func() localapi.Status { return st }, Paths: config.Paths{Log: log}})
+	want := []runOut{ // newest first
+		{Project: "clr-old", Label: "beta-CLR", Issue: "CLR-1", Run: "20261128T110000Z", Start: t3, IssueURL: "https://b.example.com/projects/CLR/issues/1"},
+		{Project: "acme-CLR", Label: "acme-CLR", Issue: "CLR-1", Run: "20261128T100000Z", Start: t2, Live: true, IssueURL: "https://a.example.com/projects/CLR/issues/1"},
+		{Project: "CLR", Label: "CLR", Issue: "CLR-1", Run: "20261128T090000Z", Start: t1},
+	}
+	var all []runOut
+	getJSON(t, h, tok, "/api/runs", &all)
+	if !slices.Equal(all, want) {
+		t.Errorf("runs = %+v, want %+v", all, want)
+	}
+	var kept struct {
+		Issues []struct {
+			runOut
+			Runs []debugRunOut
+		}
+	}
+	debugTok := debugToken(t, dir)
+	tool(t, h, debugTok, "list_issues", `{}`, &kept)
+	if len(kept.Issues) != len(want) {
+		t.Fatalf("list_issues = %+v, want an issue per project", kept.Issues)
+	}
+	for i, w := range want {
+		var own []runOut
+		getJSON(t, h, tok, "/api/runs?project="+w.Project, &own)
+		var one, debug runOut
+		getJSON(t, h, tok, "/api/runs/"+w.Project+"/CLR-1/"+w.Run, &one)
+		if !slices.Equal(own, []runOut{w}) || one != w {
+			t.Errorf("%s: list %+v, run %+v; want %+v", w.Project, own, one, w)
+		}
+		tool(t, h, debugTok, "get_run", `{"project":"`+w.Project+`","issue":"CLR-1","run":"`+w.Run+`"}`, &debug)
+		if debug != w {
+			t.Errorf("get_run = %+v, want %+v", debug, w)
+		}
+		if is := kept.Issues[i]; is.Project != w.Project || is.Label != w.Label || is.IssueURL != w.IssueURL || len(is.Runs) != 1 || is.Runs[0].Live != w.Live {
+			t.Errorf("list_issues[%d] = %+v, want %+v with its one run", i, is, w)
+		}
+	}
+	// The log names a project by its key: a project as list_issues gives it finds its lines too.
+	for project, n := range map[string]int{"acme-CLR": 2, "clr-old": 1, "CLR": 1, "beta": 0} {
+		var out struct{ Lines []json.RawMessage }
+		if tool(t, h, debugTok, "get_log", `{"project":"`+project+`"}`, &out); len(out.Lines) != n {
+			t.Errorf("get_log of %s = %s, want %d lines", project, out.Lines, n)
+		}
+	}
+}
+
 func TestRunUnknownOrNotPlain(t *testing.T) {
 	_, tok, h := runsHandler(t)
 	for path, code := range map[string]int{
@@ -310,12 +373,12 @@ func TestRunUnknownOrNotPlain(t *testing.T) {
 }
 
 func TestIssueURL(t *testing.T) {
-	cfg := &config.Config{Projects: []config.Project{{Key: "CLR", URL: "https://cl.example.com"}}}
+	cfg := &config.Config{Projects: []config.Project{{Key: "CLR", Workspace: "acme", URL: "https://cl.example.com"}}}
 	for issue, want := range map[string]string{
 		"CLR-12":   "https://cl.example.com/projects/CLR/issues/12",
 		"CLR-12.1": "https://cl.example.com/projects/CLR/issues/12.1",
 	} {
-		if got := issueURL(cfg, "CLR", issue); got != want {
+		if got := issueURL(cfg, "acme-CLR", issue); got != want {
 			t.Errorf("issueURL(%s) = %q, want %q", issue, got, want)
 		}
 	}

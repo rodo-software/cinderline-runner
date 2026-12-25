@@ -55,7 +55,7 @@ func Held(path string) error {
 // ProjectStatus is what the daemon tells of one project.
 type ProjectStatus struct {
 	Project   string    `json:"project"`            // the label: the key, with the workspace before it outside the default one
-	Key       string    `json:"key"`                // what transcripts, so /api/runs, name the project by
+	ID        string    `json:"id"`                 // what transcripts, so /api/runs, name the project by
 	Connected bool      `json:"connected"`          // the last poll succeeded
 	LastPoll  time.Time `json:"last_poll,omitzero"` // the last successful poll
 	// Issues are the team runs in flight, one per busy slot (decision

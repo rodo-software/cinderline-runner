@@ -20,7 +20,7 @@
 
   const head = (r) => {
     document.title = t("{issue} · Runs · Cinderline runner", { issue: r.issue });
-    $("project").textContent = r.project;
+    $("project").textContent = r.label;
     $("project").href = "runs.html?" + new URLSearchParams({ project: r.project });
     $("issue").textContent = r.issue;
     const lead = [outcome(r.outcome, r.live), el("span", "", ...around(t("started {when}"), when(r.start)))];

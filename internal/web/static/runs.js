@@ -23,7 +23,7 @@
     issue.append(now);
     const start = el("td");
     const dur = el("td", "num");
-    const tr = el("tr", "", issue, el("td", "", r.project), start, dur, el("td", "num", String(r.steps)),
+    const tr = el("tr", "", issue, el("td", "", r.label), start, dur, el("td", "num", String(r.steps)),
       el("td", "end", outcome(r.outcome, r.live)));
     // "3 minutes ago" and a live run's duration move on with each refresh.
     const tick = () => {
@@ -58,17 +58,21 @@
   let runs = [];
   let chosen = new URLSearchParams(location.search).get("project") || "";
 
-  // offer adds keys to the projects of the select: the config's, and those of
-  // the runs seen, as a removed project's runs are kept.
-  const offered = new Set();
-  const offer = (keys) => {
-    const before = offered.size;
-    keys.forEach((k) => offered.add(k));
-    if (offered.size === before) return;
-    select.replaceChildren(select.options[0], ...[...offered].sort().map((k) => el("option", "", k)));
+  // offer adds projects, each an [ID, label], to the select: the config's, and
+  // those of the runs seen, as a removed project's runs are kept.
+  const offered = new Map();
+  const offer = (projects) => {
+    const fresh = projects.filter(([id, label]) => offered.get(id) !== label);
+    if (!fresh.length) return;
+    fresh.forEach(([id, label]) => offered.set(id, label));
+    select.replaceChildren(select.options[0], ...[...offered].sort(([, a], [, b]) => a < b ? -1 : a > b ? 1 : 0).map(([id, label]) => {
+      const o = el("option", "", label);
+      o.value = id;
+      return o;
+    }));
     select.value = chosen;
   };
-  if (chosen) offer([chosen]);
+  if (chosen) offer([[chosen, chosen]]); // its label comes with the runs or the config
 
   const render = () => {
     const live = runs.filter((r) => r.live);
@@ -97,14 +101,14 @@
       if (asked !== chosen) return; // another project was chosen since: its own answer comes
       loaded();
       runs = list;
-      offer(runs.map((r) => r.project));
+      offer(runs.map((r) => [r.project, r.label]));
       render();
     }, failed);
   };
   // The config is read on opening and on coming back to the page, as reading
   // it reads the keychain. Without it the select has the projects of the runs.
   const loadProjects = () => getJSON("/api/config")
-    .then((c) => offer((c.config.projects || []).map((p) => p.key)), () => {});
+    .then((c) => offer((c.config.projects || []).map((p) => [p.id, p.label])), () => {});
 
   const visible = () => document.visibilityState === "visible";
   load();

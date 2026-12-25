@@ -2,7 +2,7 @@
 // file of JSON lines per step, so it can be opened after it ended or after a
 // restart (decision 2026-11-26-local-web-page, section Transcripts):
 //
-//	<Dir>/<project key>/<issue ref>/<run id>/<NN>-<kind>.ndjson
+//	<Dir>/<project ID>/<issue ref>/<run id>/<NN>-<kind>.ndjson
 //
 // It is a cache the runner may lose: a write error is logged and never stops
 // the run. Every string passes internal/redact before it is written.
@@ -18,6 +18,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -83,6 +84,8 @@ type Step struct {
 }
 
 // RunName is what the folders of a run on disk tell without opening a file.
+// Project is the project's ID: two workspaces can share a key (decision
+// 2026-12-25-run-history-by-project-id).
 type RunName struct {
 	Project, Issue, Run string
 	Start               time.Time
@@ -120,6 +123,43 @@ func (s *Store) log() *slog.Logger { return cmp.Or(s.Log, slog.Default()) }
 // Plain reports whether name is safe as one path element.
 func Plain(name string) bool {
 	return name != "" && name != "." && !strings.ContainsAny(name, `/\`) && !strings.Contains(name, "..") && filepath.IsLocal(name)
+}
+
+// movedMark is the file in Dir that says MoveOnce has run.
+const movedMark = ".by-project-id"
+
+// MoveOnce moves the history an older runner kept by project key: the folder
+// of each key in ids to its ID. A key whose ID is "" has several owners, so
+// its folder stays. It runs once per store: later a folder named by some
+// project's key holds the history of the removed project that had it as its
+// ID, not of the one with that key now. A failed move is logged and its
+// folder stays, kept as a removed project's.
+func (s *Store) MoveOnce(ids map[string]string) {
+	mark := filepath.Join(s.Dir, movedMark)
+	if _, err := os.Stat(mark); err == nil {
+		return
+	}
+	for _, key := range slices.Sorted(maps.Keys(ids)) {
+		id := ids[key]
+		if key == id || !Plain(key) || !Plain(id) {
+			continue
+		}
+		// A rename fails on a folder that holds anything, so no history mixes.
+		err := os.Rename(filepath.Join(s.Dir, key), filepath.Join(s.Dir, id))
+		switch {
+		case err == nil:
+			s.log().Info("run history moved to the project's ID", "project", key, "id", id)
+		case !errors.Is(err, fs.ErrNotExist):
+			s.log().Warn("run history not moved to the project's ID", "project", key, "id", id, "err", err)
+		}
+	}
+	err := os.MkdirAll(s.Dir, 0o700)
+	if err == nil {
+		err = os.WriteFile(mark, nil, 0o600)
+	}
+	if err != nil {
+		s.log().Warn("run history not marked as moved; the next start tries again", "err", err)
+	}
 }
 
 // Begin starts the transcript of a run of issue that started at start. It

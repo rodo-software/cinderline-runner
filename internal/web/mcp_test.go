@@ -287,7 +287,7 @@ func debugHandler(t *testing.T) (tok string, h http.Handler) {
 		`not a line of the log`,
 		`{"time":"`+at(635)+`","level":"INFO","msg":"step","project":"CLR","issue":"CLR-1","kind":"check"}`)
 
-	cfg := &config.Config{Projects: []config.Project{{Key: "CLR", URL: "https://cl.example.com/"}}}
+	cfg := &config.Config{Projects: []config.Project{{Key: "CLR", Workspace: config.DefaultWorkspace, URL: "https://cl.example.com/"}}}
 	return debugToken(t, state), Handler(state, port, Handlers{Transcripts: transcript.Store{Dir: store},
 		Config: func() *config.Config { return cfg }, Paths: config.Paths{Log: log}})
 }
@@ -362,7 +362,7 @@ func TestDebugRunThatDied(t *testing.T) {
 	}
 	writeLines(t, filepath.Join(store, "CLR", "CLR-1", day.Add(time.Minute).Format(transcript.RunID), "01-prepare.ndjson"),
 		`{"t":"`+at(60)+`","type":"start","kind":"prepare"}`, `{"t":"`+at(70)+`","type":"end","outcome":"ok","error":""}`)
-	st := localapi.Status{Projects: []localapi.ProjectStatus{{Project: "CLR", Issues: []string{"CLR-1"}}}}
+	st := localapi.Status{Projects: []localapi.ProjectStatus{{ID: "CLR", Issues: []string{"CLR-1"}}}}
 	tok, h := debugToken(t, state), Handler(state, port, Handlers{Transcripts: transcript.Store{Dir: store},
 		Config: func() *config.Config { return &config.Config{} }, Status: func() localapi.Status { return st }})
 

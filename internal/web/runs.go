@@ -29,7 +29,8 @@ const followEvery = 300 * time.Millisecond
 
 // runJSON is what the list and the detail of a run share.
 type runJSON struct {
-	Project  string    `json:"project"`
+	Project  string    `json:"project"` // its ID, which names the run in links and requests
+	Label    string    `json:"label"`   // the project as a person knows it
 	Issue    string    `json:"issue"`
 	Run      string    `json:"run"`
 	Start    time.Time `json:"start"`
@@ -53,7 +54,8 @@ type stepJSON struct {
 	Error   string    `json:"error"`
 }
 
-// inFlight is the issues the daemon has a run in flight for. Read it before
+// inFlight is the issues the daemon has a run in flight for, each as
+// project ID/ref: two projects with one key share refs. Read it before
 // the transcripts: a run that ends in between then still counts as live, and
 // the page asks again, where the other way round it would look like one that
 // died and the page would stop.
@@ -63,7 +65,9 @@ func (h *Handlers) inFlight() []string {
 	}
 	var refs []string
 	for _, p := range h.Status().Projects {
-		refs = append(append(refs, p.Issues...), p.Manager)
+		for _, ref := range append(slices.Clone(p.Issues), p.Manager) {
+			refs = append(refs, p.ID+"/"+ref)
+		}
 	}
 	return refs
 }
@@ -71,18 +75,16 @@ func (h *Handlers) inFlight() []string {
 // live says whether ri is in flight: the newest run of an issue in inFlight.
 // Its last step on disk does not tell: between two steps it has ended while
 // the run goes on (CLR-521), and one the runner died in never ends (CLR-567).
-// The issue alone is compared: its ref holds the project's key, while the
-// status names a project by its label.
 func (h *Handlers) live(ri transcript.RunInfo, inFlight []string) bool {
 	if h.Status == nil {
 		return !ri.Ended
 	}
-	return slices.Contains(inFlight, ri.Issue) && h.Transcripts.Latest(ri.Project, ri.Issue) == ri.Run
+	return slices.Contains(inFlight, ri.Project+"/"+ri.Issue) && h.Transcripts.Latest(ri.Project, ri.Issue) == ri.Run
 }
 
 // toRun is ri for the page. A run that died has no end and no outcome.
 func toRun(h *Handlers, ri transcript.RunInfo, inFlight []string) runJSON {
-	r := runJSON{Project: ri.Project, Issue: ri.Issue, Run: ri.Run, Start: ri.Start, End: ri.End, Live: h.live(ri, inFlight),
+	r := runJSON{Project: ri.Project, Label: label(h.Config(), ri.Project), Issue: ri.Issue, Run: ri.Run, Start: ri.Start, End: ri.End, Live: h.live(ri, inFlight),
 		Manager: ri.Manager, Outcome: ri.Outcome, IssueURL: issueURL(h.Config(), ri.Project, ri.Issue)}
 	if r.Live {
 		r.End, r.Outcome = time.Time{}, "" // they are the last step's, not the run's
@@ -90,16 +92,34 @@ func toRun(h *Handlers, ri transcript.RunInfo, inFlight []string) runJSON {
 	return r
 }
 
+// projectOf is the project with that ID; nil for one the config no longer has.
+func projectOf(cfg *config.Config, id string) *config.Project {
+	i := slices.IndexFunc(cfg.Projects, func(p config.Project) bool { return p.ID() == id })
+	if i < 0 {
+		return nil
+	}
+	return &cfg.Projects[i]
+}
+
+// label is the label of the project with that ID; the ID itself, the name of
+// its folder, for a project the config no longer has.
+func label(cfg *config.Config, id string) string {
+	if p := projectOf(cfg, id); p != nil {
+		return p.Label()
+	}
+	return id
+}
+
 // issueURL is the issue's page in Cinderline: the number after the key's
-// dash (CLR-12.1 gives 12.1) under the project's url; empty for a project
-// the config no longer has.
+// dash (CLR-12.1 gives 12.1) under the url of the project with ID project;
+// empty for a project the config no longer has.
 func issueURL(cfg *config.Config, project, issue string) string {
-	i := slices.IndexFunc(cfg.Projects, func(p config.Project) bool { return p.Key == project })
+	p := projectOf(cfg, project)
 	_, num, ok := strings.Cut(issue, "-")
-	if i < 0 || !ok {
+	if p == nil || !ok {
 		return ""
 	}
-	u, err := url.JoinPath(cfg.Projects[i].URL, "projects", project, "issues", num)
+	u, err := url.JoinPath(p.URL, "projects", p.Key, "issues", num)
 	if err != nil {
 		return ""
 	}
