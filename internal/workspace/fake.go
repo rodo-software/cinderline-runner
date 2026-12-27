@@ -36,6 +36,13 @@ type DiffReply struct {
 	Err  error
 }
 
+// ChangedFilesReply is one scripted reply to ChangedFiles.
+type ChangedFilesReply struct {
+	Base  string
+	Files []string
+	Err   error
+}
+
 // CommitReply is one scripted reply to Commit.
 type CommitReply struct {
 	Committed bool
@@ -100,6 +107,7 @@ type Fake struct {
 	Ancestors    []IsAncestorReply
 	Trees        []BoolReply // replies to SameTree
 	Diffs        []DiffReply
+	ChangedLists []ChangedFilesReply
 	InBases      []BoolReply
 	Pushes       []error    // replies to Push and PushTo
 	Found        [][]Secret // what each Push found, in order; none when empty
@@ -210,6 +218,11 @@ func (f *Fake) SameTree(_ context.Context, dir, base string) (bool, error) {
 func (f *Fake) Diff(_ context.Context, dir, start string) (Diff, error) {
 	r, err := pop(f, &f.Diffs, "Diff", dir, start)
 	return r.Diff, cmp.Or(err, r.Err)
+}
+
+func (f *Fake) ChangedFiles(_ context.Context, dir, base string) (string, []string, error) {
+	r, err := pop(f, &f.ChangedLists, "ChangedFiles", dir, base)
+	return r.Base, r.Files, cmp.Or(err, r.Err)
 }
 
 func (f *Fake) InBase(_ context.Context, dir, base string) (bool, error) {

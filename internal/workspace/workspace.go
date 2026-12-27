@@ -59,6 +59,13 @@ type Workspace interface {
 	// Diff is what the clone's last commit changed since the commit start,
 	// a full or abbreviated hash, and the commits since it.
 	Diff(ctx context.Context, dir, start string) (Diff, error)
+	// ChangedFiles returns the full hash of the merge base of the clone's
+	// last commit and the remote's branch base as last fetched, and the paths
+	// that differ between the two: a deleted file's, and both of a renamed
+	// one. It reads base in the runner's copy of the repository, never from
+	// the clone, whose refs an agent can move, and gives the clone nothing.
+	// With an error the hash is "" unless only the paths failed.
+	ChangedFiles(ctx context.Context, dir, base string) (from string, files []string, err error)
 	// Clean reports whether the clone has nothing uncommitted or untracked
 	// and no merge in progress.
 	Clean(ctx context.Context, dir string) (bool, error)

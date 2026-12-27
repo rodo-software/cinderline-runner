@@ -1348,6 +1348,37 @@ func (d *Docker) Diff(ctx context.Context, dir, start string) (Diff, error) {
 	return df, err
 }
 
+// ChangedFiles brings HEAD's commit into the helper's clone, as a push does,
+// and compares it there: base's branch is there as fetched, and no ref,
+// config or replacement of the clone's applies.
+func (d *Docker) ChangedFiles(ctx context.Context, dir, base string) (string, []string, error) {
+	head, err := d.Head(ctx, dir)
+	if err != nil {
+		return "", nil, err
+	}
+	if !hash.MatchString(head) {
+		return "", nil, fmt.Errorf("changed files: HEAD is %q, not a commit", head)
+	}
+	issue := path.Base(dir)
+	labels := d.labels(issue)
+	d.repoMu.Lock()
+	defer d.repoMu.Unlock()
+	if err := d.fetchFromClone(ctx, labels, dir, "+"+head+":refs/check/"+issue); err != nil {
+		return "", nil, err
+	}
+	out, err := d.helperOutput(ctx, labels, false, "", "-C", RepoPath, "merge-base", "refs/heads/"+base, head)
+	if err != nil {
+		return "", nil, err
+	}
+	from := strings.TrimSpace(out)
+	// -z: names as they are, unquoted; --no-renames: both sides of a rename.
+	out, err = d.helperOutput(ctx, labels, false, "", "-C", RepoPath, "diff-tree", "-r", "-z", "--name-only", "--no-renames", from, head)
+	if err != nil || out == "" {
+		return from, nil, err
+	}
+	return from, strings.Split(strings.TrimSuffix(out, "\x00"), "\x00"), nil
+}
+
 // Log returns git log --oneline of the commits not on the remote's base.
 func (d *Docker) Log(ctx context.Context, dir, base string) (string, error) {
 	out, err := d.git(ctx, dir, "log", "--oneline", rev(base)+"..HEAD")

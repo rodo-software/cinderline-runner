@@ -452,6 +452,30 @@ services:
     build: .
 ```
 
+### What the check knows about the change
+
+The project's check command runs in the clone with two environment variables (decision 2026-12-27-check-change-facts), so a script can skip what the change cannot affect. The runner itself skips nothing, and a script that ignores them runs as always.
+
+- `CINDERLINE_BASE_COMMIT`: the full hash of the commit the branch is compared with, the merge base of the checked commit and the project's base branch.
+- `CINDERLINE_CHANGED_FILES`: every path the whole branch changed since that commit, one per line, with deleted files and both names of a renamed one.
+
+**A variable that is not set means the runner could not tell: run everything.** That happens when the base cannot be read, and for the list also when it is over 32,000 bytes or has a path with a newline or that is not UTF-8. A list that is set but empty means nothing changed. The check starts either way.
+
+The paths come from the repository, so an agent chose some of them: always quote the variable, never `eval` it, and read it line by line, as a path may hold spaces, quotes or `$`.
+
+A script that skips the browser tests when only docs changed:
+
+```sh
+set -e
+npm test
+if [ -n "${CINDERLINE_CHANGED_FILES+set}" ] &&
+  ! printf '%s\n' "$CINDERLINE_CHANGED_FILES" | grep -qvE '^docs/|\.md$|^$'; then
+  echo "Only docs changed: browser tests skipped."
+else
+  npm run test:browser
+fi
+```
+
 ## Update
 
 `cinderline update` runs the install script above over the binary you run it from: it downloads the latest release, checks it against `checksums.txt` and replaces the binary where it is, leaving your `PATH` alone. The new binary then refreshes the tools volume and default image, and the running runner finishes its runs before it stops (press `s` and confirm with `y` to stop it at once, cutting them); `cinderline stop --drain` does only the last part. If the service is installed, `cinderline update` starts it again with the new binary. When an update fails after it replaced the binary, for example because Docker is off, run `cinderline update` again: it finishes the update of a runner that still runs the old version.

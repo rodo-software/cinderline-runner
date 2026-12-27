@@ -56,7 +56,7 @@ type Spec struct {
 	Compose *Compose
 	// Env is all the container gets besides the proxy settings: the
 	// turn's model credential, its scoped token and the client's settings,
-	// as KEY=value.
+	// or what the branch changed for a check, as KEY=value.
 	Env     []string
 	Cmd     []string
 	Stdin   string

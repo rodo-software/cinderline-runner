@@ -57,6 +57,9 @@ type scripted struct {
 
 func (s *scripted) Run(ctx context.Context, spec environment.Spec) (string, error) {
 	s.specs = append(s.specs, spec)
+	if spec.Cmd[0] == "sh" { // the project's check, run as it is
+		return s.Docker.Run(ctx, spec)
+	}
 	spec.Cmd = []string{"sh", "-c", agentScript(spec.Issue, s.forge), "sh"}
 	return s.Docker.Run(ctx, spec)
 }
@@ -98,9 +101,19 @@ func TestIntegrationOneIssueToForgejo(t *testing.T) {
 	ref := project + "-1"
 	branch := name.Name + "/" + ref
 
+	// CLR-631: a check script reads what the branch changed, the agent's
+	// commit and the runner's.
+	check, err := json.Marshal(`set -eu
+test "$CINDERLINE_BASE_COMMIT" = "$(git rev-parse origin/main)"
+test "$CINDERLINE_CHANGED_FILES" = "$(printf 'hello.txt\nleft.txt')"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	// The prompt is the app's; the scripted agent only checks its first line.
 	app := &fakeApp{onNext: stepsOf(
 		`{"kind":"run","issue":{"ref":"`+ref+`","title":"Add hello.txt"},"agent":"Coder","session":"new","token":null,"prompt":"# Your task: `+ref+`\nAdd hello.txt."}`,
+		`{"kind":"check","issue":{"ref":"`+ref+`","title":"Add hello.txt"},"check_command":`+string(check)+`}`,
 		`{"kind":"publish"}`,
 	)}
 	jb := cinderline.Job{
@@ -112,8 +125,11 @@ func TestIntegrationOneIssueToForgejo(t *testing.T) {
 		t.Fatalf("run = %v, %v", started, err)
 	}
 	lasts := app.lasts()
-	if len(lasts) != 2 || lasts[0].Outcome != "finished" || deref(lasts[0].Report) != "Added hello.txt." {
-		t.Fatalf("lasts = %+v; want the scripted agent's finished turn and the publish", lasts)
+	if len(lasts) != 3 || lasts[0].Outcome != "finished" || deref(lasts[0].Report) != "Added hello.txt." {
+		t.Fatalf("lasts = %+v; want the scripted agent's finished turn, the check and the publish", lasts)
+	}
+	if lasts[1].Outcome != "passed" {
+		t.Errorf("check = %s, %q; want it to read both variables", lasts[1].Outcome, deref(lasts[1].Tail))
 	}
 	if got := env.specs[0].Cmd[0]; got != tools.Path+"/bin/claude" {
 		t.Errorf("the Claude Client ran %q, want the tools volume's claude", got)
@@ -127,7 +143,7 @@ func TestIntegrationOneIssueToForgejo(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("FindPullRequest = %+v, %v, %v; want the run's pull request", pr, found, err)
 	}
-	if pub := lasts[1]; pub.Outcome != "published" || deref(pub.PullRequest) != pr.URL {
+	if pub := lasts[2]; pub.Outcome != "published" || deref(pub.PullRequest) != pr.URL {
 		t.Errorf("publish facts = %+v, want %s", pub, pr.URL)
 	}
 	if got := get(t, ctx, forgejoURL+"/api/v1/repos/it/repo/raw/hello.txt?ref="+branch, token); got != "written by the scripted agent\n" {

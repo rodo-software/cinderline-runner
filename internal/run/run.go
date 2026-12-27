@@ -1213,7 +1213,7 @@ func (p *Project) checkStep(ctx context.Context, c *cinderline.Client, j *job, h
 	}
 	cctx, end := p.stoppable(ctx, j.ref)
 	ready := lap(&j.clock.setup) // until the container starts; all of the check, if it never did
-	failed, tail, err := p.runCheck(cctx, j.dir, j.isolate, j.compose, check, j.team.MaxMinutes, p.allowHosts(issue, step.AllowHosts, j.hosts), j.hosts.Policy == config.HostsLog, j.tstep.Out, ready)
+	failed, tail, err := p.runCheck(cctx, j.dir, j.isolate, j.compose, check, j.team.MaxMinutes, p.allowHosts(issue, step.AllowHosts, j.hosts), j.hosts.Policy == config.HostsLog, p.changeFacts(cctx, j.dir, j.base), j.tstep.Out, ready)
 	ready()
 	var oom *environment.OutOfMemoryError
 	switch {
