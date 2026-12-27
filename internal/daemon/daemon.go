@@ -550,7 +550,7 @@ func (d *daemon) apply(cfg *config.Config) {
 	seen := map[string]bool{}
 	for i, p := range cfg.Projects {
 		ids[i] = p.ID()
-		projects[i] = localapi.ProjectStatus{Project: p.Label(), ID: ids[i], NoRepository: p.NoRepository} // the label: the ID is another name for an entry of an older runner
+		projects[i] = localapi.ProjectStatus{Project: p.Label(), ID: ids[i], NoRepository: p.NoRepository, Moved: p.Moved} // the label: the ID is another name for an entry of an older runner
 		// Volumes, containers and networks are named by the ID, so two
 		// projects with one ID would share them.
 		if seen[ids[i]] {
@@ -895,6 +895,17 @@ func (d *daemon) build(p config.Project, first *run.Project) (*run.Project, *env
 	proj.SaveConnections = func(cs []config.Connection) error {
 		return manage.SetConnections(d.o.Paths, manage.Project{Key: p.Key, URL: p.URL, Workspace: p.Workspace}, cs)
 	}
+	proj.SaveMove = func(to string) error {
+		if err := manage.MoveProject(d.o.Paths, p.ID(), p.URL, to); err != nil {
+			return err
+		}
+		// The new address needs a fresh loop (drainChanged); a daemon that
+		// stops has it at its next start.
+		if err := d.reload(); !errors.Is(err, localapi.ErrStopping) {
+			return err
+		}
+		return nil
+	}
 	proj.Transcripts, proj.DiscardTranscripts = d.transcript, cfg.TranscriptDaysFor(p) == 0
 	proj.AllowSkills = slices.Concat(cfg.AllowSkills, p.AllowSkills)
 	proj.ProxyHosts = env.Allow
@@ -1079,6 +1090,7 @@ func (d *daemon) status() []localapi.ProjectStatus {
 			p = s.proj.Status()
 			p.Draining = true
 		}
+		p.Moved = d.projects[i].Moved // the config's, also while the loop at the old address drains
 		out[i] = p
 	}
 	var gone []localapi.ProjectStatus

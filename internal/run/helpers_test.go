@@ -41,6 +41,7 @@ func TestMain(m *testing.M) {
 	srv := httptest.NewTLSServer(nil) // every httptest server has its certificate
 	guardedTLS = srv.Client().Transport.(*http.Transport).TLSClientConfig
 	srv.Close()
+	MoveTransport = loopback.Transport() // only what a test routes
 	os.Exit(loopback.Run(m))
 }
 

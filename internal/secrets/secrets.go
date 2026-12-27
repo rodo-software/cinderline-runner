@@ -148,7 +148,7 @@ func New(stateDir string) *Secrets {
 // entry is the keychain user and the file key. A project ID has no
 // whitespace and a kind no space, so the URL last keeps it unambiguous.
 func entry(p config.Project, k Kind) string {
-	return string(k) + " " + p.ID() + " " + p.URL
+	return string(k) + " " + p.ID() + " " + p.StoredAt()
 }
 
 // Get returns the secret and the store that held it. ErrNotFound means it is

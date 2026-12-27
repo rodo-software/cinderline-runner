@@ -203,12 +203,12 @@ func OpenRouterKeyed(sec *secrets.Secrets, projects []config.Project) bool {
 // issue, in the host state folder. The URL is part of the name because two
 // instances may have projects with the same ID.
 func PausedDir(state string, p config.Project) string {
-	return filepath.Join(state, "paused", url.QueryEscape(p.URL+" "+p.ID()))
+	return filepath.Join(state, "paused", url.QueryEscape(p.StoredAt()+" "+p.ID()))
 }
 
 // OutboxFile is the file of a project's outbox (cinderline.Client.Outbox), named as PausedDir.
 func OutboxFile(state string, p config.Project) string {
-	return filepath.Join(state, "outbox", url.QueryEscape(p.URL+" "+p.ID())+".json")
+	return filepath.Join(state, "outbox", url.QueryEscape(p.StoredAt()+" "+p.ID())+".json")
 }
 
 // Project is one configured project: what its runs need, and what its loop
@@ -293,6 +293,11 @@ type Project struct {
 	// when they changed: the names secrets.Kinds removes and the address
 	// `key set` binds a credential to. Nil: not saved.
 	SaveConnections func([]config.Connection) error
+	// SaveMove makes the address, which passed the checks (checkMove), the
+	// project's in config.json and has the daemon take it, which drains this
+	// loop and starts one there (decision 2026-12-27-follow-moved-workspace).
+	// Nil: a moved workspace is not followed.
+	SaveMove func(to string) error
 	// Update is the report's update, asked at every poll so a changed
 	// setting or a new check is in the next one. Nil: left out.
 	Update func() cinderline.ReportUpdate

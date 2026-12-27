@@ -102,6 +102,9 @@ func (c *CLI) status(args []string) int {
 		if p.Draining {
 			parts = append(parts, "takes the new config when its runs have finished") // decision 2026-12-09-reload-in-place
 		}
+		if m := p.Moved; m != nil {
+			parts = append(parts, "moved from "+m.From+" to "+m.To+" on "+m.At.Local().Format(time.DateTime)) // decision 2026-12-27-follow-moved-workspace
+		}
 		if p.LastError != "" {
 			parts = append(parts, "last error "+p.LastErrorAt.Local().Format(time.DateTime)+": "+p.LastError)
 		}

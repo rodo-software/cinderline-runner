@@ -202,7 +202,7 @@ func Busy(ctx context.Context, paths config.Paths, x workspace.Exec, st localapi
 // for a warning that DropLocal did not remove it.
 func Leftovers(state string, p config.Project) string {
 	return fmt.Sprintf("its volumes, listed with `docker volume ls --filter label=%s`; its secrets, the entries of `%s` in the keychain or in secrets.json in %s that end in `%s %s`; its session notes, %s; its outbox, %s; and its runs' files, the folders `%s` in attachments, agent-outbox and library-skills in %s",
-		workspace.ProjectLabel(p.ID()), name.Name, state, p.ID(), p.URL, run.PausedDir(state, p), run.OutboxFile(state, p), p.ID(), state)
+		workspace.ProjectLabel(p.ID()), name.Name, state, p.ID(), p.StoredAt(), run.PausedDir(state, p), run.OutboxFile(state, p), p.ID(), state)
 }
 
 // DropLocal removes what p's ID names outside config.json: its Docker
@@ -211,7 +211,7 @@ func Leftovers(state string, p config.Project) string {
 // library skills folders and the subscription windows last seen for it
 // (CLR-566) unless a project in config.json still has the ID, and its
 // secrets, its session notes and its outbox unless a project there still
-// has both p's URL and its ID (CLR-468): a project removed and added again
+// has both p's stored address and its ID (CLR-468): a project removed and added again
 // keeps what its runs left there, and the secrets it may hold itself. With a
 // config.json that cannot be read it removes nothing, as p may be in it
 // again (CLR-604). Its runs hold them: call it once p's loop has ended. It
@@ -240,7 +240,7 @@ func DropLocal(ctx context.Context, paths config.Paths, sec *secrets.Secrets, x 
 	keepNotes := false
 	var keepSecrets []secrets.Kind
 	// A project added again at the same URL keeps the notes and outbox its old runs left (CLR-468).
-	if i := slices.IndexFunc(cfg.Projects, func(q config.Project) bool { return q.URL == p.URL && q.ID() == p.ID() }); i >= 0 {
+	if i := slices.IndexFunc(cfg.Projects, func(q config.Project) bool { return q.StoredAt() == p.StoredAt() && q.ID() == p.ID() }); i >= 0 {
 		keepNotes, keepSecrets = true, secrets.Kinds(cfg.Projects[i])
 	}
 	for _, k := range secrets.Kinds(p) {

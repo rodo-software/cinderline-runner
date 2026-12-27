@@ -36,6 +36,7 @@
     ];
     if (p.draining) rows.push([t("Draining"), t("Takes the new config when its runs have finished")]);
     if (p.run_memory) rows.push([t("Memory per run"), p.waits_for_memory ? t("{size}, waits for memory", { size: bytes(p.run_memory) }) : bytes(p.run_memory)]);
+    if (p.moved) rows.push([t("Moved"), around(t("from {from} to {to}, {time}", p.moved), when(p.moved.at))]);
     if (p.last_error) rows.push([t("Last error"), p.last_error], [t("Last error at"), when(p.last_error_at)]);
     if (p.standing_by) rows.push([t("Standing by"), p.standing_by]);
     d.lastChild.replaceChildren(kv(rows));

@@ -6,7 +6,7 @@
   const $ = (id) => document.getElementById(id);
   const q = new URLSearchParams(location.search);
   const want = { key: q.get("key"), url: q.get("url"), workspace: q.get("workspace") };
-  const wanted = (p) => p.key === want.key && (want.url == null || p.url === want.url)
+  const wanted = (p) => p.key === want.key && (want.url == null || p.url === want.url || p.moved?.from === want.url) // also a page left open during a move
     && (want.workspace == null || p.workspace === want.workspace);
 
   const forges = { github: "GitHub", gitlab: "GitLab", forgejo: "Forgejo", bitbucket: "Bitbucket Cloud" };
@@ -90,6 +90,7 @@
     $("project").replaceChildren(kv([
       [t("Key"), p.key],
       ["Cinderline", p.url],
+      ...p.moved ? [[t("Moved"), around(t("from {from} to {to}, {time}", p.moved), when(p.moved.at))]] : [],
       [t("Workspace"), p.workspace],
       ...p.no_repository ? [[t("Repository"), t("No repository")]] : [
         [t("Repository"), p.repository],

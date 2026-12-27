@@ -27,6 +27,7 @@ func TestMain(m *testing.M) {
 		return "", errors.New(strings.Join(argv, " ") + ": exit status 1")
 	}
 	run.OpenRouterModels = "http://127.0.0.1:1/" // asked for a project with a key; nothing answers
+	run.MoveTransport = loopback.Transport()     // only what a test routes
 	os.Exit(loopback.Run(m))
 }
 

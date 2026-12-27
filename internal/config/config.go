@@ -363,6 +363,13 @@ type Project struct {
 	// (decision 2026-11-17-rename-moves-local-names).
 	LocalID string `json:"id,omitempty"`
 	URL     string `json:"url"`
+	// StoredURL is the address the project had when it was added, once its
+	// workspace moved to another one: what the runner keeps for the project
+	// stays named by it (StoredAt), so a move changes this file only, in one
+	// write (decision 2026-12-27-follow-moved-workspace).
+	StoredURL string `json:"stored_url,omitempty"`
+	// Moved is the last move of the project's workspace; nil: none.
+	Moved *Move `json:"moved,omitempty"`
 	// Key is the project's key in the app: `rename` updates it, and LocalID with it.
 	Key string `json:"key"`
 	// Workspace is the slug of the project's workspace from GET project.
@@ -414,6 +421,13 @@ type Project struct {
 	// secrets.Kinds names, and the address `key set` binds one to (decision
 	// 2026-12-20-connection-credentials). Never a credential or a token.
 	Connections []Connection `json:"connections,omitempty"`
+}
+
+// Move is a workspace's move to another server, which the runner followed.
+type Move struct {
+	From string    `json:"from"`
+	To   string    `json:"to"`
+	At   time.Time `json:"at"`
 }
 
 // Connection is a remote MCP server of a project: its name, its address
@@ -539,6 +553,11 @@ const DefaultWorkspace = "default"
 func (p Project) ID() string {
 	return cmp.Or(p.LocalID, p.Label())
 }
+
+// StoredAt is the address that, with ID, names the project's keychain
+// entries, session notes and outbox: URL, or the one from before its
+// workspace moved.
+func (p Project) StoredAt() string { return cmp.Or(p.StoredURL, p.URL) }
 
 // Label is how the project is shown: "<workspace>-<KEY>", or the key alone
 // in the default workspace (decision 2026-11-15-workspace-in-project-identity).

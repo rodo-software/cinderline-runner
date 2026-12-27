@@ -26,6 +26,10 @@ The runner's domain terms, as code, issues and decisions use them.
 
 **Runner token**: what a runner proves itself with to Cinderline for one project. It belongs to one person in that project, who makes it on the project's Runners page, and the runner that holds it works on that person's issues only; a new one ends that person's old one, never a colleague's (decision 2026-12-24-runner-per-person).
 
+**Moved workspace**: a workspace that is on another Cinderline server now. Its old server refuses the runner token and names the new address, and the runner follows it there after four checks (decision 2026-12-27-follow-moved-workspace).
+
+**Proof** (of a server): the answer that shows that a server has a runner token, without the token being sent: a code calculated from the token, a random value of the runner's and the server's host name (decision 2026-12-27-follow-moved-workspace).
+
 **Runner instance**: one running process of the runner, named by the random id it makes at start (decision 2026-12-05-one-active-runner).
 
 **Active instance**: the runner instance Cinderline serves for a runner token; every other one gets `423` while it is online (decision 2026-12-05-one-active-runner).

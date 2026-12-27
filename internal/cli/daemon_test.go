@@ -136,7 +136,7 @@ func TestStatusPrintsEachProject(t *testing.T) {
 	serve(t, c, localapi.Handlers{Version: "4.5.6", Status: func() []localapi.ProjectStatus {
 		return []localapi.ProjectStatus{
 			{Project: "WEB", Connected: true, LastPoll: at, Issues: []string{"WEB-7"}, Manager: "WEB-9", Draining: true},
-			{Project: "API", LastError: "token not found", LastErrorAt: at},
+			{Project: "API", LastError: "token not found", LastErrorAt: at, Moved: &config.Move{From: "https://a.cinderline.dev", To: "https://b.cinderline.dev", At: at}},
 			{Project: "OPS", LastPoll: at, StandingBy: "another runner uses your runner token for this project."},
 		}
 	}})
@@ -153,6 +153,9 @@ func TestStatusPrintsEachProject(t *testing.T) {
 	// Decision 2026-12-05-one-active-runner: standing by, and why.
 	if want := "OPS: standing by, last poll 2026-11-06 14:30:00, another runner uses your runner token for this project."; got[3] != want {
 		t.Errorf("line %q, want %q", got[3], want)
+	}
+	if want := "moved from https://a.cinderline.dev to https://b.cinderline.dev on 2026-11-06 14:30:00"; !strings.Contains(got[2], want) {
+		t.Errorf("line %q lacks %q", got[2], want)
 	}
 	if !strings.Contains(got[0], "4.5.6") {
 		t.Errorf("line %q lacks the daemon version", got[0])

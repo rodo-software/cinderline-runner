@@ -11,7 +11,20 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "df37fd699eac9f661fe3d16e042ca0660425b81e7d822a2afa50dc9f3d4a6395"
+const contractSHA256 = "69a81134ce16f4e5fd70c771f48cda03abdee9403f0f200b7b22f85453eb68dd"
+
+// ProofRequest is the body of POST /proof, which carries no token: the id of
+// the runner token and a random value (app decision 2026-12-27-workspace-moves).
+type ProofRequest struct {
+	TokenID int64  `json:"token_id"`
+	Nonce   string `json:"nonce"`
+}
+
+// ProofResponse is a server's proof that it has the runner token of the id:
+// 64 lower-case hex characters.
+type ProofResponse struct {
+	Proof string `json:"proof"`
+}
 
 // PollRequest is the body of POST /poll: the runner's report and what it
 // holds now.

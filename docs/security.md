@@ -170,6 +170,18 @@ A setup window lets an admin of a Cinderline workspace add a project to this run
 - **Who opens one, on the page.** Settings, "Set up from Cinderline", makes the same code behind the page's own checks (above, "The setup window from the page"), and shows it once.
 - **Advice.** Choose 1 hour unless you need longer, and close the window with "Close now" on the page or `cinderline setup-code close` once the project is added. The Overview shows a window while it is open, so one left open is seen.
 
+## A workspace that moves to another server
+
+A server can tell the runner that a workspace moved, and to which address. The runner then sends its runner token to that address, so it checks the address first (decision 2026-12-27-follow-moved-workspace): a name under `cinderline.dev`, fixed in the code; the same public address from at least two of three DNS services, asked over HTTPS; a connection to that address with a valid certificate for the name and no redirect; and a proof that the server has the token already.
+
+- **What the new address gets before the proof is right.** The token's number, a random value and the runner's version. Never the token or a part of it. A server that fails a check gets nothing more.
+- **Whoever controls the old server** can only name addresses under `cinderline.dev`, and has the runner token's hash already.
+- **Whoever controls this machine's DNS or network** cannot point the name elsewhere: the addresses come from the three services over HTTPS, and the certificate must be valid for it.
+- **Whoever controls a name under `cinderline.dev`,** with its DNS and a valid certificate, fails at the proof. It covers the host name the runner connected to, so they cannot pass on the real server's answer for their own name.
+- **What the DNS services learn.** That this machine's address asks for the new server's name. Nothing about the project, the token or the runner.
+- **What the proof gives away.** Someone who listens in at the new address could try to guess the token from it. The token's secret is random and too long for that.
+- **What it does not protect against.** Someone in the middle with a certificate for the new name that this machine trusts, such as a program that opens all HTTPS traffic: they can pass the real server's proof on and read what follows, as they can with every other request of the runner. And someone who has the database of a Cinderline server, with the hashes of its tokens, and a name under `cinderline.dev` with a valid certificate can make the proof.
+
 ## Updates
 
 The runner updates itself by default (decision 2026-12-05-auto-update; `cinderline auto-update off` or the switch in Settings → Runner turns it off). Every hour it asks GitHub's API, over TLS, for the latest release of the repository the install script downloads from. When that release is newer than the running one, it runs the same install script as `cinderline update` and the Update button: the script downloads the release's archive and `checksums.txt` from GitHub over TLS, checks the archive against it and replaces the binary. There is no signature: whoever can publish a release on that repository, or change its files on GitHub, can put code on every runner that updates. The checksum guards against a broken download, not against such a release. The update runs only while nothing runs, or after 24 hours of waiting, and then lets the runs in flight finish before the restart. A `dev` build, or one with `CINDERLINE_DOWNLOAD_URL` set, never updates itself.

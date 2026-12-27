@@ -24,6 +24,9 @@ var (
 type guard struct{}
 
 func (guard) RoundTrip(r *http.Request) (*http.Response, error) {
+	if served(r.URL) {
+		return https.RoundTrip(r)
+	}
 	if host := r.URL.Hostname(); !off.Load() && host != "localhost" && !isLoopbackIP(host) {
 		mu.Lock()
 		stray = append(stray, r.Method+" "+r.URL.Redacted())

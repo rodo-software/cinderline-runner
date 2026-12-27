@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/config"
@@ -165,6 +166,35 @@ func SetConnections(paths config.Paths, project Project, cs []config.Connection)
 		return cmp.Or(err, error(Refused{errors.New("connections are a project's; name one")}))
 	}
 	p.Connections = cs
+	return save(paths, cfg)
+}
+
+// MoveProject makes to the address of the project with ID id, which was at
+// from, as its workspace moved there, in one write of config.json. Nothing
+// else moves: what the runner keeps for it stays named by StoredAt (decision
+// 2026-12-27-follow-moved-workspace). A project at to already is left as it
+// is. The loop calls it, after its checks of to.
+func MoveProject(paths config.Paths, id, from, to string) error {
+	Writes.Lock()
+	defer Writes.Unlock()
+	cfg, unlock, err := loadToChange(paths)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	p, i, err := findProject(cfg, id)
+	if err != nil {
+		return err
+	}
+	switch p.URL {
+	case to:
+		return nil
+	case from:
+	default:
+		return Refused{fmt.Errorf("%s is at %s now, not at %s", p.Key, p.URL, from)}
+	}
+	p.StoredURL, p.URL, p.Moved = p.StoredAt(), to, &config.Move{From: from, To: to, At: time.Now().UTC().Truncate(time.Second)}
+	cfg.Projects[i] = p
 	return save(paths, cfg)
 }
 

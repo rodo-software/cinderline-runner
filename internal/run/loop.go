@@ -95,6 +95,8 @@ type loop struct {
 	pollAfter time.Duration // the app's last poll_after
 	standby   bool          // the last poll was refused with a 423 (decision 2026-12-05-one-active-runner)
 	upgrade   string        // the 426 logged last
+	moveWait  time.Duration // after a try to follow a moved workspace that failed
+	moveAt    time.Time     // no next try before this
 	// forge is the project's forge kind: config.json's, or the one taken
 	// over from the app once; "": told from the repository's host.
 	forge string
@@ -319,6 +321,10 @@ func (l *loop) poll() (wait time.Duration) {
 	ans, err := l.c.Poll(l.ctx, req)
 	if cinderline.AnotherInstance(err) && l.ctx.Err() == nil {
 		return l.standBy()
+	}
+	var moved *cinderline.MovedError
+	if errors.As(err, &moved) && l.ctx.Err() == nil {
+		return l.follow(moved.To)
 	}
 	if err != nil {
 		l.dropRefused(err, req)

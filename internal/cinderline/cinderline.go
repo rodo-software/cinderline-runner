@@ -1,7 +1,7 @@
 // Package cinderline is the runner's client for the app's runner API
 // (docs/runner-api/openapi.yaml, decision 2026-11-16-runner-protocol-v2):
-// Poll, Next, DownloadAttachment, DownloadSkillBundle, AddAttachments and Setup, and the outbox of Next
-// requests that could not be delivered.
+// Poll, Next, DownloadAttachment, DownloadSkillBundle, AddAttachments, Setup
+// and Prove, and the outbox of Next requests that could not be delivered.
 //
 // The runner token and agent tokens never appear in its logs or errors: it
 // logs only method, path and status, and errors carry only the operation,
@@ -11,6 +11,10 @@ package cinderline
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -72,6 +76,14 @@ type APIError struct {
 
 func (e *APIError) Error() string { return fmt.Sprintf("status %d: %s", e.StatusCode, e.Message) }
 
+// MovedError is the 401 of a server whose workspace is on another one now
+// (app decision 2026-12-27-workspace-moves). To is the new address as that
+// server names it: untrusted, so nothing is sent there before the checks of
+// decision 2026-12-27-follow-moved-workspace.
+type MovedError struct{ To string }
+
+func (e *MovedError) Error() string { return "the workspace moved to " + strconv.Quote(e.To) }
+
 // unreadableError is a 200 whose JSON could not be read or decoded: the
 // connection dropped or stalled in mid-body, or a proxy answered with a page
 // of its own. It says nothing about whether the app took the request.
@@ -128,11 +140,12 @@ func AnotherInstance(err error) bool {
 
 // Undelivered reports whether err means the app did not take a request it may
 // take later, unchanged: it did not answer, another instance of the runner is
-// active, or it needs a newer runner first. A run's report is then kept in
-// the outbox.
+// active, it needs a newer runner first, or the workspace moved and its new
+// server takes the request. A run's report is then kept in the outbox.
 func Undelivered(err error) bool {
 	var upgrade *UpgradeRequiredError
-	return Unavailable(err) || AnotherInstance(err) || errors.As(err, &upgrade)
+	var moved *MovedError
+	return Unavailable(err) || AnotherInstance(err) || errors.As(err, &upgrade) || errors.As(err, &moved)
 }
 
 // Client talks to one instance with one runner token. Set its fields before
@@ -286,6 +299,60 @@ func (c *Client) Leave(ctx context.Context) error {
 	return c.call(ctx, "leaving poll", "POST", "/poll", struct {
 		Leaving bool `json:"leaving"`
 	}{true}, &out)
+}
+
+// Prove asks the server at https://<host>, with hc, to prove that it has the
+// client's runner token, and is nil only when its proof is right (app
+// decision 2026-12-27-workspace-moves). host is the name hc connects to, in
+// lower case. The server is not trusted yet: it gets the token's id and never
+// a part of the secret, so this shares no request code with the calls that
+// send the token.
+func (c *Client) Prove(ctx context.Context, hc *http.Client, host string) error {
+	id, secret, _ := strings.Cut(c.token, "|")
+	n, err := strconv.ParseInt(id, 10, 64)
+	if err != nil || n < 1 || secret == "" {
+		return errors.New("this runner token has no id to ask a proof for")
+	}
+	random := make([]byte, 32)
+	rand.Read(random) // never fails
+	nonce := hex.EncodeToString(random)
+	body, err := json.Marshal(ProofRequest{TokenID: n, Nonce: nonce})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", "https://"+host+"/api/runner/v2/proof", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set(runnerVersionHeader, c.version)
+	resp, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	c.Log.Debug("runner api request", "method", req.Method, "path", req.URL.Path, "status", resp.StatusCode, "host", host)
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("the server gave no proof (status %d)", resp.StatusCode)
+	}
+	var out ProofResponse
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&out); err != nil {
+		return errors.New("the server's proof cannot be read")
+	}
+	if !hmac.Equal([]byte(out.Proof), []byte(proof(secret, nonce, host))) {
+		return errors.New("the server's proof is wrong: it does not have this runner's token")
+	}
+	return nil
+}
+
+// proof is the proof of the contract's /proof: the key is the hex text of
+// the SHA-256 of the token's secret, not its bytes.
+func proof(secret, nonce, host string) string {
+	key := sha256.Sum256([]byte(secret))
+	mac := hmac.New(sha256.New, []byte(hex.EncodeToString(key[:])))
+	mac.Write([]byte(nonce + "\n" + host))
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 // Next reports the step the runner just did in the run of the top-level
@@ -663,12 +730,16 @@ func (c *Client) send(req *http.Request, op string, out any) error {
 		Message              string `json:"message"`
 		Status               string `json:"status"`
 		MinimumRunnerVersion string `json:"minimum_runner_version"`
+		Code                 string `json:"code"`
+		MovedTo              string `json:"moved_to"`
 	}
 	_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&e) // a body that is not JSON leaves them empty
-	switch resp.StatusCode {
-	case http.StatusUpgradeRequired:
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized && e.Code == "workspace_moved":
+		err = &MovedError{To: clip(e.MovedTo, maxURL)}
+	case resp.StatusCode == http.StatusUpgradeRequired:
 		err = &UpgradeRequiredError{MinimumRunnerVersion: e.MinimumRunnerVersion}
-	case http.StatusConflict:
+	case resp.StatusCode == http.StatusConflict:
 		err = &ConflictError{Message: e.Message, Status: e.Status}
 	default:
 		err = &APIError{StatusCode: resp.StatusCode, Message: e.Message}

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/name"
 )
 
@@ -92,6 +93,10 @@ type ProjectStatus struct {
 	// NoRepository says the project was added without a repository
 	// (decision 2026-12-20-no-repository).
 	NoRepository bool `json:"no_repository,omitempty"`
+	// Moved is the last move of the project's workspace to another server,
+	// which the runner followed; nil: none (decision
+	// 2026-12-27-follow-moved-workspace).
+	Moved *config.Move `json:"moved,omitempty"`
 }
 
 // ClientAccesses are a client's sign-in and key states, as the runner API
