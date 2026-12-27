@@ -36,6 +36,7 @@ Apply **KISS first, then DRY, then SOLID where it pays off**. When they conflict
 - Every behaviour gets a Go test **before** its real implementation, against the fakes and an `httptest` app.
 - Tests that need Docker, git on the network or a forge run in CI on Linux, not in an agent's run: the container you run in has no Docker.
 - **A bump of an agent CLI pin in `internal/tools/pins.go` is done only when `scripts/smoke-clients.sh` passed on Willem's machine** (decision 2026-11-26-client-smoke-check). It runs real turns per client and cannot run in an agent's container (no Docker) or in CI (no model keys), so the report of a bump issue asks Willem to run it and to send back its PASS and FAIL lines.
+- **A change of the Bitbucket code (`internal/forge/bitbucket.go`, or the askpass script in `internal/workspace/docker.go`) asks Willem in its report to run the live check** and to send back its PASS and FAIL lines (decision 2026-12-27-bitbucket-live-check). `TestBitbucketLive` runs every call against a real test repository. It skips in CI and in an agent's container, which have no token: never ask for one. A new call to Bitbucket gets a step in it.
 - **An issue is done only when `gofmt -l .` prints nothing and `go vet`, `staticcheck`, `go test -race ./...` and `govulncheck ./...` pass.** CI runs them on Linux and macOS (Windows is off for now).
 
 ## Working rules

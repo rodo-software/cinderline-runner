@@ -102,7 +102,7 @@ When a check keeps failing and whoever runs your Cinderline confirms the new add
 
 ### The git token
 
-`add` stores the git token without trying it. The first run is the first place a missing permission shows. The runner uses the token in two places. A throwaway git helper container uses it to clone, fetch and push `cinderline/<REF>` branches over HTTPS; pushes are never forced. The runner process uses it to call the forge's API. It never enters an agent container. Git gives it only to the repository's own scheme, host and port (decision 2026-12-25-git-token-own-host): when an old host name redirects to a new one, fetch and push fail and the error names the new host. Then set the project's `repository` in `config.json` to the new address and restart the runner, or, for an extra repository, remove it and add it again. Give it access to this one repository only, with the permissions below. Scope names were checked against each forge's documentation on 2026-11-10, GitHub's again on 2026-12-05; those marked *(not checked)* could not be confirmed there.
+`add` stores the git token without trying it. The first run is the first place a missing permission shows. The runner uses the token in two places. A throwaway git helper container uses it to clone, fetch and push `cinderline/<REF>` branches over HTTPS; pushes are never forced. The runner process uses it to call the forge's API. It never enters an agent container. Git gives it only to the repository's own scheme, host and port (decision 2026-12-25-git-token-own-host): when an old host name redirects to a new one, fetch and push fail and the error names the new host. Then set the project's `repository` in `config.json` to the new address and restart the runner, or, for an extra repository, remove it and add it again. Give it access to this one repository only, with the permissions below. Scope names were checked against each forge's documentation on 2026-11-10, GitHub's again on 2026-12-05, Bitbucket's on 2026-12-27; those marked *(not checked)* could not be confirmed there.
 
 **GitHub and GitHub Enterprise:** a fine-grained personal access token, limited to the repository:
 
@@ -130,13 +130,21 @@ A classic token needs `repo`, plus `workflow` if agents may change workflows; wi
 
 Where Forgejo offers tokens limited to chosen repositories, they allow repository and issue scopes, which is enough to run issues.
 
-**Bitbucket Cloud:** a repository access token (Repository settings → Access tokens). A project or workspace access token also works but reaches more. The runner sends the token as a Bearer token and as the password of the git user `x-token-auth`, so app passwords and user API tokens do not work.
+**Bitbucket Cloud:** a repository access token. It reaches only this repository and belongs to no person, so it keeps working when someone leaves. What follows comes from Atlassian's documentation; nobody has tried it on a real Bitbucket repository yet *(not checked)*.
+
+1. In the repository on bitbucket.org, open Repository settings → Access tokens and create a token with the permissions below.
+2. Choose its expiry date with care: once the token expires or is revoked, the project's runs stop until you store a new one with `cinderline key set git-token --project KEY`.
+3. Copy the token at once, as Bitbucket shows it only once, and paste it as the git token.
 
 | Permission | Used for | Without it |
 |---|---|---|
-| Pull requests: Write (`pullrequest:write`, includes `repository:write` and `repository`) | clone, fetch, push, default branch, opening and finding pull requests, merge status and failed checks from the head commit's build statuses | no run starts, or its pull request is not opened |
+| Repositories: read and write | clone, fetch and push, finding the default branch when the project names no base branch, and the build statuses of the pull request's head, which give the merge status and the failed checks | no run starts, its branch is not pushed, or the issue's merge status is not updated |
+| Pull requests: read and write | opening and finding the pull request, setting its description, and its state for the merge status | the branch is pushed but no pull request is opened, and the issue's merge status is not updated |
+| Pipelines: read | the end of the log of a failed Bitbucket Pipelines build's first failed step | a failed check goes back to the agent without its log, with only Bitbucket's words on it |
 
-The runner does not read Bitbucket Pipelines logs: a failed check goes to Cinderline without its log.
+Who may not make a repository access token can use a user API token with scopes for Bitbucket, made in their Atlassian account *(not checked)*. It needs all five of these scopes, as none includes another: `read:repository:bitbucket`, `write:repository:bitbucket`, `read:pullrequest:bitbucket`, `write:pullrequest:bitbucket` and `read:pipeline:bitbucket`. Within them it reaches every repository its person can, so prefer the repository access token. Project and workspace access tokens also reach more than this repository, and need Bitbucket Premium. App passwords no longer exist.
+
+The runner sends any of these tokens to the API as a Bearer token, and to git as the password of the user `x-token-auth`. It reads no log of a check that another CI reported.
 
 The runner never merges on Bitbucket: its API cannot merge when builds pass, so you merge yourself.
 

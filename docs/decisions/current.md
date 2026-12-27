@@ -238,6 +238,7 @@ A new decision gets its own dated record next to this file, `YYYY-MM-DD-topic.md
 - Tests that need Docker, network git or a forge run in CI on a `linux-host` Forgejo runner, which exists. (2026-11-06-integration-ci-host-runner; Willem 2026-11-17, answer 18)
 - `.forgejo/workflows/integration.yml` runs the integration tests on that runner on pull requests and pushes to main. (Willem 2026-11-17, answer 18)
 - A bump of an agent CLI pin in pins.go, now only the fallback, is done only when `scripts/smoke-clients.sh` passed on Willem's machine. It runs real turns per client through the runner's own Client and Environment, behind the `smoke` build tag, and never runs in CI or in an agent's container. The live versions follow the vendors without it. (2026-11-26-client-smoke-check; [2026-11-27-agent-cli-updates](2026-11-27-agent-cli-updates.md))
+- The live check `TestBitbucketLive` runs every call the runner makes to Bitbucket against a real test repository. Willem runs it by hand, with a token of his own; it never runs in CI or in an issue's check, where it skips. A change of the Bitbucket code asks for it in its report. It writes only to a repository whose `bitbucket-pipelines.yml` has the line `# cinderline live check`. ([2026-12-27-bitbucket-live-check](2026-12-27-bitbucket-live-check.md); Willem on CL-1358)
 
 ## To do and to build
 
