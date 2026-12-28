@@ -24,7 +24,7 @@ type Note struct {
 	Model   string    `json:"model,omitempty"` // the session's last turn's; "": the client's default, or a note from before CL-766
 	Origin  string    `json:"origin"`          // the word of the done step: paused or kept
 	Time    time.Time `json:"time"`            // when it was written
-	// Manager is a run in the Project Manager slot: its clone is read-only,
+	// Manager is a run in a Project Manager slot: its clone is read-only,
 	// so it is replaced fresh on every run and never pushed (CLR-194).
 	Manager bool `json:"manager,omitempty"`
 	// OwnState says the sessions are in the issue's own folder of the state

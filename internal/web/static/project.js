@@ -96,7 +96,7 @@
         [t("Repository"), p.repository],
         [t("Forge"), forges[p.forge] || fallback(forges[p.host_forge], t("from the repository's host"))]],
       [t("Connected"), !s ? t("Not started") : s.connected ? t("Yes") : t("No")],
-      [t("Runs in flight"), s ? [...(s.issues || []), ...s.manager ? [t("{ref} (Project Manager)", { ref: s.manager })] : []].join(", ") || t("None") : t("None")],
+      [t("Runs in flight"), s ? [...(s.issues || []), ...(s.managers || []).map((ref) => t("{ref} (Project Manager)", { ref }))].join(", ") || t("None") : t("None")],
       [t("Last error"), s?.last_error ? [s.last_error, " ", when(s.last_error_at)] : t("None")],
       ...s?.standing_by ? [[t("Standing by"), s.standing_by]] : [],
     ]));

@@ -9,11 +9,13 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/client"
+	"github.com/rodo-software/cinderline-runner/internal/config"
 	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/localapi"
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
@@ -57,6 +59,7 @@ func perRef(steps map[string][]string) func(int, string, cinderline.NextRequest)
 // stopped; a released turn finishes in session "s-<REF>".
 type gate struct {
 	linger  time.Duration // how long a stopped turn takes to end
+	stopped atomic.Int32  // the stopped turns that ended
 	mu      sync.Mutex
 	started map[string]chan struct{}
 	release map[string]chan struct{}
@@ -80,6 +83,7 @@ func (g *gate) Run(ctx context.Context, t client.Turn) (client.Result, error) {
 		return client.Result{SessionID: "s-" + path.Base(t.Dir), Report: "Done."}, nil
 	case <-ctx.Done():
 		time.Sleep(g.linger)
+		g.stopped.Add(1)
 		return client.Result{SessionID: "s-" + path.Base(t.Dir), Report: "half"}, errors.New("killed")
 	}
 }
@@ -155,14 +159,14 @@ func TestAManagerJobStartsWhileATeamRunIsGoing(t *testing.T) {
 	if !slices.Equal(offered.Running, []string{"CSR-1"}) || offered.Idle || !offered.ManagerIdle {
 		t.Errorf("poll that got the manager job: running %v, idle %v, manager_idle %v", offered.Running, offered.Idle, offered.ManagerIdle)
 	}
-	if !slices.Equal(both.Running, []string{"CSR-1", "CSR-2"}) || both.Idle || both.ManagerIdle {
-		t.Errorf("poll during both runs: running %v, idle %v, manager_idle %v", both.Running, both.Idle, both.ManagerIdle)
+	if !slices.Equal(both.Running, []string{"CSR-1", "CSR-2"}) || both.Idle || !both.ManagerIdle || both.ManagerSlots != 9 {
+		t.Errorf("poll during both runs: running %v, idle %v, manager_idle %v, manager_slots %d; want 9 manager slots left", both.Running, both.Idle, both.ManagerIdle, both.ManagerSlots)
 	}
-	if !slices.Equal(during.Issues, []string{"CSR-1"}) || during.Manager != "CSR-2" {
-		t.Errorf("status during both runs: issues %v, manager %q", during.Issues, during.Manager)
+	if !slices.Equal(during.Issues, []string{"CSR-1"}) || !slices.Equal(during.Managers, []string{"CSR-2"}) {
+		t.Errorf("status during both runs: issues %v, managers %q", during.Issues, during.Managers)
 	}
-	if len(after.Issues) != 0 || after.Manager != "" {
-		t.Errorf("status after both runs: issues %v, manager %q", after.Issues, after.Manager)
+	if len(after.Issues) != 0 || len(after.Managers) != 0 {
+		t.Errorf("status after both runs: issues %v, managers %q", after.Issues, after.Managers)
 	}
 	if l := lastsOf(app, "CSR-2"); len(l) != 1 || l[0].Outcome != "finished" || l[0].Issue != "CSR-2" {
 		t.Errorf("manager lasts = %+v", l)
@@ -178,8 +182,9 @@ func TestAManagerJobStartsWhileATeamRunIsGoing(t *testing.T) {
 	}
 }
 
-// While a manager run goes, no second manager job starts, though the poll
-// keeps offering one; a team job still does, and tidying next to the
+// An app that does not read manager_slots answers with manager_job alone:
+// while a manager run goes, no second one starts, though the answer keeps
+// offering it; a team job still does, and tidying next to the
 // manager's run leaves its clone alone (decision 2026-11-24-housekeeping-next-to-runs).
 func TestNoSecondManagerJobWhileOneRuns(t *testing.T) {
 	f := newFixture(t)
@@ -222,8 +227,8 @@ func TestNoSecondManagerJobWhileOneRuns(t *testing.T) {
 		t.Fatal("no poll while the manager ran")
 	}
 	for _, req := range whileManager {
-		if req.ManagerIdle {
-			t.Errorf("poll while the manager ran said manager_idle: %+v", req)
+		if !req.ManagerIdle || req.ManagerSlots != 9 {
+			t.Errorf("poll while the manager ran: manager_idle %v, manager_slots %d; want the other 9 offered", req.ManagerIdle, req.ManagerSlots)
 		}
 	}
 	if afterTeam == nil || slices.Contains(afterTeam.Held, "CSR-2") {
@@ -266,8 +271,8 @@ func TestAnAnswerWithoutManagerJobRunsTheJobAlone(t *testing.T) {
 	if l := app.lasts(); len(l) != 1 || l[0].Outcome != "finished" {
 		t.Errorf("lasts = %+v", l)
 	}
-	if st := f.p.Status(); st.Manager != "" {
-		t.Errorf("status names manager run %q", st.Manager)
+	if st := f.p.Status(); len(st.Managers) != 0 {
+		t.Errorf("status names manager runs %q", st.Managers)
 	}
 }
 
@@ -537,5 +542,214 @@ func TestTidyDeletesATeamIssuesAttachments(t *testing.T) {
 	f.p.tidy(context.Background(), proj, []string{"CSR-1"}, []cinderline.HeldItem{{Ref: "CSR-1", Session: "drop"}}, nil)
 	if _, err := os.Stat(att); !os.IsNotExist(err) {
 		t.Errorf("attachments folder kept: %v", err)
+	}
+}
+
+// CLR-644, decision 2026-12-28-parallel-manager-slots: an app that reads
+// manager_slots answers with manager_jobs, and each gets a slot of its own.
+
+// dirPerRef is a workspace whose clones are at /runs/<REF>, so runs that
+// start side by side each get their own whatever their order.
+type dirPerRef struct{ *workspace.Fake }
+
+func (w dirPerRef) Refresh(_ context.Context, branch, _ string) (string, error) {
+	return "/runs/" + path.Base(branch), nil
+}
+
+// managerJobsJSON is manager_jobs with a job for each ref, on provider.
+func managerJobsJSON(provider string, refs ...string) string {
+	var jobs []string
+	for _, ref := range refs {
+		job := strings.Replace(strings.TrimPrefix(managerJobJSON, `"manager_job":`), "CSR-2", ref, 1)
+		jobs = append(jobs, strings.TrimSuffix(job, "}")+`,"provider":"`+provider+`"}`)
+	}
+	return `"manager_job":null,"manager_jobs":[` + strings.Join(jobs, ",") + `]`
+}
+
+// managersFixture is a fixture whose claude is g, with room for runs of 4 GiB
+// in its budget and a limited provider, "lan".
+func managersFixture(t *testing.T, room int64, g *gate) (*fixture, *ProviderTurns) {
+	turns := &ProviderTurns{}
+	f := placesProject(t, "CSR", turns, []config.Provider{{Name: "lan", MaxAgents: 20}}, g)
+	f.p.Budget = budgetOf(room * 4 << 30)
+	f.p.Workspace = dirPerRef{f.ws}
+	f.ws.Prepares = []workspace.PrepareReply{{Dir: "/runs/CSR-1"}} // the team run's
+	f.ws.Removes = []error{nil}
+	return f, turns
+}
+
+func managerSteps(refs ...string) map[string][]string {
+	steps := map[string][]string{"CSR-1": {runNew}}
+	for _, ref := range refs {
+		steps[ref] = []string{strings.Replace(managerRun, "CSR-2", ref, 1)}
+	}
+	return steps
+}
+
+func allStarted(g *gate, refs ...string) bool {
+	return !slices.ContainsFunc(refs, func(ref string) bool { return !g.isStarted("/runs/" + ref) })
+}
+
+// Three manager jobs of one answer run side by side next to a team run, and
+// the next poll names all four. A job for one in flight is not started
+// again, one that ends leaves the others going with their memory and
+// provider places, and a drain waits for them all.
+func TestSeveralManagerJobsRunSideBySide(t *testing.T) {
+	g := newGate("/runs/CSR-1", "/runs/CSR-2", "/runs/CSR-3", "/runs/CSR-4")
+	f, turns := managersFixture(t, 6, g)
+	app := &fakeApp{onNext: perRef(managerSteps("CSR-2", "CSR-3", "CSR-4"))}
+	inPlay := func() int { turns.mu.Lock(); defer turns.mu.Unlock(); return len(turns.inPlay["lan"]) }
+	jobs := managerJobsJSON("lan", "CSR-2", "CSR-3", "CSR-4")
+	drain := make(chan struct{})
+	phase := 0
+	polls := runLoop(t, f, app, nil, drain, func(n int, req cinderline.PollRequest, _ func()) reply {
+		switch {
+		case phase == 0:
+			phase = 1
+			if !req.Idle || req.ManagerSlots != 5 {
+				t.Errorf("first poll: idle %v, manager_slots %d; want the team slot and the 5 runs that fit beside it", req.Idle, req.ManagerSlots)
+			}
+			return answer(t, proj, jobJSON+","+jobs)
+		case phase == 1:
+			if want := []string{"CSR-1", "CSR-2", "CSR-3", "CSR-4"}; !slices.Equal(req.Running, want) || req.ManagerSlots != 2 {
+				t.Errorf("poll next to four runs: running %v, manager_slots %d; want %v and 2", req.Running, req.ManagerSlots, want)
+			}
+			if !allStarted(g, "CSR-1", "CSR-2", "CSR-3", "CSR-4") {
+				break
+			}
+			if st := f.p.Status(); !slices.Equal(st.Managers, []string{"CSR-2", "CSR-3", "CSR-4"}) {
+				t.Errorf("status names manager runs %v", st.Managers)
+			}
+			if got := reserved(f.p.Budget); got != 16<<30 || inPlay() != 3 {
+				t.Errorf("four runs reserve %d, %d in play on lan; want 16 GiB and 3", got, inPlay())
+			}
+			phase = 2
+			close(g.release["/runs/CSR-3"])
+		case phase == 2 && !slices.Contains(req.Running, "CSR-3"):
+			if want := []string{"CSR-1", "CSR-2", "CSR-4"}; !slices.Equal(req.Running, want) || req.ManagerSlots != 3 {
+				t.Errorf("poll after CSR-3 ended: running %v, manager_slots %d; want %v and 3", req.Running, req.ManagerSlots, want)
+			}
+			if got := reserved(f.p.Budget); got != 12<<30 || inPlay() != 2 {
+				t.Errorf("three runs reserve %d, %d in play on lan; want 12 GiB and 2", got, inPlay())
+			}
+			phase = 3
+			close(drain)
+			close(g.release["/runs/CSR-1"])
+			close(g.release["/runs/CSR-2"])
+			return answer(t, proj, "")
+		case phase == 3 && slices.Equal(req.Running, []string{"CSR-4"}):
+			phase = 4
+			if req.ManagerSlots != 0 || req.ManagerIdle || !f.p.InFlight() {
+				t.Errorf("draining next to CSR-4: manager_slots %d, manager_idle %v, in flight %v", req.ManagerSlots, req.ManagerIdle, f.p.InFlight())
+			}
+			close(g.release["/runs/CSR-4"])
+		}
+		if phase > 2 {
+			return answer(t, proj, "")
+		}
+		return answer(t, proj, managerJobsJSON("lan", "CSR-2", "CSR-4")) // in flight: not started again
+	})
+	if phase != 4 {
+		t.Fatalf("ended in phase %d after %d polls", phase, len(polls))
+	}
+	for _, ref := range []string{"CSR-1", "CSR-2", "CSR-3", "CSR-4"} {
+		if l := lastsOf(app, ref); len(l) != 1 || l[0].Outcome != "finished" {
+			t.Errorf("%s lasts = %+v, want one finished turn", ref, l)
+		}
+	}
+	if reserved(f.p.Budget) != 0 || f.p.InFlight() {
+		t.Errorf("after the drain: reserved %d, in flight %v", reserved(f.p.Budget), f.p.InFlight())
+	}
+	noneLeft(t, turns)
+}
+
+// A poll offers no more manager slots than runs fit next to its team slot.
+// A job whose memory is gone when the answer comes is left, and so is the
+// one after it. Where one run fits, the team's slot and the managers' take
+// turns, also next to a manager run.
+func TestManagerSlotsFitTheMemory(t *testing.T) {
+	g := newGate("/runs/CSR-2", "/runs/CSR-3", "/runs/CSR-4")
+	f, _ := managersFixture(t, 4, g)
+	other := func(runs int64) { // another project's runs, in place of what they held
+		if ok, _ := f.p.Budget.reserve(context.Background(), "other", runs*4<<30); !ok {
+			t.Errorf("no memory for %d other runs", runs)
+		}
+	}
+	app := &fakeApp{onNext: perRef(managerSteps("CSR-2", "CSR-3", "CSR-4"))}
+	type offer struct {
+		team     bool
+		managers int
+	}
+	var offers []offer
+	runLoop(t, f, app, nil, nil, func(n int, req cinderline.PollRequest, stop func()) reply {
+		offers = append(offers, offer{req.Idle, req.ManagerSlots})
+		if req.ManagerIdle != (req.ManagerSlots > 0) {
+			t.Errorf("poll %d: manager_idle %v with manager_slots %d", n, req.ManagerIdle, req.ManagerSlots)
+		}
+		if n > 0 && !slices.Equal(req.Running, []string{"CSR-2"}) {
+			t.Errorf("poll %d: running %v, want CSR-2 alone, the one that still fitted", n, req.Running)
+		}
+		switch n {
+		case 0:
+			other(3)
+			return answer(t, proj, managerJobsJSON("lan", "CSR-2", "CSR-3", "CSR-4"))
+		case 1:
+			other(2)
+		case 5:
+			other(3)
+		case 6:
+			stop()
+		}
+		return answer(t, proj, "")
+	})
+	want := []offer{{true, 3}, {false, 0}, {true, 0}, {false, 1}, {true, 0}, {false, 1}, {false, 0}}
+	if !slices.Equal(offers, want) {
+		t.Errorf("team slot and manager slots offered per poll = %v, want %v", offers, want)
+	}
+}
+
+// A conversation that does not start holds off new manager runs only: the
+// ones in flight go on, with their status, and a team run may start. A plain
+// stop then waits for every run.
+func TestAManagerJobThatDoesNotStartEndsNoOther(t *testing.T) {
+	g := newGate("/runs/CSR-2", "/runs/CSR-3", "/runs/CSR-4")
+	g.linger = 50 * time.Millisecond
+	f, _ := managersFixture(t, 9, g)
+	app := &fakeApp{onNext: perRef(managerSteps("CSR-2", "CSR-4"))}
+	jobs := managerJobsJSON("lan", "CSR-2", "CSR-3", "CSR-4")
+	at := strings.Index(jobs, "CSR-3")
+	jobs = jobs[:at] + strings.Replace(jobs[at:], `"client":"claude"`, `"client":"nope"`, 1)
+	held := false
+	runLoop(t, f, app, nil, nil, func(n int, req cinderline.PollRequest, stop func()) reply {
+		if n == 0 {
+			return answer(t, proj, jobs)
+		}
+		if len(req.Report.Errors) > 0 && allStarted(g, "CSR-2", "CSR-4") {
+			held = true
+			if req.Report.Errors[0].Issue != "CSR-3" || !req.Idle || req.ManagerSlots != 0 || !slices.Equal(req.Running, []string{"CSR-2", "CSR-4"}) {
+				t.Errorf("poll during the hold: errors %+v, idle %v, manager_slots %d, running %v; want CSR-3's error, the team slot alone and the other two running", req.Report.Errors, req.Idle, req.ManagerSlots, req.Running)
+			}
+			stop()
+		}
+		return answer(t, proj, "")
+	})
+	if !held {
+		t.Fatal("no poll during the hold")
+	}
+	if got := g.stopped.Load(); got != 2 {
+		t.Errorf("the loop ended after %d of its 2 stopped runs", got)
+	}
+}
+
+// The budget and the provider places name a run by its slot, so no two
+// slots of a project share a name.
+func TestEverySlotHasItsOwnName(t *testing.T) {
+	p := newFixture(t).p
+	names := map[string]int{}
+	for n := managerSlot - maxManagers + 1; n < config.MaxParallel; n++ {
+		if other, ok := names[p.slot(n)]; ok {
+			t.Errorf("slots %d and %d are both named %q", other, n, p.slot(n))
+		}
+		names[p.slot(n)] = n
 	}
 }

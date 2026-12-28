@@ -991,19 +991,28 @@ func (p *Project) ForgeTaken() string {
 func (p *Project) InFlight() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return len(p.status.Issues) > 0 || p.status.Manager != "" || p.upkeeping
+	return len(p.status.Issues) > 0 || len(p.status.Managers) > 0 || p.upkeeping
 }
 
-// managerSlot is the Project Manager's slot; the team's are 0 up to the
-// project's Parallel (decision 2026-11-30-one-queue in the app repository).
-const managerSlot = -1
+// managerSlot is the Project Manager's first slot, the others count down
+// from it; the team's are 0 up to the project's Parallel (decision
+// 2026-11-30-one-queue in the app repository). The app decides how many of
+// the maxManagers, the contract's limit, get a run (decision
+// 2026-12-28-parallel-manager-slots).
+const (
+	managerSlot = -1
+	maxManagers = 10
+)
 
-// slot names one of the project's slots in the budget.
+// slot names one of the project's slots in the budget and the provider
+// places, each its own name.
 func (p *Project) slot(n int) string {
-	switch n {
-	case managerSlot:
+	switch {
+	case n == managerSlot:
 		return p.Config.ID() + " manager"
-	case 0:
+	case n < managerSlot:
+		return p.Config.ID() + " manager " + strconv.Itoa(-n)
+	case n == 0:
 		return p.Config.ID()
 	}
 	return p.Config.ID() + " " + strconv.Itoa(n+1)

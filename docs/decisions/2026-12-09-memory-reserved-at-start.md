@@ -8,7 +8,7 @@
 
 1. **A poll holds no memory.** A poll offers a slot (`idle`, `manager_idle`) only while its run fits next to the runs going: as many team slots as runs of the project's size fit in what the budget has left, one when nothing is held (a run larger than the budget runs alone). It reserves nothing for the offer.
 2. **A run reserves its memory as its job starts.** The reservation is taken when the answer's job starts in its slot, and held to the run's end, as before. A job whose run no longer fits then (another project's run started since the poll) is left for a later poll: it is not started, claims nothing (2026-11-16-runner-protocol-v2), reports no error and sets no start hold. Once one job of an answer is left, the answer's later team jobs are too: every run of a project takes the same memory.
-3. **Turns stay.** Where only one run fits, a project's team and manager slots still take turns at being offered.
+3. *(Amended by [2026-12-28-parallel-manager-slots](2026-12-28-parallel-manager-slots.md): there are several manager slots.)* **Turns stay.** Where only one run fits, a project's team and manager slots still take turns at being offered.
 4. **The wait shown is the last poll's.** A project waits for memory while its last poll had a free slot and no room for its run: `cinderline status` and the page show it, and it is logged once when it starts, per project (no longer per slot). A poll with no free slot, or with room, ends it.
 
 Rejected: an idle poll reserving fewer slots, or a fair order across projects (options 1 and 2 of the issue). Both keep the speculative hold and add bookkeeping to the budget, and an idle project's second offer could still shut out another project's second run poll after poll.

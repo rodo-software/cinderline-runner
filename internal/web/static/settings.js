@@ -286,7 +286,7 @@
       if (!failed) said = t("Already at the latest release.");
       keep(null);
     }
-    const runs = (st.projects || []).flatMap((p) => [...p.issues || [], ...p.manager ? [p.manager] : []]);
+    const runs = (st.projects || []).flatMap((p) => [...p.issues || [], ...p.managers || []]);
     const [text, cls] = u === "running" ? [t("Updating… The runner restarts with the new version once its runs in flight have finished."), ""]
       : draining ? [runs.length ? t("Draining: the runner stops once its runs in flight have finished: {runs}.", { runs: runs.join(", ") })
         : t("Draining: the runner stops once its runs in flight have finished."), ""]

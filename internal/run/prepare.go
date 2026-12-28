@@ -228,7 +228,7 @@ func (p *Project) issueBranch(ref string) string {
 // work or merge the base into it, though it may resume its session. say
 // gets a line of what it does now, for the run's prepare step (CLR-445).
 func (p *Project) prepareRun(ctx context.Context, c *cinderline.Client, proj cinderline.Project, jb cinderline.Job, slot int, fg forge.Forge, base string, say func(string)) (*job, *conflict, *held, error) {
-	ref, team, manager, repo := jb.Issue.Ref, jb.Team, slot == managerSlot, p.Config.HasRepository()
+	ref, team, manager, repo := jb.Issue.Ref, jb.Team, slot <= managerSlot, p.Config.HasRepository()
 	lead := team.Agents[0]
 	var err error
 	// Before anything reads the base: an empty repository has none yet.

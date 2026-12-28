@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "69a81134ce16f4e5fd70c771f48cda03abdee9403f0f200b7b22f85453eb68dd"
+const contractSHA256 = "a6ea7d75f6fc9df9e62f6f73d2dedcfc0bfdf216760fe5a29c8fa3d972d07128"
 
 // ProofRequest is the body of POST /proof, which carries no token: the id of
 // the runner token and a random value (app decision 2026-12-27-workspace-moves).
@@ -32,10 +32,15 @@ type PollRequest struct {
 	Report  Report   `json:"report"`
 	Running []string `json:"running"` // never null
 	Idle    bool     `json:"idle"`
-	// ManagerIdle says the runner's Project Manager slot is free. Only a
-	// runner with the slot sends it, false too, as sending the field claims
-	// it (decision 2026-11-17-project-manager).
+	// ManagerIdle says ManagerSlots is above 0, for an app that does not
+	// read it. False is sent too, as sending the field claims the slot
+	// (decision 2026-11-17-project-manager).
 	ManagerIdle bool `json:"manager_idle"`
+	// ManagerSlots is how many more Project Manager runs can start now, next
+	// to the team slots offered. 0 is sent too, as sending the field asks for
+	// ManagerJobs (decision 2026-12-28-parallel-project-managers in the app
+	// repository).
+	ManagerSlots int `json:"manager_slots"`
 	// MaxParallel is the most team runs at once; only a runner with more
 	// than one team slot sends it, and then gets Jobs (decision
 	// 2026-11-30-one-queue in the app repository).
@@ -391,10 +396,13 @@ type PollAnswer struct {
 	ReviewAfter int     `json:"review_after"` // seconds
 	Project     Project `json:"project"`
 	Job         *Job    `json:"job"` // nil: no work
-	// ManagerJob is the job for the runner's Project Manager slot, nil:
-	// none. Only when the poll said ManagerIdle, null unless it was true
-	// (decision 2026-11-17-project-manager).
+	// ManagerJob is the one Project Manager job of an app that does not read
+	// ManagerSlots; nil: none (decision 2026-11-17-project-manager).
 	ManagerJob *Job `json:"manager_job"`
+	// ManagerJobs are the Project Manager jobs to start, at most ManagerSlots;
+	// nil: the app sent none, as one that does not read ManagerSlots does
+	// (decision 2026-12-28-parallel-project-managers in the app repository).
+	ManagerJobs []Job `json:"manager_jobs"`
 	// manager_watched is left unread on purpose (decision 2026-12-10-no-manager-prepare-ahead).
 	// Locale is the app language of the person who paired the runner token,
 	// for the local page (decision 2026-12-10-page-language); "" from an app

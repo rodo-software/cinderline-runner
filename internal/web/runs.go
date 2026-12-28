@@ -65,7 +65,7 @@ func (h *Handlers) inFlight() []string {
 	}
 	var refs []string
 	for _, p := range h.Status().Projects {
-		for _, ref := range append(slices.Clone(p.Issues), p.Manager) {
+		for _, ref := range slices.Concat(p.Issues, p.Managers) {
 			refs = append(refs, p.ID+"/"+ref)
 		}
 	}

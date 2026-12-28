@@ -68,7 +68,7 @@ type job struct {
 	// connections are the connections loaded for the run, with their
 	// credentials, for the gateway of every agent turn, never the check (CLR-479).
 	connections []environment.Connection
-	// manager is a run in the Project Manager slot: it reads a fresh clone
+	// manager is a run in a Project Manager slot: it reads a fresh clone
 	// of the base, never commits or pushes, and refuses a check, publish or
 	// resolve step (CLR-194).
 	manager bool
@@ -237,7 +237,7 @@ func (p *Project) run(ctx context.Context, c *cinderline.Client, proj cinderline
 			defer tr.Discard() // after steps, whose last step has ended
 		}
 	}
-	prep := tr.Step("prepare", transcript.Start{Manager: slot == managerSlot})
+	prep := tr.Step("prepare", transcript.Start{Manager: slot <= managerSlot})
 	defer func() {
 		if r := recover(); r != nil {
 			log.Error("panic", "stack", string(debug.Stack()))

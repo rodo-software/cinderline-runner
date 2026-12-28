@@ -666,7 +666,7 @@ func TestHousekeepingSkipsTheIssuesInFlight(t *testing.T) {
 	app := &fakeApp{onPoll: func(int, cinderline.PollRequest) reply {
 		return answer(t, proj, `"held":[{"ref":"CSR-8","session":"keep"},{"ref":"CSR-9","session":"keep"}],"review":[{"ref":"CSR-1","title":"T","merge":false},{"ref":"CSR-7","title":"T","merge":false}]`)
 	}}
-	l := &loop{p: f.p, c: app.client(t), ctx: context.Background(), running: []string{"CSR-1", ""}, manager: "CSR-2", runDone: make(chan ended, 3), upkeepDone: make(chan []cinderline.ReviewFact, 1), review: time.Minute}
+	l := &loop{p: f.p, c: app.client(t), ctx: context.Background(), running: []string{"CSR-1", ""}, managers: [maxManagers]string{"CSR-2"}, runDone: make(chan ended, 3), upkeepDone: make(chan []cinderline.ReviewFact, 1), review: time.Minute}
 	l.poll()
 	refs := l.upkeepRefs
 	<-l.upkeepDone

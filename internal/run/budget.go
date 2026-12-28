@@ -11,7 +11,7 @@ const headroom = 1 << 30
 
 // Budget is the memory the runs of the whole runner share: Docker's total
 // memory less headroom (decision 2026-11-24-agent-memory-limit). Each slot
-// (a project's team run or its Project Manager run) reserves its run's
+// (a project's team run or Project Manager run) reserves its run's
 // memory from its run's start to its end; a poll offers the slots whose
 // runs fit in what is left, but holds nothing while it is out (decision
 // 2026-12-09-memory-reserved-at-start). It is safe for concurrent use:

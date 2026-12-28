@@ -101,7 +101,8 @@ paths:
         active top-level In progress issue with a team, or of the Project
         Manager, that is not in `running` to Blocked with a note; names the
         runs to stop; offers a job to an idle runner, and a Project Manager
-        job to a free manager slot; and, when asked, says what to do with held
+        job to a free manager slot, or several to a runner that sends
+        `manager_slots`; and, when asked, says what to do with held
         sessions and which Review branches to keep current.
 
         All of it is about the issues of one person, the one the runner token
@@ -777,8 +778,8 @@ components:
           $ref: '#/components/schemas/Report'
         running:
           type: array
-          maxItems: 20
-          description: The top-level issues the runner works on now, and those whose last `next` request still waits in its outbox. A reference the app does not know comes back in `stop`.
+          maxItems: 30
+          description: The top-level issues the runner works on now, its Project Manager runs included, and those whose last `next` request still waits in its outbox. A reference the app does not know comes back in `stop`.
           items:
             type: string
             maxLength: 50
@@ -812,7 +813,7 @@ components:
                 maximum: 200
         waiting:
           type: array
-          maxItems: 20
+          maxItems: 30
           description: >-
             The runs of `running` whose turn waits now for a place on a model
             provider (decision 2026-11-25-provider-places). Left out, none
@@ -833,9 +834,24 @@ components:
           description: >-
             The runner has a free Project Manager slot (decision
             2026-11-17-project-manager). Only a runner with that slot sends
-            it: it runs the project's one Project Manager issue there, in
+            it: it runs a Project Manager issue there, in
             parallel with the run in its own slot. Without it, a Project
-            Manager issue comes as `job`, before the team issues.
+            Manager issue comes as `job`, before the team issues. Without
+            `manager_slots` beside it the runner runs one at a time. With it,
+            `manager_idle` is true when `manager_slots` is above 0.
+        manager_slots:
+          type: integer
+          minimum: 0
+          maximum: 10
+          description: >-
+            How many more Project Manager runs the runner can start now,
+            beside the workflow slots it offers in the same poll (decision
+            2026-12-28-parallel-project-managers). Only a runner that runs
+            several at once sends it, in every poll with a `report`, next to
+            `manager_idle`: the answer then has `manager_jobs`, and
+            `manager_job` is null. The app reads it for the runner's other
+            projects too: without it, one running conversation holds back the
+            next in each of them. Left out, everything is as before.
         max_parallel:
           type: integer
           minimum: 1
@@ -1749,23 +1765,40 @@ components:
             on (decision 2026-11-30-question-holds-its-issue). Null: no
             work. A poll without `manager_idle` gets a Project Manager issue
             here first, the same way. Also null when the poll had
-            `manager_idle`, but it was false or `manager_job` is given, while
+            `manager_idle`, but it was false or `manager_job` is given (with
+            `manager_slots`: it was 0 or `manager_jobs` uses all of it), while
             another Project Manager issue that could start now waits in a
-            project of the workspace on the same runner instance: it goes
-            first when memory is short (decision
-            2026-12-22-manager-issues-first).
+            project of the workspace on the same runner instance, this one
+            included: it goes first when memory is short (decision
+            2026-12-22-manager-issues-first). One whose person already has
+            the full number of Project Manager runs in its project could not
+            start now: the project's setting, or one without `manager_slots`.
         manager_job:
           oneOf:
             - $ref: '#/components/schemas/Job'
             - type: 'null'
           description: |
-            Only when the poll had `manager_idle`; null unless it was true.
+            Only when the poll had `manager_idle`; null unless it was true,
+            and always null when the poll had `manager_slots`.
             The first To do Project Manager issue, chosen as `job` is, when
             the project has a Project Manager: its `team` is the manager as a
             team of one agent named `Project Manager`, without workers. Its
             run follows the same steps in the manager slot, next to the run
             in the job slot; it is never checked or published, and its turns
             get a `manager` token.
+        manager_jobs:
+          type: array
+          maxItems: 10
+          items:
+            $ref: '#/components/schemas/Job'
+          description: |
+            Only when the poll had `manager_slots` (decision
+            2026-12-28-parallel-project-managers): the first To do Project
+            Manager issues of the runner's person that are not among the
+            `running` ones, each chosen as `manager_job` is, in their own
+            order. At most `manager_slots`, and at most the project's own
+            setting (1 to 10) minus the Project Manager issues in `running`,
+            so per person. Run each as a `manager_job`, in a slot of its own.
         jobs:
           type: array
           maxItems: 10
@@ -1994,7 +2027,7 @@ components:
             The provider from the poll's `provider_places` that the job takes
             an admission place on (decision 2026-11-25-provider-places): the
             model provider of the run's first turn when it is listed there,
-            else null. One answer, `job`, `jobs` and `manager_job` together,
+            else null. One answer, `job`, `jobs`, `manager_job` and `manager_jobs` together,
             names a provider at most as often as its `free`. The run is in play
             on it from now until it ends. Left out, null: the poll had no
             `provider_places`, or the app predates them.

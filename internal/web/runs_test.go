@@ -217,7 +217,7 @@ func TestRunIsLiveBetweenTwoSteps(t *testing.T) {
 		s.Begin("CLR", issue, t1).Step("prepare", transcript.Start{}).End("failed", "")
 		s.Begin("CLR", issue, t2).Step("prepare", transcript.Start{}).End("ok", "")
 	}
-	st := localapi.Status{Projects: []localapi.ProjectStatus{{Project: "acme-CLR", ID: "CLR", Issues: []string{"CLR-1"}, Manager: "CLR-2"}}}
+	st := localapi.Status{Projects: []localapi.ProjectStatus{{Project: "acme-CLR", ID: "CLR", Issues: []string{"CLR-1"}, Managers: []string{"CLR-2"}}}}
 	dir := t.TempDir()
 	tok, h := token(t, dir), Handler(dir, port, Handlers{Transcripts: s, Config: func() *config.Config { return &config.Config{} },
 		Status: func() localapi.Status { return st }})

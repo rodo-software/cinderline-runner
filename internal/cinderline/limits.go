@@ -13,7 +13,7 @@ import (
 // the app repository). A request over one is refused for good, so the
 // runner cuts texts and lists to them before sending.
 const (
-	maxRunning        = 20    // poll running
+	maxRunning        = 30    // poll running
 	maxListed         = 200   // poll held, review, merge_checks and cancel_merges
 	maxErrors         = 50    // poll report.errors
 	MaxErrorMessage   = 2000  // poll report.errors[].message

@@ -156,8 +156,8 @@ func Busy(ctx context.Context, paths config.Paths, x workspace.Exec, st localapi
 		switch {
 		case s.Project == p.Label() && len(s.Issues) > 0:
 			return Refused{fmt.Errorf("%s is running %s; rename it when the run has ended", p.Key, strings.Join(s.Issues, ", "))}
-		case s.Project == p.Label() && s.Manager != "":
-			return Refused{fmt.Errorf("%s is running the Project Manager on %s; rename it when the run has ended", p.Key, s.Manager)}
+		case s.Project == p.Label() && len(s.Managers) > 0:
+			return Refused{fmt.Errorf("%s is running the Project Manager on %s; rename it when the run has ended", p.Key, strings.Join(s.Managers, ", "))}
 		}
 	}
 	if _, err := os.Stat(run.OutboxFile(paths.State, p)); err == nil {

@@ -91,20 +91,27 @@ func TestPollSendsTheReportAndReadsTheAnswer(t *testing.T) {
 	}
 }
 
-// CLR-194: every poll says whether the Project Manager slot is free, false
-// too, as sending the field claims the slot; an answer without manager_job,
-// as older apps send, offers none, and one with it reads like job.
+// CLR-194, CLR-644: every poll says how many Project Manager slots are free,
+// 0 and false too, as sending the fields claims the slots; an answer without
+// manager_job, as older apps send, offers none, and one with it reads like
+// job. manager_jobs is nil only from an app that does not read manager_slots.
 func TestPollManagerSlot(t *testing.T) {
 	s := &server{status: []int{200}, body: `{"poll_after":30,"project":{"key":"CSR"},"job":null}`}
 	c := s.client(t)
 	ans, err := c.Poll(context.Background(), PollRequest{Running: []string{}})
-	if err != nil || ans.ManagerJob != nil || !strings.Contains(s.bodies[0], `"manager_idle":false`) {
+	if err != nil || ans.ManagerJob != nil || ans.ManagerJobs != nil || !strings.Contains(s.bodies[0], `"manager_idle":false,"manager_slots":0`) {
 		t.Errorf("answer %+v, %v; body %s", ans, err, s.bodies[0])
 	}
 	s = &server{status: []int{200}, body: `{"poll_after":30,"project":{"key":"CSR"},"job":null,"manager_job":{"issue":{"ref":"CSR-2","title":"Plan","body":"b"},"team":{"name":"Project Manager","agents":[{"name":"Project Manager","client":"claude"}]}}}`}
 	c = s.client(t)
 	ans, err = c.Poll(context.Background(), PollRequest{Running: []string{}, ManagerIdle: true})
 	if err != nil || ans.ManagerJob == nil || ans.ManagerJob.Issue.Ref != "CSR-2" || ans.ManagerJob.Team.Agents[0].Name != "Project Manager" || !strings.Contains(s.bodies[0], `"manager_idle":true`) {
+		t.Errorf("answer %+v, %v; body %s", ans, err, s.bodies[0])
+	}
+	s = &server{status: []int{200}, body: `{"poll_after":30,"project":{"key":"CSR"},"job":null,"manager_job":null,"manager_jobs":[]}`}
+	c = s.client(t)
+	ans, err = c.Poll(context.Background(), PollRequest{Running: []string{}, ManagerIdle: true, ManagerSlots: 2})
+	if err != nil || ans.ManagerJob != nil || ans.ManagerJobs == nil || !strings.Contains(s.bodies[0], `"manager_slots":2`) {
 		t.Errorf("answer %+v, %v; body %s", ans, err, s.bodies[0])
 	}
 }

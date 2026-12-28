@@ -383,7 +383,7 @@ func TestBusy(t *testing.T) {
 	none := &docker{}
 	for what, st := range map[string]localapi.Status{
 		"WEB-1": {Projects: []localapi.ProjectStatus{{Project: "WEB", Issues: []string{"WEB-1"}}}},
-		"WEB-2": {Projects: []localapi.ProjectStatus{{Project: "WEB", Manager: "WEB-2"}}},
+		"WEB-2": {Projects: []localapi.ProjectStatus{{Project: "WEB", Managers: []string{"WEB-2"}}}},
 	} {
 		if err := Busy(context.Background(), p, none.exec, st, web); !errors.As(err, new(Refused)) || !strings.Contains(err.Error(), what) {
 			t.Errorf("%s: %v", what, err)

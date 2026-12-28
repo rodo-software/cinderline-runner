@@ -186,7 +186,7 @@ type Docker struct {
 	Logger     *slog.Logger // retries of git network calls; nil means slog.Default()
 
 	// repoMu lets one fetch or push write the bare clone at a time: a
-	// project's team run and Project Manager run share it (CLR-194), and
+	// project's team runs and Project Manager runs share it (CLR-194), and
 	// git refuses a ref lock another git holds.
 	repoMu sync.Mutex
 

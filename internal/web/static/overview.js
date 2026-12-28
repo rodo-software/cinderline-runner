@@ -6,7 +6,10 @@
 
   const runsText = (p) => {
     const team = (p.issues || []).length;
-    if (!p.manager) return team === 1 ? t("1 run") : t("{n} runs", { n: team });
+    const m = (p.managers || []).length;
+    if (!m) return team === 1 ? t("1 run") : t("{n} runs", { n: team });
+    if (m > 1) return !team ? t("{n} Project Managers", { n: m })
+      : team === 1 ? t("1 run and {n} Project Managers", { n: m }) : t("{n} runs and {m} Project Managers", { n: team, m });
     if (!team) return t("the Project Manager");
     return team === 1 ? t("1 run and the Project Manager") : t("{n} runs and the Project Manager", { n: team });
   };
@@ -23,7 +26,7 @@
       d = el("details", "more", el("summary"), el("div", "more-body"));
       folds.set(key, d);
     }
-    const runs = (p.issues || []).length + (p.manager ? 1 : 0);
+    const runs = runCount(p);
     const poll = p.last_poll ? around(t("last poll {time}"), when(p.last_poll)) : [t("never polled")];
     d.firstChild.replaceChildren(
       el("span", "name", p.project),
@@ -32,7 +35,7 @@
       [t("Connected"), p.connected ? t("Yes") : t("No")],
       [t("Last poll"), p.last_poll ? when(p.last_poll) : t("Never")],
       [t("Runs in flight"), (p.issues || []).join(", ") || t("None")],
-      [t("Project Manager"), p.manager || t("Not running")],
+      [t("Project Manager"), (p.managers || []).join(", ") || t("Not running")],
     ];
     if (p.draining) rows.push([t("Draining"), t("Takes the new config when its runs have finished")]);
     if (p.run_memory) rows.push([t("Memory per run"), p.waits_for_memory ? t("{size}, waits for memory", { size: bytes(p.run_memory) }) : bytes(p.run_memory)]);
@@ -74,7 +77,7 @@
 
     const runs = projects.flatMap((p) => [
       ...(p.issues || []).map((ref) => [ref, p, ""]),
-      ...p.manager ? [[p.manager, p, " · " + t("Project Manager")]] : [],
+      ...(p.managers || []).map((ref) => [ref, p, " · " + t("Project Manager")]),
     ]);
     const ids = new Set();
     const lis = runs.map(([ref, p, what]) => {
@@ -152,7 +155,7 @@
   let last;
   listen("/api/status/stream", (st) => { last = st; findRuns().then(() => render(last)); });
   setInterval(() => last && render(last), 30000); // "3 minutes ago" moves on between events
-  const inFlight = () => (last?.projects || []).some((p) => (p.issues || []).length || p.manager);
+  const inFlight = () => (last?.projects || []).some((p) => runCount(p));
   setInterval(() => {
     if (document.visibilityState === "visible" && inFlight()) findRuns().then(() => render(last));
   }, 3000);

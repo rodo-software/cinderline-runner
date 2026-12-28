@@ -53,7 +53,7 @@ var waitFor = func(d time.Duration) time.Duration {
 // ended is how a run ended, for the loop.
 type ended struct {
 	ref     string
-	slot    int       // a team slot, or managerSlot
+	slot    int       // a team slot, or managerSlot or below
 	began   time.Time // when the loop started it
 	started bool
 	err     error
@@ -70,7 +70,9 @@ type loop struct {
 	running []string   // the team's runs in flight, by slot; "": the slot is free
 	slots   int        // the team slots at this poll; running is longer while runs of slots above it are in flight
 	runDone chan ended // room for every slot's run
-	manager string     // the Project Manager's run in flight; "": none
+	// managers are the Project Manager's runs in flight; managers[i] is
+	// slot managerSlot-i; "": the slot is free.
+	managers [maxManagers]string
 
 	upkeep     bool                         // a pass is in flight
 	upkeepRefs []string                     // the issues of the pass in flight
@@ -102,13 +104,13 @@ type loop struct {
 	forge string
 
 	// The team's slots share one hold, so a job that does not start is not
-	// tried again at once in the next free slot; the manager's is its own,
-	// so a manager run that does not start holds off no team run.
+	// tried again at once in the next free slot; the manager's slots share
+	// their own, so a manager run that does not start holds off no team run.
 	teamHold, managerHold startHold
 
 	waits        bool            // the last poll had a free slot but no room in the memory budget for its run
 	full         map[string]bool // by provider: the last poll that offered a slot had no free place on it
-	managerFirst bool            // the manager's slot is offered first at the next poll that has both free
+	managerFirst bool            // a manager's slot is offered first at the next poll that has both free
 	held         map[string]bool // by client: the last report had it usage_held (CLR-362)
 
 	// heldModels are, by client, those of the last report (CLR-593).
@@ -138,8 +140,8 @@ type startHold struct {
 // new job and lets the run in flight finish.
 func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan struct{}) {
 	n := p.Config.Parallel(p.MaxParallelRuns)
-	// Room for the most slots a reload can give it, plus the manager's.
-	l := &loop{p: p, c: c, ctx: ctx, drain: drain, running: make([]string, n), slots: n, runDone: make(chan ended, config.MaxParallel+1), forge: p.Config.Forge, upkeepDone: make(chan []cinderline.ReviewFact, 1), watchDone: make(chan []cinderline.MergeCheckFact, 1), review: defaultReviewAfter, pollAfter: defaultPollAfter, connections: p.Config.Connections, signInDone: make(chan signInFound)}
+	// Room for the most slots a reload can give it, plus the managers'.
+	l := &loop{p: p, c: c, ctx: ctx, drain: drain, running: make([]string, n), slots: n, runDone: make(chan ended, config.MaxParallel+maxManagers), forge: p.Config.Forge, upkeepDone: make(chan []cinderline.ReviewFact, 1), watchDone: make(chan []cinderline.MergeCheckFact, 1), review: defaultReviewAfter, pollAfter: defaultPollAfter, connections: p.Config.Connections, signInDone: make(chan signInFound)}
 	var endSignIns context.CancelFunc
 	l.signInCtx, endSignIns = context.WithCancel(ctx)
 	defer endSignIns()
@@ -153,15 +155,13 @@ func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan s
 	}
 	restarted := p.Restarted
 	for {
-		if l.draining && !l.teamBusy() && l.manager == "" && !l.upkeep && !l.watching && !l.swapping() && !(restarted != nil && l.restarting()) {
+		if l.draining && !l.teamBusy() && len(l.managerRefs()) == 0 && !l.upkeep && !l.watching && !l.swapping() && !(restarted != nil && l.restarting()) {
 			return
 		}
 		select {
 		case <-ctx.Done():
-			for _, ref := range append(slices.Clone(l.running), l.manager) {
-				if ref != "" {
-					<-l.runDone // the run sees ctx too and ends without a word
-				}
+			for range len(l.teamRefs()) + len(l.managerRefs()) {
+				<-l.runDone // the run sees ctx too and ends without a word
 			}
 			if l.upkeep {
 				<-l.upkeepDone
@@ -255,8 +255,9 @@ func (l *loop) poll() (wait time.Duration) {
 	// out holds none, so an idle project cannot shut out another's run
 	// (decision 2026-12-09-memory-reserved-at-start, CLR-414).
 	room := l.room(team || mgr)
+	first := 0 // the manager slots offered before the team's
 	if team && mgr && l.managerFirst && room > 0 {
-		req.ManagerIdle, room = true, room-1
+		first, room = 1, room-1
 	}
 	var offered []int // the team slots offered
 	for i, ref := range l.running[:l.slots] {
@@ -265,11 +266,16 @@ func (l *loop) poll() (wait time.Duration) {
 		}
 	}
 	room -= len(offered)
-	req.ManagerIdle = req.ManagerIdle || mgr && room > 0
-	req.Idle = len(offered) > 0
+	var managerOffered []int // the manager slots offered
+	for i, ref := range l.managers {
+		if mgr && ref == "" && len(managerOffered) < first+room {
+			managerOffered = append(managerOffered, managerSlot-i)
+		}
+	}
+	req.Idle, req.ManagerSlots, req.ManagerIdle = len(offered) > 0, len(managerOffered), len(managerOffered) > 0
 	if team && mgr {
 		// Both free: the slots take turns at going first, so where only one
-		// run fits the team's offer does not shut out the manager's for good.
+		// run fits the team's offer does not shut out the managers' for good.
 		l.managerFirst = !l.managerFirst
 	}
 	// The places on the limited providers are reserved for the poll, so no
@@ -396,25 +402,14 @@ func (l *loop) poll() (wait time.Duration) {
 		// An app before parallel runs answers with one job and runs one at a time.
 		jobs = []cinderline.Job{*ans.Job}
 	}
-	if req.Idle && !l.draining {
-		// The jobs past the reserved slots are offers left for a later poll.
-		free := offered
-		for _, jb := range jobs {
-			if len(free) == 0 {
-				break
-			}
-			if l.holds(jb.Issue.Ref) {
-				continue
-			}
-			if !l.reserve(free[0], jb.Issue.Ref) {
-				break // every run takes the same memory: once one does not fit, none does
-			}
-			l.start(proj, jb, free[0], req.ProviderPlaces)
-			free = free[1:]
-		}
+	managerJobs := ans.ManagerJobs
+	if managerJobs == nil && ans.ManagerJob != nil && len(l.managerRefs()) == 0 {
+		// An app that does not read manager_slots answers with one job and runs one at a time.
+		managerJobs = []cinderline.Job{*ans.ManagerJob}
 	}
-	if ans.ManagerJob != nil && req.ManagerIdle && !l.draining && !l.holds(ans.ManagerJob.Issue.Ref) && l.reserve(managerSlot, ans.ManagerJob.Issue.Ref) {
-		l.start(proj, *ans.ManagerJob, managerSlot, req.ProviderPlaces)
+	if !l.draining {
+		l.startJobs(proj, jobs, offered, req.ProviderPlaces)
+		l.startJobs(proj, managerJobs, managerOffered, req.ProviderPlaces)
 	}
 
 	if req.MergeChecks != nil {
@@ -696,10 +691,7 @@ func (l *loop) hold(clients []cinderline.ReportClient) {
 // runningRefs are the runs in flight and the runs whose report waits in the
 // outbox, the team's first.
 func (l *loop) runningRefs() []string {
-	refs := l.teamRefs()
-	if l.manager != "" {
-		refs = append(refs, l.manager)
-	}
+	refs := append(l.teamRefs(), l.managerRefs()...)
 	for _, ref := range l.c.Queued() {
 		if !slices.Contains(refs, ref) {
 			refs = append(refs, ref)
@@ -709,8 +701,14 @@ func (l *loop) runningRefs() []string {
 }
 
 // teamRefs are the team's runs in flight, by slot; never nil.
-func (l *loop) teamRefs() []string {
-	return slices.DeleteFunc(slices.Clone(l.running), func(ref string) bool { return ref == "" })
+func (l *loop) teamRefs() []string { return refsIn(l.running) }
+
+// managerRefs are the Project Manager's runs in flight, by slot; never nil.
+func (l *loop) managerRefs() []string { return refsIn(l.managers[:]) }
+
+// refsIn are the runs in slots that are not free, a slice of its own.
+func refsIn(slots []string) []string {
+	return slices.DeleteFunc(append([]string{}, slots...), func(ref string) bool { return ref == "" })
 }
 
 // teamRoom is how many more team runs may start: the slots less the runs
@@ -726,7 +724,7 @@ func (l *loop) teamBusy() bool { return len(l.teamRefs()) > 0 }
 
 // holds says a run in any slot, or the upkeep pass in flight, works on ref.
 func (l *loop) holds(ref string) bool {
-	return ref != "" && (ref == l.manager || slices.Contains(l.running, ref) || slices.Contains(l.upkeepRefs, ref))
+	return ref != "" && (slices.Contains(l.managers[:], ref) || slices.Contains(l.running, ref) || slices.Contains(l.upkeepRefs, ref))
 }
 
 // idle says the runner can start a team run now: a team slot is free and
@@ -735,11 +733,11 @@ func (l *loop) idle() bool {
 	return l.teamRoom() > 0 && !l.draining && l.dockerOK && l.p.hasClients() && !time.Now().Before(l.teamHold.at)
 }
 
-// managerIdle says the Project Manager slot can start a run now: no manager
-// run is in flight. The team's runs and an upkeep pass work in their own
-// clones and do not block the manager's (CLR-194).
+// managerIdle says a Project Manager run can start now: one of its slots is
+// free. The team's runs and an upkeep pass work in their own clones and do
+// not block the manager's (CLR-194).
 func (l *loop) managerIdle() bool {
-	return l.manager == "" && !l.draining && l.dockerOK && l.p.hasClients() && !time.Now().Before(l.managerHold.at)
+	return len(l.managerRefs()) < maxManagers && !l.draining && l.dockerOK && l.p.hasClients() && !time.Now().Before(l.managerHold.at)
 }
 
 // room is how many of the project's runs fit in the memory budget now, for
@@ -782,7 +780,7 @@ func (l *loop) reserve(slot int, ref string) bool {
 	}
 	ok, _ := p.Budget.reserve(l.ctx, p.slot(slot), p.runMemory())
 	if !ok {
-		p.Log.Info("job left for a later poll: another run took the memory since the poll", "project", p.Config.Key, "issue", ref, "manager", slot == managerSlot)
+		p.Log.Info("job left for a later poll: another run took the memory since the poll", "project", p.Config.Key, "issue", ref, "manager", slot <= managerSlot)
 	}
 	return ok
 }
@@ -810,11 +808,29 @@ func (p *Project) release(slot int) {
 	}
 }
 
+// startJobs starts jobs in the free slots, in order. Those past the slots
+// are offers left for a later poll.
+func (l *loop) startJobs(proj cinderline.Project, jobs []cinderline.Job, free []int, places []cinderline.ProviderPlace) {
+	for _, jb := range jobs {
+		if len(free) == 0 {
+			return
+		}
+		if l.holds(jb.Issue.Ref) {
+			continue
+		}
+		if !l.reserve(free[0], jb.Issue.Ref) {
+			return // every run takes the same memory: once one does not fit, none does
+		}
+		l.start(proj, jb, free[0], places)
+		free = free[1:]
+	}
+}
+
 // start runs the job in its slot, in its own goroutine. The ref is running
 // at once, so no poll can miss it, and a job that names a provider of the
 // poll's places is in play on it at once.
 func (l *loop) start(proj cinderline.Project, jb cinderline.Job, slot int, places []cinderline.ProviderPlace) {
-	ref, manager, began := jb.Issue.Ref, slot == managerSlot, time.Now()
+	ref, manager, began := jb.Issue.Ref, slot <= managerSlot, time.Now()
 	if i := slices.IndexFunc(l.p.Providers, func(pr config.Provider) bool { return pr.Name == jb.Provider }); i >= 0 &&
 		slices.ContainsFunc(places, func(pl cinderline.ProviderPlace) bool { return pl.Provider == jb.Provider }) {
 		pr := l.p.Providers[i]
@@ -843,15 +859,18 @@ func (l *loop) start(proj cinderline.Project, jb cinderline.Job, slot int, place
 			logs(s, why)
 		}
 	}
+	n := slot + 1 // for the log, from 1 in each kind
 	if manager {
-		l.manager = ref
-		l.p.setStatus(func(s *localapi.ProjectStatus) { s.Manager = ref })
+		n = -slot
+		l.managers[managerSlot-slot] = ref
+		refs := l.managerRefs()
+		l.p.setStatus(func(s *localapi.ProjectStatus) { s.Managers = refs })
 	} else {
 		l.running[slot] = ref
 		refs := l.teamRefs()
 		l.p.setStatus(func(s *localapi.ProjectStatus) { s.Issues = refs })
 	}
-	l.p.Log.Info("run started", "project", l.p.Config.Key, "issue", ref, "manager", manager, "slot", slot+1)
+	l.p.Log.Info("run started", "project", l.p.Config.Key, "issue", ref, "manager", manager, "slot", n)
 	if b := l.p.Budget; b != nil {
 		if size := b.Size(); l.p.runMemory() > size {
 			l.p.Log.Warn("run needs more memory than the whole budget, so it runs alone", "project", l.p.Config.Key, "issue", ref, "run", config.GiB(l.p.runMemory()), "budget", config.GiB(size))
@@ -875,10 +894,11 @@ func (l *loop) ended(e ended) {
 		p.Turns.leave(p.slot(e.slot), p.Providers) // wakes every project's loop when that frees a limited place
 	}
 	h := &l.teamHold
-	if e.slot == managerSlot {
+	if e.slot <= managerSlot {
 		h = &l.managerHold
-		l.manager = ""
-		p.setStatus(func(s *localapi.ProjectStatus) { s.Manager = "" })
+		l.managers[managerSlot-e.slot] = ""
+		refs := l.managerRefs()
+		p.setStatus(func(s *localapi.ProjectStatus) { s.Managers = refs })
 	} else {
 		l.running[e.slot] = ""
 		refs := l.teamRefs()

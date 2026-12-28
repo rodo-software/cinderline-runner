@@ -255,7 +255,7 @@ const projectState = (p, runs) => {
 
 // runCount is how many runs project p of /api/status has in flight, the
 // Project Manager's among them.
-const runCount = (p) => (p.issues || []).length + (p.manager ? 1 : 0);
+const runCount = (p) => (p.issues || []).length + (p.managers || []).length;
 
 // statuses is the entry of /api/status of each project of /api/config, or
 // undefined while the daemon has none: status names a project by its label,

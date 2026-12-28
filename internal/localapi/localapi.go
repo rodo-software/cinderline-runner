@@ -62,9 +62,9 @@ type ProjectStatus struct {
 	// Issues are the team runs in flight, one per busy slot (decision
 	// 2026-11-30-one-queue in the app repository).
 	Issues []string `json:"issues,omitempty"`
-	// Manager is the run in flight in the Project Manager slot, next to the
-	// team's run; "": none (decision 2026-11-17-project-manager).
-	Manager     string    `json:"manager,omitempty"`
+	// Managers are the Project Manager runs in flight, next to the team's
+	// (decision 2026-12-28-parallel-manager-slots).
+	Managers    []string  `json:"managers,omitempty"`
 	LastError   string    `json:"last_error,omitempty"` // the last failure; cleared by the next successful poll
 	LastErrorAt time.Time `json:"last_error_at,omitzero"`
 	// Draining: the loop needs a fresh one for the new config and takes no

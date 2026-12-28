@@ -90,8 +90,8 @@ func (c *CLI) status(args []string) int {
 		if len(p.Issues) > 0 {
 			parts = append(parts, "working on "+strings.Join(p.Issues, ", "))
 		}
-		if p.Manager != "" {
-			parts = append(parts, "Project Manager on "+p.Manager)
+		if len(p.Managers) > 0 {
+			parts = append(parts, "Project Manager on "+strings.Join(p.Managers, ", "))
 		}
 		if p.WaitsForMemory {
 			parts = append(parts, "waits for memory") // decision 2026-11-24-agent-memory-limit
@@ -329,14 +329,11 @@ func draining(st localapi.Status, project string) []localapi.ProjectStatus {
 }
 
 // inFlight is the issues the projects run now, each project's runs first,
-// then its Project Manager run.
+// then its Project Manager runs.
 func inFlight(projects []localapi.ProjectStatus) []string {
 	var issues []string
 	for _, p := range projects {
-		issues = append(issues, p.Issues...)
-		if p.Manager != "" {
-			issues = append(issues, p.Manager)
-		}
+		issues = append(append(issues, p.Issues...), p.Managers...)
 	}
 	return issues
 }
