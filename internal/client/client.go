@@ -53,8 +53,8 @@ type Turn struct {
 	// and project configuration although the turn has no Token; with one
 	// they load anyway (decision 2026-12-22-bare-entries).
 	RepositoryInstructions bool
-	// Skills are the skill packages the run loaded, for every turn of it
-	// (app decision 2026-11-26-skill-packages).
+	// Skills are the loaded skill packages of the run that the turn's agent
+	// gets (app decision 2026-11-26-skill-packages).
 	Skills []SkillMount
 	// Library is the host folder of the run's library skills, each as
 	// skills/<name>/SKILL.md, mounted read-only at

@@ -2,7 +2,7 @@
 
 ## Skill packages
 
-A skill package (app decision 2026-11-26-skill-packages) is code from a public git repository that the issue names. The runner mounts it into every turn of the issue's run, and the agent CLI runs it (decision 2026-11-26-skill-package-mounts). Treat a package like the repository's own code: it runs with everything the agent has.
+A skill package (app decision 2026-11-26-skill-packages) is code from a public git repository that the issue names. The runner mounts it into the turns of the issue's run, only those of the agents the job gives it to when the job says so (decision 2026-12-28-skill-packages-per-agent), and the agent CLI runs it (decision 2026-11-26-skill-package-mounts). Treat a package like the repository's own code: it runs with everything the agent has.
 
 ### What a package can reach
 

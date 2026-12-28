@@ -2037,8 +2037,10 @@ components:
           description: |
             The skill packages attached to the issue (decision
             2026-11-26-skill-packages), for every turn of its run, sub-issues
-            and workers included. Each is a public git repository pinned by a
-            commit the app resolved. The runner fetches it at that commit,
+            and workers included, but only the ones its agent names in its own
+            `skills` (`team.agents[]`, CL-1352) when it has that field. Each is
+            a public git repository pinned by a commit the app resolved. The
+            runner fetches it at that commit,
             refuses any other, and mounts it read-only into the agent
             containers, where each client loads it its own way (Claude Code
             with `--plugin-dir`); never into the clone or the prompt. A runner
@@ -2215,6 +2217,24 @@ components:
                     type: [string, 'null']
                   effort:
                     type: [string, 'null']
+                  skills:
+                    type: array
+                    maxItems: 10
+                    description: |
+                      The names of the job's `skills` that this agent loads
+                      (CL-1352, decision
+                      2026-12-28-built-in-packages-configurable), in each of
+                      its `run` and `resolve` steps, a sub-issue's included. Two
+                      agents of one job may differ. A name that is not in the
+                      job's `skills` is ignored. Empty: none. Left out: all of
+                      them. The runner still fetches and checks every package of
+                      the job once per run and reports it in
+                      `workspace.skills`; `library_skills` go to every agent. A
+                      runner that does not know the field ignores it and gives
+                      every agent all of them.
+                    items:
+                      type: string
+                      maxLength: 64
 
     SkillPackage:
       type: object

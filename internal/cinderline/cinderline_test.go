@@ -350,6 +350,18 @@ func TestJobSkillsDecode(t *testing.T) {
 	}
 }
 
+// CLR-622: an agent's skills left out are nil, for all of the job's
+// packages, and an empty list is not, for none.
+func TestTeamAgentSkillsDecode(t *testing.T) {
+	var team Team
+	if err := json.Unmarshal([]byte(`{"agents":[{"name":"a"},{"name":"b","skills":[]},{"name":"c","skills":["ponytail"]}]}`), &team); err != nil {
+		t.Fatal(err)
+	}
+	if a := team.Agents; a[0].Skills != nil || a[1].Skills == nil || len(a[1].Skills) != 0 || !slices.Equal(a[2].Skills, []string{"ponytail"}) {
+		t.Errorf("agents %+v", a)
+	}
+}
+
 // App decision 2026-12-02-diverged-branch-choices: the diverged facts go on
 // every poll, [] when none, so the app clears those no longer listed. They
 // are cut to the app's limits: a fact whose issue or heads do not fit is

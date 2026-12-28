@@ -138,6 +138,22 @@ func (p *Project) skillPackages(ctx context.Context, c *cinderline.Client, ref s
 	return loaded, states
 }
 
+// agentSkills are the run's loaded packages that agent gets: those its skills
+// names, or all of them without that list. A name that is not among them is
+// ignored (decision 2026-12-28-skill-packages-per-agent).
+func agentSkills(loaded []client.SkillMount, agent cinderline.TeamAgent) []client.SkillMount {
+	if agent.Skills == nil {
+		return loaded
+	}
+	var own []client.SkillMount
+	for _, s := range loaded {
+		if slices.Contains(agent.Skills, s.Name) {
+			own = append(own, s)
+		}
+	}
+	return own
+}
+
 // fillPackage is the volume of checked package s: with a bundle, filled
 // from the zip c downloads into the cache, never from s.URL, with no
 // fallback to it; otherwise fetched from s.URL.

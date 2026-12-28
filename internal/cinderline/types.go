@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "a6ea7d75f6fc9df9e62f6f73d2dedcfc0bfdf216760fe5a29c8fa3d972d07128"
+const contractSHA256 = "7b99e8cd9670d1f241a1a32ad46e40d1a89ea2a18bf9e2943a720455990d664b"
 
 // ProofRequest is the body of POST /proof, which carries no token: the id of
 // the runner token and a random value (app decision 2026-12-27-workspace-moves).
@@ -486,8 +486,9 @@ type Job struct {
 	// place on from now until it ends; "": none, or an app before provider
 	// places (decision 2026-11-25-provider-places in the app repository).
 	Provider string `json:"provider"`
-	// Skills are the skill packages attached to the issue, for every turn of
-	// the run (decision 2026-11-26-skill-packages in the app repository).
+	// Skills are the skill packages of the run (decision
+	// 2026-11-26-skill-packages in the app repository), for the turns of
+	// each agent whose TeamAgent.Skills names them.
 	// Untrusted: each is checked before any of it is used (run.checkSkill).
 	Skills []Skill `json:"skills"`
 	// LibrarySkills are the library skills set on the issue, each one
@@ -603,6 +604,9 @@ type TeamAgent struct {
 	Client string  `json:"client"`
 	Model  *string `json:"model"`
 	Effort *string `json:"effort"`
+	// Skills are the names of the job's Skills this agent loads; nil: all of
+	// them, empty: none (decision 2026-12-28-skill-packages-per-agent).
+	Skills []string `json:"skills"`
 }
 
 // HeldItem says what to do with a held issue's session and clone: keep,

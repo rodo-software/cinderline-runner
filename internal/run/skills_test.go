@@ -17,7 +17,9 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/cinderline"
 	"github.com/rodo-software/cinderline-runner/internal/client"
 	"github.com/rodo-software/cinderline-runner/internal/config"
+	"github.com/rodo-software/cinderline-runner/internal/environment"
 	"github.com/rodo-software/cinderline-runner/internal/tools"
+	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
 var commit = strings.Repeat("a", 40)
@@ -245,6 +247,113 @@ func TestRunReportsSkillStates(t *testing.T) {
 	}
 	if s := app.requests()[0].Workspace.Skills; s != nil {
 		t.Errorf("workspace.skills %+v, want none", s)
+	}
+}
+
+// CLR-622: a turn gets only the loaded packages its agent's skills names, on
+// a new and a resumed session, as the resolver of a conflict too; an agent
+// without the field gets all, and a name that is no package of the job is
+// ignored. Each package is still fetched and reported once for the run.
+func TestTurnGetsItsAgentsSkills(t *testing.T) {
+	f := newFixture(t)
+	fl := &fills{}
+	f.p.fillSkill = fl.fill
+	f.ws.MergeBases = append([]workspace.MergeBaseReply{{}, {Conflicts: []string{"a.go"}}}, f.ws.MergeBases...)
+	f.ws.Logs = []workspace.LogReply{{Log: "abc fix"}}
+	f.ws.Cleans = fill(1, workspace.BoolReply{Yes: true})
+	f.ws.Ancestors = fill(2, workspace.IsAncestorReply{Yes: true})
+	f.ws.Markers = fill(1, workspace.BoolReply{})
+	step := func(agent, session string) string {
+		return `{"kind":"run","issue":{"ref":"CSR-1","title":"Fix it"},"agent":"` + agent + `","session":"` + session + `","token":null,"prompt":"Do it."}`
+	}
+	steps := []string{step("Coder", "new"), step("Reviewer", "new"), step("Coder", "resume"), step("Reviewer", "resume"), step("Old", "new"), step("Unknown", "new"),
+		`{"kind":"publish","resolve_conflicts":true}`, `{"kind":"resolve","agent":"Resolver","session":"new","token":null,"prompt":"Resolve."}`}
+	want := []string{"ponytail", "", "ponytail", "", "ponytail impeccable", "ponytail", "impeccable"}
+	for _, s := range []string{"c", "r", "c", "r", "o", "u", "m"} {
+		f.cl.Runs = append(f.cl.Runs, ok(s, "Done."))
+	}
+	app := &fakeApp{onNext: stepsOf(steps...)}
+	jb := soloJob()
+	jb.Skills = []cinderline.Skill{pkg("ponytail", "https://github.com/o/ponytail", ""), pkg("impeccable", "https://github.com/o/impeccable", "plugin"), pkg("bad", "ftp://x/y", "")}
+	jb.Team.Agents = []cinderline.TeamAgent{
+		{Name: "Coder", Client: "claude", Skills: []string{"ponytail"}},
+		{Name: "Reviewer", Client: "claude", Skills: []string{}},
+		{Name: "Old", Client: "claude"},
+		{Name: "Unknown", Client: "claude", Skills: []string{"nope", "bad", "ponytail"}},
+		{Name: "Resolver", Client: "claude", Skills: []string{"impeccable"}},
+	}
+	if _, err := f.p.run(context.Background(), app.client(t), proj, jb, 0); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, turn := range turns(f.cl) {
+		var names []string
+		for _, s := range turn.Skills {
+			names = append(names, s.Name)
+		}
+		got = append(got, strings.Join(names, " "))
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("packages per turn %q, want %q", got, want)
+	}
+	if len(fl.calls) != 2 {
+		t.Errorf("fetched %q, want each package once", fl.calls)
+	}
+	states := []cinderline.SkillState{{Name: "ponytail", State: "loaded"}, {Name: "impeccable", State: "loaded"}, {Name: "bad", State: "failed"}}
+	for _, r := range app.requests() {
+		if !slices.Equal(r.Workspace.Skills, states) {
+			t.Errorf("workspace.skills %+v, want %+v", r.Workspace.Skills, states)
+		}
+	}
+}
+
+// CLR-622: on every client, a turn's container and command hold its own
+// agent's packages and nothing of another agent's.
+func TestAgentsSkillsPerClient(t *testing.T) {
+	for _, name := range []string{"claude", "codex", "opencode", "gemini", "vibe", "agy"} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.p.fillSkill = (&fills{contents: map[string]tools.SkillContents{
+				"https://github.com/o/ponytail":   {Skills: []string{"ponytail-help"}, Extension: true, Plugins: []string{".opencode/plugins/ponytail.js"}},
+				"https://github.com/o/impeccable": {Skills: []string{"impeccable"}},
+			}}).fill
+			f.env.Runs = make([]environment.RunReply, 3)
+			f.p.Clients = map[string]client.Client{name: &client.CLI{Name: name, Project: "CSR", Env: f.env, Credential: "key", MCPURL: "https://cs.example/mcp",
+				Exec: func(context.Context, []string, ...string) (string, error) { return "", nil }}}
+			var steps []string
+			for _, agent := range []string{"Coder", "Reviewer", "Helper"} {
+				steps = append(steps, `{"kind":"run","issue":{"ref":"CSR-1","title":"Fix it"},"agent":"`+agent+`","session":"new","token":null,"prompt":"Do it."}`)
+			}
+			model := "openrouter/m"
+			jb := soloJob()
+			jb.Skills = []cinderline.Skill{pkg("ponytail", "https://github.com/o/ponytail", ""), pkg("impeccable", "https://github.com/o/impeccable", "")}
+			jb.Team.Agents = []cinderline.TeamAgent{
+				{Name: "Coder", Client: name, Model: &model, Skills: []string{"ponytail"}},
+				{Name: "Reviewer", Client: name, Model: &model, Skills: []string{"impeccable"}},
+				{Name: "Helper", Client: name, Model: &model, Skills: []string{}},
+			}
+			app := &fakeApp{onNext: stepsOf(steps...)}
+			if _, err := f.p.run(context.Background(), app.client(t), proj, jb, 0); err != nil {
+				t.Fatal(err)
+			}
+			var specs []environment.Spec
+			for _, c := range f.env.Calls() {
+				if c.Method == "Run" {
+					specs = append(specs, c.Args[0].(environment.Spec))
+				}
+			}
+			if len(specs) != 3 {
+				t.Fatalf("%d turns, want 3: %+v", len(specs), app.lasts())
+			}
+			for i, own := range []string{"ponytail", "impeccable", ""} {
+				all := strings.Join(slices.Concat(specs[i].Mounts, specs[i].Cmd, specs[i].Env), "\n")
+				for _, p := range []string{"ponytail", "impeccable"} {
+					if got := strings.Contains(all, p); got != (p == own) {
+						t.Errorf("turn %d has %s: %v, want only %q:\n%s", i+1, p, got, own, all)
+					}
+				}
+			}
+		})
 	}
 }
 

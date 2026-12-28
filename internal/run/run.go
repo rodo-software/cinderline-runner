@@ -57,7 +57,7 @@ type job struct {
 	mergeWait        time.Duration   // the project's wait for a merge the publish step asked for
 	fg               forge.Forge
 	ws               cinderline.RunWorkspace
-	skills           []client.SkillMount // the skill packages loaded, for every turn
+	skills           []client.SkillMount // the skill packages loaded, for the turns of each agent that gets them (agentSkills)
 	library          string              // the host folder of the library skills written, for every turn; "": none
 	librarySkills    []string            // the names of the library skills in library
 	tools            *tools.Mount        // the tools mount from the run's prepare, for every turn; nil: the CLI's
@@ -773,7 +773,7 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 		setError(last, err)
 		return last, nil
 	}
-	turn := client.Turn{Dir: j.dir, Isolated: j.isolate, OwnState: j.ownState, Attachments: attachmentsDir(p.State, p.Config, j.ref), Prompt: step.Prompt, MaxTurns: j.team.MaxTurns, MaxMinutes: j.team.MaxMinutes, Skills: j.skills, Library: j.library, LibrarySkills: j.librarySkills, Idle: j.idle, Allow: p.allowHosts(issue, step.AllowHosts, j.hosts), OpenHosts: j.hosts.Policy == config.HostsLog, Tools: j.tools, Compose: j.compose}
+	turn := client.Turn{Dir: j.dir, Isolated: j.isolate, OwnState: j.ownState, Attachments: attachmentsDir(p.State, p.Config, j.ref), Prompt: step.Prompt, MaxTurns: j.team.MaxTurns, MaxMinutes: j.team.MaxMinutes, Library: j.library, LibrarySkills: j.librarySkills, Idle: j.idle, Allow: p.allowHosts(issue, step.AllowHosts, j.hosts), OpenHosts: j.hosts.Policy == config.HostsLog, Tools: j.tools, Compose: j.compose}
 	var prev *client.Usage // the resumed session's usage total before the turn
 	var s session          // the session resumed
 	switch step.Session {
@@ -807,6 +807,7 @@ func (p *Project) agentTurn(ctx context.Context, c *cinderline.Client, j *job, h
 		}
 		on = a
 	}
+	turn.Skills = agentSkills(j.skills, agent)
 	turn.Model, turn.Effort, turn.Author = deref(agent.Model), deref(agent.Effort), gitAuthor(j.team, agent.Name)
 	// The turn's own host policy: the gateway refuses what it would not let this agent reach.
 	turn.Gateway = p.turnGateway(j.hosts.Policy == config.HostsStrict, j.connections)
