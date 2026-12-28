@@ -297,8 +297,8 @@ func DockerRemove(ctx context.Context, x workspace.Exec, list, rm []string, keep
 }
 
 // ownImage matches the images the runner builds, by its own tags, and the
-// published default image pulled by digest. One with a version tag is a
-// project's: the README has compose files name it.
+// published default image older runners pulled by digest. One with a version
+// tag is a project's: the README had compose files name it.
 var ownImage = regexp.MustCompile("^(" + name.Name + "-(proxy|default):[0-9a-f]{12}|" + regexp.QuoteMeta(environment.PublishedImage) + "@sha256:[0-9a-f]{64})$")
 
 // RemoveOldImages removes the proxy and default images of other versions of
@@ -306,10 +306,19 @@ var ownImage = regexp.MustCompile("^(" + name.Name + "-(proxy|default):[0-9a-f]{
 // One in use stays, as there is no --force, and is an error after the others
 // are removed.
 func RemoveOldImages(ctx context.Context, x workspace.Exec) error {
+	// During an update the old runner's last turns point LocalImage at its own
+	// image again. Removing that image's other tag would then keep the image,
+	// and leave it without any name once LocalImage moves on. So move it first;
+	// while this version's image is not built yet, the old ones wait for the
+	// next start.
+	_, tagErr := x(ctx, nil, "docker", "tag", environment.DefaultRef(), environment.LocalImage)
 	// --digests: without it the digest of an image with no tag is empty, also in a format that names it.
 	return DockerRemove(ctx, x, []string{"image", "ls", "--digests", "--format", `{{.Repository}}{{if eq .Tag "<none>"}}@{{.Digest}}{{else}}:{{.Tag}}{{end}}`,
 		"--filter", "reference=" + name.Name + "-proxy", "--filter", "reference=" + name.Name + "-default", "--filter", "reference=" + environment.PublishedImage,
 	}, []string{"image", "rm"}, func(ref string) bool {
+		if tagErr != nil && strings.HasPrefix(ref, name.Name+"-default:") {
+			return false
+		}
 		return ownImage.MatchString(ref) && ref != environment.ProxyTag() && ref != environment.DefaultRef()
 	})
 }

@@ -238,7 +238,7 @@ A turn the provider refused for its sign-in or key is reported as `signed_out` i
 
 `cinderline service install` registers a user-level service (a launchd LaunchAgent on macOS, a systemd user unit on Linux, a logon scheduled task on Windows) that runs `cinderline run` at login and starts it now; on a machine where it is already installed, it starts it unless it runs. Neither checks Docker: the runner serves its web page even when Docker is not installed or not running, and checks Docker every 10 seconds for as long as it runs. A stopped Docker Desktop, or rootless Docker on Linux, it starts itself, once each time Docker stops; Docker on Linux that needs `sudo`, Colima and OrbStack you start yourself. While Docker is not fine the projects keep polling Cinderline but take no work, and tell Cinderline why; the Overview, under "Needs you", and `cinderline status` say what is wrong, and the projects take work again by themselves once Docker is fine. To keep Docker off, stop the runner. `cinderline status`, `cinderline logs` and `cinderline stop` talk to it; `cinderline service uninstall` stops and removes it. On Linux it needs systemd. `cinderline stop` stops it until the next login. Linux and Windows restart it after a crash; macOS does not, so check `cinderline status` there.
 
-`cinderline uninstall` asks for confirmation (`-yes` skips it), then removes the service, the runner's containers, networks, volumes and images (the default image, built or pulled, the proxy's and those built for a project's agent service), the config and state folders, every project's secrets and the runner's model and provider keys. It lists each project's Cinderline URL and key: revoke that runner token in Cinderline yourself. It leaves the binary and prints its path for you to delete.
+`cinderline uninstall` asks for confirmation (`-yes` skips it), then removes the service, the runner's containers, networks, volumes and images (the default image, also one an older version pulled, the proxy's and those built for a project's agent service), the config and state folders, every project's secrets and the runner's model and provider keys. It lists each project's Cinderline URL and key: revoke that runner token in Cinderline yourself. It leaves the binary and prints its path for you to delete.
 
 ## The web page
 
@@ -385,7 +385,7 @@ A project that needs a database brings it in that file. For a Laravel project wi
 ```yaml
 services:
   agent:
-    image: ghcr.io/rodo-software/cinderline-runner-default:v0.1.1
+    image: cinderline-default:local
     environment:
       DB_CONNECTION: mysql
       DB_HOST: mysql
@@ -411,7 +411,7 @@ volumes:
 
 The `mysql` volume keeps the databases, users and grants the agent's setup made for the issue's later turns; without it each turn starts with a new server.
 
-The agent's image here is the default image. For another toolchain, see "A project's own toolchain" below.
+The agent's image here is the default image, under the fixed name `cinderline-default:local`. The runner makes sure that name exists before it uses a compose file, and points it at its own build; of two runners of different versions on one Docker, the last one to build or check the image wins. For another toolchain, see "A project's own toolchain" below.
 
 A file is refused, with the reason in a progress line on the issue, when:
 
@@ -484,7 +484,7 @@ The runner also updates itself, unless `auto_update` is `"off"` (`cinderline aut
 
 When Cinderline needs a newer runner, it answers `426` with the minimum version. The runner then takes no new work for that project, logs one error and shows it in `cinderline status` ("cinderline needs runner ≥ X; run `cinderline update` and then `cinderline run`"), and asks again only once an hour.
 
-Agent containers run the default image, `ghcr.io/rodo-software/cinderline-runner-default`, pulled by a pinned digest for linux/amd64 and linux/arm64. When the pull fails, the run waits for the next poll; the runner builds the image locally from `images/default/Dockerfile` only while that file has no published pin. Once per start, when Docker is fine, the runner removes the default and proxy images of its other versions; one a container uses stays, and so does a default image with a version tag, as in the compose file above.
+Agent containers run the default image, which every machine builds itself from `images/default/Dockerfile`, on linux/amd64 and linux/arm64: the first time, which takes a few minutes, and again after an update that changed that file. PHP, Composer and Node have fixed versions; Debian's packages are those of the day it is built. When the build fails, the run waits for the next poll. Once per start, when Docker is fine, the runner removes the default and proxy images of its other versions, also a default image an older version pulled from ghcr.io; one a container uses stays, and so do `cinderline-default:local` and a pulled image with a version tag. A compose file that still names `ghcr.io/rodo-software/cinderline-runner-default` must switch to `cinderline-default:local`: that image gets no new versions and will be deleted.
 
 ## Build
 

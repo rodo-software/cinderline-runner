@@ -30,18 +30,15 @@ import (
 	"github.com/rodo-software/cinderline-runner/internal/workspace"
 )
 
-// PublishedImage is the default image on GHCR, multi-arch, without agent
-// CLIs (decision 2026-11-05-runner-rewrite-details point 2).
+// PublishedImage is the default image older runners pulled from GHCR. Nothing
+// pulls it any more; the removal of old images and uninstall still know it
+// (decision 2026-12-27-off-github).
 const PublishedImage = "ghcr.io/rodo-software/" + name.Name + "-runner-default"
 
-// publishedDigest pins the published image; publishedSum is the first 12 hex
-// of the SHA-256 of the images/default/Dockerfile it was built from, so a
-// changed Dockerfile is built locally until it is published and pinned again.
-// Pinned to tag v0.1.1 (CSR-151); repeat the pin after every Dockerfile
-// change (.github/workflows/default-image.yml, its header). Pin only a
-// manifest list with linux/amd64 and linux/arm64: a pinned image that fails
-// to pull stops the runs (decision 2026-11-24-default-image-amd64).
-var publishedDigest, publishedSum = "sha256:22dc9fdeda6197570675db35feb6826639a35ae3f16079151c7b3cddcb95e95d", "8bc0a5e245dc"
+// LocalImage is the default image's fixed name, for projects' compose files:
+// it points at the build of the runner that last built or checked it. Not
+// :latest, which compose pulls again although Docker has it.
+const LocalImage = name.Name + "-default:local"
 
 // ProxyEnv sends the agent's HTTP(S) traffic through the run's egress proxy;
 // the agent CLIs, git, Composer, npm and Go read either spelling, curl only
@@ -119,8 +116,8 @@ type Docker struct {
 	// apart (CLR-461: an IPv6 host would not survive joining), and the run's
 	// issue; nil: none.
 	OnOpened func(issue, host, port string)
-	// OnFetch is called before the default image is pulled or built, a slow
-	// first-time step; nil: none.
+	// OnFetch is called before the default image is built, a slow first-time
+	// step; nil: none.
 	OnFetch func()
 	// CA is the runner's CA folder (ca.Dir), whose certificate every agent
 	// and check container trusts; "": none, as in tests without one.
@@ -543,36 +540,22 @@ func DockerMemory(ctx context.Context, exec workspace.Exec) (int64, error) {
 	return n, nil
 }
 
-// DefaultRef is this binary's default image: the published one by its
-// pinned digest when a pin is set for this Dockerfile, else the locally
-// built one, whose tag is the Dockerfile's hash, so a runner with a changed
-// Dockerfile builds its own.
+// DefaultRef is this binary's default image, tagged with the hash of the
+// embedded Dockerfile, so a runner with a changed Dockerfile builds its own.
 func DefaultRef() string {
 	sum := sha256.Sum256(defaultimage.Dockerfile)
-	sumHex := hex.EncodeToString(sum[:6])
-	if publishedDigest == "" || publishedSum != sumHex {
-		return name.Name + "-default:" + sumHex
-	}
-	return PublishedImage + "@" + publishedDigest
+	return name.Name + "-default:" + hex.EncodeToString(sum[:6])
 }
 
-// Image returns DefaultRef's image, pulled or built when it is missing. A
-// failed pull of the pinned image is an error, not a local build from
-// unpinned inputs; the next poll tries again (decision
-// 2026-11-24-default-image-amd64).
+// Image returns DefaultRef's image, built locally when it is missing, and
+// points LocalImage at it.
 func (d *Docker) Image(ctx context.Context) (string, error) {
-	ref := DefaultRef()
-	if !strings.HasPrefix(ref, PublishedImage) {
-		return d.localImage(ctx, ref, map[string][]byte{"Dockerfile": defaultimage.Dockerfile}, d.OnFetch)
+	ref, err := d.localImage(ctx, DefaultRef(), map[string][]byte{"Dockerfile": defaultimage.Dockerfile}, d.OnFetch)
+	if err != nil {
+		return "", err
 	}
-	if _, err := d.exec(ctx, "docker", "image", "inspect", "--format", "{{.Id}}", ref); err == nil {
-		return ref, nil
-	}
-	if d.OnFetch != nil {
-		d.OnFetch()
-	}
-	if _, err := d.exec(ctx, "docker", "pull", "--quiet", ref); err != nil {
-		return "", fmt.Errorf("pull default image %s: %w", ref, err)
+	if _, err := d.exec(ctx, "docker", "tag", ref, LocalImage); err != nil {
+		return "", err
 	}
 	return ref, nil
 }

@@ -412,7 +412,9 @@ func TestBusy(t *testing.T) {
 // CLR-541: the proxy and default images of other versions go, built or
 // pulled by digest, never this version's, a published one a project's compose
 // file names by its version tag, or one the runner did not make, and never by
-// force (decision 2026-12-22-old-images-removed).
+// force (decision 2026-12-22-old-images-removed). The fixed name for compose
+// files stays and moves to this version's image first, so that it holds no old
+// one; before that image is built, the old default images wait.
 func TestRemoveOldImages(t *testing.T) {
 	current := []string{environment.DefaultRef(), environment.ProxyTag()}
 	old := []string{
@@ -422,23 +424,30 @@ func TestRemoveOldImages(t *testing.T) {
 	}
 	others := []string{
 		environment.PublishedImage + ":v0.1.1", environment.PublishedImage + "@<none>", environment.PublishedImage + "@",
-		"cinderline-proxy:mine", "cinderline-default:latest", "cinderline-web-agent:latest", "my/cinderline-proxy:000000000001",
+		"cinderline-proxy:mine", "cinderline-default:latest", environment.LocalImage, "cinderline-web-agent:latest", "my/cinderline-proxy:000000000001",
 	}
-	for name, tc := range map[string]struct{ have, want []string }{
-		"old ones":     {slices.Concat(current, others, old), old},
-		"only current": {current, nil},
-		"none":         {nil, nil},
+	for name, tc := range map[string]struct {
+		tagErr     error
+		have, want []string
+	}{
+		"old ones":                 {nil, slices.Concat(current, others, old), old},
+		"old ones, none built yet": {errors.New("no such image"), slices.Concat(others, old), old[1:]},
+		"only current":             {nil, current, nil},
+		"none":                     {nil, nil, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var calls [][]string
 			err := RemoveOldImages(t.Context(), func(_ context.Context, _ []string, argv ...string) (string, error) {
 				calls = append(calls, argv)
-				if len(calls) == 1 {
+				switch len(calls) {
+				case 1:
+					return "", tc.tagErr
+				case 2:
 					return strings.Join(tc.have, "\n") + "\n", nil
 				}
 				return "", nil
 			})
-			want := [][]string{{"docker", "image", "ls", "--digests", "--format", `{{.Repository}}{{if eq .Tag "<none>"}}@{{.Digest}}{{else}}:{{.Tag}}{{end}}`,
+			want := [][]string{{"docker", "tag", environment.DefaultRef(), "cinderline-default:local"}, {"docker", "image", "ls", "--digests", "--format", `{{.Repository}}{{if eq .Tag "<none>"}}@{{.Digest}}{{else}}:{{.Tag}}{{end}}`,
 				"--filter", "reference=cinderline-proxy", "--filter", "reference=cinderline-default", "--filter", "reference=" + environment.PublishedImage}}
 			if tc.want != nil {
 				want = append(want, append([]string{"docker", "image", "rm"}, tc.want...))

@@ -62,7 +62,6 @@ func scripted(outs []string, errs map[int]error) (*Docker, *[]execCall) {
 }
 
 func TestImageExists(t *testing.T) {
-	pin(t, "", "")
 	d, calls := scripted(nil, nil)
 	tag, err := d.Image(context.Background())
 	if err != nil {
@@ -71,14 +70,19 @@ func TestImageExists(t *testing.T) {
 	if !strings.HasPrefix(tag, "cinderline-default:") || len(tag) != len("cinderline-default:")+12 {
 		t.Errorf("tag = %q, want cinderline-default:<12 hex of the Dockerfile>", tag)
 	}
-	want := []execCall{{nil, []string{"docker", "image", "inspect", "--format", "{{.Id}}", tag}}}
+	if tag != DefaultRef() { // the removal of old images keeps DefaultRef
+		t.Errorf("tag = %q, DefaultRef = %q", tag, DefaultRef())
+	}
+	want := []execCall{
+		{nil, []string{"docker", "image", "inspect", "--format", "{{.Id}}", tag}},
+		{nil, []string{"docker", "tag", tag, "cinderline-default:local"}},
+	}
 	if !reflect.DeepEqual(*calls, want) {
 		t.Errorf("calls =\n%q\nwant\n%q", *calls, want)
 	}
 }
 
 func TestImageBuiltWhenMissing(t *testing.T) {
-	pin(t, "", "")
 	var built []byte
 	d, calls := scripted(nil, map[int]error{0: errors.New("no such image")})
 	record := d.Exec
@@ -93,12 +97,17 @@ func TestImageBuiltWhenMissing(t *testing.T) {
 		}
 		return record(ctx, env, argv...)
 	}
+	fetches := 0
+	d.OnFetch = func() { fetches++ }
 	tag, err := d.Image(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(*calls) != 2 {
-		t.Fatalf("calls = %q, want inspect and build", *calls)
+	if fetches != 1 { // CSR-151: the slow step is announced once
+		t.Errorf("OnFetch called %d times, want 1", fetches)
+	}
+	if len(*calls) != 3 || !reflect.DeepEqual((*calls)[2].Argv, []string{"docker", "tag", tag, LocalImage}) {
+		t.Fatalf("calls = %q, want inspect, build and the fixed name's tag", *calls)
 	}
 	build := (*calls)[1].Argv
 	if want := []string{"docker", "build", "--quiet", "--tag", tag}; !reflect.DeepEqual(build[:len(want)], want) || len(build) != len(want)+1 {
@@ -114,7 +123,7 @@ func TestImageBuiltWhenMissing(t *testing.T) {
 
 func TestDefaultDockerfile(t *testing.T) {
 	s := string(defaultimage.Dockerfile)
-	for _, want := range []string{"php:8.4", "composer", "setup_22.x", " git ", "pdo_mysql", "--uid 1000", "USER runner",
+	for _, want := range []string{"php:8.4", "composer", "node:22.", "/bin/npm ", "/bin/npx ", " git ", "pdo_mysql", "--uid 1000", "USER runner",
 		" chromium ", "CHROME_PATH=/usr/bin/chromium", "PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium", "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1", "--no-sandbox", "update.googleapis.com"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("Dockerfile lacks %q", want)
@@ -423,27 +432,27 @@ func TestRun(t *testing.T) {
 		"-e", "ANTHROPIC_API_KEY", "-e", "CINDERLINE_TOKEN",
 		"-v", "cinderline-CSR-runs:/runs", image, "claude", "-p", "<stdin:the prompt>")
 	got := calls()
-	if len(got) != 9 {
+	if len(got) != 10 {
 		t.Fatalf("calls =\n%q", got)
 	}
-	if want := (execCall{turn.Env, agent}); !reflect.DeepEqual(got[5], want) {
-		t.Errorf("agent call =\n%q\nwant\n%q", got[5], want)
+	if want := (execCall{turn.Env, agent}); !reflect.DeepEqual(got[6], want) {
+		t.Errorf("agent call =\n%q\nwant\n%q", got[6], want)
 	}
 	// The project's hosts first, then the client's.
-	if want := []string{proxyTag(), "cs.example:443", "api.anthropic.com:443"}; !reflect.DeepEqual(got[3].Argv[len(got[3].Argv)-3:], want) {
-		t.Errorf("proxy call = %q, want it to end in %q", got[3].Argv, want)
+	if want := []string{proxyTag(), "cs.example:443", "api.anthropic.com:443"}; !reflect.DeepEqual(got[4].Argv[len(got[4].Argv)-3:], want) {
+		t.Errorf("proxy call = %q, want it to end in %q", got[4].Argv, want)
 	}
 	wantAfter := []execCall{
 		{nil, []string{"docker", "logs", "cinderline-CSR-CSR-31-proxy"}},
 		{nil, []string{"docker", "rm", "--force", "--volumes", "cinderline-CSR-CSR-31-agent", "cinderline-CSR-CSR-31-proxy"}},
 		{nil, []string{"docker", "network", "rm", "cinderline-CSR-CSR-31"}},
 	}
-	if !reflect.DeepEqual(got[0].Argv[:3], []string{"docker", "image", "inspect"}) || !reflect.DeepEqual(got[1].Argv[:3], []string{"docker", "image", "inspect"}) ||
-		got[2].Argv[1] != "network" || got[3].Argv[1] != "run" || got[4].Argv[2] != "connect" {
-		t.Errorf("before the agent: %q, want image, proxy image, network, proxy, its egress", got[:5])
+	if !reflect.DeepEqual(got[0].Argv[:3], []string{"docker", "image", "inspect"}) || got[1].Argv[1] != "tag" || !reflect.DeepEqual(got[2].Argv[:3], []string{"docker", "image", "inspect"}) ||
+		got[3].Argv[1] != "network" || got[4].Argv[1] != "run" || got[5].Argv[2] != "connect" {
+		t.Errorf("before the agent: %q, want image, its fixed name, proxy image, network, proxy, its egress", got[:6])
 	}
-	if !reflect.DeepEqual(got[6:9], wantAfter) {
-		t.Errorf("after the agent:\n%q\nwant\n%q", got[6:9], wantAfter)
+	if !reflect.DeepEqual(got[7:10], wantAfter) {
+		t.Errorf("after the agent:\n%q\nwant\n%q", got[7:10], wantAfter)
 	}
 	for _, c := range got {
 		if strings.Contains(strings.Join(c.Argv, " "), secret) {
@@ -466,7 +475,7 @@ func TestRunMarksOnlyAppApprovedHosts(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{proxyTag(), "192.168.1.5:443", "mirror.example:443", "api.anthropic.com:443", "public:app.example:443", "public:mirror.example:443"}
-	got := calls()[3].Argv
+	got := calls()[4].Argv
 	if !slices.Equal(got[len(got)-len(want):], want) {
 		t.Fatalf("proxy argv = %q, want suffix %q", got, want)
 	}
@@ -746,7 +755,7 @@ func TestRunOutOfMemory(t *testing.T) {
 		t.Errorf("inspect = %q, want %q", inspected(got), want)
 	}
 	// Read before the teardown removes the container.
-	if len(got) != 10 || got[7].Argv[1] != "inspect" || got[8].Argv[1] != "rm" {
+	if len(got) != 11 || got[8].Argv[1] != "inspect" || got[9].Argv[1] != "rm" {
 		t.Errorf("calls = %q, want the inspect before the teardown", got)
 	}
 }
@@ -780,8 +789,8 @@ func TestRunOutOfMemoryLateFlag(t *testing.T) {
 	if _, err := d.Run(context.Background(), turn); !errors.As(err, new(*OutOfMemoryError)) {
 		t.Errorf("Run = %v, want OutOfMemoryError", err)
 	}
-	if n := len(calls()); reads != 3 || n != 12 {
-		t.Errorf("inspected %d times in %d calls, want 3 in 12", reads, n)
+	if n := len(calls()); reads != 3 || n != 13 {
+		t.Errorf("inspected %d times in %d calls, want 3 in 13", reads, n)
 	}
 }
 
@@ -827,7 +836,7 @@ func TestRunFailedCommandStillTearsDown(t *testing.T) {
 	if !errors.As(err, &exit) || exit.ExitCode() != 2 || errors.Is(err, ErrTimeout) {
 		t.Errorf("Run = %v, want exit code 2", err)
 	}
-	if got := calls(); len(got) != 10 || got[9].Argv[1] != "network" {
+	if got := calls(); len(got) != 11 || got[10].Argv[1] != "network" {
 		t.Errorf("calls = %q, want the teardown", got)
 	}
 }
@@ -844,7 +853,7 @@ func TestRunCancelledStillTearsDown(t *testing.T) {
 		t.Errorf("Run = %v, want Canceled", err)
 	}
 	got := calls()
-	if len(got) != 9 || !reflect.DeepEqual(got[7].Argv[:2], []string{"docker", "rm"}) {
+	if len(got) != 10 || !reflect.DeepEqual(got[8].Argv[:2], []string{"docker", "rm"}) {
 		t.Errorf("calls = %q, want the teardown", got)
 	}
 }
@@ -917,8 +926,8 @@ func TestRunWithoutServicesRunsNoAgent(t *testing.T) {
 	if _, err := d.Run(context.Background(), turn); !errors.Is(err, boom) {
 		t.Errorf("Run = %v, want boom", err)
 	}
-	if got := calls(); len(got) != 7 || got[6].Argv[2] != "create" {
-		t.Errorf("calls = %q, want the two image inspects, network create, the leftovers removed and one more create", got)
+	if got := calls(); len(got) != 8 || got[7].Argv[2] != "create" {
+		t.Errorf("calls = %q, want the two image inspects, the fixed name, network create, the leftovers removed and one more create", got)
 	}
 }
 
@@ -946,7 +955,7 @@ func TestRunMemoryLimit(t *testing.T) {
 	if _, err := d.Run(context.Background(), turn); err != nil {
 		t.Fatal(err)
 	}
-	agent := calls()[5].Argv
+	agent := calls()[6].Argv
 	if !hasPair(agent, "--memory", "8589934592") || !hasPair(agent, "--memory-swap", "8589934592") {
 		t.Errorf("agent argv = %q, want --memory and --memory-swap 8589934592", agent)
 	}
@@ -1231,7 +1240,7 @@ func TestRunTrustsTheRunnersCA(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	agent := calls()[5].Argv
+	agent := calls()[6].Argv
 	mount := []string{"-v", authority.CertFile + ":" + CAPath + ":ro", "-e", "NODE_EXTRA_CA_CERTS=" + CAPath}
 	want := slices.Concat(mount, []string{imageTag(), "sh", "-c", trustScript, "sh", "claude", "-p", "<stdin:the prompt>"})
 	if !reflect.DeepEqual(agent[len(agent)-len(want):], want) {
@@ -1250,7 +1259,7 @@ func TestRunTrustsTheRunnersCA(t *testing.T) {
 	// CLR-248: the proxy gets a new intermediate of the CA by name, its
 	// certificate and key in the docker command's environment, never in its
 	// argv, and never the CA's own key.
-	proxy := calls()[3]
+	proxy := calls()[4]
 	if !hasPair(proxy.Argv, "-e", "PROXY_CA") || len(proxy.Env) != 1 || !strings.HasPrefix(proxy.Env[0], "PROXY_CA=-----BEGIN CERTIFICATE-----") {
 		t.Fatalf("proxy call = %q with env %d entries, want PROXY_CA by name", proxy.Argv, len(proxy.Env))
 	}
@@ -1432,7 +1441,7 @@ func TestRunStartsTheGatewayWithTheProxyOnly(t *testing.T) {
 	if _, err := d.Run(context.Background(), s); err != nil {
 		t.Fatal(err)
 	}
-	proxy, agent := calls()[3], calls()[5]
+	proxy, agent := calls()[4], calls()[6]
 	want := `PROXY_GATEWAY={"strict":true,"connections":[{"name":"cms","url":"https://cms.example/mcp","header":"","credential":"` + credential + `"}]}`
 	if !hasPair(proxy.Argv, "-e", "PROXY_GATEWAY") || !slices.Equal(proxy.Env, []string{want}) {
 		t.Errorf("proxy call = %q with env %q, want PROXY_GATEWAY by name", proxy.Argv, proxy.Env)
@@ -1453,7 +1462,7 @@ func TestRunStartsTheGatewayWithTheProxyOnly(t *testing.T) {
 	if _, err := d.Run(context.Background(), turn); err != nil {
 		t.Fatal(err)
 	}
-	if proxy := calls()[3]; slices.Contains(proxy.Argv, "PROXY_GATEWAY") || slices.Contains(proxy.Argv, "proxy:3129") || proxy.Env != nil {
+	if proxy := calls()[4]; slices.Contains(proxy.Argv, "PROXY_GATEWAY") || slices.Contains(proxy.Argv, "proxy:3129") || proxy.Env != nil {
 		t.Errorf("a turn without connections starts a gateway: %q, env %q", proxy.Argv, proxy.Env)
 	}
 }

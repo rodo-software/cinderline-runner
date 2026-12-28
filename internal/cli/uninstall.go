@@ -58,7 +58,7 @@ func (c *CLI) uninstall(args []string) int {
 		err = manage.DockerRemove(context.Background(), c.exec, []string{"volume", "ls", "--quiet", "--filter", "name=" + name.Name + "-"}, []string{"volume", "rm", "--force"}, unlabelledVolume.MatchString)
 	}
 	if err == nil {
-		// The default image, built or pulled, the proxy's, and those compose built for an agent service.
+		// The default image, also under its fixed name or as older runners pulled it, the proxy's, and those compose built for an agent service.
 		err = manage.DockerRemove(context.Background(), c.exec, []string{"image", "ls", "--quiet",
 			"--filter", "reference=" + name.Name + "-default", "--filter", "reference=" + name.Name + "-proxy",
 			"--filter", "reference=" + name.Name + "-*-agent", "--filter", "reference=" + environment.PublishedImage,

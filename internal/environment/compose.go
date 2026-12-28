@@ -221,6 +221,12 @@ func (d *Docker) composeProject(ctx context.Context, issue string, c *Compose, o
 	}
 	p.args = append(p.args, "--file", overrideFile)
 
+	// Any service may name LocalImage, and a Dockerfile may start from it.
+	// Every machine has the default image anyway: client detection runs in it.
+	if _, err := d.Image(ctx); err != nil {
+		return p, fmt.Errorf("default image: %w", err)
+	}
+
 	say := func(line string) {
 		if onLine != nil {
 			onLine(line)

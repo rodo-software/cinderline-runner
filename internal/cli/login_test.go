@@ -72,7 +72,7 @@ func TestLoginClientWithoutLogin(t *testing.T) {
 // and tools volume are already there. The fake docker stops login at the
 // state volume, before the real interactive docker run.
 func TestLoginFirstTimeLines(t *testing.T) {
-	const imageLine, toolsLine = "Fetching the agent image", "Installing the agent tools"
+	const imageLine, toolsLine = "Building the agent image", "Installing the agent tools"
 	for _, tc := range []struct {
 		name                       string
 		imageMissing, toolsMissing bool
@@ -88,7 +88,7 @@ func TestLoginFirstTimeLines(t *testing.T) {
 					if tc.imageMissing {
 						return "", errors.New("no such image")
 					}
-				case strings.HasPrefix(cmd, "docker pull"), strings.HasPrefix(cmd, "docker build"):
+				case strings.HasPrefix(cmd, "docker build"):
 					fetched = true
 					if !strings.Contains(out.String(), imageLine) {
 						t.Errorf("%s before the image line; stdout %q", cmd, out.String())

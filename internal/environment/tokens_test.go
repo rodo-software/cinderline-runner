@@ -73,7 +73,7 @@ not an ask
 		t.Errorf("opened %d times, ended with the turn: %v", opened, ended)
 	}
 	want := `{"name":"crm","url":"https://crm.example","header":"","credential":"","sign_in":true}`
-	if env := calls()[3].Env; len(env) != 1 || !strings.Contains(env[0], want) {
+	if env := calls()[4].Env; len(env) != 1 || !strings.Contains(env[0], want) {
 		t.Errorf("proxy's environment %q, want %s", env, want)
 	}
 }

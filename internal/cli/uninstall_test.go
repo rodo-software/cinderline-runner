@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -84,6 +85,12 @@ func TestUninstallDockerByLabel(t *testing.T) {
 	volumes := "docker volume ls --quiet --filter name=" + name.Name + "-"
 	images := "docker image ls --quiet --filter reference=" + name.Name + "-default --filter reference=" + name.Name + "-proxy" +
 		" --filter reference=" + name.Name + "-*-agent --filter reference=" + environment.PublishedImage
+	// Docker matches a reference without a tag to all of the image's tags.
+	for _, ref := range []string{environment.DefaultRef(), environment.LocalImage, environment.PublishedImage + ":v0.1.1"} {
+		if repo, _, _ := strings.Cut(ref, ":"); !slices.Contains(strings.Fields(images), "reference="+repo) {
+			t.Errorf("uninstall leaves %s", ref)
+		}
+	}
 	d.lists = map[string]string{
 		"docker ps --all --quiet --filter " + label:   "c1\nc2\n",
 		"docker network ls --quiet --filter " + label: "n1\n",
