@@ -1,4 +1,6 @@
-# Linux CI for Forgejo; macOS runs in .github/workflows/ci.yml; see decisions 2026-11-05-ci and 2026-11-12-ci-speedups.
+# The checks of every pull request, on Linux. The code for macOS and Windows is
+# compiled and analysed here too, its tests included, but no test runs on those
+# systems (decision 2026-12-27-off-github).
 name: ci
 on:
   push:
@@ -23,6 +25,19 @@ jobs:
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
       - run: staticcheck ./...
+      - run: GOOS=darwin go vet ./...
+      - run: GOOS=darwin staticcheck ./...
+      - run: GOOS=windows go vet ./...
+      - run: GOOS=windows staticcheck ./...
+      # The targets of .goreleaser.yaml.
+      - name: build the six release targets
+        run: |
+          for os in linux darwin windows; do
+            for arch in amd64 arm64; do
+              echo "$os/$arch"
+              CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -o /dev/null ./cmd/... || exit 1
+            done
+          done
       - run: go test -race ./...
       - run: govulncheck ./...
   # Only main and tags reach GitHub. Each event pushes only its own ref, so a

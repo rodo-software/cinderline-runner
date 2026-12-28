@@ -19,7 +19,7 @@ A new decision gets its own dated record next to this file, `YYYY-MM-DD-topic.md
 ## Licence, repositories and releases
 
 - The runner is source available under FSL-1.1-ALv2, copyright Rodo Software: any use except a competing commercial product, and Apache 2.0 two years after each release. Reason: no competitor may profit, while Cinderline's users may run it. The app stays closed source. (2026-11-16-fsl-licence; Willem 2026-11-17, answer 10)
-- Day-to-day work, pull requests and the CI gate are on the private Forgejo repository. The public GitHub repository is a push mirror of main and tags, for public source, issues, releases and the macOS checks. (2026-11-05-forgejo-daily-github-public; Willem 2026-11-17, answer 19)
+- Day-to-day work, pull requests and the CI gate are on the private Forgejo repository. The public GitHub repository is a push mirror of main and tags, for public source, issues and releases, until the runner has left GitHub. (2026-11-05-forgejo-daily-github-public; Willem 2026-11-17, answer 19; [2026-12-27-off-github](2026-12-27-off-github.md))
 - Agents never edit `.forgejo/` or `.github/`, and never commit secrets, tokens or `.env` files. The old Node runner in `legacy/` is deleted and no longer ignored; text that cites it as history stays. (2026-11-05-forgejo-daily-github-public; 2026-11-26-legacy-deleted)
 - Releases carry build provenance attestations, because the GitHub repository is public; the attest steps skip themselves on a private repository. The installers check SHA-256 against `checksums.txt` either way. (2026-11-16-attest-when-public; 2026-11-05-runner-rewrite-details; Willem 2026-11-17, answer 19)
 - The module is `github.com/rodo-software/cinderline-runner`. (2026-11-05-runner-rewrite-details)
@@ -235,8 +235,10 @@ A new decision gets its own dated record next to this file, `YYYY-MM-DD-topic.md
 ## Testing and CI
 
 - An issue is done only when `gofmt -l .` prints nothing and `go vet`, `staticcheck`, `go test -race ./...` and `govulncheck ./...` pass. (AGENTS.md)
-- Linux checks run on Forgejo (`runs-on: docker`); the macOS and Windows checks, the GoReleaser snapshot and the release run on GitHub Actions, because only GitHub gives macOS runners and attestations. The Windows checks run on x86-64 only; neither GitHub job runs gofmt. Releases build all six targets. (2026-11-05-ci; 2026-11-12-ci-speedups; [2026-12-15-windows-ci](2026-12-15-windows-ci.md))
-- Forgejo skips the Linux checks on tag pushes and mirrors only its own ref; a newer CI run cancels an older one on the same branch. Draft workflows live in `docs/ci/`. (2026-11-12-ci-speedups)
+- Every check runs on Forgejo, on Linux (`runs-on: docker`): gofmt, `go vet`, `staticcheck`, `go test -race` and `govulncheck`, then `go vet` and `staticcheck` again with `GOOS=darwin` and `GOOS=windows`, tests included, and a build of the six release targets. No test runs on Windows, and on macOS only Willem's run on his Mac before a release. ([2026-12-27-off-github](2026-12-27-off-github.md); 2026-11-05-ci)
+- The release runs on GitHub Actions and builds all six targets, until Forgejo builds it. (2026-11-05-ci; [2026-12-27-off-github](2026-12-27-off-github.md))
+- A test checks a file's Unix mode only off Windows, which has no such modes. (2026-12-15-windows-ci)
+- Forgejo skips the Linux checks on tag pushes and mirrors only its own ref. (2026-11-12-ci-speedups)
 - Tests that need Docker, network git or a forge run in CI on a `linux-host` Forgejo runner, which exists. (2026-11-06-integration-ci-host-runner; Willem 2026-11-17, answer 18)
 - `.forgejo/workflows/integration.yml` runs the integration tests on that runner on pull requests and pushes to main. (Willem 2026-11-17, answer 18)
 - A bump of an agent CLI pin in pins.go, now only the fallback, is done only when `scripts/smoke-clients.sh` passed on Willem's machine. It runs real turns per client through the runner's own Client and Environment, behind the `smoke` build tag, and never runs in CI or in an agent's container. The live versions follow the vendors without it. (2026-11-26-client-smoke-check; [2026-11-27-agent-cli-updates](2026-11-27-agent-cli-updates.md))
