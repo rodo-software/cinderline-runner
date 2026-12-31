@@ -922,6 +922,30 @@ components:
             that predates it.
           items:
             $ref: '#/components/schemas/BranchDiverged'
+        highest_ticket_number:
+          type: object
+          required: [id, number]
+          description: >-
+            What an earlier answer's `highest_ticket_number` asked (decision
+            2026-12-31-restore-hold, CL-1249). Sent once per search, with the
+            next poll after it. Left out while the runner still searches,
+            when the search failed, and by a runner that predates it: the app
+            then asks again. An `id` the app does not know, one of another
+            project included, is ignored.
+          properties:
+            id:
+              type: string
+              maxLength: 64
+              description: The `id` of the question, as the app sent it.
+            number:
+              type: [integer, 'null']
+              format: int64
+              minimum: 0
+              description: >-
+                The highest ticket number found; null when there is none. The
+                app ignores one that is far too high to be true. Digits that
+                do not fit in an int64 are no ticket number: the runner skips
+                them, as the app would answer the whole poll with 422.
 
     Report:
       type: object
@@ -1922,6 +1946,34 @@ components:
             a merge: the runner cancels only when no such pass is under way.
           items:
             type: string
+        highest_ticket_number:
+          type: object
+          required: [id, keys]
+          description: >-
+            Only after the app was restored from a backup (decision
+            2026-12-31-restore-hold, CL-1249), and only to a poll with a
+            `report` of a project with a repository: the app asks for the
+            highest ticket number that has work in the repository, so that new
+            tickets continue after it. The runner looks for `<KEY>-<n>`, for
+            each of `keys`, in the names of the branches `cinderline/<KEY>-<n>`
+            on the forge and at the start of the commit titles on the base
+            branch; a sub-issue (`<KEY>-<n>.<m>`) counts as its parent's
+            number. It answers with a later poll's `highest_ticket_number`,
+            and the search holds up no poll. Every answer asks, with the same
+            `id`, until the app has a number it can use or knows that there
+            is none, so the runner starts no second search while one is under
+            way. An older runner ignores it.
+          properties:
+            id:
+              type: string
+              maxLength: 64
+              description: Opaque; the runner sends it back with the number.
+            keys:
+              type: array
+              minItems: 1
+              description: The project's key first, then its earlier ones.
+              items:
+                type: string
 
     Project:
       type: object

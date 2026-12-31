@@ -91,6 +91,25 @@ func TestPollSendsTheReportAndReadsTheAnswer(t *testing.T) {
 	}
 }
 
+// App decision 2026-12-31-restore-hold: the highest ticket number is sent
+// with the question's id, null for none, and not at all without a question.
+func TestPollHighestTicketNumber(t *testing.T) {
+	s := &server{status: []int{200}, body: `{"project":{"key":"CSR"},"highest_ticket_number":{"id":"7-1242","keys":["CSR","OLD"]}}`}
+	c := s.client(t)
+	ans, err := c.Poll(context.Background(), PollRequest{})
+	if q := ans.HighestTicketNumber; err != nil || q == nil || q.ID != "7-1242" || !slices.Equal(q.Keys, []string{"CSR", "OLD"}) || strings.Contains(s.bodies[0], "highest_ticket_number") {
+		t.Errorf("question %+v, %v; body %s", q, err, s.bodies[0])
+	}
+	for i, n := range []*int64{new(int64(1250)), nil} {
+		if _, err := c.Poll(context.Background(), PollRequest{HighestTicketNumber: &HighestTicketNumber{ID: "7-1242", Number: n}}); err != nil {
+			t.Fatal(err)
+		}
+		if want := `"highest_ticket_number":{"id":"7-1242","number":` + []string{"1250", "null"}[i] + `}`; !strings.Contains(s.bodies[i+1], want) {
+			t.Errorf("body = %s, want %s", s.bodies[i+1], want)
+		}
+	}
+}
+
 // CLR-194, CLR-644: every poll says how many Project Manager slots are free,
 // 0 and false too, as sending the fields claims the slots; an answer without
 // manager_job, as older apps send, offers none, and one with it reads like

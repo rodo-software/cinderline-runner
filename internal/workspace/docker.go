@@ -1593,6 +1593,52 @@ func (d *Docker) Conflicts(ctx context.Context, branch, base string) ([]string, 
 	return strings.Split(files, "\x00"), nil
 }
 
+// HighestTicket reads the branches and the base's titles in the helper's
+// clone and matches them here, so no key the app sent gets into a command.
+func (d *Docker) HighestTicket(ctx context.Context, base string, keys []string) (int64, error) {
+	if err := d.Fetch(ctx); err != nil {
+		return 0, err
+	}
+	git := func(args ...string) (string, error) {
+		return d.helperOutput(ctx, d.labels(""), false, "", append([]string{"-C", RepoPath}, args...)...)
+	}
+	branches, err := git("for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads/")
+	if err != nil || strings.TrimSpace(branches) == "" {
+		return 0, err // an empty repository has no base to read either
+	}
+	titles, err := git("log", "--format=%s", "refs/heads/"+base, "--")
+	if err != nil {
+		return 0, err
+	}
+	var quoted []string
+	for _, k := range keys {
+		quoted = append(quoted, regexp.QuoteMeta(k))
+	}
+	// The number ends where no letter, digit, - or _ follows: CL-12abc is no ticket.
+	ticket, err := regexp.Compile(`^(?:` + strings.Join(quoted, "|") + `)-([0-9]+)(?:[^\p{L}\p{N}_-]|$)`)
+	if err != nil {
+		return 0, err
+	}
+	var highest int64
+	count := func(s string) {
+		if m := ticket.FindStringSubmatch(s); m != nil {
+			// Digits that do not fit are no ticket number: the app would refuse the whole poll.
+			if n, err := strconv.ParseInt(m[1], 10, 64); err == nil {
+				highest = max(highest, n)
+			}
+		}
+	}
+	for b := range strings.Lines(branches) {
+		if ref, ok := strings.CutPrefix(b, name.Name+"/"); ok {
+			count(strings.TrimSpace(ref))
+		}
+	}
+	for t := range strings.Lines(titles) {
+		count(t)
+	}
+	return highest, nil
+}
+
 // runsShell runs script as root in a throwaway container with the runs
 // volume and no network, with args as $1...; root, as the volume's root
 // belongs to root.

@@ -123,6 +123,12 @@ type Workspace interface {
 	// the merge in the runner's copy of the repository: no clone is made or
 	// touched, and nothing is committed or pushed.
 	Conflicts(ctx context.Context, branch, base string) ([]string, error)
+	// HighestTicket fetches and returns the highest n of a <KEY>-<n>, for any
+	// of keys, that names a branch cinderline/<KEY>-<n> of the remote or
+	// starts the title of a commit on base; 0: there is none, as in a
+	// repository without branches. <KEY>-<n>.<m> counts as n. It makes and
+	// touches no clone.
+	HighestTicket(ctx context.Context, base string, keys []string) (int64, error)
 	// List returns the dir of every issue's clone, with or without a note
 	// or unpushed commits.
 	List(ctx context.Context) ([]string, error)

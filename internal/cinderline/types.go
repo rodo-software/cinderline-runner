@@ -11,7 +11,7 @@ import (
 // file differs, so a contract change brings the file, this constant and the
 // types in one commit; compare it with `sha256sum` of the app's file to see
 // drift (decision 2026-11-26-contract-hash).
-const contractSHA256 = "7b99e8cd9670d1f241a1a32ad46e40d1a89ea2a18bf9e2943a720455990d664b"
+const contractSHA256 = "58e2b3d1ebf88d0f852d47366ec711d7ac30b25749984843be33325fd650970c"
 
 // ProofRequest is the body of POST /proof, which carries no token: the id of
 // the runner token and a random value (app decision 2026-12-27-workspace-moves).
@@ -68,6 +68,17 @@ type PollRequest struct {
 	// on every poll, so the app clears those it no longer lists; never nil
 	// (app decision 2026-12-02-diverged-branch-choices).
 	Diverged []BranchDiverged `json:"diverged"`
+	// HighestTicketNumber answers an earlier answer's question of the same
+	// name; left out while there is nothing to answer (app decision
+	// 2026-12-31-restore-hold).
+	HighestTicketNumber *HighestTicketNumber `json:"highest_ticket_number,omitempty"`
+}
+
+// HighestTicketNumber is the highest ticket number with work in the
+// repository, for the question ID; a nil Number is sent as null: none.
+type HighestTicketNumber struct {
+	ID     string `json:"id"`
+	Number *int64 `json:"number"`
 }
 
 // BranchDiverged is an issue whose branch the forge refused as
@@ -434,6 +445,18 @@ type PollAnswer struct {
 	// McpServerSignIns are the pending sign-ins that wait for the runner,
 	// each until a report's McpServerSignIns answers it (CL-1075).
 	McpServerSignIns []McpServerSignInItem `json:"mcp_server_sign_ins"`
+	// HighestTicketNumber asks, after a restore of the app, for the highest
+	// ticket number in the repository, in every answer until the app can use
+	// what a request's HighestTicketNumber says; nil: not asked (app decision
+	// 2026-12-31-restore-hold).
+	HighestTicketNumber *HighestTicketQuestion `json:"highest_ticket_number"`
+}
+
+// HighestTicketQuestion asks for the highest ticket number under any of
+// Keys, the project's key and its earlier ones. ID goes back with the number.
+type HighestTicketQuestion struct {
+	ID   string   `json:"id"`
+	Keys []string `json:"keys"`
 }
 
 // Project is the project's settings, whole in every poll answer. Empty

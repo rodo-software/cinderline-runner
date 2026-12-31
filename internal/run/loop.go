@@ -35,6 +35,7 @@ const (
 	minStartWait       = time.Minute      // after a run that did not start, doubling
 	maxStartWait       = 10 * time.Minute
 	tidyEvery          = 10 * time.Minute // how often an idle runner sends held, besides after each run
+	searchEvery        = 5 * time.Minute  // between searches for the highest ticket number, which every answer may ask for
 )
 
 // Environments are the environments this runner can run, for the report.
@@ -84,6 +85,11 @@ type loop struct {
 	watching   bool                             // a pass of watchChecks is in flight
 	watchDone  chan []cinderline.MergeCheckFact // room for one: one pass at a time
 	unmerged   []string                         // the refs of the last answer with no merge scheduled any more, for the next poll
+
+	searching  bool                                 // a search for the highest ticket number is in flight
+	searchDone chan *cinderline.HighestTicketNumber // room for one: one search at a time
+	highest    *cinderline.HighestTicketNumber      // what the last search found, for the next poll; nil: nothing to send
+	searched   time.Time                            // when the last search ended
 
 	lastTidy time.Time // zero: due, as at start and after a run
 	cleaned  bool      // what an earlier process left is removed
@@ -141,7 +147,7 @@ type startHold struct {
 func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan struct{}) {
 	n := p.Config.Parallel(p.MaxParallelRuns)
 	// Room for the most slots a reload can give it, plus the managers'.
-	l := &loop{p: p, c: c, ctx: ctx, drain: drain, running: make([]string, n), slots: n, runDone: make(chan ended, config.MaxParallel+maxManagers), forge: p.Config.Forge, upkeepDone: make(chan []cinderline.ReviewFact, 1), watchDone: make(chan []cinderline.MergeCheckFact, 1), review: defaultReviewAfter, pollAfter: defaultPollAfter, connections: p.Config.Connections, signInDone: make(chan signInFound)}
+	l := &loop{p: p, c: c, ctx: ctx, drain: drain, running: make([]string, n), slots: n, runDone: make(chan ended, config.MaxParallel+maxManagers), forge: p.Config.Forge, upkeepDone: make(chan []cinderline.ReviewFact, 1), watchDone: make(chan []cinderline.MergeCheckFact, 1), searchDone: make(chan *cinderline.HighestTicketNumber, 1), review: defaultReviewAfter, pollAfter: defaultPollAfter, connections: p.Config.Connections, signInDone: make(chan signInFound)}
 	var endSignIns context.CancelFunc
 	l.signInCtx, endSignIns = context.WithCancel(ctx)
 	defer endSignIns()
@@ -155,7 +161,7 @@ func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan s
 	}
 	restarted := p.Restarted
 	for {
-		if l.draining && !l.teamBusy() && len(l.managerRefs()) == 0 && !l.upkeep && !l.watching && !l.swapping() && !(restarted != nil && l.restarting()) {
+		if l.draining && !l.teamBusy() && len(l.managerRefs()) == 0 && !l.upkeep && !l.watching && !l.searching && !l.swapping() && !(restarted != nil && l.restarting()) {
 			return
 		}
 		select {
@@ -168,6 +174,9 @@ func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan s
 			}
 			if l.watching {
 				<-l.watchDone
+			}
+			if l.searching {
+				<-l.searchDone
 			}
 			for l.swapping() {
 				l.foundSignIn(<-l.signInDone)
@@ -188,6 +197,8 @@ func (p *Project) Loop(ctx context.Context, c *cinderline.Client, drain <-chan s
 			timer.Reset(0) // a job the pass held back need not wait for poll_after; its facts wait for review_after
 		case facts := <-l.watchDone:
 			l.watching, l.checked = false, append(l.checked, facts...) // for the next poll, which need not come sooner
+		case l.highest = <-l.searchDone:
+			l.searching, l.searched = false, time.Now() // for the next poll, which need not come sooner
 		case f := <-l.signInDone:
 			l.foundSignIn(f)
 			timer.Reset(0) // an admin waits for it
@@ -245,7 +256,7 @@ func (l *loop) poll() (wait time.Duration) {
 	// 2026-12-20-no-repository).
 	repo := p.Config.HasRepository()
 	review := repo && !l.upkeep && !l.draining && l.dockerOK && time.Since(l.lastUpkeep) >= l.review
-	req := cinderline.PollRequest{Report: l.report(), Running: l.runningRefs(), Waiting: p.waitingRuns(), Diverged: p.divergedFacts()}
+	req := cinderline.PollRequest{Report: l.report(), Running: l.runningRefs(), Waiting: p.waitingRuns(), Diverged: p.divergedFacts(), HighestTicketNumber: l.highest}
 	if l.slots > 1 {
 		req.MaxParallel = l.slots // decision 2026-11-30-one-queue in the app repository
 	}
@@ -366,7 +377,7 @@ func (l *loop) poll() (wait time.Duration) {
 		l.review = time.Duration(min(ans.ReviewAfter, int(maxPollAfter/time.Second))) * time.Second
 	}
 	proj := ans.Project
-	l.stored = nil // delivered
+	l.stored, l.highest = nil, nil // delivered
 	l.takeConnections(proj.McpServers, ans.McpServerCredentials)
 	l.takeSignIns(proj.McpServers, ans.McpServerSignIns)
 	if l.forge == "" && repo && slices.Contains(config.ForgeKinds, proj.Forge) {
@@ -437,6 +448,11 @@ func (l *loop) poll() (wait time.Duration) {
 		if !l.draining && !l.upkeep {
 			l.unmerged = p.cancelMerges(l.ctx, proj, ans.CancelMerges)
 		}
+	}
+
+	if q := ans.HighestTicketNumber; q != nil && repo && !l.searching && !l.draining && l.dockerOK && time.Since(l.searched) >= searchEvery {
+		l.searching = true
+		go func() { l.searchDone <- p.highestTicket(l.ctx, proj, *q) }()
 	}
 
 	l.pollAfter = defaultPollAfter
@@ -519,15 +535,17 @@ func (l *loop) failed(err error) time.Duration {
 	return waitFor(l.backoff)
 }
 
-// dropRefused drops the review and merge check facts of a poll the app
-// refused with 422, so one it does not take cannot keep the project from
-// every later poll (CLR-577). The app lists their issues again, so the next
-// pass or check finds them again.
+// dropRefused drops the review and merge check facts and the highest ticket
+// number of a poll the app refused with 422, so one it does not take cannot
+// keep the project from every later poll (CLR-577). The app lists their
+// issues, or asks for the number, again, so the next pass, check or search
+// finds them again.
 func (l *loop) dropRefused(err error, req cinderline.PollRequest) {
 	var api *cinderline.APIError
 	if !errors.As(err, &api) || api.StatusCode != http.StatusUnprocessableEntity {
 		return
 	}
+	l.highest = nil // the app asks again
 	var refs []string
 	// Only what was in the poll: review facts that wait for review_after did not cause it.
 	if len(req.Review) > 0 {
@@ -932,6 +950,33 @@ func (l *loop) startUpkeep(proj cinderline.Project, items []cinderline.ReviewIte
 	}
 	p := l.p
 	go func() { l.upkeepDone <- p.upkeep(l.ctx, proj, items) }()
+}
+
+// highestTicket answers the question the app asks after a restore: the
+// highest ticket number in the repository, in branch names and commit titles
+// (decision 2026-12-31-highest-ticket-number). It is nil when the search
+// failed; the app asks again.
+func (p *Project) highestTicket(ctx context.Context, proj cinderline.Project, q cinderline.HighestTicketQuestion) *cinderline.HighestTicketNumber {
+	var base string
+	var n int64
+	fg, err := p.Forge(proj.Forge)
+	if err == nil {
+		base, err = baseBranch(ctx, proj, fg)
+	}
+	if err == nil {
+		n, err = p.Workspace.HighestTicket(ctx, base, q.Keys)
+	}
+	if err != nil {
+		if ctx.Err() == nil {
+			p.Log.Warn("highest ticket number not found", "project", p.Config.Key, "err", err, "retry_in", searchEvery)
+		}
+		return nil
+	}
+	p.Log.Info("highest ticket number searched after a restore", "project", p.Config.Key, "number", n)
+	if n == 0 {
+		return &cinderline.HighestTicketNumber{ID: q.ID} // none
+	}
+	return &cinderline.HighestTicketNumber{ID: q.ID, Number: &n}
 }
 
 // takeForge makes kind, the forge the app names, the project's own forge,

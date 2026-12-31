@@ -85,6 +85,12 @@ type BehindReply struct {
 	Err      error
 }
 
+// HighestReply is one scripted reply to HighestTicket.
+type HighestReply struct {
+	Number int64
+	Err    error
+}
+
 // BoolReply is one scripted reply to Clean, Changed, ConflictMarkers, SameTree or InBase.
 type BoolReply struct {
 	Yes bool
@@ -122,6 +128,7 @@ type Fake struct {
 	Saves        []SaveReply
 	Behinds      []BehindReply
 	Trials       []MergeBaseReply // replies to Conflicts
+	Highests     []HighestReply   // replies to HighestTicket
 	FastForwards []error
 	Removes      []error
 	Frees        []FreeReply
@@ -299,6 +306,11 @@ func (f *Fake) Behind(_ context.Context, base string) ([]string, error) {
 func (f *Fake) Conflicts(_ context.Context, branch, base string) ([]string, error) {
 	r, err := pop(f, &f.Trials, "Conflicts", branch, base)
 	return r.Conflicts, cmp.Or(err, r.Err)
+}
+
+func (f *Fake) HighestTicket(_ context.Context, base string, keys []string) (int64, error) {
+	r, err := pop(f, &f.Highests, "HighestTicket", base, keys)
+	return r.Number, cmp.Or(err, r.Err)
 }
 
 // FreeReply is one scripted reply to Free.
